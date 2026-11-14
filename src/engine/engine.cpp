@@ -147,6 +147,9 @@ struct Engine::Impl {
 			return;
 		obs_set_output_source(0, nullptr);
 		tap.detach();
+		// Monitoring off first, so the release does not depend on libobs's own clean-up order.
+		if (obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO)
+			obs_source_set_monitoring_enabled(source, false);
 		obs_source_release(source);
 		source = nullptr;
 		source_is_capture = false;
@@ -198,11 +201,13 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	for (const char *name : kCorePlugins)
 		obs_add_safe_module(name);
 
+	// Only win-dshow is required; it is checked below.
 	if (!obs_load_core_modules())
-		return fail("The OBS core plugins failed to load. Is the program running from dist\\bin\\64bit?", true);
+		blog(LOG_WARNING, "One or more OBS plugins failed to load.");
 	obs_post_load_modules();
 	if (!obs_source_get_display_name("dshow_input"))
-		return fail("The capture plugin (win-dshow) did not load.", true);
+		return fail("The capture plugin (win-dshow) did not load. Is the program running from dist\\bin\\64bit?",
+			    true);
 	RegisterTestPattern();
 	d->tap.install();
 
@@ -333,8 +338,8 @@ std::vector<AudioDevice> Engine::monitorDevices() const
 
 void Engine::setMonitorDevice(const std::string &name, const std::string &id)
 {
-	if (d->running)
-		obs_set_audio_monitoring_device(name.c_str(), id.c_str());
+	if (d->running && !obs_set_audio_monitoring_device(name.c_str(), id.c_str()))
+		blog(LOG_WARNING, "Could not set the sound output device \"%s\" (%s)", name.c_str(), id.c_str());
 }
 
 void Engine::setVolume(int percent)

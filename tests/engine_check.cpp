@@ -79,10 +79,21 @@ int main()
 		const yavcu::CaptureOptions detail = engine.captureOptions(partial);
 		std::printf("first device: %zu resolutions, %zu rates, %zu formats\n", detail.resolutions.size(),
 			    detail.frame_intervals.size(), detail.video_formats.size());
-		bool positive = true;
-		for (const yavcu::ListItem &r : detail.frame_intervals)
-			positive = positive && r.int_value > 0;
-		Check(positive, "every listed frame interval is greater than zero");
+		if (!detail.resolutions.empty()) {
+			partial.resolution = detail.resolutions[0].value;
+			const yavcu::CaptureOptions rates = engine.captureOptions(partial);
+			std::printf("first device at %s: %zu rates, %zu formats\n", partial.resolution.c_str(),
+				    rates.frame_intervals.size(), rates.video_formats.size());
+			bool positive = true;
+			for (const yavcu::ListItem &r : rates.frame_intervals)
+				positive = positive && r.int_value > 0;
+			Check(!rates.frame_intervals.empty() && positive,
+			      "the first resolution lists frame intervals, each greater than zero");
+		} else {
+			std::printf("rate check skipped: the first device lists no resolution\n");
+		}
+	} else {
+		std::printf("rate check skipped: no capture device is listed\n");
 	}
 
 	const std::vector<yavcu::AudioDevice> monitors = engine.monitorDevices();

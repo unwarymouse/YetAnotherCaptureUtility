@@ -50,6 +50,10 @@ public:
 	bool running() const;
 
 	// The lists that are valid for a partly chosen configuration.
+	// - frame_intervals stays empty until partial.resolution is set.
+	// - An entry may have disabled == true: win-dshow lists the currently configured but unsupported
+	//   rate or format that way, and callers should not offer it.
+	// - video_formats is the list for partial.frame_interval (default 333333), not for every rate.
 	CaptureOptions captureOptions(const CaptureConfig &partial) const;
 	void setCapture(const CaptureConfig &config); // creates or updates the capture source
 	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps); // synthetic source instead
