@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/output_stage.h"
 #include <windows.h>
+#include "core/check_rules.h"
 #include "core/clock.h"
 
 namespace yavcu {
@@ -134,8 +135,8 @@ bool OutputStage::captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint
 		std::lock_guard<std::mutex> lock(capture_mutex_);
 		serial = ++capture_serial_;
 		capture_wanted_ = serial;
+		capture_requested_ = true;
 	}
-	capture_requested_ = true;
 	const ULONGLONG start = GetTickCount64();
 	for (;;) {
 		const ULONGLONG spent = GetTickCount64() - start;
@@ -149,14 +150,14 @@ bool OutputStage::captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint
 				*height = capture_height_;
 			}
 			capture_pixels_.clear();
+			capture_requested_ = capture_wanted_ != 0;
 			return capture_ok_;
 		}
 		if (!signalled) {
 			// Timed out: withdraw the request, so the output thread does not copy for nobody.
-			if (capture_wanted_ == serial) {
+			if (capture_wanted_ == serial)
 				capture_wanted_ = 0;
-				capture_requested_ = false;
-			}
+			capture_requested_ = capture_wanted_ != 0;
 			return false;
 		}
 		// An answer to an older request that had timed out: keep waiting for this one.
@@ -170,8 +171,10 @@ void OutputStage::finishCapture(bool presented)
 	const bool ok = presented && presenter_->readBackBuffer(&pixels, &width, &height);
 	{
 		std::lock_guard<std::mutex> lock(capture_mutex_);
-		if (!capture_wanted_)
+		if (!capture_wanted_) {
+			capture_requested_ = false;
 			return; // withdrawn meanwhile
+		}
 		capture_answered_ = capture_wanted_;
 		capture_wanted_ = 0;
 		capture_requested_ = false;
@@ -198,6 +201,16 @@ StatsSnapshot OutputStage::stats() const
 {
 	std::lock_guard<std::mutex> lock(stats_mutex_);
 	return stats_.snapshot(NowNs());
+}
+
+uint64_t OutputStage::captureIntervalNs() const
+{
+	std::vector<uint64_t> intervals;
+	{
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		intervals.assign(intervals_.begin(), intervals_.end()); // unfilled entries are 0: ignored
+	}
+	return MedianInterval(std::move(intervals));
 }
 
 void OutputStage::addDropped(uint64_t count)
@@ -299,9 +312,22 @@ void OutputStage::run()
 		// frame is counted exactly once: presented, or dropped.
 		FrameMessage message, newest;
 		uint64_t popped = 0;
+		// Capture timestamp deltas of this wake-up (usually one; a longer backlog keeps its first 16).
+		std::array<uint64_t, 16> deltas{};
+		std::size_t delta_count = 0;
 		while (source_.pop(&message)) {
 			newest = message;
 			++popped;
+			if (last_capture_ts_ && message.capture_ts_ns > last_capture_ts_ && delta_count < deltas.size())
+				deltas[delta_count++] = message.capture_ts_ns - last_capture_ts_;
+			last_capture_ts_ = message.capture_ts_ns;
+		}
+		if (delta_count) {
+			std::lock_guard<std::mutex> lock(stats_mutex_);
+			for (std::size_t i = 0; i < delta_count; ++i) {
+				intervals_[intervals_next_] = deltas[i];
+				intervals_next_ = (intervals_next_ + 1) % kIntervals;
+			}
 		}
 		bool new_frame = false;
 		if (popped) {
@@ -335,6 +361,8 @@ void OutputStage::run()
 			else
 				stats_.onDropped(1);
 		}
+		if (new_frame && ok && first_present_ns_ == 0)
+			first_present_ns_ = now;
 		// A failed present usually means the graphics device was reset or removed: rebuild.
 		noteResult(ok, "Could not present the picture (the graphics device may have been reset).");
 		if (ok)

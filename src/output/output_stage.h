@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -42,10 +44,17 @@ public:
 	// The most recent failure text of init, openRing, resize or present; empty when the last of
 	// these operations succeeded.
 	std::string lastError() const;
-	// Set before start(). Called on the output thread once per new failure text.
+	// Set before start(). Called once per new failure text: on the output thread while it runs, and by
+	// start() on the calling thread when start() fails (the output thread is not running then).
 	void setLog(std::function<void(const std::string &)> log);
 
 	StatsSnapshot stats() const;
+	// Checks: NowNs() of the first new frame presented since start(); 0 before it.
+	uint64_t firstPresentNs() const { return first_present_ns_; }
+	// Checks: the median interval between the capture timestamps of the last kIntervals frames taken
+	// from the source (presented or dropped); 0 before two frames. The source's own frame rate,
+	// unaffected by frames lost on the way.
+	uint64_t captureIntervalNs() const;
 	const char *apiName() const { return presenter_->apiName(); }
 	IPresenter &presenter() { return *presenter_; } // direct calls only after stop()
 
@@ -68,14 +77,20 @@ private:
 	std::atomic<uint64_t> pending_size_{0}; // (width << 32) | height; 0 = none
 	mutable std::mutex stats_mutex_;
 	FrameStats stats_;
+	static constexpr std::size_t kIntervals = 256;
+	std::array<uint64_t, kIntervals> intervals_{}; // under stats_mutex_: capture timestamp deltas
+	std::size_t intervals_next_ = 0;               // under stats_mutex_
+	uint64_t last_capture_ts_ = 0;                 // output thread
+	std::atomic<uint64_t> first_present_ns_{0};
 	mutable std::mutex error_mutex_;
 	std::string last_error_; // under error_mutex_
-	std::function<void(const std::string &)> log_; // set before start, then called on the output thread
+	std::function<void(const std::string &)> log_; // set before start (see setLog)
 	std::string logged_error_; // output thread: the last text passed to log_
 	uint32_t opened_generation_ = 0; // output thread
 
 	// captureFrame: the caller asks under capture_mutex_ and waits on capture_done_event_; the output
-	// thread checks the atomic flag, copies the back buffer, and answers under the mutex.
+	// thread checks the atomic flag, copies the back buffer, and answers under the mutex. The flag is
+	// only changed under the mutex and is true exactly while a request is open (capture_wanted_ != 0).
 	void *capture_done_event_ = nullptr; // auto-reset
 	std::atomic<bool> capture_requested_{false};
 	std::mutex capture_mutex_;
