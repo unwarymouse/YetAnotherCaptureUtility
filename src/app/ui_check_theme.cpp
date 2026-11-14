@@ -2,11 +2,16 @@
 #include "app/ui_check_sections.h"
 #include <windows.h>
 #include <dwmapi.h>
+#include <QAccessible>
 #include <QAction>
 #include <QApplication>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFontMetrics>
 #include <QGuiApplication>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPalette>
@@ -25,6 +30,7 @@
 #include "engine/engine.h"
 #include "ui/device_dialog.h"
 #include "ui/main_window.h"
+#include "ui/theme.h"
 
 using namespace yavcu;
 using check::Announcements;
@@ -233,6 +239,58 @@ bool FramesFlow(MainWindow &window, quint64 *count)
 	return *count > 0;
 }
 
+// The six status bar fields, left to right, found by their accessible descriptions (missing ones are
+// null).
+QList<QLabel *> StatusFields(MainWindow &window)
+{
+	const QStringList descriptions = {QStringLiteral("Capture device and format"), QStringLiteral("Output rate"),
+					  QStringLiteral("Frame generation"),          QStringLiteral("Renderer"),
+					  QStringLiteral("Delay from capture pickup to screen"), QStringLiteral("Dropped frames")};
+	const QList<QLabel *> labels = window.statusBar()->findChildren<QLabel *>();
+	QList<QLabel *> fields;
+	for (const QString &description : descriptions) {
+		QLabel *found = nullptr;
+		for (QLabel *label : labels)
+			if (label->accessibleDescription() == description)
+				found = label;
+		fields << found;
+	}
+	return fields;
+}
+
+// The palette is the program's own dark or light one in its main roles.
+bool IsProgramPalette(const QPalette &p, bool dark)
+{
+	const QPalette program = ProgramPalette(dark);
+	const QPalette::ColorRole roles[] = {QPalette::Window, QPalette::WindowText, QPalette::Base,
+					     QPalette::Text,   QPalette::Button,     QPalette::ButtonText,
+					     QPalette::Highlight, QPalette::HighlightedText};
+	for (QPalette::ColorRole role : roles)
+		if (p.color(QPalette::Active, role) != program.color(QPalette::Active, role))
+			return false;
+	return true;
+}
+
+bool IsEitherProgramPalette(const QPalette &p)
+{
+	return IsProgramPalette(p, true) || IsProgramPalette(p, false);
+}
+
+// The accessible description and help text of the View menu's Dark Mode entry, as a screen reader
+// gets them.
+QString DarkModeAccessibleText(MainWindow &window)
+{
+	QMenu *view = ViewMenu(window);
+	QAccessibleInterface *menu = view ? QAccessible::queryAccessibleInterface(view) : nullptr;
+	for (int i = 0; menu && i < menu->childCount(); ++i) {
+		QAccessibleInterface *item = menu->child(i);
+		if (item && item->text(QAccessible::Name) == QStringLiteral("Dark Mode"))
+			return QStringLiteral("description \"%1\", help \"%2\"")
+				.arg(item->text(QAccessible::Description), item->text(QAccessible::Help));
+	}
+	return QStringLiteral("(entry not found)");
+}
+
 } // namespace
 
 void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
@@ -386,6 +444,170 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 		      !window.isFullScreen() && Scheme() == Qt::ColorScheme::Dark,
 	      "a theme switch in fullscreen keeps the picture's window handle and frames flowing");
 	Line(QStringLiteral("picture window handle the same through every theme switch: %1")
+		     .arg(check::YesNo(picture->winId() == picture_id)));
+}
+
+void CheckStatusMessage(MainWindow &window, const QString &report_path)
+{
+	QStatusBar *bar = window.statusBar();
+	QAction *down = window.findChild<QAction *>(QStringLiteral("volumeDown"));
+	QAction *up = window.findChild<QAction *>(QStringLiteral("volumeUp"));
+	QAction *announce = window.findChild<QAction *>(QStringLiteral("announceStatus"));
+	const QList<QLabel *> fields = StatusFields(window);
+	if (!down || !up || !announce || fields.contains(nullptr)) {
+		Check(false, "Volume Down, Volume Up, Announce Status and the six status bar fields exist");
+		return;
+	}
+	QLabel *capture = fields[0];
+	Line(QStringLiteral("before the message: status bar visible %1, fullscreen %2, muted %3, capture field visible %4, "
+			    "current message \"%5\"")
+		     .arg(check::YesNo(bar->isVisible()), check::YesNo(window.isFullScreen()),
+			  check::YesNo(window.settings().muted), check::YesNo(capture->isVisible()), bar->currentMessage()));
+
+	// A 2 second message: Volume Down while muted.
+	Announcements().clear();
+	down->trigger();
+	RunFor(200); // the status bar lays itself out again
+	const QString expected = QStringLiteral("Volume %1 %, muted").arg(window.settings().volume_percent);
+	const QString shown = bar->currentMessage();
+	const int text_w = QFontMetrics(bar->font()).horizontalAdvance(shown);
+	// The room the brief names: the bar's width minus the five permanent fields.
+	int permanent_w = 0;
+	for (int i = 1; i < fields.size(); ++i)
+		permanent_w += fields[i]->isVisible() ? fields[i]->width() : 0;
+	const int room = bar->width() - permanent_w;
+	// The room the message is drawn in: from 6 pixels in to 2 pixels before the first field still
+	// shown (QStatusBar draws it there).
+	int first_field_x = bar->width() - 12;
+	for (QLabel *field : fields)
+		if (field->isVisible())
+			first_field_x = std::min(first_field_x, field->x());
+	const int drawn_room = first_field_x - 2 - 6;
+	Line(QStringLiteral("message shown: \"%1\" (expected \"%2\"); its width in the status bar's font %3 px; status bar "
+			    "%4 px minus the five permanent fields %5 px = %6 px; room left of the first field shown %7 px; "
+			    "capture field visible %8")
+		     .arg(shown, expected)
+		     .arg(text_w)
+		     .arg(bar->width())
+		     .arg(permanent_w)
+		     .arg(room)
+		     .arg(drawn_room)
+		     .arg(check::YesNo(capture->isVisible())));
+	Check(shown == expected, "the status bar's current message is the full text of the volume message");
+	Check(text_w <= room && text_w <= drawn_room && !capture->isVisible(),
+	      "the message fits the room the five permanent fields leave, and the capture field gives way to it");
+
+	// F10 still reads all six fields, the hidden capture field too.
+	const QStringList texts = window.statusTexts();
+	announce->trigger();
+	const QString spoken = Announcements().isEmpty() ? QString() : Announcements().last();
+	Line(QStringLiteral("while the message shows: status fields \"%1\"; F10 announced: %2")
+		     .arg(texts.join(QStringLiteral(" | ")), spoken));
+	Check(texts.size() == 6 && !texts.contains(QString()) && spoken == window.statusAnnouncement() &&
+		      spoken == texts.join(QStringLiteral(", ")) && spoken.startsWith(capture->text()),
+	      "while the message shows, statusTexts() returns six non-empty texts and F10 announces all six, the "
+	      "capture field first");
+	SaveGrab(window, report_path + QStringLiteral(".message.png"));
+
+	// After the 2 seconds the capture field is back.
+	RunFor(2300);
+	Line(QStringLiteral("after the message timed out: current message \"%1\", capture field visible %2")
+		     .arg(bar->currentMessage(), check::YesNo(capture->isVisible())));
+	Check(bar->currentMessage().isEmpty() && capture->isVisible(), "after the message has timed out the capture field is visible again");
+	up->trigger(); // the volume as before
+}
+
+void CheckHighContrast(MainWindow &window)
+{
+	QAction *dark = window.findChild<QAction *>(QStringLiteral("darkMode"));
+	QWidget *picture = window.findChild<QWidget *>(QStringLiteral("capturePicture"));
+	QMenu *view = ViewMenu(window);
+	if (!dark || !picture || !view) {
+		Check(false, "View > Dark Mode, the View menu and the picture widget exist");
+		return;
+	}
+	const QString why = QStringLiteral("Windows high contrast is on; it decides the colours.");
+	const WId picture_id = picture->winId();
+	const HWND hwnd = reinterpret_cast<HWND>(window.winId());
+	// Windows sends this to every top-level window when high contrast changes; here only to the
+	// check's window, after the override changed what HighContrastOn() reports.
+	auto settings_changed = [hwnd] {
+		SendMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETHIGHCONTRAST, 0);
+		RunFor(500);
+	};
+	const bool setting_before = window.settings().dark_mode;
+	const bool ticked_before = dark->isChecked();
+	Line(QStringLiteral("before: Windows reports high contrast %1; View > Dark Mode enabled %2, ticked %3; setting "
+			    "dark_mode %4; window palette the program's dark one %5")
+		     .arg(check::YesNo(HighContrastOn()), check::YesNo(dark->isEnabled()), check::YesNo(ticked_before),
+			  check::YesNo(setting_before), check::YesNo(IsProgramPalette(window.palette(), true))));
+
+	// High contrast on.
+	Announcements().clear();
+	SetHighContrastForCheck(true);
+	settings_changed();
+	const QPalette on_palette = window.palette();
+	const QPalette on_menu = view->palette();
+	quint64 flowed = 0;
+	bool flowing = FramesFlow(window, &flowed);
+	Line(QStringLiteral("with high contrast reported on: View > Dark Mode enabled %1, ticked %2, tooltip \"%3\", "
+			    "accessible %4; setting dark_mode %5; colour scheme %6; window palette %7; menu highlight %8 on "
+			    "%9; the program's dark or light palette: window %10, menu %11; announced: %12")
+		     .arg(check::YesNo(dark->isEnabled()), check::YesNo(dark->isChecked()), dark->toolTip(),
+			  DarkModeAccessibleText(window), check::YesNo(window.settings().dark_mode), SchemeName(Scheme()),
+			  PaletteText(on_palette), on_menu.color(QPalette::Highlight).name(), on_menu.color(QPalette::Window).name())
+		     .arg(check::YesNo(IsEitherProgramPalette(on_palette)), check::YesNo(IsEitherProgramPalette(on_menu)),
+			  Announcements().join(QStringLiteral(" | "))));
+	Check(!dark->isEnabled() && dark->toolTip() == why && view->actions().contains(dark),
+	      "with Windows high contrast on, View > Dark Mode stays in the menu, disabled, and its tooltip says why");
+	Check(!IsEitherProgramPalette(on_palette) && !IsEitherProgramPalette(on_menu),
+	      "with Windows high contrast on, neither the window nor the menu has the program's dark or light palette");
+	Check(Announcements() == QStringList({QStringLiteral("Windows high contrast is on")}),
+	      "turning Windows high contrast on announces \"Windows high contrast is on\"");
+	Check(window.settings().dark_mode == setting_before && dark->isChecked() == ticked_before,
+	      "with Windows high contrast on, the saved dark_mode setting and the entry's tick are left as they were");
+	Check(picture->winId() == picture_id && flowing,
+	      "with Windows high contrast on, the picture keeps its window handle and frames still flow");
+	check::CheckPictureSize(window, QStringLiteral("with high contrast on: "));
+
+	// Ctrl+Shift+D as the shortcut map delivers it to the action, and a direct trigger: nothing changes.
+	Announcements().clear();
+	const int shortcut_id = 0;
+	QShortcutEvent shortcut(dark->shortcut(), shortcut_id);
+	QCoreApplication::sendEvent(dark, &shortcut);
+	dark->trigger();
+	RunFor(300);
+	const bool unchanged = window.settings().dark_mode == setting_before && dark->isChecked() == ticked_before &&
+			       window.palette() == on_palette && Announcements().isEmpty();
+	Line(QStringLiteral("Ctrl+Shift+D with high contrast on: setting dark_mode %1, ticked %2, palette unchanged %3, "
+			    "announced: %4")
+		     .arg(check::YesNo(window.settings().dark_mode), check::YesNo(dark->isChecked()),
+			  check::YesNo(window.palette() == on_palette),
+			  Announcements().isEmpty() ? QStringLiteral("(nothing)") : Announcements().join(QStringLiteral(" | "))));
+	Check(unchanged, "with Windows high contrast on, Ctrl+Shift+D changes nothing");
+
+	// High contrast off: the program's theme returns as the setting says (dark).
+	Announcements().clear();
+	SetHighContrastForCheck(false);
+	settings_changed();
+	flowing = FramesFlow(window, &flowed);
+	Line(QStringLiteral("with high contrast reported off: View > Dark Mode enabled %1, ticked %2, tooltip \"%3\"; colour "
+			    "scheme %4; window palette the program's dark one %5, menu %6; announced: %7")
+		     .arg(check::YesNo(dark->isEnabled()), check::YesNo(dark->isChecked()), dark->toolTip(),
+			  SchemeName(Scheme()), check::YesNo(IsProgramPalette(window.palette(), setting_before)),
+			  check::YesNo(IsProgramPalette(view->palette(), setting_before)),
+			  Announcements().join(QStringLiteral(" | "))));
+	Check(dark->isEnabled() && dark->toolTip() != why, "with Windows high contrast off again, View > Dark Mode is enabled");
+	Check(IsProgramPalette(window.palette(), setting_before) && IsProgramPalette(view->palette(), setting_before) &&
+		      Scheme() == (setting_before ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light),
+	      "with Windows high contrast off again, the program's theme returns as the setting says");
+	Check(Announcements() == QStringList({QStringLiteral("Windows high contrast is off")}),
+	      "turning Windows high contrast off announces \"Windows high contrast is off\"");
+	CheckTitleBar(window, QStringLiteral("main window"), setting_before);
+	Check(picture->winId() == picture_id && flowing,
+	      "with Windows high contrast off again, the picture keeps its window handle and frames still flow");
+	check::CheckPictureSize(window, QStringLiteral("with high contrast off again: "));
+	Line(QStringLiteral("picture window handle the same through both high-contrast switches: %1")
 		     .arg(check::YesNo(picture->winId() == picture_id)));
 }
 

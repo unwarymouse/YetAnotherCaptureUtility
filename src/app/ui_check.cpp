@@ -269,8 +269,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 
 	uicheck::CheckDeviceDialog(engine, window);
 
-	if (!options.live)
+	if (!options.live) {
 		uicheck::CheckTheme(window, engine, options.report_path);
+		uicheck::CheckStatusMessage(window, options.report_path);
+		uicheck::CheckHighContrast(window);
+	}
 
 	// Live only, after the measuring period: restarts on the same device, then the dialog's list query
 	// while frames flow.

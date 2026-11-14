@@ -72,6 +72,8 @@ protected:
 	void closeEvent(QCloseEvent *event) override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
+	// WM_SETTINGCHANGE and WM_SYSCOLORCHANGE: Windows high contrast may have been turned on or off.
+	bool nativeEvent(const QByteArray &event_type, void *message, qintptr *result) override;
 
 private:
 	void buildMenus();
@@ -113,6 +115,11 @@ private:
 	void changeVolume(int delta);
 	void applySoundDevice();
 	void feedback(const QString &text); // status bar for 2 seconds and an announcement, always
+	// Asks again whether Windows high contrast is on; when that changed, applies the theme (the system's
+	// colours, or the program's as the setting says), updates View > Dark Mode and announces it.
+	void checkHighContrast();
+	// View > Dark Mode is disabled, with the reason as its tooltip, while high contrast decides.
+	void updateDarkModeAction();
 
 	yavcu::Engine &engine_;
 	yavcu::Settings settings_;
@@ -170,4 +177,5 @@ private:
 	int zoom_serial_ = 0;              // the newest zoom; an older one's result is not announced
 	bool first_start_choice_ran_ = false;
 	bool geometry_restored_ = false;   // the saved geometry was applied at construction
+	bool high_contrast_ = false;       // Windows high contrast decides the colours
 };

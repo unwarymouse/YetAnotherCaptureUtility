@@ -14,6 +14,8 @@ namespace yavcu {
 namespace {
 
 bool g_dark = true; // the theme last asked for
+bool g_high_contrast = false; // the last ApplyTheme left the colours to Windows high contrast
+std::optional<bool> g_high_contrast_override; // set by a check only
 
 // The program's own palettes. The palette the Windows theme hands Qt follows the system's colours,
 // and on this machine it made the highlight the window colour, so focus frames and selections were
@@ -63,12 +65,20 @@ QPalette ThemePalette(bool dark)
 // Fusion with the program's palettes. Qt builds the application palette and the per-class palettes
 // (menus, menu bar, buttons and the rest, which the Windows theme also supplies) through the style's
 // polish(QPalette &), also when the colour scheme changes, so every palette gets these colours.
+// Under Windows high contrast the palettes pass through untouched: they are the system's colours.
 class ThemeStyle : public QProxyStyle {
 public:
 	ThemeStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion"))) {}
-	QPalette standardPalette() const override { return ThemePalette(g_dark); }
+	QPalette standardPalette() const override
+	{
+		return g_high_contrast ? QProxyStyle::standardPalette() : ThemePalette(g_dark);
+	}
 	void polish(QPalette &palette) override
 	{
+		if (g_high_contrast) {
+			QProxyStyle::polish(palette);
+			return;
+		}
 		const auto mask = palette.resolveMask(); // Qt keeps track of which roles were set explicitly
 		palette = ThemePalette(g_dark);
 		palette.setResolveMask(mask);
@@ -104,13 +114,50 @@ void UpdateTitleBars(bool dark)
 
 } // namespace
 
-void ApplyTheme(bool dark)
+bool ApplyTheme(bool dark)
 {
 	g_dark = dark;
-	if (!dynamic_cast<ThemeStyle *>(QApplication::style()))
+	const bool high_contrast = HighContrastOn();
+	const bool switched = high_contrast != g_high_contrast;
+	g_high_contrast = high_contrast;
+	// A new style makes Qt build the application palette and the per-class palettes again through
+	// polish(QPalette &), now with or without the program's colours. It repolishes the widgets; no
+	// native window is recreated.
+	if (!dynamic_cast<ThemeStyle *>(QApplication::style()) || switched)
 		QApplication::setStyle(new ThemeStyle); // the application takes ownership
+	if (high_contrast) {
+		// The system decides: no scheme of ours, and no dark frame asked for by the program.
+		QGuiApplication::styleHints()->unsetColorScheme();
+		UpdateTitleBars(false);
+		return true;
+	}
 	QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
 	UpdateTitleBars(dark);
+	return false;
+}
+
+bool HighContrastOn()
+{
+	if (g_high_contrast_override)
+		return *g_high_contrast_override;
+	HIGHCONTRASTW info = {};
+	info.cbSize = sizeof(info);
+	return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(info), &info, 0) && (info.dwFlags & HCF_HIGHCONTRASTON);
+}
+
+void SetHighContrastForCheck(std::optional<bool> on)
+{
+	g_high_contrast_override = on;
+}
+
+bool HighContrastInEffect()
+{
+	return g_high_contrast;
+}
+
+QPalette ProgramPalette(bool dark)
+{
+	return ThemePalette(dark);
 }
 
 } // namespace yavcu

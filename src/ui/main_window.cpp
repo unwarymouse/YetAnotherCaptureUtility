@@ -2,6 +2,7 @@
 #include "ui/main_window.h"
 #include <windows.h>
 #include <QAccessible>
+#include <QAccessibilityHints>
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
@@ -17,6 +18,7 @@
 #include <QScreen>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QStyleHints>
 #include <QUrl>
 #include <QWindow>
 #include <algorithm>
@@ -112,6 +114,15 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	buildMenus();
 	buildStatusBar();
 	statusBar()->setVisible(settings_.show_status_bar);
+	// The theme was applied before this window (ApplyTheme); Windows high contrast is asked again when
+	// the system's settings change: Qt's signals here, the window messages in nativeEvent. Queued, so
+	// the theme is never switched inside Qt's own handling of the change.
+	high_contrast_ = HighContrastInEffect();
+	updateDarkModeAction();
+	connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &MainWindow::checkHighContrast,
+		Qt::QueuedConnection);
+	connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged, this,
+		&MainWindow::checkHighContrast, Qt::QueuedConnection);
 
 	// The saved geometry is restored before the native window exists (created below for the output
 	// stage), as Qt expects; one that lies mostly outside every screen is not used.
@@ -291,7 +302,12 @@ void MainWindow::buildStatusBar()
 		statusBar()->addPermanentWidget(label);
 		return label;
 	};
-	capture_label_ = make(tr("Capture device and format"));
+	// The capture field is a normal status bar widget, the others are permanent: QStatusBar hides
+	// normal widgets while a temporary message shows, so a message such as "Muted" gets the capture
+	// field's room and is shown in full. statusTexts() still reads it while it is hidden.
+	capture_label_ = new QLabel(this);
+	capture_label_->setAccessibleDescription(tr("Capture device and format"));
+	statusBar()->addWidget(capture_label_, 1);
 	output_label_ = make(tr("Output rate"));
 	framegen_label_ = make(tr("Frame generation"));
 	api_label_ = make(tr("Renderer"));
@@ -618,6 +634,29 @@ void MainWindow::feedback(const QString &text)
 {
 	statusBar()->showMessage(text, 2000);
 	announceAlways(text); // also a repeat, such as Volume Up at 100 %
+}
+
+void MainWindow::checkHighContrast()
+{
+	if (HighContrastOn() == high_contrast_)
+		return;
+	high_contrast_ = ApplyTheme(settings_.dark_mode); // the saved setting is left as it is
+	updateDarkModeAction();
+	announceAlways(high_contrast_ ? tr("Windows high contrast is on") : tr("Windows high contrast is off"));
+}
+
+void MainWindow::updateDarkModeAction()
+{
+	dark_action_->setEnabled(!high_contrast_);
+	// An empty tooltip gives the entry its default one, its text.
+	dark_action_->setToolTip(high_contrast_ ? tr("Windows high contrast is on; it decides the colours.") : QString());}
+
+bool MainWindow::nativeEvent(const QByteArray &event_type, void *message, qintptr *result)
+{
+	const MSG *msg = static_cast<const MSG *>(message);
+	if (msg->message == WM_SETTINGCHANGE || msg->message == WM_SYSCOLORCHANGE)
+		QTimer::singleShot(0, this, &MainWindow::checkHighContrast); // after Qt has handled the change
+	return QMainWindow::nativeEvent(event_type, message, result);
 }
 
 void MainWindow::applySoundDevice()
