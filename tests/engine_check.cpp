@@ -106,13 +106,22 @@ int main()
 	uint32_t w = 0, h = 0;
 	const bool sized = WaitFor([&] { return engine.sourceSize(&w, &h); }, 3000);
 	Check(sized && w == 640 && h == 360, "the test pattern reports 640x360 within 3 seconds");
+	yavcu::FrameTap &tap = engine.tap();
+	// The ring in use before the canvas change, read once a frame has been published.
+	const bool first_published = WaitFor([&] { return tap.handoffs() > 0; }, 3000);
+	uint32_t generation_before = 0;
+	tap.withRing([&](const yavcu::RingInfo &ring) { generation_before = ring.generation; });
 	engine.setCanvasSize(640, 360);
 	// Frame handoff: about 30 frames a second must arrive, in order, with a usable ring.
 	// The check consumes the queue the whole time, as the output stage will; a frame is
 	// only published while the queue has room.
-	yavcu::FrameTap &tap = engine.tap();
 	yavcu::FrameMessage message;
 	Sleep(500); // let the canvas change settle
+	uint32_t generation_after = 0;
+	tap.withRing([&](const yavcu::RingInfo &ring) { generation_after = ring.generation; });
+	std::printf("ring generation: %u before the canvas change, %u after\n", generation_before, generation_after);
+	Check(first_published && generation_before != 0 && generation_after > generation_before,
+	      "the ring generation rises when the canvas size changes");
 	while (tap.pop(&message)) {
 	}
 	const uint64_t before = tap.handoffs();
@@ -144,6 +153,40 @@ int main()
 			ring_ok = ring_ok && handle != nullptr;
 	});
 	Check(ring_ok, "the ring has four shared handles at 640x360");
+
+	// Queue-full path: stop consuming for 1 second, about 30 frames, twice the queue's capacity.
+	while (tap.pop(&message)) {
+	}
+	const uint64_t stall_handoffs_before = tap.handoffs();
+	const uint64_t stall_skipped_before = tap.skipped();
+	Sleep(1000);
+	const uint64_t stall_handoffs = tap.handoffs() - stall_handoffs_before;
+	const uint64_t stall_skipped = tap.skipped() - stall_skipped_before;
+	uint64_t stall_serial = 0;
+	bool stall_ordered = true;
+	int stall_popped = 0;
+	while (tap.pop(&message)) {
+		stall_ordered = stall_ordered && message.serial > stall_serial;
+		stall_serial = message.serial;
+		++stall_popped;
+	}
+	std::printf("while not consuming for 1 second: %llu published, %llu skipped, %d queued\n",
+		    (unsigned long long)stall_handoffs, (unsigned long long)stall_skipped, stall_popped);
+	Check(stall_handoffs <= 15, "at most 15 frames (the queue's capacity) are published while not consuming");
+	Check(stall_skipped >= 5, "at least 5 frames are counted as skipped while the queue is full");
+	Check(stall_popped > 0 && stall_ordered, "the queued messages have strictly rising serial numbers");
+	const uint64_t resume_before = tap.handoffs();
+	int resume_popped = 0;
+	const DWORD resume_start = GetTickCount();
+	while (GetTickCount() - resume_start < 500) {
+		while (tap.pop(&message))
+			++resume_popped;
+		Sleep(5);
+	}
+	const uint64_t resumed = tap.handoffs() - resume_before;
+	std::printf("after resuming for 500 ms: %llu published, %d received\n", (unsigned long long)resumed,
+		    resume_popped);
+	Check(resumed > 0 && resume_popped > 0, "frames are published again once consuming resumes");
 	engine.setVolume(50);
 	engine.setMuted(true);
 	engine.setMuted(false);

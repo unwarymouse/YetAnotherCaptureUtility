@@ -9,7 +9,17 @@ namespace yavcu {
 // Lock-free queue for exactly one producer thread and one consumer thread.
 // Holds at most N - 1 items.
 template <class T, std::size_t N> class SpscQueue {
+	static_assert(N >= 2, "SpscQueue needs N >= 2 to hold any item");
+
 public:
+	// Producer thread only: true when a push would fail. With one producer, room seen here
+	// stays until that producer pushes, because the consumer can only make more room.
+	bool full() const
+	{
+		const std::size_t next = (head_.load(std::memory_order_relaxed) + 1) % N;
+		return next == tail_.load(std::memory_order_acquire);
+	}
+
 	bool push(const T &value)
 	{
 		const std::size_t head = head_.load(std::memory_order_relaxed);

@@ -210,6 +210,8 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 			    true);
 	RegisterTestPattern();
 	d->tap.install();
+	if (!d->tap.installed())
+		return fail("The frame handoff could not be set up.", true);
 
 	blog(LOG_INFO, "YAVCU engine started, libobs %s", obs_get_version_string());
 	d->running = true;

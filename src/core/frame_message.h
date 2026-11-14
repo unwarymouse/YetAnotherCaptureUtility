@@ -22,7 +22,10 @@ struct FrameMessage {
 // The ring of shared textures a FrameMessage refers to. The handles are NT
 // shared handles of 8-bit BGRA Direct3D 11 textures and stay owned by the producer.
 struct RingInfo {
-	uint32_t generation = 0; // 0 means "no ring yet"
+	// 0 means "no ring yet". The generation rises whenever the ring is replaced or released, so a
+	// FrameMessage is usable only when its ring_generation equals this generation and the handles
+	// are not null.
+	uint32_t generation = 0;
 	uint32_t width = 0;
 	uint32_t height = 0;
 	std::array<void *, kRingSlots> handles{};

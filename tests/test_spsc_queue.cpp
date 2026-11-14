@@ -30,6 +30,21 @@ TEST(queue_keeps_order_and_reports_full)
 	CHECK(!q.pop(v));
 }
 
+TEST(queue_full_is_true_only_when_a_push_would_fail)
+{
+	yavcu::SpscQueue<int, 4> q;
+	CHECK(!q.full());
+	CHECK(q.push(1));
+	CHECK(!q.full());
+	CHECK(q.push(2));
+	CHECK(!q.full());
+	CHECK(q.push(3));
+	CHECK(q.full()); // N - 1 items
+	int v = 0;
+	CHECK(q.pop(v));
+	CHECK(!q.full());
+}
+
 TEST(queue_passes_every_item_between_two_threads)
 {
 	yavcu::SpscQueue<int, 64> q;

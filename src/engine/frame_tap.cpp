@@ -27,6 +27,13 @@ struct FrameTap::Impl {
 	ComPtr<ID3D11Query> query;
 	std::array<ComPtr<ID3D11Texture2D>, kRingSlots> textures;
 	uint32_t next_slot = 0;
+	// Rate limits for the log, graphics thread only.
+	uint64_t skip_log_ns = 0;              // when the last "skipped" warning was written
+	uint64_t skipped_full_unlogged = 0;    // skipped for a full queue since that warning
+	uint64_t skipped_timeout_unlogged = 0; // skipped for a slow GPU copy since that warning
+	uint32_t failed_ring_width = 0;        // the size whose ring creation failed and was logged
+	uint32_t failed_ring_height = 0;
+	uint64_t query_error_log_ns = 0; // when the last query creation error was written
 
 	// Shared with the output thread.
 	std::mutex ring_mutex;
@@ -34,6 +41,7 @@ struct FrameTap::Impl {
 	SpscQueue<FrameMessage, 16> queue;
 	HANDLE event = nullptr;
 	std::atomic<uint64_t> handoffs{0};
+	std::atomic<uint64_t> skipped{0};
 
 	// Owner thread.
 	obs_source_t *filter = nullptr;
@@ -42,7 +50,9 @@ struct FrameTap::Impl {
 
 	void closeRing() // caller holds ring_mutex
 	{
+		bool had_textures = false;
 		for (uint32_t i = 0; i < kRingSlots; ++i) {
+			had_textures = had_textures || textures[i] != nullptr || ring.handles[i] != nullptr;
 			if (ring.handles[i])
 				CloseHandle(static_cast<HANDLE>(ring.handles[i]));
 			ring.handles[i] = nullptr;
@@ -50,6 +60,27 @@ struct FrameTap::Impl {
 		}
 		ring.width = 0;
 		ring.height = 0;
+		// A queued message of the closed ring must no longer match the current generation.
+		if (had_textures)
+			++ring.generation;
+	}
+
+	// Counts a frame that was picked up but not published, and writes at most one warning a second.
+	void countSkip(bool queue_full)
+	{
+		++skipped;
+		++(queue_full ? skipped_full_unlogged : skipped_timeout_unlogged);
+		const uint64_t now = NowNs();
+		if (skip_log_ns != 0 && now - skip_log_ns < 1'000'000'000ull)
+			return;
+		blog(LOG_WARNING,
+		     "YAVCU frame tap: %llu frame(s) not published since the last warning: %llu because the queue was "
+		     "full, %llu because the GPU copy did not finish in time",
+		     (unsigned long long)(skipped_full_unlogged + skipped_timeout_unlogged),
+		     (unsigned long long)skipped_full_unlogged, (unsigned long long)skipped_timeout_unlogged);
+		skip_log_ns = now;
+		skipped_full_unlogged = 0;
+		skipped_timeout_unlogged = 0;
 	}
 
 	void releaseDevice() // graphics context held, or libobs is shutting the device down
@@ -73,9 +104,15 @@ struct FrameTap::Impl {
 		raw->GetImmediateContext(&immediate);
 		D3D11_QUERY_DESC qd = {D3D11_QUERY_EVENT, 0};
 		if (FAILED(raw->CreateQuery(&qd, &event_query))) {
-			blog(LOG_ERROR, "YAVCU frame tap: could not create the copy query");
+			// Retried on every frame: log at most once a second.
+			const uint64_t now = NowNs();
+			if (query_error_log_ns == 0 || now - query_error_log_ns >= 1'000'000'000ull) {
+				blog(LOG_ERROR, "YAVCU frame tap: could not create the copy query");
+				query_error_log_ns = now;
+			}
 			return false;
 		}
+		query_error_log_ns = 0;
 		device = raw;
 		context = immediate;
 		query = event_query;
@@ -104,8 +141,13 @@ struct FrameTap::Impl {
 			if (FAILED(device->CreateTexture2D(&td, nullptr, &textures[i])) ||
 			    FAILED(textures[i].As(&resource)) ||
 			    FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ, nullptr, &handle))) {
-				blog(LOG_ERROR, "YAVCU frame tap: could not create shared texture %u (%ux%u)", i, width,
-				     height);
+				// Retried on every frame: log once per failing size.
+				if (failed_ring_width != width || failed_ring_height != height) {
+					blog(LOG_ERROR, "YAVCU frame tap: could not create shared texture %u (%ux%u)", i,
+					     width, height);
+					failed_ring_width = width;
+					failed_ring_height = height;
+				}
 				closeRing();
 				return false;
 			}
@@ -115,6 +157,8 @@ struct FrameTap::Impl {
 		ring.height = height;
 		++ring.generation;
 		next_slot = 0;
+		failed_ring_width = 0;
+		failed_ring_height = 0;
 		return true;
 	}
 };
@@ -164,6 +208,14 @@ void OnMainRendered(void *param)
 	if (!d->ensureRing(sd.Width, sd.Height))
 		return;
 
+	// No room in the queue: leave every slot alone, so each queued message still names the frame
+	// its slot holds. This thread is the only producer, so room seen here stays until the push.
+	if (d->queue.full()) {
+		d->sent_serial = d->seen_serial; // handled: not retried on the next tick
+		d->countSkip(true);
+		return;
+	}
+
 	const uint32_t slot = d->next_slot;
 	d->next_slot = (slot + 1) % kRingSlots;
 	d->context->CopyResource(d->textures[slot].Get(), src);
@@ -179,8 +231,10 @@ void OnMainRendered(void *param)
 	}
 
 	d->sent_serial = d->seen_serial;
-	if (!done)
-		return; // the copy did not finish in time: never hand out a half-written slot
+	if (!done) {
+		d->countSkip(false); // the copy did not finish in time: never hand out a half-written slot
+		return;
+	}
 
 	FrameMessage message;
 	message.ring_generation = d->ring.generation;
@@ -193,6 +247,8 @@ void OnMainRendered(void *param)
 	if (d->queue.push(message)) {
 		++d->handoffs;
 		SetEvent(d->event);
+	} else {
+		d->countSkip(true); // not reached with one producer: room was checked before the copy
 	}
 }
 
@@ -208,12 +264,15 @@ void OnDeviceLossRebuild(void *, void *) {} // the device is fetched again on th
 FrameTap::FrameTap() : d(std::make_unique<Impl>())
 {
 	d->event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	if (!d->event)
+		blog(LOG_ERROR, "YAVCU frame tap: could not create the frame event (error %lu)", GetLastError());
 }
 
 FrameTap::~FrameTap()
 {
 	uninstall();
-	CloseHandle(d->event);
+	if (d->event)
+		CloseHandle(d->event);
 }
 
 bool FrameTap::pop(FrameMessage *message)
@@ -237,6 +296,16 @@ uint64_t FrameTap::handoffs() const
 	return d->handoffs.load();
 }
 
+uint64_t FrameTap::skipped() const
+{
+	return d->skipped.load();
+}
+
+bool FrameTap::installed() const
+{
+	return d->installed;
+}
+
 void FrameTap::install()
 {
 	if (d->installed)
@@ -254,8 +323,11 @@ void FrameTap::install()
 	obs_register_source(&info);
 
 	d->filter = obs_source_create_private("yavcu_frame_tap", "YAVCU frame tap", nullptr);
-	if (!d->filter)
+	if (!d->filter) {
 		blog(LOG_ERROR, "YAVCU frame tap: could not create the filter");
+		g_tap = nullptr;
+		return; // installed() stays false
+	}
 	obs_add_main_rendered_callback(OnMainRendered, d.get());
 
 	gs_device_loss loss = {OnDeviceLossRelease, OnDeviceLossRebuild, d.get()};
