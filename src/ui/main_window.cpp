@@ -106,7 +106,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	stack_->addWidget(message_);
 	stack_->addWidget(video_);
 	setCentralWidget(stack_);
-	moveFocusTo(message_); // the message page is shown first
+	focusCurrentPage(); // the message page is shown first
 
 	buildMenus();
 	buildStatusBar();
@@ -451,8 +451,9 @@ void MainWindow::applyDeviceChoice(const CaptureConfig &chosen, const QString &d
 
 void MainWindow::poll()
 {
-	if (pending_focus_ && !menuInUse())
-		moveFocusTo(pending_focus_);
+	// A focus move held back while the menu was in use goes to the page that is current now.
+	if (focus_pending_ && !menuInUse())
+		focusCurrentPage();
 	uint32_t w = 0, h = 0;
 	if (engine_.sourceSize(&w, &h) && (w != source_w_ || h != source_h_)) {
 		source_w_ = w;
@@ -498,7 +499,7 @@ void MainWindow::poll()
 			change_pending_ = false;
 			if (stack_->currentWidget() != video_) {
 				stack_->setCurrentWidget(video_);
-				moveFocusTo(video_);
+				focusCurrentPage();
 			}
 			announceAlways(deviceChangeText());
 		} else {
@@ -539,7 +540,7 @@ void MainWindow::showPicture(bool picture, const QString &message)
 	if (picture) {
 		if (stack_->currentWidget() != video_) {
 			stack_->setCurrentWidget(video_);
-			moveFocusTo(video_);
+			focusCurrentPage();
 			// Always: the message is gone, so the same message may come back. Also the first picture
 			// after the start: it tells a screen reader user the capture works.
 			announceAlways(tr("Picture shown"));
@@ -558,24 +559,28 @@ void MainWindow::showMessage(const QString &text)
 		message_->setText(text);
 	if (stack_->currentWidget() != message_)
 		stack_->setCurrentWidget(message_);
-	moveFocusTo(message_);
+	focusCurrentPage();
 }
 
 bool MainWindow::menuInUse() const
 {
-	// The menu bar takes the window's focus while it is used by keyboard; a popup menu is open
-	// (a menu of the bar, its submenu, or the context menu).
-	return focusWidget() == menuBar() || QApplication::activePopupWidget() != nullptr;
+	// A popup menu is open (a menu of the bar, its submenu, or the context menu), or the menu bar is
+	// in its keyboard mode: it has the focus and a highlighted entry. When that mode ends Qt gives the
+	// focus back to the widget that had it; if that widget was hidden meanwhile (the page switched),
+	// the focus stays on the menu bar with no entry highlighted, and the menu is no longer in use.
+	if (QApplication::activePopupWidget())
+		return true;
+	return focusWidget() == menuBar() && menuBar()->activeAction() != nullptr;
 }
 
-void MainWindow::moveFocusTo(QWidget *target)
+void MainWindow::focusCurrentPage()
 {
 	if (menuInUse()) {
-		pending_focus_ = target; // poll() moves it once the menu is left
+		focus_pending_ = true; // poll() moves it once the menu is left
 		return;
 	}
-	pending_focus_ = nullptr;
-	target->setFocus();
+	focus_pending_ = false;
+	stack_->currentWidget()->setFocus();
 }
 
 void MainWindow::announce(const QString &text)

@@ -90,10 +90,13 @@ private:
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
 	// reads it also without the announcement.
 	void showMessage(const QString &text);
-	// Gives target the keyboard focus, unless the menu is in use: moving the focus then would end the
-	// menu's keyboard mode or make a screen reader jump. The move is made once the menu is left.
-	void moveFocusTo(QWidget *target);
-	bool menuInUse() const; // the menu bar has the focus, or a popup menu is open
+	// Gives the current page (the message or the picture) the keyboard focus, unless the menu is in
+	// use: moving the focus then would end the menu's keyboard mode or make a screen reader jump. The
+	// move is then held, and poll() makes it once the menu is left, to the page current at that time.
+	void focusCurrentPage();
+	// A popup menu is open, or the menu bar is in its keyboard mode (it has the focus and an active
+	// entry).
+	bool menuInUse() const;
 	void scheduleSave();
 	void saveNow();
 	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
@@ -152,7 +155,7 @@ private:
 	QByteArray normal_geometry_; // saveGeometry() when fullscreen was entered; saved while in fullscreen
 	bool save_failure_shown_ = false;
 	QString last_announcement_;
-	QWidget *pending_focus_ = nullptr; // a focus move held back while the menu is in use
+	bool focus_pending_ = false;       // a focus move held back while the menu is in use
 	int zoom_serial_ = 0;              // the newest zoom; an older one's result is not announced
 	bool first_start_choice_ran_ = false;
 	bool geometry_restored_ = false;   // the saved geometry was applied at construction

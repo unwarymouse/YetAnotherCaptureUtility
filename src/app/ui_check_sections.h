@@ -24,6 +24,10 @@ QString FocusName(const QWidget &window);
 // field while a capture starts, fullscreen, maximize and zoom. `message` is the capture message
 // label; `rate` the chosen frame rate.
 void CheckWindowBehaviour(yavcu::Engine &engine, MainWindow &window, QLabel *message, double rate);
+// Part of CheckWindowBehaviour: real Alt, Escape, arrow and Return key events (delivered through Qt,
+// so the window need not be in the foreground) while the page switches from the message to the
+// picture; the focus must reach the picture once the menu is left.
+void CheckMenuKeyboardFocus(yavcu::Engine &engine, MainWindow &window);
 // File > Capture Device: its place and shortcut; in test-pattern mode it must do nothing.
 void CheckCaptureDeviceEntry(MainWindow &window, bool live);
 // Test-pattern mode, after the check's window closed: a saved geometry entirely off screen gives a

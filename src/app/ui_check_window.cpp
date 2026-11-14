@@ -2,7 +2,9 @@
 #include "app/ui_check_sections.h"
 #include <QAction>
 #include <QApplication>
+#include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -10,6 +12,7 @@
 #include <QStackedWidget>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 #include "app/check_harness.h"
 #include "core/settings.h"
 #include "engine/engine.h"
@@ -30,6 +33,135 @@ QString FocusName(const QWidget &window)
 	if (!focus)
 		return QStringLiteral("(none)");
 	return focus->objectName().isEmpty() ? QString::fromLatin1(focus->metaObject()->className()) : focus->objectName();
+}
+
+namespace {
+
+// Delivers one key as QApplication delivers a key from the keyboard: to the open popup menu if there
+// is one, else to the window's focus widget; first the ShortcutOverride event (QMenuBar's filter on
+// the window learns from it that Alt alone was pressed), then the press, then the release. Through
+// QCoreApplication::sendEvent, so the window does not need to be the foreground window and the
+// check takes no keyboard focus. Unhandled key events travel up to the window, where the menu bar
+// filters them, as they do from the keyboard.
+void SendKey(QWidget &window, Qt::Key key, Qt::KeyboardModifiers press_modifiers = Qt::NoModifier,
+	     Qt::KeyboardModifiers release_modifiers = Qt::NoModifier)
+{
+	auto target = [&window]() -> QWidget * {
+		if (QWidget *popup = QApplication::activePopupWidget())
+			return popup;
+		return window.focusWidget() ? window.focusWidget() : &window;
+	};
+	QKeyEvent shortcut_override(QEvent::ShortcutOverride, key, press_modifiers);
+	QCoreApplication::sendEvent(target(), &shortcut_override);
+	QKeyEvent press(QEvent::KeyPress, key, press_modifiers);
+	QCoreApplication::sendEvent(target(), &press);
+	QKeyEvent release(QEvent::KeyRelease, key, release_modifiers);
+	QCoreApplication::sendEvent(target(), &release);
+}
+
+// Alt pressed and released alone: the menu bar's keyboard mode (Windows sets the Alt modifier on the
+// press, not on the release).
+void PressAlt(QWidget &window)
+{
+	SendKey(window, Qt::Key_Alt, Qt::AltModifier, Qt::NoModifier);
+}
+
+QString ActiveActionName(QMenuBar *bar)
+{
+	QAction *active = bar ? bar->activeAction() : nullptr;
+	return active ? active->text().remove(QLatin1Char('&')) : QStringLiteral("(none)");
+}
+
+// From the message page: Alt, a restart whose picture arrives while the menu bar is in keyboard
+// mode, then `leave` (Escape, or a menu item chosen). Returns the line's text; *ok is the outcome.
+QString MenuThenPicture(Engine &engine, MainWindow &window, const QString &how, const std::function<void()> &leave,
+			bool *ok)
+{
+	auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("pictureStack"));
+	QWidget *picture = window.findChild<QWidget *>(QStringLiteral("capturePicture"));
+	// Start on the message page, with the focus on the message.
+	window.restartCaptureForCheck();
+	RunFor(100);
+	engine.clearCapture();
+	RunFor(3500);
+	const QString page_before = stack && stack->currentWidget() ? stack->currentWidget()->objectName() : QString();
+	const QString focus_before = FocusName(window);
+
+	PressAlt(window);
+	RunFor(50);
+	const bool keyboard_mode = window.focusWidget() == window.menuBar() && window.menuBar()->activeAction();
+	const QString active_after_alt = ActiveActionName(window.menuBar());
+	window.restartCaptureForCheck(); // the picture arrives while the menu bar is in keyboard mode
+	RunFor(2000);
+	const QString page_in_menu = stack && stack->currentWidget() ? stack->currentWidget()->objectName() : QString();
+	const QString focus_in_menu = FocusName(window);
+	const bool held = window.focusWidget() == window.menuBar();
+
+	leave();
+	RunFor(400); // past one poll of the window (every 250 ms)
+	const QString focus_after = FocusName(window);
+	const QString active_after = ActiveActionName(window.menuBar());
+	*ok = keyboard_mode && held && page_in_menu == QStringLiteral("capturePicture") && picture &&
+	      window.focusWidget() == picture && !window.menuBar()->activeAction() && !QApplication::activePopupWidget();
+	return QStringLiteral("menu by keyboard, then %1: page %2, focus %3; after Alt: keyboard mode %4 (active %5); "
+			      "page %6, focus %7; after leaving the menu: focus %8, active action %9")
+		.arg(how, page_before, focus_before, check::YesNo(keyboard_mode), active_after_alt, page_in_menu,
+		     focus_in_menu, focus_after, active_after);
+}
+
+} // namespace
+
+void CheckMenuKeyboardFocus(Engine &engine, MainWindow &window)
+{
+	// Escape leaves the menu bar's keyboard mode.
+	bool escape_ok = false;
+	Line(MenuThenPicture(engine, window, QStringLiteral("Escape"), [&window] { SendKey(window, Qt::Key_Escape); },
+			     &escape_ok));
+	Check(escape_ok, "after Alt, a page switch to the picture and Escape, the picture widget has the keyboard focus "
+			 "and the menu bar has no active action");
+
+	// A menu item chosen while the menu bar is in keyboard mode: View > Keep Aspect Ratio, twice, so the
+	// setting ends unchanged. Opening the View menu by keyboard (Right, Down) cannot be part of the
+	// check: a Qt popup menu takes the foreground (tried: the foreground watch caught the popup, and
+	// GetForegroundWindow() was the popup's window 100 ms after Down). So the item's action is
+	// triggered as the chosen item triggers it, the menu is still in use afterwards (the focus move
+	// stays held), and the menu is then left with Escape.
+	QAction *aspect = nullptr;
+	for (QAction *a : window.findChildren<QAction *>())
+		if (a->text() == QStringLiteral("&Keep Aspect Ratio"))
+			aspect = a;
+	const bool keep_before = window.settings().keep_aspect;
+	bool toggled = false, held_after_item = false;
+	QString focus_after_item, active_after_item;
+	auto choose_then_leave = [&] {
+		if (aspect)
+			aspect->trigger();
+		toggled = window.settings().keep_aspect != keep_before;
+		if (aspect)
+			aspect->trigger();
+		RunFor(400); // past one poll: the menu is still in use, so the focus stays on the menu bar
+		focus_after_item = FocusName(window);
+		active_after_item = ActiveActionName(window.menuBar());
+		held_after_item = window.focusWidget() == window.menuBar() && window.menuBar()->activeAction();
+		SendKey(window, Qt::Key_Escape);
+	};
+	bool item_ok = false;
+	const QString item_line = MenuThenPicture(engine, window, QStringLiteral("View > Keep Aspect Ratio twice and Escape"),
+						  choose_then_leave, &item_ok);
+	const bool restored = window.settings().keep_aspect == keep_before;
+	Line(item_line + QStringLiteral("; after the item: focus %1, active action %2, setting changed by the first %3, "
+					"unchanged after the second %4")
+				 .arg(focus_after_item, active_after_item, check::YesNo(toggled), check::YesNo(restored)));
+	Check(aspect && toggled && restored, "View > Keep Aspect Ratio chosen twice from the menu leaves the setting unchanged");
+	Check(held_after_item, "while the menu bar is still in keyboard mode after a menu item, the focus move stays held");
+	Check(item_ok, "after Alt, a page switch to the picture, a menu item and Escape, the picture widget has the keyboard "
+		       "focus and the menu bar has no active action");
+
+	// Back to the "No picture from ..." message, where the steps after this one start.
+	window.restartCaptureForCheck();
+	RunFor(100);
+	engine.clearCapture();
+	RunFor(3500);
 }
 
 void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, double rate)
@@ -69,28 +201,28 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 		Check(false, "View > Zoom 50 % exists");
 	}
 
-	// While the menu bar has the focus (its keyboard mode), a new message must not take the focus:
-	// the focus moves to the message once the menu is left.
+	// The menu bar holding the focus without an active entry is not the menu in use (it is what is left
+	// when the keyboard mode ends while the widget that had the focus is hidden): a new message takes
+	// the focus at once.
 	{
 		window.menuBar()->setFocus();
-		const bool menu_focused = window.focusWidget() == window.menuBar();
+		const bool menu_focused = window.focusWidget() == window.menuBar() && !window.menuBar()->activeAction();
 		window.restartCaptureForCheck(); // the message page shows "Starting the capture..."
 		RunFor(100);
 		engine.clearCapture();
 		RunFor(300);
-		const QString focus_in_menu = FocusName(window);
-		const bool kept = window.focusWidget() == window.menuBar();
-		window.menuBar()->clearFocus(); // the menu is left
-		RunFor(400);
 		const QString focus_after = FocusName(window);
 		const bool moved = message && window.focusWidget() == message;
 		RunFor(3200); // the "No picture from ..." message again
-		Line(QStringLiteral("focus while the menu bar has it: %1 after a new message, %2 once the menu is left; "
-				    "page then %3")
-			     .arg(focus_in_menu, focus_after, current_page()));
-		Check(menu_focused && kept, "a new message does not take the focus while the menu bar has it");
-		Check(moved, "the message label takes the focus once the menu is left");
+		Line(QStringLiteral("focus while the menu bar has it without an active entry: %1 after a new message; page then %2")
+			     .arg(focus_after, current_page()));
+		Check(menu_focused && moved,
+		      "a new message takes the focus from a menu bar that has it without an active entry");
 	}
+
+	// The menu used by keyboard while the page switches: Alt, the picture arrives, then Escape (or a
+	// menu item is chosen). The focus must reach the picture once the menu is left.
+	CheckMenuKeyboardFocus(engine, window);
 
 	// A device change that is tried again on the same dead device: the same failure text is the
 	// result again, and it must be spoken again. No device change may be announced.
