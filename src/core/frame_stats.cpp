@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/frame_stats.h"
+#include <algorithm>
 #include <cmath>
 
 namespace yavcu {
@@ -57,9 +58,15 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.last_present_ns = prev;
 	s.delay_ms = delay_sum / (double)count_;
 	// Intervals per second between the presents of the last second: a steady rate reads exactly, and
-	// it does not saturate at the window size.
-	if (recent >= 2 && recent_newest > recent_oldest)
-		s.fps = (double)(recent - 1) * 1e9 / (double)(recent_newest - recent_oldest);
+	// it does not saturate at the window size. At least three presents, so two close together after
+	// a pause are not a rate, and 0 once the newest is older than twice their mean interval (at least
+	// 250 ms), so a stopped stream reads 0 soon instead of its old rate for up to a second.
+	if (recent >= 3 && recent_newest > recent_oldest) {
+		const uint64_t mean_interval = (recent_newest - recent_oldest) / (recent - 1);
+		const uint64_t stale_after = std::max<uint64_t>(2 * mean_interval, 250'000'000ull);
+		if (now_ns - recent_newest <= stale_after)
+			s.fps = (double)(recent - 1) * 1e9 / (double)(recent_newest - recent_oldest);
+	}
 	if (intervals >= 2) {
 		const double mean = interval_sum / (double)intervals;
 		const double variance = interval_sq / (double)intervals - mean * mean;

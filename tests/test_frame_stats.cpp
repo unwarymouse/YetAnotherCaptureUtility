@@ -51,22 +51,51 @@ TEST(stats_jitter_is_the_spread_of_the_intervals)
 TEST(stats_only_count_the_last_second_for_the_rate)
 {
 	FrameStats stats;
+	stats.onPresent(0, 500'000'000ull);
 	stats.onPresent(0, 1'000'000'000ull);
-	stats.onPresent(0, 1'500'000'000ull);
-	stats.onPresent(0, 2'500'000'000ull);
+	stats.onPresent(0, 2'400'000'000ull);
+	stats.onPresent(0, 2'600'000'000ull);
+	stats.onPresent(0, 2'800'000'000ull);
 	stats.onPresent(0, 3'000'000'000ull);
-	// The last second holds the presents at 2.5 s and 3.0 s: one interval of 0.5 s.
-	CHECK_NEAR(stats.snapshot(3'200'000'000ull).fps, 2.0, 0.001);
+	// The last second holds the presents at 2.4 to 3.0 s: three intervals in 0.6 s. A count of the
+	// last second's presents would read 4, and all six presents would read 2.
+	CHECK_NEAR(stats.snapshot(3'100'000'000ull).fps, 5.0, 0.001);
 }
 
-TEST(stats_rate_is_zero_with_fewer_than_two_recent_presents)
+TEST(stats_rate_is_zero_with_fewer_than_three_recent_presents)
 {
+	// Two presents close together after a pause are not a rate.
 	FrameStats stats;
 	stats.onPresent(0, 1'000'000'000ull);
+	stats.onPresent(0, 2'900'000'000ull);
 	stats.onPresent(0, 3'000'000'000ull);
-	CHECK_EQ(stats.snapshot(3'200'000'000ull).fps, 0.0);
+	CHECK_EQ(stats.snapshot(3'050'000'000ull).fps, 0.0);
 }
 
+TEST(stats_rate_is_zero_soon_after_presents_stop)
+{
+	FrameStats stats;
+	uint64_t t = 1'000'000'000ull;
+	for (int i = 0; i < 31; ++i) {
+		stats.onPresent(t, t);
+		t += 33'333'333ull;
+	}
+	const uint64_t last = t - 33'333'333ull;
+	// Twice the mean interval is 67 ms, so the 250 ms floor applies.
+	CHECK_NEAR(stats.snapshot(last + 200'000'000ull).fps, 30.0, 0.001);
+	CHECK_EQ(stats.snapshot(last + 300'000'000ull).fps, 0.0);
+}
+
+TEST(stats_slow_rate_waits_twice_its_interval_before_reading_zero)
+{
+	FrameStats stats;
+	for (uint64_t t = 0; t <= 1'000'000'000ull; t += 200'000'000ull) // 5 fps
+		stats.onPresent(t, t);
+	// Twice the 200 ms interval is 400 ms, above the 250 ms floor. At 1.5 s the last second still
+	// holds three presents (0.6, 0.8 and 1.0 s), so only the age of the newest makes the rate 0.
+	CHECK_NEAR(stats.snapshot(1'350'000'000ull).fps, 5.0, 0.001);
+	CHECK_EQ(stats.snapshot(1'500'000'000ull).fps, 0.0);
+}
 TEST(stats_steady_thirty_fps_reads_thirty)
 {
 	FrameStats stats;
