@@ -39,6 +39,15 @@
 - `dshow_input` settings: `frame_interval` is in 100 ns units; `buffering` 2 means off; `obs_get_source_properties("dshow_input")` works without a source instance.
 - AMF FRC: documentation does not say in which order `FRC_x2_PRESENT` returns frames or how to tell an interpolated frame from a real one. Task 1 finds out.
 
+## Facts established while executing Tasks 1 and 2 (they override the task text where they differ)
+
+- **Toolchain.** OBS needs the ATL component. Of the two Visual Studio 2026 installations on this machine only Community has it. `scripts/env.ps1` selects that installation and defines `$VsInstance` beside `$CMake` and `$CTest`; every build uses it. A build folder configured with the other installation must be deleted and configured again.
+- **Core plugins need an allow-list.** `obs_load_core_modules()` tries all 28 bundled plugins. `frontend-tools` crashes the process without the OBS main window, and six more (`aja-output-ui`, `asio-output-ui`, `decklink-output-ui`, `decklink-captions`, `obs-vst3`, `win-asio`) link the OBS frontend API. `obs_add_disabled_module` does not apply to core plugins, and removing a plugin's folder stops the loader at that plugin. The only supported way is `obs_add_safe_module(name)` for each wanted plugin, after `obs_startup` and before `obs_load_core_modules()`: core plugins not on a non-empty safe list are skipped unopened.
+- **Never load `win-capture`.** At load it rewrites the machine-wide folder `C:\ProgramData\obs-studio-hook`, which the owner's installed OBS Studio shares, and when elevated it can also change that folder's permissions and the Vulkan layer registry entries.
+- **Plugins write to the module config path.** With a null second argument to `obs_startup`, that path resolves against the working directory, so plugins create folders inside `dist\bin\64bit`. Always pass a config folder outside `dist`.
+- **`rtmp-services` contacts obsproject.com at load** (its service list updater). The viewer does not need it; it is not loaded.
+- **Plan 1 loads exactly these core plugins:** `win-dshow`, `win-wasapi`, `obs-filters`, `obs-vst`, `nv-filters`. The filters plan decides how the rest (including `obs-vst3` and third-party plugins) are loaded.
+
 ## File Structure
 
 ```
