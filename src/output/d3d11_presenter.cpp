@@ -40,11 +40,6 @@ bool Fail(std::string *error, const char *what, HRESULT hr)
 
 void D3D11Presenter::releaseAll()
 {
-	if (context_) {
-		context_->ClearState();
-		// Destroys released objects now, so a new swap chain can be created on the same window.
-		context_->Flush();
-	}
 	target_.Reset();
 	frame_view_.Reset();
 	frame_.Reset();
@@ -54,6 +49,12 @@ void D3D11Presenter::releaseAll()
 	ps_.Reset();
 	vs_.Reset();
 	swap_.Reset();
+	if (context_) {
+		// ClearState drops the context's own references to the objects released above; Flush then
+		// destroys them now instead of later, so a new swap chain can be created on the same window.
+		context_->ClearState();
+		context_->Flush();
+	}
 	context_.Reset();
 	device1_.Reset();
 	device_.Reset();
@@ -66,26 +67,31 @@ void D3D11Presenter::releaseAll()
 bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 {
 	releaseAll();
+	// Every failure releases what was built, so a failed init never leaves a presenter that presents.
+	auto fail = [this, error](const char *what, HRESULT hr) {
+		releaseAll();
+		return Fail(error, what, hr);
+	};
 	HWND hwnd = static_cast<HWND>(hwnd_ptr);
 
 	ComPtr<IDXGIFactory2> factory;
 	HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
 	if (FAILED(hr))
-		return Fail(error, "Could not create the DXGI factory", hr);
+		return fail("Could not create the DXGI factory", hr);
 	// libobs renders on adapter 0; shared textures need the same adapter.
 	ComPtr<IDXGIAdapter1> adapter;
 	hr = factory->EnumAdapters1(0, &adapter);
 	if (FAILED(hr))
-		return Fail(error, "No graphics adapter was found", hr);
+		return fail("No graphics adapter was found", hr);
 
 	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
 	hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
 			       2, D3D11_SDK_VERSION, &device_, nullptr, &context_);
 	if (FAILED(hr))
-		return Fail(error, "Could not create the Direct3D 11 device", hr);
+		return fail("Could not create the Direct3D 11 device", hr);
 	hr = device_.As(&device1_);
 	if (FAILED(hr))
-		return Fail(error, "Direct3D 11.1 is not available", hr);
+		return fail("Direct3D 11.1 is not available", hr);
 
 	ComPtr<IDXGIFactory5> factory5;
 	BOOL allow_tearing = FALSE;
@@ -110,24 +116,24 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	sd.Flags = swap_flags_;
 	hr = factory->CreateSwapChainForHwnd(device_.Get(), hwnd, &sd, nullptr, nullptr, &swap_);
 	if (FAILED(hr))
-		return Fail(error, "Could not create the swap chain", hr);
+		return fail("Could not create the swap chain", hr);
 	factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
 
 	ComPtr<ID3DBlob> vs_blob, ps_blob, messages;
 	hr = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vs_blob,
 			&messages);
 	if (FAILED(hr))
-		return Fail(error, "Could not compile the vertex shader", hr);
+		return fail("Could not compile the vertex shader", hr);
 	hr = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &ps_blob,
 			&messages);
 	if (FAILED(hr))
-		return Fail(error, "Could not compile the pixel shader", hr);
+		return fail("Could not compile the pixel shader", hr);
 	hr = device_->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), nullptr, &vs_);
 	if (FAILED(hr))
-		return Fail(error, "Could not create the vertex shader", hr);
+		return fail("Could not create the vertex shader", hr);
 	hr = device_->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr, &ps_);
 	if (FAILED(hr))
-		return Fail(error, "Could not create the pixel shader", hr);
+		return fail("Could not create the pixel shader", hr);
 
 	D3D11_SAMPLER_DESC smp = {};
 	smp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -135,10 +141,10 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	smp.MaxLOD = D3D11_FLOAT32_MAX;
 	hr = device_->CreateSamplerState(&smp, &sampler_);
 	if (FAILED(hr))
-		return Fail(error, "Could not create the sampler", hr);
+		return fail("Could not create the sampler", hr);
 
 	if (!createTarget())
-		return Fail(error, "Could not create the render target", E_FAIL);
+		return fail("Could not create the render target", E_FAIL);
 	return true;
 }
 
@@ -157,22 +163,21 @@ bool D3D11Presenter::createTarget()
 bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 {
 	if (!device1_)
-		return false;
-	for (auto &t : ring_)
-		t.Reset();
+		return Fail(error, "The Direct3D 11 output is not built", E_FAIL);
+	// Everything is opened into temporaries first: a ring that does not open leaves the current one.
+	std::array<ComPtr<ID3D11Texture2D>, kRingSlots> opened;
 	for (uint32_t i = 0; i < kRingSlots; ++i) {
+		if (!ring.handles[i])
+			return Fail(error, "The frame ring has no shared texture", E_INVALIDARG);
 		const HRESULT hr =
-			device1_->OpenSharedResource1(static_cast<HANDLE>(ring.handles[i]), IID_PPV_ARGS(&ring_[i]));
-		if (FAILED(hr)) {
-			for (auto &t : ring_)
-				t.Reset();
+			device1_->OpenSharedResource1(static_cast<HANDLE>(ring.handles[i]), IID_PPV_ARGS(&opened[i]));
+		if (FAILED(hr))
 			return Fail(error, "Could not open a shared frame texture", hr);
-		}
 	}
-	if (!frame_ || frame_w_ != ring.width || frame_h_ != ring.height) {
-		frame_view_.Reset();
-		frame_.Reset();
-		have_frame_ = false;
+	ComPtr<ID3D11Texture2D> frame;
+	ComPtr<ID3D11ShaderResourceView> frame_view;
+	const bool new_size = !frame_ || frame_w_ != ring.width || frame_h_ != ring.height;
+	if (new_size) {
 		D3D11_TEXTURE2D_DESC td = {};
 		td.Width = ring.width;
 		td.Height = ring.height;
@@ -182,16 +187,20 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 		td.SampleDesc.Count = 1;
 		td.Usage = D3D11_USAGE_DEFAULT;
 		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		HRESULT hr = device_->CreateTexture2D(&td, nullptr, &frame_);
+		HRESULT hr = device_->CreateTexture2D(&td, nullptr, &frame);
 		if (FAILED(hr))
 			return Fail(error, "Could not create the frame texture", hr);
-		hr = device_->CreateShaderResourceView(frame_.Get(), nullptr, &frame_view_);
-		if (FAILED(hr)) {
-			frame_.Reset();
+		hr = device_->CreateShaderResourceView(frame.Get(), nullptr, &frame_view);
+		if (FAILED(hr))
 			return Fail(error, "Could not create the frame texture view", hr);
-		}
+	}
+	ring_ = std::move(opened);
+	if (new_size) {
+		frame_ = std::move(frame);
+		frame_view_ = std::move(frame_view);
 		frame_w_ = ring.width;
 		frame_h_ = ring.height;
+		have_frame_ = false;
 	}
 	return true;
 }

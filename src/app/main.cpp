@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QMessageBox>
+#include <cstdio>
 #include <string>
 #include "app/selftest.h"
 #include "app/ui_check.h"
@@ -20,18 +21,25 @@ static void SetWorkingDirectoryToExe()
 	SetCurrentDirectoryW(dir.c_str());
 }
 
-static std::string FullPath(const char *path)
+static bool FullPath(const char *path, std::string *full_path)
 {
 	char full[MAX_PATH];
-	GetFullPathNameA(path, MAX_PATH, full, nullptr);
-	return full;
+	const DWORD length = GetFullPathNameA(path, MAX_PATH, full, nullptr);
+	if (length == 0 || length >= MAX_PATH)
+		return false;
+	*full_path = full;
+	return true;
 }
 
 int main(int argc, char **argv)
 {
 	// Resolve report paths before the working directory changes.
 	const std::string mode = argc >= 2 ? argv[1] : "";
-	const std::string report = argc >= 3 ? FullPath(argv[2]) : "";
+	std::string report;
+	if (argc >= 3 && !FullPath(argv[2], &report)) {
+		std::fprintf(stderr, "The report path %s could not be resolved.\n", argv[2]);
+		return 2;
+	}
 	SetWorkingDirectoryToExe();
 
 	if (mode == "--selftest" && !report.empty())

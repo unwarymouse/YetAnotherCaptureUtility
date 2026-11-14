@@ -4,6 +4,7 @@
 #include "engine/obs_log.h"
 #include "engine/test_pattern.h"
 #include <algorithm>
+#include <atomic>
 #include <obs.h>
 #include <util/bmem.h>
 #include <util/platform.h>
@@ -107,7 +108,7 @@ bool CollectAudioDevice(void *data, const char *name, const char *id)
 } // namespace
 
 struct Engine::Impl {
-	bool running = false;
+	std::atomic<bool> running{false}; // read by log() on other threads
 	obs_source_t *source = nullptr;
 	bool source_is_capture = false;
 	uint32_t canvas_w = 1920;
@@ -233,6 +234,12 @@ void Engine::stop()
 bool Engine::running() const
 {
 	return d->running;
+}
+
+void Engine::log(const std::string &text)
+{
+	if (d->running)
+		blog(LOG_WARNING, "%s", text.c_str());
 }
 
 CaptureOptions Engine::captureOptions(const CaptureConfig &partial) const

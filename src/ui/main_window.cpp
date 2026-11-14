@@ -67,6 +67,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	statusBar()->setVisible(settings_.show_status_bar);
 
 	stage_ = std::make_unique<OutputStage>(engine_.tap(), std::make_unique<D3D11Presenter>());
+	stage_->setLog([&engine](const std::string &text) { engine.log(text); });
 	std::string error;
 	stage_ok_ = stage_->start(reinterpret_cast<void *>(video_->winId()), &error);
 	stage_error_ = QString::fromStdString(error);
@@ -241,9 +242,15 @@ void MainWindow::poll()
 			     now - s.last_present_ns < 1'000'000'000ull && s.presented > presented_at_start_;
 	if (flowing)
 		had_frames_ = true;
+	const bool presented_recently = s.last_present_ns != 0 && now > s.last_present_ns &&
+					now - s.last_present_ns < 1'000'000'000ull;
+	const std::string output_error = stage_ok_ ? stage_->lastError() : std::string();
 
 	if (!stage_ok_) {
 		showPicture(false, tr("The Direct3D 11 output could not start.\n%1").arg(stage_error_));
+	} else if (!output_error.empty() && !presented_recently) {
+		showPicture(false, tr("The Direct3D 11 output stopped and is being restarted.\n%1")
+					   .arg(QString::fromStdString(output_error)));
 	} else if (settings_.device_id.isEmpty()) {
 		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Device."));
 	} else if (had_frames_) {

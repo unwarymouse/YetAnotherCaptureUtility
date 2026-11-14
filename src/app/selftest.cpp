@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include "core/clock.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -16,10 +18,13 @@ namespace {
 
 FILE *g_report = nullptr;
 int g_failures = 0;
+std::mutex g_line_mutex; // the output thread's log function writes lines too
 
 void Line(const char *text)
 {
+	std::lock_guard<std::mutex> lock(g_line_mutex);
 	std::printf("%s\n", text);
+	std::fflush(stdout);
 	if (g_report) {
 		std::fprintf(g_report, "%s\n", text);
 		std::fflush(g_report);
@@ -33,6 +38,16 @@ void Check(bool ok, const char *what)
 	Line(line);
 	if (!ok)
 		++g_failures;
+}
+
+int Finish()
+{
+	Line(g_failures ? "RESULT: FAIL" : "RESULT: PASS");
+	std::lock_guard<std::mutex> lock(g_line_mutex);
+	if (g_report)
+		std::fclose(g_report);
+	g_report = nullptr;
+	return g_failures ? 1 : 0;
 }
 
 void PumpFor(DWORD ms)
@@ -53,12 +68,42 @@ bool Near(int value, int target)
 	return std::abs(value - target) <= 3;
 }
 
+// Ends the process with a FAIL report when a stop() call has not returned after 10 seconds, so a
+// deadlock shows up as a failed check instead of a hung test.
+class StopWatchdog {
+public:
+	StopWatchdog() : done_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+	{
+		thread_ = std::thread([this] {
+			if (WaitForSingleObject(done_, 10000) == WAIT_TIMEOUT) {
+				Check(false, "stop() returns (it had not returned after 10 seconds)");
+				Line("RESULT: FAIL");
+				TerminateProcess(GetCurrentProcess(), 3);
+			}
+		});
+	}
+	~StopWatchdog()
+	{
+		SetEvent(done_);
+		thread_.join();
+		CloseHandle(done_);
+	}
+
+private:
+	HANDLE done_;
+	std::thread thread_;
+};
+
 } // namespace
 
 int RunSelfTest(const std::string &report_path)
 {
 	g_failures = 0;
-	fopen_s(&g_report, report_path.c_str(), "w");
+	if (fopen_s(&g_report, report_path.c_str(), "w") != 0 || !g_report) {
+		g_report = nullptr;
+		std::printf("The report file %s could not be opened.\n", report_path.c_str());
+		return 1;
+	}
 
 	char temp[MAX_PATH];
 	GetTempPathA(MAX_PATH, temp);
@@ -69,12 +114,8 @@ int RunSelfTest(const std::string &report_path)
 	if (!started)
 		Line(("engine error: " + error).c_str());
 	Check(started, "engine starts");
-	if (!started) {
-		Line("RESULT: FAIL");
-		if (g_report)
-			std::fclose(g_report);
-		return 1;
-	}
+	if (!started)
+		return Finish();
 
 	WNDCLASSW wc = {};
 	wc.lpfnWndProc = DefWindowProcW;
@@ -90,6 +131,7 @@ int RunSelfTest(const std::string &report_path)
 	Line(line);
 
 	OutputStage stage(engine.tap(), std::make_unique<D3D11Presenter>());
+	stage.setLog([](const std::string &text) { Line(("output log: " + text).c_str()); });
 	const bool stage_ok = stage.start(hwnd, &error);
 	if (!stage_ok)
 		Line(("output error: " + error).c_str());
@@ -103,9 +145,16 @@ int RunSelfTest(const std::string &report_path)
 	engine.setCanvasSize(640, 360);
 	PumpFor(500); // settle after the canvas change
 
+	// 3 seconds of frames, with the calls the window makes at different moments.
 	const uint64_t handoffs_before = engine.tap().handoffs();
 	const StatsSnapshot before = stage.stats();
-	PumpFor(3000);
+	PumpFor(750);
+	stage.resize(320, 180);
+	PumpFor(750);
+	stage.requestRedraw();
+	PumpFor(750);
+	stage.setKeepAspect(false);
+	PumpFor(750);
 	const uint64_t handoffs = engine.tap().handoffs() - handoffs_before;
 	const StatsSnapshot after = stage.stats(); // read before stop
 	const uint64_t presented = after.presented - before.presented;
@@ -119,25 +168,65 @@ int RunSelfTest(const std::string &report_path)
 	Check(handoffs >= 80 && handoffs <= 100, "about 90 frames are handed off in 3 seconds");
 	Check(presented >= 75, "at least 75 frames are presented in 3 seconds");
 	Check(dropped <= 5, "at most 5 frames are dropped");
+	Check(presented + dropped <= handoffs + 2, "no frame is counted twice");
 	Check(after.delay_ms < 50.0, "the mean delay from pickup to present is under 50 ms");
 
-	stage.stop();
+	// Recovery: tear the presenter down and build it again on the same window.
+	stage.rebuild();
+	PumpFor(1500);
+	const StatsSnapshot rebuilt = stage.stats();
+	const uint64_t presented_after_rebuild = rebuilt.presented - after.presented;
+	const std::string last_error = stage.lastError();
+	std::snprintf(line, sizeof(line), "after rebuild: %llu frames presented in 1.5 seconds, last error: \"%s\"",
+		      (unsigned long long)presented_after_rebuild, last_error.c_str());
+	Line(line);
+	Check(presented_after_rebuild >= 30, "at least 30 frames are presented in the 1.5 seconds after a rebuild");
+	Check(last_error.empty(), "the output reports no error after the rebuild");
+
+	{
+		StopWatchdog watchdog;
+		stage.stop();
+	}
 	uint8_t bgra[4] = {0, 0, 0, 0};
 	const bool read = stage.presenter().readPixel(8, 8, bgra);
 	std::snprintf(line, sizeof(line), "pixel (8,8): B=%d G=%d R=%d", bgra[0], bgra[1], bgra[2]);
 	Line(line);
 	Check(read && Near(bgra[0], 64) && Near(bgra[1], 128) && Near(bgra[2], 192),
-	      "the presented picture has the pattern's background colour (B 64, G 128, R 192)");
+	      "the frame copied for presenting has the pattern's background colour (B 64, G 128, R 192)");
+
+	// Stop during work: a resize and a rebuild are pending or running when stop() is called. The
+	// first round calls stop() directly; the others first let the output thread get into the work
+	// for 1 to 9 ms while this (the window's) thread does not process messages.
+	bool restarted = true;
+	uint64_t stop_ms = 0;
+	for (DWORD round = 0; round < 10 && restarted; ++round) {
+		restarted = stage.start(hwnd, &error);
+		if (!restarted) {
+			Line(("output error: " + error).c_str());
+			break;
+		}
+		PumpFor(200);
+		StopWatchdog watchdog;
+		stage.resize(round % 2 ? 480 : 560, round % 2 ? 270 : 315);
+		stage.rebuild();
+		if (round)
+			Sleep(round);
+		const uint64_t stop_start = NowNs();
+		stage.stop();
+		const uint64_t ms = (NowNs() - stop_start) / 1'000'000ull;
+		if (ms > stop_ms)
+			stop_ms = ms;
+	}
+	Check(restarted, "the output starts again after each stop");
+	std::snprintf(line, sizeof(line), "stop during a resize and a rebuild: longest of 10 rounds %llu ms",
+		      (unsigned long long)stop_ms);
+	Line(line);
+	Check(stop_ms < 2000, "stop() during a resize and a rebuild returns within 2 seconds");
 
 	engine.clearCapture();
 	engine.stop();
 	DestroyWindow(hwnd);
-
-	Line(g_failures ? "RESULT: FAIL" : "RESULT: PASS");
-	if (g_report)
-		std::fclose(g_report);
-	g_report = nullptr;
-	return g_failures ? 1 : 0;
+	return Finish();
 }
 
 } // namespace yavcu

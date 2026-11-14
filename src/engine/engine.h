@@ -48,6 +48,8 @@ public:
 	bool start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error);
 	void stop();
 	bool running() const;
+	// Writes a warning line to the log file. Thread-safe; does nothing when the engine is not running.
+	void log(const std::string &text);
 
 	// The lists that are valid for a partly chosen configuration.
 	// - frame_intervals stays empty until partial.resolution is set.
