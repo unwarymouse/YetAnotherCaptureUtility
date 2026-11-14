@@ -69,7 +69,7 @@ without a surface, and `AMF_REPEAT` also comes with a surface.
 `SimpleFRC.cpp` calls FRC this way). Each submission n from input 1 on returns two surfaces:
 1. `AMF_REPEAT` with a surface, pts n x 333333 - 166667: for n >= 3 the in-between frame of inputs
    n-2 and n-1 (a moved bar exactly midway, for example 303.5 for n = 3); for n = 1 and n = 2 input 0
-   (231.5), while FRC fills its history.
+   (231.5); the assumed reason, FRC filling its history, is not shown by the output.
 2. `AMF_OK` with a surface, pts n x 333333: input n-1 (for example 327.5 = input 2 for n = 3).
 
 So submission n delivers content up to input n-1: one input (one source frame, 33.3 ms at 30 fps)
@@ -88,7 +88,9 @@ that the caller needs to call the component with the same source frame again). F
 
 So the second submission of input n delivers the in-between of n-1 and n and input n itself: no
 source frame of delay. The price: FRC is called twice per input, four surfaces come back per input,
-and the two surfaces of the first submission (input n-1 again) are discarded. Both useful surfaces
+and the two surfaces of the first submission (input n-1 again) are discarded. The pattern also
+changes what FRC returns once it stops moving the bar cleanly: at 80 and 96 px the two patterns
+give different in-between frames for most failing pairs (see "Motion limit"). Both useful surfaces
 carry the input's own pts n x 333333, so the in-between frame's display time has to be set by the
 caller (it is not halfway in the pts). In-between slot: the first surface of the second submission,
 n >= 1, pair (n-1, n); 11 slots per run.
@@ -145,12 +147,34 @@ the motion per frame grows. The details below are from the own-device rows (the 
 64, 80 and 96 px print only their counts, which are equal). In this test it started at 64 px per
 frame (one repeat: the slot of
 inputs 6 and 7 shows input 7, 679.5); at 80 px two slots are blends (24 bright, 48 to 72 mid; pairs
-2-3 and 5-6); at 96 px three slots are blends (16 bright, 40 to 75 mid), one repeats input b and,
-in query only, one is "other" (56 bright, 22 mid). The same pairs fail in both patterns (query only
-shows them one input later). At 48 px nothing failed. Below 48 px was not measured.
+2-3 and 5-6). At 80 px the slot of inputs 1 and 2 has 64 bright and 8 mid pixels in both patterns,
+exactly on the "mid at most 8" limit of the moved class, so the 80 px counts depend on that limit.
+At 96 px:
+- query only: 2 blends (pair 1-2: 16 bright, 75 mid; pair 7-8: 16 bright, 72 mid), 1 repeat
+  (pair 4-5 shows input 5, 711.5) and 1 "other" (pair 9-10: 56 bright, 22 mid, centre 1147.5);
+- submit twice: 3 blends (pair 1-2: 16 bright, 74 mid; pair 7-8: 16 bright, 40 mid; pair 9-10:
+  16 bright, 74 mid) and 1 repeat (pair 4-5 shows input 5, 711.5).
 
-This was measured on a synthetic bar (a flat white bar on a flat background, which gives the motion
-search little texture). The limit on real video is not determined.
+The same pairs fail in both patterns (query only shows them one input later). At 48 px nothing
+failed. Below 48 px was not measured.
+
+The two patterns do not return the same in-between frame for the same failing pair. Of the seven
+failing pairs (one at 64 px, two at 80 px, four at 96 px), five differ in their counts between the
+patterns: 80 px pair 2-3 (24 bright, 64 mid in query only against 24 bright, 48 mid in submit twice),
+80 px pair 5-6 (24/72 against 24/56), 96 px pair 1-2 (16/75 against 16/74), 96 px pair 7-8 (16/72
+against 16/40) and 96 px pair 9-10 ("other", 56/22, against a blend, 16/74). The two repeats (64 px
+pair 6-7 and 96 px pair 4-5) are equal in both patterns. At 48 px the two patterns give identical
+in-between frames (every shared pair 64 bright, 0 mid, at the same centre). Which pattern gives
+better frames on real video is not determined.
+
+"Blend" is the probe's class for a mid count above 32; it does not mean these frames are plain
+50/50 blends. At 80 and 96 px the bars of two inputs do not overlap, so a plain 50/50 blend would
+show 0 bright and about 128 mid pixels; the blend slots show 16 to 24 bright plus 40 to 75 mid. What
+these frames are exactly is not determined.
+
+This was measured on a synthetic bar (a flat white bar on a flat background; the assumption, not
+shown by the output, is that this gives the motion search little texture). The limit on real video
+is not determined.
 
 ## Cost
 Milliseconds per input over inputs 1 to 11 of the 48 px runs (min / median / max):
@@ -165,7 +189,7 @@ Milliseconds per input over inputs 1 to 11 of the 48 px runs (min / median / max
 | DX11 engine, own device, submit twice | 1.29 / 1.59 / 3.42 | 1.67 / 2.82 / 16.01 | 6.60 / 8.06 / 23.07 |
 
 What each figure includes:
-- **Calls only**: CPU time of the `SubmitInput` and `QueryOutput` calls of one input (two
+- **Calls only**: elapsed time inside the `SubmitInput` and `QueryOutput` calls of one input (two
   submissions for submit twice). It may exclude GPU work that the calls only queue.
 - **Calls + GPU wait** (own device only): the same, plus a `D3D11_QUERY_EVENT` ended on the device's
   immediate context after the last `QueryOutput` of the input, `Flush`, and a spin on `GetData` until
