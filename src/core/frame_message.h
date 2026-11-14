@@ -21,8 +21,15 @@ constexpr uint32_t kRingSlots = 6;
 //   the slot may be reused by any later frame, even one whose message is not published yet, so
 //   only the newest published message is sure to name a slot that still holds its own frame. A
 //   consumer takes the newest message in the queue and drops the older ones.
-// - Messages arrive in serial order (serials rise strictly). Serials have gaps where frames were
-//   picked up but skipped or cancelled (see IFrameSource::SourceLoss).
+// - Copy window: the slot of the newest published message is rewritten no earlier than the copy of
+//   the sixth frame taken after that message's frame (and only once a newer message has been
+//   published). The producer takes at most one frame per frame of the source. When the message's
+//   frame was late, up to three of those six may already have been taken when it is published (at
+//   most four frames wait for their copy, the late one among them), so the window can be as short
+//   as about two source frame intervals after the publish; about five when the frame was on time.
+//   A consumer must copy the slot within that time of its pop, so it copies right after the pop.
+// - Messages arrive in serial order (serials rise strictly). Every gap in the serials is a frame
+//   that was picked up but skipped or cancelled, and is counted in IFrameSource::SourceLoss.
 struct FrameMessage {
 	uint32_t ring_generation = 0; // which ring the slot belongs to
 	uint32_t slot = 0;            // index into the ring
@@ -55,7 +62,9 @@ public:
 		uint64_t skipped = 0;
 		uint64_t late = 0;      // published on a later tick (not lost)
 		// Picked up but not published because their ring, source or device went away first (a canvas
-		// change, a detach, a device release or loss); nothing of them would have been shown.
+		// change, a detach, a device release or loss; this includes frames picked up while the device
+		// was lost and frames of a source picked up just before it was detached), or because no
+		// device or ring existed to copy them into before a newer frame replaced them.
 		uint64_t cancelled = 0;
 		uint64_t upstream_gaps = 0; // lost before the tap saw them (estimated from timestamps)
 		bool device_lost = false;   // the engine's graphics device was removed

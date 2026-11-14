@@ -161,6 +161,81 @@ TEST(gaps_a_stream_at_half_the_expected_rate_counts_nothing)
 	CHECK_EQ(Feed(gaps, ts), 0ull);
 }
 
+TEST(gaps_reset_forgets_the_previous_timestamp)
+{
+	// If the first frame after the reset were measured against the last frame before it, that delta
+	// (three intervals) would enter the history and count as the first of the eight learning deltas,
+	// so the eighth delta after the reset, which spans one missing frame, would count. Measured from
+	// the first frame after the reset it is only the seventh learning delta and counts nothing.
+	GapEstimator gaps;
+	gaps.reset();
+	std::vector<uint64_t> before;
+	AddGrid(&before, kStart, k30, 0, 30);
+	CHECK_EQ(Feed(gaps, before), 0ull);
+	gaps.reset();
+	const uint64_t first = kStart + 32 * k30; // three intervals after the last frame before the reset
+	std::vector<uint64_t> after;
+	AddGrid(&after, first, k30, 0, 60, {8});
+	CHECK_EQ(Feed(gaps, after), 0ull);
+}
+
+TEST(gaps_one_and_a_half_intervals_is_the_threshold)
+{
+	const uint64_t interval = 40'000'000ull; // 25 fps: 1.5 intervals is exactly 60 ms
+	for (uint64_t extra : {interval * 3 / 2, interval * 3 / 2 - 1}) {
+		std::vector<uint64_t> ts;
+		AddGrid(&ts, kStart, interval, 0, 20);
+		const uint64_t odd = ts.back() + extra;
+		ts.push_back(odd);
+		AddGrid(&ts, odd + interval, interval, 0, 20);
+		GapEstimator gaps;
+		gaps.reset();
+		CHECK_EQ(Feed(gaps, ts), extra == interval * 3 / 2 ? 1ull : 0ull);
+	}
+}
+
+TEST(gaps_ten_intervals_is_a_gap_and_just_over_is_an_interruption)
+{
+	const uint64_t interval = 20'000'000ull; // 50 fps: ten intervals is 200 ms, under 250 ms
+	for (uint64_t extra : {interval * 10, interval * 10 + 1}) {
+		std::vector<uint64_t> ts;
+		AddGrid(&ts, kStart, interval, 0, 20);
+		const uint64_t odd = ts.back() + extra;
+		ts.push_back(odd);
+		AddGrid(&ts, odd + interval, interval, 0, 5); // within learning again after an interruption
+		GapEstimator gaps;
+		gaps.reset();
+		CHECK_EQ(Feed(gaps, ts), extra == interval * 10 ? 9ull : 0ull);
+	}
+}
+
+TEST(gaps_a_rate_that_halves_counts_a_bounded_burst_then_nothing)
+{
+	// The documented limit: each of the next kHistory / 2 = 16 frames counts one, then nothing.
+	std::vector<uint64_t> ts;
+	AddGrid(&ts, kStart, k30, 0, 100);
+	std::vector<uint64_t> slower;
+	AddGrid(&slower, ts.back() + 2 * k30, 2 * k30, 0, 16);
+	std::vector<uint64_t> later;
+	AddGrid(&later, slower.back() + 2 * k30, 2 * k30, 0, 200);
+	GapEstimator gaps;
+	gaps.reset();
+	CHECK_EQ(Feed(gaps, ts), 0ull);
+	const uint64_t burst = Feed(gaps, slower);
+	CHECK(burst <= 16);
+	CHECK_EQ(Feed(gaps, later), 0ull);
+}
+
+TEST(gaps_a_rate_that_doubles_counts_nothing)
+{
+	std::vector<uint64_t> ts;
+	AddGrid(&ts, kStart, k30, 0, 100);
+	AddGrid(&ts, ts.back() + k30 / 2, k30 / 2, 0, 300);
+	GapEstimator gaps;
+	gaps.reset();
+	CHECK_EQ(Feed(gaps, ts), 0ull);
+}
+
 TEST(gaps_reset_starts_over)
 {
 	GapEstimator gaps;

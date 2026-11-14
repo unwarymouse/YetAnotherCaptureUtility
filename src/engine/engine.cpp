@@ -136,8 +136,11 @@ struct Engine::Impl {
 	{
 		clearSource();
 		source = new_source;
-		tap.attachTo(source);
+		// The source goes into the canvas before the tap is attached: libobs ticks every source,
+		// shown or not, so a frame the tap picked up before the source is in output channel 0 would
+		// be a copy of the empty canvas.
 		obs_set_output_source(0, source);
+		tap.attachTo(source);
 		applyAudio();
 	}
 
@@ -145,8 +148,12 @@ struct Engine::Impl {
 	{
 		if (!source)
 			return;
-		obs_set_output_source(0, nullptr);
+		// The tap is detached before the source leaves output channel 0, so it never copies a canvas
+		// without the source; when detach returns nothing of the source can be published any more.
+		// It is also detached before the release, so libobs never destroys a source the tap's
+		// filter is still on.
 		tap.detach();
+		obs_set_output_source(0, nullptr);
 		// Monitoring off first, so the release does not depend on libobs's own clean-up order.
 		if (obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO)
 			obs_source_set_monitoring_enabled(source, false);

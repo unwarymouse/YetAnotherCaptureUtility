@@ -83,8 +83,11 @@ public:
 	void setMonitorDevice(const std::string &name, const std::string &id);
 	void setVolume(int percent); // 0..100
 	void setMuted(bool muted);
-	// True when the current source has audio and libobs monitors it (plays it on the sound device):
-	// after setMuted(false), false after setMuted(true).
+	// True when the current source has audio and monitoring is switched on for it: after
+	// setMuted(false), false after setMuted(true). This is libobs's flag, which is set even when
+	// libobs could not create the monitor (for example on a device that failed to open); it does not
+	// prove that the sound plays. libobs logs every monitor failure, so a scan of the log for those
+	// lines is what proves a working monitor.
 	bool monitoring() const;
 	FrameTap &tap(); // valid for the lifetime of the Engine
 	// The frame tap as its interface: what the output stage and the window need (frames, ring, loss).

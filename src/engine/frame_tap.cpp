@@ -25,9 +25,11 @@ using FrameQueue = SpscQueue<FrameMessage, 16>;
 constexpr uint32_t kMaxPending = kRingSlots - 2;
 // How long a new frame's copy is waited for before the frame becomes pending. The engine ticks every
 // 8.3 ms (120 Hz), so a copy that misses this wait is published one tick later; before pending
-// frames existed the tap spun up to 8 ms. 2 ms left up to 11 % of the frames late on this machine
-// (copies of 2 to 8 ms); 5 ms covers most of those and still leaves 3 ms of the tick for the rest of
-// libobs's work.
+// frames existed the tap spun up to 8 ms. Measured on this machine with the test pattern: with 2 ms,
+// 1 to 10 of every 90 frames missed the wait in one series of runs; with 5 ms, no frame was late in
+// ten runs (4,209 frames taken) and the longest on-time wait was 2.39 ms. How long the copies that
+// missed 2 ms really took was not measured. 5 ms leaves 3 ms of the tick for the rest of libobs's
+// work.
 constexpr uint64_t kOnTimeWaitNs = 5'000'000ull;
 // A pending copy still incomplete this long after it was issued will not complete: drop it.
 constexpr uint64_t kNeverCompletedNs = 1'000'000'000ull;
@@ -69,9 +71,15 @@ struct FrameTap::Impl {
 	};
 
 	// Graphics thread only. TapFilterVideo and OnMainRendered both run on libobs's graphics thread,
-	// inside the graphics context. The device loss callback runs there too, and detach and uninstall
-	// touch this state only between obs_enter_graphics and obs_leave_graphics, which excludes both
-	// callbacks.
+	// but only OnMainRendered (and the device loss callbacks) run inside the graphics context:
+	// libobs ticks the sources, and so calls the filter, after leaving the context
+	// (obs_graphics_thread_loop in obs-video.c). detach and uninstall touch this state only between
+	// obs_enter_graphics and obs_leave_graphics, which excludes OnMainRendered and the loss
+	// callbacks. TapFilterVideo is excluded by its removal instead: obs_source_filter_remove erases
+	// the filter under the source's filter mutex, which filter_async_video holds around every call,
+	// so once it returns TapFilterVideo is neither running nor called again for that source, and
+	// detach removes it before its graphics section (uninstall detaches first). The members
+	// TapFilterVideo writes (the pickup and gap fields below) are not touched by detach or uninstall.
 	uint64_t seen_serial = 0;  // frames picked up from the source
 	uint64_t sent_serial = 0;  // the last pickup handled by the rendered callback (copied or not)
 	uint64_t capture_ts = 0;   // of the last pickup
@@ -108,8 +116,8 @@ struct FrameTap::Impl {
 	// Shared with the output thread (pop, frameEvent, withRing, loss).
 	std::mutex ring_mutex; // the graphics thread replaces or closes the ring only while holding it
 	RingInfo ring;         // written under ring_mutex; the graphics thread also reads it without
-	                       // the lock, which is safe because only that thread (or detach and
-	                       // uninstall inside the graphics context) ever writes it
+	                       // the lock, which is safe because only that thread (or uninstall, inside
+	                       // the graphics context, through releaseDevice) ever writes it
 	FrameQueue queue;      // the graphics thread is the only producer, the output thread the consumer
 	HANDLE event = nullptr; // created before install, closed in the destructor
 	// Counters: written by the graphics thread, read from any thread. Each is an independent count,
@@ -124,11 +132,12 @@ struct FrameTap::Impl {
 
 	// Written by the owner thread, read by the graphics thread.
 	// detach increments epoch after removing the filter. TapFilterVideo stamps each pickup with the
-	// epoch it reads, and OnMainRendered discards a pickup whose epoch is not the current one (detach
-	// itself cancels the pending entries, inside the graphics context). The filter of the old source cannot run after obs_source_filter_remove
-	// returns, and a new source's filter is added only after the increment (same thread, and the
-	// release/acquire pair orders it), so a pickup stamped with the current epoch is always of the
-	// current source. This needs no new lock on the graphics thread's path.
+	// epoch it reads, and OnMainRendered discards a pickup whose epoch is not the current one (and
+	// counts it as cancelled; detach itself cancels the pending entries, inside the graphics context).
+	// The filter of the old source cannot run after obs_source_filter_remove returns, and a new
+	// source's filter is added only after the increment (same thread, and the release/acquire pair
+	// orders it), so a pickup stamped with the current epoch is always of the current source. This
+	// needs no new lock on the graphics thread's path.
 	std::atomic<uint32_t> epoch{0};
 	std::atomic<uint32_t> force_late{0}; // see forceLateCopiesForCheck
 
@@ -166,6 +175,19 @@ struct FrameTap::Impl {
 		cancelled += count;
 		totals.cancelled += count;
 		return count;
+	}
+
+	// Graphics thread. Marks every pickup not yet handled as handled without copying it, and counts
+	// it as cancelled, so that its serial gap is counted: its source has been detached, or the device
+	// is lost. A pickup of a detached source is left out of the totals, which belong to the source
+	// run they were written for (detach may already have written them).
+	void cancelPickups(bool in_totals)
+	{
+		const uint64_t count = seen_serial - sent_serial;
+		sent_serial = seen_serial;
+		cancelled += count;
+		if (in_totals)
+			totals.cancelled += count;
 	}
 
 	static void logCancelled(uint32_t count, const char *why)
@@ -359,6 +381,7 @@ struct FrameTap::Impl {
 			return true;
 		uint32_t cancelled_count = 0;
 		bool created = true;
+		uint32_t failed_texture = kRingSlots; // the texture to report after unlocking, if any
 		{
 			std::lock_guard<std::mutex> lock(ring_mutex);
 			cancelled_count = closeRing();
@@ -379,10 +402,9 @@ struct FrameTap::Impl {
 				    FAILED(textures[i].As(&resource)) ||
 				    FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ, nullptr,
 									&handle))) {
-					// Retried on every frame: log once per failing size.
+					// Retried on every frame: log once per failing size, after unlocking.
 					if (failed_ring_width != width || failed_ring_height != height) {
-						blog(LOG_ERROR, "YAVCU frame tap: could not create shared texture %u (%ux%u)",
-						     i, width, height);
+						failed_texture = i;
 						failed_ring_width = width;
 						failed_ring_height = height;
 					}
@@ -401,6 +423,9 @@ struct FrameTap::Impl {
 				failed_ring_height = 0;
 			}
 		}
+		if (failed_texture != kRingSlots)
+			blog(LOG_ERROR, "YAVCU frame tap: could not create shared texture %u (%ux%u)", failed_texture, width,
+			     height);
 		logCancelled(cancelled_count, "the ring was replaced");
 		return created;
 	}
@@ -448,19 +473,18 @@ struct FrameTap::Impl {
 	}
 
 	// Publishes the pending frames whose copies are complete, oldest first, and stops at the first
-	// one that is not. An entry issued more than one tick ago is polled with flags 0, so a driver that
-	// holds the copy back behind D3D11_ASYNC_GETDATA_DONOTFLUSH cannot keep it pending. Returns false
-	// when the device was lost.
-	bool publishReady(UINT flags)
+	// one that is not. Polled with flags 0 (not D3D11_ASYNC_GETDATA_DONOTFLUSH): libobs flushes the
+	// context every tick anyway, so the flush costs nothing, and a complete copy is never reported a
+	// tick late. Returns false when the device was lost.
+	bool publishReady()
 	{
 		while (pending_count) {
 			const Pending entry = pendingAt(0);
 			// The check's seam: a forced frame counts as incomplete until a newer frame is picked up.
 			if (entry.forced && entry.serial == seen_serial)
 				return true;
-			const UINT entry_flags = tick - entry.issued_tick > 1 ? 0 : flags;
 			BOOL done = FALSE;
-			const HRESULT hr = context->GetData(queries[entry.slot].Get(), &done, sizeof(done), entry_flags);
+			const HRESULT hr = context->GetData(queries[entry.slot].Get(), &done, sizeof(done), 0);
 			if (FAILED(hr)) {
 				if (FAILED(device->GetDeviceRemovedReason())) {
 					onDeviceLost();
@@ -525,7 +549,8 @@ void *TapCreate(obs_data_t *, obs_source_t *)
 
 void TapDestroy(void *) {}
 
-// Runs on the graphics thread during the tick, once for each newly selected frame. With deinterlacing
+// Runs on the graphics thread during the tick, outside the graphics context, under the source's filter
+// mutex, once for each newly selected frame. With deinterlacing
 // enabled libobs would call it twice per tick (also for the previous frame); the engine never enables
 // deinterlacing.
 obs_source_frame *TapFilterVideo(void *data, obs_source_frame *frame)
@@ -548,13 +573,13 @@ void OnMainRendered(void *param)
 	FrameTap::Impl *d = static_cast<FrameTap::Impl *>(param);
 	++d->tick;
 	if (d->device_lost.load(std::memory_order_relaxed)) {
-		d->sent_serial = d->seen_serial; // nothing is copied any more
+		d->cancelPickups(true); // nothing is copied any more
 		return;
 	}
 	const uint32_t epoch = d->epoch.load(std::memory_order_acquire);
 	if (d->device && FAILED(d->device->GetDeviceRemovedReason())) {
 		d->onDeviceLost();
-		d->sent_serial = d->seen_serial;
+		d->cancelPickups(true);
 		return;
 	}
 	gs_texture_t *main = obs_get_main_texture();
@@ -567,21 +592,26 @@ void OnMainRendered(void *param)
 	if (d->pending_count && src && (sd.Width != d->ring.width || sd.Height != d->ring.height))
 		FrameTap::Impl::logCancelled(d->cancelPending(), "the canvas changed size");
 	// Late copies of earlier ticks first, so frames leave in pickup order.
-	if (!d->publishReady(D3D11_ASYNC_GETDATA_DONOTFLUSH)) {
-		d->sent_serial = d->seen_serial;
+	if (!d->publishReady()) {
+		d->cancelPickups(true); // the device was lost
 		return;
 	}
 
 	if (d->seen_serial == d->sent_serial)
 		return;
 	if (d->pickup_epoch != epoch) {
-		d->sent_serial = d->seen_serial; // picked up from a source the tap has been detached from
+		d->cancelPickups(false); // picked up from a source the tap has been detached from
 		return;
 	}
-	if (!src || !d->ensureDevice())
+	if (!src || !d->ensureDevice()) // the pickup stays unhandled and is retried on the next tick
 		return;
 	if (!d->ensureRing(sd.Width, sd.Height)) // a new ring cancels every pending frame
 		return;
+	// Pickups an earlier tick left unhandled (no main texture, device or ring then) are superseded by
+	// this one: counted as cancelled, so their serial gap is counted.
+	const uint64_t superseded = d->seen_serial - d->sent_serial - 1;
+	d->cancelled += superseded;
+	d->totals.cancelled += superseded;
 	d->sent_serial = d->seen_serial; // handled: not retried on the next tick
 
 	// The queue must have room for this frame and for every pending one, so that a publish never
@@ -626,7 +656,7 @@ void OnMainRendered(void *param)
 	// Wait briefly for the copy, so the other device reads a complete frame. Event queries on one
 	// context complete in submission order, so the older pending frames are done by then too.
 	const uint64_t deadline = entry.issued_ns + kOnTimeWaitNs;
-	while (d->publishReady(0) && d->pending_count && NowNs() <= deadline)
+	while (d->publishReady() && d->pending_count && NowNs() <= deadline)
 		YieldProcessor();
 }
 
@@ -802,10 +832,11 @@ void FrameTap::detach()
 	d->attached = nullptr;
 	// A new epoch: the graphics thread discards a pickup of the old source (see Impl::epoch).
 	// Entering the graphics context then waits for a rendered callback that read the old epoch before
-	// the increment; inside it the pending frames of the old source are cancelled and the source's
-	// totals written, so when detach returns nothing of the old source can still be published. The
-	// graphics thread takes no new lock for this: libobs holds the graphics context around both of
-	// the tap's callbacks anyway.
+	// the increment (libobs runs OnMainRendered inside the graphics context); inside it the pending
+	// frames of the old source are cancelled and the source's totals written, so when detach returns
+	// nothing of the old source can still be published. TapFilterVideo runs outside the graphics
+	// context; the filter removal above, not this section, is what keeps it away from the old source.
+	// The graphics thread takes no new lock for this.
 	d->epoch.fetch_add(1, std::memory_order_release);
 	if (d->installed) {
 		obs_enter_graphics();

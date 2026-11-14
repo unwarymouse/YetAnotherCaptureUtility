@@ -138,6 +138,10 @@ int main()
 	      "the ring generation rises when the canvas size changes");
 	while (tap.pop(&message)) {
 	}
+	// Upstream gaps are checked only over the steady phases, which change neither the canvas nor
+	// the source: a canvas reset can stall the engine long enough to lose a real frame. The first
+	// steady phase runs from here to the first canvas change below.
+	const uint64_t steady_one_start = tap.loss().upstream_gaps;
 	const uint64_t before = tap.handoffs();
 	uint64_t last_serial = 0;
 	bool ordered = true, sized_ok = true, slots_ok = true;
@@ -301,6 +305,7 @@ int main()
 		return newest_generation == starting_generation;
 	}, 2000);
 	Check(starting_seen, "a message of the current ring is consumed before the canvas changes (within 2 seconds)");
+	const uint64_t steady_one_gaps = tap.loss().upstream_gaps - steady_one_start;
 	const yavcu::CanvasChange changed_away = engine.setCanvasSize(480, 270);
 	consume_for(500);
 	const yavcu::CanvasChange changed_back = engine.setCanvasSize(640, 360);
@@ -344,25 +349,53 @@ int main()
 	Check(engine.setCanvasSize(640, 360) == yavcu::CanvasChange::Changed, "the canvas changes back to 640x360");
 	consume_for(300);
 
+	// Two outcomes are correct. Usually the forced frame is still pending when the detach lands and
+	// is cancelled. If the detach lands while the graphics thread renders a tick that holds a newer
+	// pickup, the forced frame is complete and published in that tick and the newer pickup is
+	// discarded, which also counts as cancelled; if that newer pickup was copied before the detach,
+	// it is published too. Either way nothing may be pending when clearCapture returns, and nothing
+	// may be published after it: no source is set until the sound block.
 	tap.forceLateCopiesForCheck(15);
 	const bool pending_at_detach = wait_for_pending();
 	const uint64_t cancelled_before_detach = tap.loss().cancelled;
+	const uint64_t handoffs_before_detach = tap.handoffs();
 	engine.clearCapture(); // the detach path
 	const uint64_t cancelled_after_detach = tap.loss().cancelled;
+	const uint64_t handoffs_after_detach = tap.handoffs();
 	const uint32_t pending_after_detach = tap.pendingForCheck();
 	tap.forceLateCopiesForCheck(0);
-	std::printf("clearCapture with a frame pending: pending seen %s, cancelled %llu -> %llu, pending after %u\n",
-		    pending_at_detach ? "yes" : "no", (unsigned long long)cancelled_before_detach,
-		    (unsigned long long)cancelled_after_detach, pending_after_detach);
-	Check(pending_at_detach && cancelled_after_detach > cancelled_before_detach && pending_after_detach == 0,
-	      "a frame pending when the source is cleared is cancelled and counted before clearCapture returns");
-	while (tap.pop(&message)) {
+	uint64_t newest_before_return = 0;
+	while (tap.pop(&message))
+		newest_before_return = message.serial;
+	const DWORD quiet_start = GetTickCount();
+	int popped_after_return = 0;
+	while (GetTickCount() - quiet_start < 300) {
+		while (tap.pop(&message))
+			++popped_after_return;
+		Sleep(5);
 	}
+	const uint64_t handoffs_after_quiet = tap.handoffs();
+	const bool detach_cancelled = cancelled_after_detach > cancelled_before_detach;
+	const bool detach_published = !detach_cancelled && handoffs_after_detach > handoffs_before_detach;
+	const bool nothing_after = pending_after_detach == 0 && handoffs_after_quiet == handoffs_after_detach &&
+				   popped_after_return == 0;
+	std::printf("clearCapture with a frame pending: pending seen %s, cancelled %llu -> %llu, published %llu -> %llu "
+		    "(newest serial %llu), pending after %u, published in the next 300 ms %llu; outcome: %s\n",
+		    pending_at_detach ? "yes" : "no", (unsigned long long)cancelled_before_detach,
+		    (unsigned long long)cancelled_after_detach, (unsigned long long)handoffs_before_detach,
+		    (unsigned long long)handoffs_after_detach, (unsigned long long)newest_before_return,
+		    pending_after_detach, (unsigned long long)(handoffs_after_quiet - handoffs_after_detach),
+		    detach_cancelled ? "cancelled" : (detach_published ? "published" : "neither"));
+	Check(pending_at_detach && (detach_cancelled || detach_published) && nothing_after,
+	      "a frame pending when the source is cleared is cancelled or published before clearCapture returns, and "
+	      "nothing of the source follows");
 
 	// The sound path: a source with (silent) audio, so monitors are created, moved between devices,
 	// switched off by mute and on again. clearCapture switches monitoring off and releases the source
 	// before the engine stops, so no monitor is live at stop. Nothing is heard: every sample is zero.
 	engine.setTestPattern(640, 360, 30, true);
+	// The second steady phase: the whole sound block, with one source and no canvas change.
+	const uint64_t steady_two_start = tap.loss().upstream_gaps;
 	std::printf("sound: the test pattern with silent audio is the source\n");
 	const uint64_t audio_handoffs_before = tap.handoffs();
 	const bool audio_frames =
@@ -404,8 +437,14 @@ int main()
 	Check(monitoring_as_expected, "the source is monitored at every unmuted step and not while muted");
 
 	const uint64_t upstream_gaps = tap.loss().upstream_gaps;
-	std::printf("upstream gaps over the whole check: %llu\n", (unsigned long long)upstream_gaps);
-	Check(upstream_gaps == 0, "no upstream gap is estimated for the 30 fps test pattern over the whole check");
+	const uint64_t steady_two_gaps = upstream_gaps - steady_two_start;
+	const uint64_t reset_gaps = upstream_gaps - steady_one_gaps - steady_two_gaps;
+	std::printf("upstream gaps: %llu in the first steady phase, %llu in the sound block, %llu across the canvas "
+		    "and source changes (not checked)\n",
+		    (unsigned long long)steady_one_gaps, (unsigned long long)steady_two_gaps,
+		    (unsigned long long)reset_gaps);
+	Check(steady_one_gaps == 0 && steady_two_gaps == 0,
+	      "no upstream gap is estimated for the 30 fps test pattern in the phases without a canvas or source change");
 
 	engine.clearCapture();
 	Check(!engine.hasSource(), "no source after clearCapture");
