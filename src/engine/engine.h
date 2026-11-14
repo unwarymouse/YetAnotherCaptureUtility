@@ -37,6 +37,7 @@ struct AudioDevice {
 };
 
 class FrameTap;
+class IFrameSource;
 
 class Engine {
 public:
@@ -75,6 +76,9 @@ public:
 	void setVolume(int percent); // 0..100
 	void setMuted(bool muted);
 	FrameTap &tap(); // valid for the lifetime of the Engine
+	// The frame tap as its interface: what the output stage and the window need (frames, ring, loss).
+	// Valid for the lifetime of the Engine.
+	IFrameSource &frames();
 
 private:
 	struct Impl;

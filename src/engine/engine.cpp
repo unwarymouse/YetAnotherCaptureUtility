@@ -400,4 +400,9 @@ FrameTap &Engine::tap()
 	return d->tap;
 }
 
+IFrameSource &Engine::frames()
+{
+	return d->tap;
+}
+
 } // namespace yavcu
