@@ -6,11 +6,18 @@
 #include <QLabel>
 #include <QScreen>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cmath>
+#include <optional>
+#include <string>
+#include <vector>
 #include "app/capture_choice.h"
 #include "app/check_harness.h"
 #include "app/foreground_watch.h"
 #include "app/ui_check_sections.h"
+#include "core/capture_text.h"
+#include "core/check_rules.h"
+#include "core/clock.h"
 #include "core/settings.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -22,6 +29,42 @@ using check::Check;
 using check::Line;
 using check::RectText;
 using check::RunFor;
+
+namespace {
+
+// Live, with a requested rate: the enabled rate of the chosen resolution closest to fps.
+void ChooseRate(Engine &engine, int fps, Settings *settings)
+{
+	if (settings->resolution.isEmpty()) {
+		Line(QStringLiteral("requested %1 fps: the device lists no enabled rate, so the capture uses the device default")
+			     .arg(fps));
+		return;
+	}
+	CaptureConfig config;
+	config.device_id = settings->device_id.toStdString();
+	config.resolution = settings->resolution.toStdString();
+	std::vector<int64_t> intervals;
+	for (const ListItem &r : engine.captureOptions(config).frame_intervals)
+		if (!r.disabled)
+			intervals.push_back(r.int_value);
+	const std::optional<int64_t> picked = PickIntervalNearFps(intervals, fps);
+	if (!picked) {
+		Line(QStringLiteral("requested %1 fps: %2 has no enabled rate now; the first-start choice's rate stays")
+			     .arg(fps)
+			     .arg(settings->resolution));
+		return;
+	}
+	settings->frame_interval = *picked;
+	const QString got = QString::fromStdString(FpsText(*picked));
+	Line(QStringLiteral("requested %1 fps: chose %2 fps (interval %3) at %4").arg(fps).arg(got).arg(*picked).arg(settings->resolution));
+	if (std::fabs(10'000'000.0 / (double)*picked - fps) > 1.0)
+		Line(QStringLiteral("the closest enabled rate, %1 fps, differs from the requested %2 fps by more than 1 fps; "
+				    "the check carries on at %1 fps")
+			     .arg(got)
+			     .arg(fps));
+}
+
+} // namespace
 
 int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 {
@@ -45,6 +88,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		Check(chosen, QStringLiteral("a capture device matching \"%1\" is present").arg(options.device_text));
 		if (!chosen)
 			return check::Finish();
+		if (options.fps > 0)
+			ChooseRate(engine, options.fps, &settings);
 		Line(QStringLiteral("device: %1, %2, interval %3")
 			     .arg(settings.device_name,
 				  settings.resolution.isEmpty() ? QStringLiteral("device default (no enabled rate)")
@@ -56,10 +101,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	MainWindow window(engine, settings, temp.filePath("settings.json"), temp.path(), !options.live, true);
 	window.show();
 	RunFor(2000); // warm up
+	const uint64_t period_start_ns = NowNs();
 	const StatsSnapshot before = window.stats();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
 	const uint64_t handoffs_before = engine.tap().handoffs();
 	RunFor(options.seconds * 1000);
+	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const quint64 presented = after.presented - before.presented;
@@ -93,16 +140,29 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     period_loss));
 	if (!options.live)
 		Check(tap_skipped == 0, "the frame tap skipped no frame in the measuring period");
-	if (options.live && options.seconds >= 600) {
-		// What the documents quote: the specification's target, separate from the check's 0.5 % rule.
-		const quint64 lost = stage_dropped + tap_skipped + upstream_gaps;
-		Line(lost == 0 ? QStringLiteral("spec target (no lost frames in 10 minutes): met")
-			       : QStringLiteral("spec target (no lost frames in 10 minutes): missed: %1 lost (output %2, "
-						"skipped %3, upstream %4)")
-					 .arg(lost)
-					 .arg(stage_dropped)
-					 .arg(tap_skipped)
-					 .arg(upstream_gaps));
+
+	// The frame-count rule of the capture checks (core/check_rules.h), also run on the test pattern so
+	// its path is exercised here. The rate is the chosen one; for the device default it is taken from
+	// the capture timestamps. Counted from the first picture, or the start of the measuring period if
+	// that is later, to the end of the measuring period.
+	{
+		FrameCountFigures figures;
+		const bool chosen_rate = !window.settings().resolution.isEmpty() && window.settings().frame_interval > 0;
+		figures.chosen_fps = chosen_rate ? 10'000'000.0 / (double)window.settings().frame_interval : 0.0;
+		figures.timestamp_interval_ns = window.captureIntervalNs();
+		figures.first_picture_ms = window.firstPictureMs();
+		const uint64_t first_ns = window.firstPresentNs();
+		const uint64_t counted_from = std::max(first_ns, period_start_ns);
+		figures.counted_s = first_ns && period_end_ns > counted_from ? (double)(period_end_ns - counted_from) / 1e9 : 0.0;
+		figures.presented = presented;
+		figures.output_dropped = stage_dropped;
+		figures.skipped = tap_skipped;
+		figures.upstream_gaps = upstream_gaps;
+		check::MonitorOf(window, &figures.monitor, &figures.refresh_hz);
+		figures.min_share = 0.9;
+		figures.judge_loss = true;
+		figures.spec_verdict = options.live && options.seconds >= 600;
+		check::Report(JudgeFrameCounts(figures, std::string()));
 	}
 	// The presented picture as evidence, beside the report.
 	check::CheckPresentedPicture(window, options.report_path + QStringLiteral(".png"), QString());
@@ -166,12 +226,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			      "the capture field reads \"YAVCU test pattern, 360p 30\"");
 		Check((double)presented >= expected * 0.85, "at least 85 % of the expected frames were presented");
 	} else {
-		if (rate_known)
-			Check((double)presented >= expected * 0.9, "at least 90 % of the expected frames were presented");
-		else
-			Line(QStringLiteral("frame count check skipped: the capture uses the device default, whose rate is not "
-					    "known"));
-		Check(dropped * 200 <= presented, "at most 0.5 % of the frames were dropped");
+		// The frame counts are judged by the frame-count rule above.
 		Check(after.delay_ms <= 25.0, "the mean delay from pickup to present is at most 25 ms");
 	}
 
@@ -234,6 +289,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live)
 		uicheck::CheckOffScreenGeometry(engine, settings, temp.path(), default_frame);
 
+	RunFor(100); // deliver the last foreground events
 	check::CheckForeground(foreground_watch);
 	return check::Finish();
 }

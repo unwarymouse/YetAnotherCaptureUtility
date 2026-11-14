@@ -59,6 +59,14 @@ public:
 	// frame as presented (see OutputStage::captureFrame). False when the output did not start.
 	QSize sourceSize() const { return QSize((int)source_w_, (int)source_h_); }
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
+	// Checks, for the frame-count rule: the milliseconds from the window's first capture start to the
+	// first presented frame (-1 before it), that frame's NowNs() (0 before it), NowNs() when the window
+	// closed and stopped its output (0 before), and the source's frame interval from the capture
+	// timestamps (see OutputStage::captureIntervalNs).
+	qint64 firstPictureMs() const;
+	uint64_t firstPresentNs() const;
+	uint64_t closedNs() const { return closed_ns_; }
+	uint64_t captureIntervalNs() const;
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -138,6 +146,8 @@ private:
 	uint32_t source_w_ = 0;
 	uint32_t source_h_ = 0;
 	QElapsedTimer capture_clock_; // since the capture last (re)started
+	uint64_t first_capture_start_ns_ = 0; // NowNs() when the window first started a capture
+	uint64_t closed_ns_ = 0;              // NowNs() when the window closed
 	qint64 canvas_changed_ms_ = 0; // capture_clock_ time of the last canvas size change
 	// Counters taken at the first poll at least 250 ms after the capture (re)started and after the
 	// last canvas size change, so frames of a capture that was just replaced do not count, and the

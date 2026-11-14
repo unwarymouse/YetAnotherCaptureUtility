@@ -365,6 +365,8 @@ void MainWindow::createCapture()
 	int w = 0, h = 0;
 	if (ParseResolution(settings_.resolution.toStdString(), &w, &h))
 		engine_.setCanvasSize((uint32_t)w, (uint32_t)h);
+	if (!first_capture_start_ns_)
+		first_capture_start_ns_ = NowNs(); // after the first-start choice: the capture itself starts here
 	if (test_pattern_)
 		engine_.setTestPattern(640, 360, 30);
 	else
@@ -781,6 +783,24 @@ StatsSnapshot MainWindow::stats() const
 	return stage_->stats();
 }
 
+uint64_t MainWindow::firstPresentNs() const
+{
+	return stage_ok_ ? stage_->firstPresentNs() : 0;
+}
+
+qint64 MainWindow::firstPictureMs() const
+{
+	const uint64_t first = firstPresentNs();
+	if (!first || !first_capture_start_ns_ || first < first_capture_start_ns_)
+		return -1;
+	return (qint64)((first - first_capture_start_ns_) / 1'000'000ull);
+}
+
+uint64_t MainWindow::captureIntervalNs() const
+{
+	return stage_ok_ ? stage_->captureIntervalNs() : 0;
+}
+
 void MainWindow::scheduleSave()
 {
 	save_timer_.start();
@@ -805,6 +825,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	poll_timer_.stop();
 	save_timer_.stop();
 	saveNow();
+	closed_ns_ = NowNs(); // the output stops here: the end of what a check counts
 	stage_->stop();
 	engine_.clearCapture();
 	event->accept();

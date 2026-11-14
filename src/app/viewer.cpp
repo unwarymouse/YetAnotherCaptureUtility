@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QMessageBox>
 #include <QScreen>
 #include <QTimer>
@@ -78,6 +79,14 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 			window_report->geometry_restored = window.savedGeometryApplied();
 			window_report->handed_off = engine.tap().handoffs();
 			window_report->loss = engine.frames().loss();
+			window_report->first_picture_ms = window.firstPictureMs();
+			window_report->first_present_ns = window.firstPresentNs();
+			window_report->closed_ns = window.closedNs();
+			window_report->capture_interval_ns = window.captureIntervalNs();
+			window_report->monitor = screen ? screen->name().toStdString() : std::string();
+			if (screen && screen == QGuiApplication::primaryScreen())
+				window_report->monitor += " (primary)";
+			window_report->refresh_hz = screen ? screen->refreshRate() : 0.0;
 		}
 	}
 	engine.stop();

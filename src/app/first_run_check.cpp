@@ -6,10 +6,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
-#include <cmath>
 #include "app/check_harness.h"
 #include "app/foreground_watch.h"
 #include "app/viewer.h"
+#include "core/check_rules.h"
 #include "core/settings.h"
 #include "ui/main_window.h"
 
@@ -51,25 +51,29 @@ void Keep(const QString &from, const QString &to)
 	Line(QStringLiteral("kept %1 as %2: %3").arg(QFileInfo(from).fileName(), to, YesNo(QFile::copy(from, to))));
 }
 
-// At least 80 % of the frames expected in a run of kRunMs at the chosen rate. Without a chosen rate
-// (the device default) the count is not checked: the rate is not known.
+// The frame-count rule of the capture checks (core/check_rules.h) over the whole run: the first
+// picture within 5 seconds of the start of the capture, and from it to the close at least 80 % of
+// rate x that time reached the output. The rate is the chosen one, or for the device default the one
+// the capture timestamps show. The loss is printed (PrintLoss), not judged, in this check.
 void CheckFrameCount(const QString &run, const ViewerReport &report)
 {
 	const Settings &s = report.settings_at_close;
 	Line(QStringLiteral("%1: %2 frames presented").arg(run).arg(report.frames_presented));
-	if (s.resolution.isEmpty() || s.frame_interval <= 0) {
-		Line(QStringLiteral("%1: frame count check skipped: the capture uses the device default, whose rate is not "
-				    "known")
-			     .arg(run));
-		Check(report.frames_presented > 0, QStringLiteral("%1: frames were presented").arg(run));
-		return;
-	}
-	const double expected = 10'000'000.0 / (double)s.frame_interval * (kRunMs / 1000.0);
-	Check((double)report.frames_presented >= std::floor(expected * 0.8),
-	      QStringLiteral("%1: at least 80 % of the %2 frames expected in %3 seconds were presented")
-		      .arg(run)
-		      .arg(expected, 0, 'f', 0)
-		      .arg(kRunMs / 1000));
+	FrameCountFigures figures;
+	figures.chosen_fps = !s.resolution.isEmpty() && s.frame_interval > 0 ? 10'000'000.0 / (double)s.frame_interval : 0.0;
+	figures.timestamp_interval_ns = report.capture_interval_ns;
+	figures.first_picture_ms = report.first_picture_ms;
+	figures.counted_s = report.first_present_ns && report.closed_ns > report.first_present_ns
+				    ? (double)(report.closed_ns - report.first_present_ns) / 1e9
+				    : 0.0;
+	figures.presented = report.frames_presented;
+	figures.output_dropped = report.output_dropped;
+	figures.skipped = report.loss.skipped;
+	figures.upstream_gaps = report.loss.upstream_gaps;
+	figures.monitor = report.monitor;
+	figures.refresh_hz = report.refresh_hz;
+	figures.min_share = 0.8;
+	check::Report(JudgeFrameCounts(figures, (run + QStringLiteral(": ")).toStdString()));
 }
 
 void PrintLoss(const QString &run, const ViewerReport &report)
@@ -106,7 +110,7 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	// the window's place are changed, so run 2 can prove it restored them and did not start fresh.
 	QRect default_frame;
 	options.before_close = [&](MainWindow &window) {
-		check::CheckPresentedPicture(window, report_path + QStringLiteral(".png"), QStringLiteral("run 1: "));
+		check::CheckPresentedPicture(window, report_path + QStringLiteral(".run1.png"), QStringLiteral("run 1: "));
 		default_frame = window.frameGeometry();
 		QAction *down = window.findChild<QAction *>(QStringLiteral("volumeDown"));
 		if (down) {
@@ -179,8 +183,10 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 		     .arg(saved.volume_percent)
 		     .arg(YesNo(saved.muted)));
 
-	// Run 2: the same folder, nothing changed before it closes.
-	options.before_close = nullptr;
+	// Run 2: the same folder, nothing changed before it closes; its picture is kept too.
+	options.before_close = [&](MainWindow &window) {
+		check::CheckPresentedPicture(window, report_path + QStringLiteral(".run2.png"), QStringLiteral("run 2: "));
+	};
 	ViewerReport second;
 	const int second_code = RunViewer(app, options, &second);
 	Line(QStringLiteral("run 2: exit code %1, load result %2").arg(second_code).arg(LoadText(second.load)));
@@ -223,6 +229,7 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	Check(!previous_log.isEmpty() && previous_log == first_log, "run 2: the previous log was kept as yavcu.previous.log");
 	Keep(log_path, report_path + QStringLiteral(".run2.log"));
 	Keep(settings_path, report_path + QStringLiteral(".settings.json"));
+	check::RunFor(100); // deliver the last foreground events
 	check::CheckForeground(foreground_watch);
 	return check::Finish();
 }

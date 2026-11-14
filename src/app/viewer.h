@@ -3,6 +3,7 @@
 #include <QRect>
 #include <QString>
 #include <functional>
+#include <string>
 #include "core/frame_message.h"
 #include "core/settings.h"
 
@@ -38,6 +39,16 @@ struct ViewerReport {
 	quint64 handed_off = 0;
 	quint64 output_dropped = 0;
 	yavcu::IFrameSource::SourceLoss loss;
+	// For the frame-count rule: the time from the start of the capture to the first presented frame
+	// (-1: none), that frame's NowNs() (0: none), NowNs() when the window closed and stopped its
+	// output, the source's frame interval from the capture timestamps (0: unknown), and the monitor the
+	// window was on with its refresh rate.
+	qint64 first_picture_ms = -1;
+	quint64 first_present_ns = 0;
+	quint64 closed_ns = 0;
+	quint64 capture_interval_ns = 0;
+	std::string monitor;
+	double refresh_hz = 0.0;
 };
 
 // Loads the settings, starts the engine, shows the window, runs until it is closed, stops the
