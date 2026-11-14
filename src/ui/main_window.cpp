@@ -354,8 +354,18 @@ void MainWindow::chooseCaptureDevice()
 	const CaptureConfig chosen = dialog.config();
 	if (chosen.device_id.empty())
 		return;
+	applyDeviceChoice(chosen, dialog.deviceName());
+}
+
+void MainWindow::chooseCaptureForCheck(const CaptureConfig &chosen, const QString &device_name)
+{
+	applyDeviceChoice(chosen, device_name);
+}
+
+void MainWindow::applyDeviceChoice(const CaptureConfig &chosen, const QString &device_name)
+{
 	settings_.device_id = QString::fromStdString(chosen.device_id);
-	settings_.device_name = dialog.deviceName();
+	settings_.device_name = device_name;
 	settings_.resolution = QString::fromStdString(chosen.resolution);
 	settings_.frame_interval = chosen.frame_interval;
 	settings_.video_format = chosen.video_format;

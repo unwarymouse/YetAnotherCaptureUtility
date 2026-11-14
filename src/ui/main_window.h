@@ -18,6 +18,7 @@ class VideoWidget;
 namespace yavcu {
 class Engine;
 class OutputStage;
+struct CaptureConfig;
 } // namespace yavcu
 
 class MainWindow : public QMainWindow {
@@ -38,6 +39,9 @@ public:
 	// Restarts the capture as File > Capture Device does after OK, also in test-pattern mode: the
 	// change is announced when the first frames of the new capture flow.
 	void restartAsDeviceChangeForCheck();
+	// Takes a choice the way File > Capture Device takes the dialog's choice after OK: the settings
+	// change, then the capture restarts. Not for test-pattern mode.
+	void chooseCaptureForCheck(const yavcu::CaptureConfig &chosen, const QString &device_name);
 	// File > Capture Device: asks for the device and format, then restarts the capture with them.
 	// Does nothing in test-pattern mode.
 	void chooseCaptureDevice();
@@ -53,6 +57,8 @@ private:
 	void startCapture();
 	// Restarts the capture with the settings just chosen; poll() announces the result.
 	void beginDeviceChange();
+	// Stores a chosen device and format in the settings and restarts the capture with them.
+	void applyDeviceChoice(const yavcu::CaptureConfig &chosen, const QString &device_name);
 	QString deviceChangeText() const; // "Capture device changed to <name>, <W>x<H> at <fps> fps"
 	// The saved frame interval as the window shows it: 0 (no rate) for the device default, whose rate
 	// the capture plugin chooses.

@@ -150,9 +150,14 @@ was on the safe list and the process ran elevated) let `win-capture`'s `update_h
   time).
 - `graphics-hook64.dll` was in use (error 32) and stayed 1.8.7.0.
 
-It has not been undone. Restoring the original file (copying `graphics-hook32.dll` from the
-installed OBS Studio with OBS closed) is the owner's decision. Every later run, including the final
-one below, left the folder unchanged (listings in the Task 2 report).
+Every later run, including the final one below, left the folder unchanged (listings in the Task 2
+report).
+
+It was restored on 2026-11-14 on the owner's instruction: `graphics-hook32.dll` in
+`C:\ProgramData\obs-studio-hook` is again the installed OBS's signed 1.8.7.0 file, hash-identical to
+`C:\Program Files\obs-studio\data\obs-plugins\win-capture\graphics-hook32.dll`. Checked again in
+Task 11: both files have SHA-256 `64F1DC6B6562D838A240D1C21E74D4159D8E56D2A773B91D144E53DA6C31530E`,
+file version 1.8.7.0 and a valid Authenticode signature.
 
 ## obs_smoke output (final run of fix round 1, `dist\bin\64bit\obs_smoke.exe`)
 
