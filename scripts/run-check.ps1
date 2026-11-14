@@ -2,7 +2,7 @@
 #
 #   scripts\run-check.ps1 -Mode selftest  [-Report path]
 #   scripts\run-check.ps1 -Mode ui        [-Report path]
-#   scripts\run-check.ps1 -Mode live      [-Seconds n] [-Device text] [-Report path]
+#   scripts\run-check.ps1 -Mode live      [-Seconds n] [-Device text] [-Fps n] [-Report path]
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -10,14 +10,20 @@
 # while OBS Studio (obs64) is running, which would hold the card. This script never starts or stops
 # OBS Studio.
 #
+# The report path is made a full path here (relative to the current PowerShell location) and its
+# folder is created when missing. The report and the files a check keeps beside it are deleted
+# before the check starts, so an older report cannot be printed as this run's.
+#
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# or 4 when the script refused to start the check.
+# 4 when the script refused to start the check, or 5 when the check did not end within its time
+# limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('selftest', 'ui', 'live', 'first-run')]
     [string]$Mode,
     [int]$Seconds = 60,
     [string]$Device = '',
+    [int]$Fps = 0,
     [string]$Report = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -26,6 +32,11 @@ $bin = Join-Path $Root 'dist\bin\64bit'
 $exe = Join-Path $bin 'yavcu.exe'
 if (-not (Test-Path $exe)) {
     Write-Host "yavcu.exe was not found at $exe. Run build.bat first."
+    exit 4
+}
+$fpsGiven = $PSBoundParameters.ContainsKey('Fps')
+if ($fpsGiven -and $Mode -ne 'live') {
+    Write-Host "-Fps applies to the live mode only. The check was not started."
     exit 4
 }
 
@@ -38,46 +49,85 @@ if ($Mode -eq 'live' -or $Mode -eq 'first-run') {
 }
 
 if (-not $Report) {
-    $folder = Join-Path $Root 'build\checks'
-    New-Item -ItemType Directory -Force -Path $folder | Out-Null
-    $Report = Join-Path $folder "$Mode-report.txt"
+    $Report = Join-Path $Root "build\checks\$Mode-report.txt"
 }
-# Relative to the current PowerShell location (not the process's working directory).
+# A full path, relative to the current PowerShell location (not the process's working directory),
+# so yavcu.exe never has to resolve it; its folder must exist, or the check cannot write its report.
 $Report = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Report)
+$reportFolder = Split-Path -Parent $Report
+if (-not (Test-Path -LiteralPath $reportFolder)) {
+    New-Item -ItemType Directory -Force -Path $reportFolder | Out-Null
+}
+Write-Host "Report path: $Report"
+
+$companions = @('.png', '.log', '.run1.log', '.run2.log', '.run1.png', '.run2.png', '.settings.json') |
+    ForEach-Object { $Report + $_ }
+foreach ($old in @($Report) + $companions) {
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+}
 
 # Windows PowerShell 5.1 passes an argument list as one command line without quoting its items, so
-# every argument is quoted here (a quote inside one is escaped with a backslash).
+# every argument is quoted here, by the rules the C runtime uses to split a command line: a quote
+# inside one is escaped with a backslash, and backslashes before a quote, or before the closing
+# quote (a text that ends in a backslash), are doubled.
 function Quote([string]$text) {
-    return '"' + $text.Replace('"', '\"') + '"'
+    $out = New-Object System.Text.StringBuilder
+    $slashes = 0
+    foreach ($c in $text.ToCharArray()) {
+        if ($c -eq [char]'\') { $slashes++; continue }
+        if ($c -eq [char]'"') {
+            [void]$out.Append('\' * ($slashes * 2 + 1)).Append('"')
+        } else {
+            [void]$out.Append('\' * $slashes).Append($c)
+        }
+        $slashes = 0
+    }
+    [void]$out.Append('\' * ($slashes * 2))
+    return '"' + $out.ToString() + '"'
 }
+# The mode's own duration in seconds: the self-test about 20, the UI check about 60, the first-run
+# check two runs of 8 seconds plus their start and stop, the live check its measuring time plus its
+# warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {
-    'selftest' { $arguments = @('--selftest', $Report) }
-    'ui' { $arguments = @('--ui-check', $Report) }
+    'selftest' { $arguments = @('--selftest', $Report); $duration = 30 }
+    'ui' { $arguments = @('--ui-check', $Report); $duration = 90 }
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)
-        if ($Device) { $arguments += $Device }
+        if ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device
+        if ($fpsGiven) { $arguments += [string]$Fps }
+        $duration = $Seconds + 90
     }
     'first-run' {
         $arguments = @('--first-run-check', $Report)
         if ($Device) { $arguments += $Device }
+        $duration = 40
     }
 }
+$limit = $duration + 120
 $commandLine = ($arguments | ForEach-Object { Quote $_ }) -join ' '
 
 Write-Host "Running: yavcu.exe $commandLine"
+Write-Host "Time limit: $limit seconds"
 $process = Start-Process -FilePath $exe -ArgumentList $commandLine -WorkingDirectory $bin -PassThru
 $null = $process.Handle # keeps the handle, so the exit code can be read after the process ends
-$process.WaitForExit()
-$code = $process.ExitCode
+if ($process.WaitForExit($limit * 1000)) {
+    $code = $process.ExitCode
+} else {
+    # Only the process this script started, by its id.
+    Stop-Process -Id $process.Id -Force
+    $process.WaitForExit()
+    Write-Host "The check did not end within $limit seconds; the script ended yavcu.exe (process $($process.Id))."
+    $code = 5
+}
 
-if (Test-Path $Report) {
+if (Test-Path -LiteralPath $Report) {
     Write-Host "Report: $Report"
-    Get-Content -Path $Report -Encoding UTF8 | ForEach-Object { Write-Host $_ }
+    Get-Content -LiteralPath $Report -Encoding UTF8 | ForEach-Object { Write-Host $_ }
 } else {
     Write-Host "The check wrote no report at $Report."
 }
-foreach ($kept in @("$Report.png", "$Report.log")) {
-    if (Test-Path $kept) { Write-Host "Kept beside the report: $kept" }
+foreach ($kept in $companions) {
+    if (Test-Path -LiteralPath $kept) { Write-Host "Kept beside the report: $kept" }
 }
 Write-Host "Exit code: $code"
 exit $code
