@@ -34,6 +34,9 @@ public:
 	const yavcu::Settings &settings() const { return settings_; }
 	QString statusAnnouncement() const; // what View > Announce Status says
 	void restartCaptureForCheck();      // restarts the capture the way a device change does
+	// File > Capture Device: asks for the device and format, then restarts the capture with them.
+	// Does nothing in test-pattern mode.
+	void chooseCaptureDevice();
 
 protected:
 	void closeEvent(QCloseEvent *event) override;

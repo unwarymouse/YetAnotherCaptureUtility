@@ -30,7 +30,8 @@ add_executable(yavcu
   app/selftest.h app/selftest.cpp
   app/ui_check.h app/ui_check.cpp
   ui/video_widget.h ui/video_widget.cpp
-  ui/main_window.h ui/main_window.cpp)
+  ui/main_window.h ui/main_window.cpp
+  ui/device_dialog.h ui/device_dialog.cpp)
 target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
 # A GUI program whose entry point is the ordinary main().

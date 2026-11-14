@@ -2,7 +2,15 @@
 #include "app/ui_check.h"
 #include <QAccessible>
 #include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QEventLoop>
+#include <QKeyEvent>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPushButton>
 #include <QFile>
 #include <QLabel>
 #include <QStackedWidget>
@@ -13,6 +21,7 @@
 #include "core/settings.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
+#include "ui/device_dialog.h"
 #include "ui/main_window.h"
 
 using namespace yavcu;
@@ -215,6 +224,144 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		Line(QStringLiteral("restart: %1 presented in 2 seconds, current page %2").arg(after_restart).arg(current));
 		Check(current == QStringLiteral("capturePicture"), "the picture page is current after a restart");
 		Check((double)after_restart >= rate * 2 * 0.5, "frames were presented after the restart");
+	}
+
+	// File > Capture Device.
+	QAction *device_action = window.findChild<QAction *>(QStringLiteral("captureDevice"));
+	QAction *first_menu = window.menuBar()->actions().value(0);
+	QMenu *file_menu = first_menu ? first_menu->menu() : nullptr;
+	Check(device_action && device_action->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_D) &&
+		      window.actions().contains(device_action) && file_menu && !file_menu->actions().isEmpty() &&
+		      file_menu->actions().first() == device_action,
+	      "File > Capture Device is the first File entry, with the shortcut Ctrl+D, also in fullscreen");
+	if (device_action && !options.live) {
+		// In test-pattern mode the entry must not open the dialog (or touch a device).
+		bool dialog_opened = false;
+		QTimer::singleShot(500, &window, [&dialog_opened] {
+			if (QWidget *modal = QApplication::activeModalWidget()) {
+				dialog_opened = true;
+				modal->close();
+			}
+		});
+		device_action->trigger();
+		RunFor(700);
+		Check(!dialog_opened && window.settings().device_id == QStringLiteral("test"),
+		      "File > Capture Device does nothing in test-pattern mode");
+	}
+
+	{
+		const CaptureOptions all = engine.captureOptions({});
+		std::vector<const ListItem *> enabled_devices;
+		for (const ListItem &d : all.devices)
+			if (!d.disabled)
+				enabled_devices.push_back(&d);
+		QStringList device_names;
+		for (const ListItem *d : enabled_devices)
+			device_names << QString::fromStdString(d->label);
+		Line(QStringLiteral("capture devices: %1").arg(device_names.isEmpty() ? QStringLiteral("(none)")
+										 : device_names.join(", ")));
+
+		DeviceDialog dialog(engine, CaptureConfig{}, &window);
+		QComboBox *device = dialog.findChild<QComboBox *>("device");
+		QComboBox *resolution = dialog.findChild<QComboBox *>("resolution");
+		QComboBox *rate_list = dialog.findChild<QComboBox *>("rate");
+		QComboBox *format = dialog.findChild<QComboBox *>("format");
+		QCheckBox *custom_audio = dialog.findChild<QCheckBox *>("customAudio");
+		QComboBox *audio_device = dialog.findChild<QComboBox *>("audioDevice");
+		const bool found = device && resolution && rate_list && format && custom_audio && audio_device;
+		Check(found, "the Capture Device dialog has its six controls");
+		if (found) {
+			Check(device->count() == (int)enabled_devices.size(),
+			      "the dialog lists every enabled capture device the engine reports");
+			Check(resolution->count() >= 1 && resolution->itemText(0) == QStringLiteral("Device default"),
+			      "the resolution list starts with \"Device default\"");
+			bool named = !custom_audio->accessibleName().isEmpty();
+			for (QComboBox *box : {device, resolution, rate_list, format, audio_device})
+				named = named && !box->accessibleName().isEmpty();
+			Check(named, "every control in the dialog has an accessible name");
+
+			// Every list has a label with a mnemonic whose buddy is the list.
+			const QList<QLabel *> labels = dialog.findChildren<QLabel *>();
+			bool labelled = custom_audio->text().contains(QLatin1Char('&'));
+			for (QComboBox *box : {device, resolution, rate_list, format, audio_device}) {
+				bool has = false;
+				for (QLabel *label : labels)
+					has = has || (label->buddy() == box && label->text().contains(QLatin1Char('&')));
+				labelled = labelled && has;
+			}
+			Check(labelled, "every control in the dialog has a label with a mnemonic");
+
+			// Tab order: the six controls in visual order, then the buttons.
+			const QList<QWidget *> visual = {device, resolution, rate_list, format, custom_audio, audio_device};
+			QList<QWidget *> chain;
+			QWidget *w = device;
+			for (int i = 0; i < 64 && chain.size() < visual.size(); ++i, w = w->nextInFocusChain())
+				if (visual.contains(w) && !chain.contains(w))
+					chain << w;
+			Check(chain == visual, "the dialog's tab order follows the visual order");
+			Check(dialog.focusWidget() == device, "the device list has the focus when the dialog opens");
+
+			Check(!audio_device->isEnabled() && !audio_device->accessibleDescription().isEmpty(),
+			      "the audio device list is disabled until the check box is ticked, and says why");
+			custom_audio->setChecked(true);
+			Check(audio_device->isEnabled() && audio_device->accessibleDescription().isEmpty(),
+			      "ticking the check box enables the audio device list");
+			custom_audio->setChecked(false);
+
+			if (!enabled_devices.empty()) {
+				Check(dialog.config().device_id == enabled_devices[0]->value,
+				      "the dialog starts on the first device when none is configured");
+				Check(!dialog.deviceName().isEmpty(), "the dialog reports the chosen device's name");
+			}
+
+			// The device default has no rate or format to choose.
+			resolution->setCurrentIndex(0);
+			Check(!rate_list->isEnabled() &&
+				      rate_list->accessibleDescription() == QStringLiteral("Choose a resolution first") &&
+				      !format->isEnabled() &&
+				      format->accessibleDescription() == QStringLiteral("Choose a resolution first"),
+			      "with \"Device default\" the rate and format lists are disabled and say \"Choose a resolution first\"");
+
+			// The format list belongs to one rate: every rate must offer at least one format.
+			if (resolution->count() >= 2) {
+				int index = resolution->findText(QStringLiteral("1920x1080"));
+				resolution->setCurrentIndex(index >= 1 ? index : 1);
+			}
+			if (resolution->currentIndex() >= 1 && rate_list->count() >= 2) {
+				bool all_have_formats = true;
+				QStringList counts;
+				for (int i = 0; i < rate_list->count(); ++i) {
+					rate_list->setCurrentIndex(i);
+					counts << QStringLiteral("%1: %2").arg(rate_list->itemText(i)).arg(format->count());
+					all_have_formats = all_have_formats && format->count() > 0;
+				}
+				Line(QStringLiteral("formats for %1 on %2: %3")
+					     .arg(resolution->currentText(), device->currentText(), counts.join(", ")));
+				Check(all_have_formats && rate_list->isEnabled() && format->isEnabled(),
+				      "every rate offers at least one format");
+			} else {
+				Line(QStringLiteral("skipped \"every rate offers at least one format\": the first device lists "
+						    "no resolution with at least two rates"));
+			}
+
+			// Enter accepts and Esc cancels.
+			dialog.setAttribute(Qt::WA_ShowWithoutActivating);
+			auto press = [&dialog, device](int key) {
+				dialog.show();
+				RunFor(100);
+				QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+				QApplication::sendEvent(device, &event);
+				RunFor(100);
+			};
+			QDialogButtonBox *buttons = dialog.findChild<QDialogButtonBox *>();
+			dialog.setResult(QDialog::Rejected);
+			press(Qt::Key_Return);
+			Check(buttons && buttons->button(QDialogButtonBox::Ok)->isDefault() &&
+				      dialog.result() == QDialog::Accepted && !dialog.isVisible(),
+			      "Enter accepts the dialog (OK is the default button)");
+			press(Qt::Key_Escape);
+			Check(dialog.result() == QDialog::Rejected && !dialog.isVisible(), "Esc cancels the dialog");
+		}
 	}
 
 	window.close();

@@ -23,6 +23,7 @@
 #include "engine/frame_tap.h"
 #include "output/d3d11_presenter.h"
 #include "output/output_stage.h"
+#include "ui/device_dialog.h"
 #include "ui/video_widget.h"
 
 using namespace yavcu;
@@ -107,6 +108,11 @@ MainWindow::~MainWindow()
 void MainWindow::buildMenus()
 {
 	QMenu *file = menuBar()->addMenu(tr("&File"));
+	QAction *device_action = file->addAction(tr("Capture &Device..."));
+	device_action->setObjectName(QStringLiteral("captureDevice"));
+	device_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+	connect(device_action, &QAction::triggered, this, &MainWindow::chooseCaptureDevice);
+	file->addSeparator();
 	QAction *exit_action = file->addAction(tr("E&xit"));
 	exit_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
 	connect(exit_action, &QAction::triggered, this, &QWidget::close);
@@ -272,6 +278,35 @@ void MainWindow::startCapture()
 void MainWindow::restartCaptureForCheck()
 {
 	startCapture();
+}
+
+void MainWindow::chooseCaptureDevice()
+{
+	if (test_pattern_)
+		return;
+	DeviceDialog dialog(engine_, ToConfig(settings_), this);
+	if (dialog.exec() != QDialog::Accepted)
+		return;
+	const CaptureConfig chosen = dialog.config();
+	if (chosen.device_id.empty())
+		return;
+	settings_.device_id = QString::fromStdString(chosen.device_id);
+	settings_.device_name = dialog.deviceName();
+	settings_.resolution = QString::fromStdString(chosen.resolution);
+	settings_.frame_interval = chosen.frame_interval;
+	settings_.video_format = chosen.video_format;
+	settings_.use_custom_audio = chosen.use_custom_audio;
+	settings_.audio_device_id = QString::fromStdString(chosen.audio_device_id);
+	startCapture();
+	scheduleSave();
+
+	const QString format = settings_.resolution.isEmpty()
+				       ? tr("device default format")
+				       : tr("%1 at %2 fps")
+						 .arg(settings_.resolution,
+						      QString::fromStdString(FpsText(settings_.frame_interval)));
+	last_announcement_.clear(); // asked for: say it even when the choice did not change
+	announce(tr("Capture device changed to %1, %2").arg(settings_.device_name, format));
 }
 
 void MainWindow::poll()
