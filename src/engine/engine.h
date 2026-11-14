@@ -57,12 +57,18 @@ public:
 	//   rate or format that way, and callers should not offer it.
 	// - video_formats is the list for partial.frame_interval (default 333333), not for every rate.
 	CaptureOptions captureOptions(const CaptureConfig &partial) const;
-	void setCapture(const CaptureConfig &config); // creates or updates the capture source
-	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps); // synthetic source instead
+	// Replaces the current source (if any) with a new capture source.
+	void setCapture(const CaptureConfig &config);
+	// A synthetic source instead. With with_audio it also outputs silent audio (48 kHz stereo, zero
+	// samples), so the sound path (monitoring, device changes, mute) can be checked without a sound.
+	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio = false);
 	void clearCapture();
 	bool hasSource() const;
 	bool sourceSize(uint32_t *width, uint32_t *height) const; // false until frames arrive
-	void setCanvasSize(uint32_t width, uint32_t height);
+	// True when the canvas now has the new size. When libobs cannot change it, the previous size is
+	// restored; if that fails too, the source is cleared and videoFailed() becomes true.
+	bool setCanvasSize(uint32_t width, uint32_t height);
+	bool videoFailed() const; // libobs has no working video; cleared by the next successful change
 
 	std::vector<AudioDevice> monitorDevices() const;
 	void setMonitorDevice(const std::string &name, const std::string &id);

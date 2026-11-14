@@ -147,6 +147,8 @@ int RunSelfTest(const std::string &report_path)
 
 	// 3 seconds of frames, with the calls the window makes at different moments.
 	const uint64_t handoffs_before = engine.tap().handoffs();
+	const uint64_t skipped_before = engine.tap().skipped();
+	const uint64_t late_before = engine.tap().late();
 	const StatsSnapshot before = stage.stats();
 	PumpFor(750);
 	stage.resize(320, 180);
@@ -156,14 +158,18 @@ int RunSelfTest(const std::string &report_path)
 	stage.setKeepAspect(false);
 	PumpFor(750);
 	const uint64_t handoffs = engine.tap().handoffs() - handoffs_before;
+	const uint64_t tap_skipped = engine.tap().skipped() - skipped_before;
+	const uint64_t tap_late = engine.tap().late() - late_before;
 	const StatsSnapshot after = stage.stats(); // read before stop
 	const uint64_t presented = after.presented - before.presented;
 	const uint64_t dropped = after.dropped - before.dropped;
 
 	std::snprintf(line, sizeof(line),
-		      "3 seconds: %llu frames handed off, %llu presented, %llu dropped, %.1f fps, jitter %.2f ms, delay %.2f ms",
+		      "3 seconds: %llu frames handed off, %llu presented, %llu dropped, %.1f fps, jitter %.2f ms, delay %.2f ms, "
+		      "frame tap: %llu skipped, %llu late",
 		      (unsigned long long)handoffs, (unsigned long long)presented, (unsigned long long)dropped,
-		      after.fps, after.jitter_ms, after.delay_ms);
+		      after.fps, after.jitter_ms, after.delay_ms, (unsigned long long)tap_skipped,
+		      (unsigned long long)tap_late);
 	Line(line);
 	Check(handoffs >= 80 && handoffs <= 100, "about 90 frames are handed off in 3 seconds");
 	Check(presented >= 75, "at least 75 frames are presented in 3 seconds");

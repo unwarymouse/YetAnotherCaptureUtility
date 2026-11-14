@@ -2,6 +2,7 @@
 // Starts the engine from dist\bin\64bit and checks it without a capture card.
 #include <windows.h>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
@@ -152,7 +153,7 @@ int main()
 		for (void *handle : ring.handles)
 			ring_ok = ring_ok && handle != nullptr;
 	});
-	Check(ring_ok, "the ring has four shared handles at 640x360");
+	Check(ring_ok, "the ring has six shared handles at 640x360");
 
 	// Queue-full path: stop consuming for 1 second, about 30 frames, twice the queue's capacity.
 	while (tap.pop(&message)) {
@@ -165,10 +166,14 @@ int main()
 	uint64_t stall_serial = 0;
 	bool stall_ordered = true;
 	int stall_popped = 0;
+	// Everything received from here until 500 ms after resuming, to find the first frame published
+	// after the stall.
+	std::vector<yavcu::FrameMessage> around_stall;
 	while (tap.pop(&message)) {
 		stall_ordered = stall_ordered && message.serial > stall_serial;
 		stall_serial = message.serial;
 		++stall_popped;
+		around_stall.push_back(message);
 	}
 	std::printf("while not consuming for 1 second: %llu published, %llu skipped, %d queued\n",
 		    (unsigned long long)stall_handoffs, (unsigned long long)stall_skipped, stall_popped);
@@ -179,22 +184,180 @@ int main()
 	int resume_popped = 0;
 	const DWORD resume_start = GetTickCount();
 	while (GetTickCount() - resume_start < 500) {
-		while (tap.pop(&message))
+		while (tap.pop(&message)) {
 			++resume_popped;
+			around_stall.push_back(message);
+		}
 		Sleep(5);
 	}
 	const uint64_t resumed = tap.handoffs() - resume_before;
 	std::printf("after resuming for 500 ms: %llu published, %d received\n", (unsigned long long)resumed,
 		    resume_popped);
 	Check(resumed > 0 && resume_popped > 0, "frames are published again once consuming resumes");
-	engine.setVolume(50);
-	engine.setMuted(true);
-	engine.setMuted(false);
+	// The skipped frames leave the only serial gap: the message after it is the first one published
+	// after the stall. No slot was written for a skipped frame, so it takes the slot after the last
+	// queued one, in the same ring.
+	size_t first_after = 0;
+	for (size_t i = 1; i < around_stall.size() && !first_after; ++i) {
+		if (around_stall[i].serial != around_stall[i - 1].serial + 1)
+			first_after = i;
+	}
+	if (first_after) {
+		const yavcu::FrameMessage &last_queued = around_stall[first_after - 1];
+		const yavcu::FrameMessage &first_resumed = around_stall[first_after];
+		std::printf("last queued: serial %llu slot %u generation %u; first after the stall: serial %llu slot %u "
+			    "generation %u\n",
+			    (unsigned long long)last_queued.serial, last_queued.slot, last_queued.ring_generation,
+			    (unsigned long long)first_resumed.serial, first_resumed.slot, first_resumed.ring_generation);
+		Check(first_resumed.slot == (last_queued.slot + 1) % yavcu::kRingSlots &&
+			      first_resumed.ring_generation == last_queued.ring_generation,
+		      "the first frame after the stall takes the slot after the last queued one, in the same ring");
+	} else {
+		Check(false, "the first frame after the stall is found after the serial gap of the skipped frames");
+	}
+
+	// Late GPU copies: the next five frames take the pending path. Each must be published on a
+	// later engine tick, in order, and none may be lost.
+	while (tap.pop(&message)) {
+	}
+	const uint64_t late_before = tap.late();
+	const uint64_t late_skipped_before = tap.skipped();
+	const uint64_t late_handoffs_before = tap.handoffs();
+	tap.forceLateCopiesForCheck(5);
+	uint64_t late_serial = 0;
+	bool late_ordered = true, late_contiguous = true;
+	int late_popped = 0;
+	const DWORD late_start = GetTickCount();
+	while (GetTickCount() - late_start < 1000) {
+		while (tap.pop(&message)) {
+			late_ordered = late_ordered && message.serial > late_serial;
+			late_contiguous = late_contiguous && (late_serial == 0 || message.serial == late_serial + 1);
+			late_serial = message.serial;
+			++late_popped;
+		}
+		Sleep(5);
+	}
+	const uint64_t late_count = tap.late() - late_before;
+	const uint64_t late_skipped = tap.skipped() - late_skipped_before;
+	const uint64_t late_handoffs = tap.handoffs() - late_handoffs_before;
+	std::printf("with five copies forced late, in 1 second: %llu published, %llu late, %llu skipped, %d received\n",
+		    (unsigned long long)late_handoffs, (unsigned long long)late_count, (unsigned long long)late_skipped,
+		    late_popped);
+	// A copy may also be late on its own (it missed the 2 ms wait), so the forced five are a minimum.
+	Check(late_count >= 5, "the five forced frames are counted late");
+	Check(late_skipped == 0 && late_contiguous, "no frame is skipped or lost while copies are late (no serial gap)");
+	Check(late_popped >= 25 && late_ordered, "with late copies the serials still rise strictly");
+
+	// A ring change while copies are pending: five more late copies, then the canvas goes to another
+	// size and back. No message of an old ring may follow a message of a newer one.
+	tap.forceLateCopiesForCheck(5);
+	uint32_t newest_generation = 0;
+	uint32_t generations_seen = 0;
+	uint64_t change_serial = 0;
+	bool generations_ordered = true, change_ordered = true, change_sized = true;
+	auto consume_for = [&](DWORD ms) {
+		const DWORD start = GetTickCount();
+		while (GetTickCount() - start < ms) {
+			while (tap.pop(&message)) {
+				generations_ordered = generations_ordered && message.ring_generation >= newest_generation;
+				if (message.ring_generation > newest_generation) {
+					newest_generation = message.ring_generation;
+					++generations_seen;
+				}
+				change_ordered = change_ordered && message.serial > change_serial;
+				change_serial = message.serial;
+				change_sized = change_sized && ((message.width == 640 && message.height == 360) ||
+								(message.width == 480 && message.height == 270));
+			}
+			Sleep(5);
+		}
+	};
+	consume_for(20);
+	const bool changed_away = engine.setCanvasSize(480, 270);
+	consume_for(500);
+	const bool changed_back = engine.setCanvasSize(640, 360);
+	consume_for(500);
+	std::printf("canvas 480x270 and back: changes %s/%s, %u ring generations seen in the messages, newest %u\n",
+		    changed_away ? "made" : "failed", changed_back ? "made" : "failed", generations_seen,
+		    newest_generation);
+	Check(changed_away && changed_back && !engine.videoFailed(), "the canvas changes to 480x270 and back");
+	Check(generations_seen >= 3 && generations_ordered,
+	      "no message of an old ring follows a message of a newer one across two canvas changes");
+	Check(change_ordered && change_sized, "across the canvas changes serials rise and sizes match a canvas");
+
+	// The sound path: a source with (silent) audio, so monitors are created, moved between devices,
+	// switched off by mute and on again, and one is still live when the engine stops. Nothing is
+	// heard: every sample is zero.
+	engine.setTestPattern(640, 360, 30, true);
+	std::printf("sound: the test pattern with silent audio is the source\n");
+	const uint64_t audio_handoffs_before = tap.handoffs();
+	const bool audio_frames =
+		WaitFor([&] {
+			while (tap.pop(&message)) {
+			}
+			return tap.handoffs() - audio_handoffs_before >= 10;
+		}, 3000);
+	Check(audio_frames, "the test pattern with audio publishes frames");
+	bool frames_throughout = true;
+	auto sound_step = [&](const std::string &name, const std::function<void()> &step) {
+		step();
+		const uint64_t before_step = tap.handoffs();
+		const DWORD start = GetTickCount();
+		while (GetTickCount() - start < 300) {
+			while (tap.pop(&message)) {
+			}
+			Sleep(5);
+		}
+		const uint64_t published_after = tap.handoffs() - before_step;
+		std::printf("sound: %s: %llu frames published in the next 300 ms\n", name.c_str(),
+			    (unsigned long long)published_after);
+		frames_throughout = frames_throughout && published_after >= 5;
+	};
+	sound_step("setMuted(false)", [&] { engine.setMuted(false); });
+	sound_step("setVolume(40)", [&] { engine.setVolume(40); });
+	for (size_t i = 0; i < monitors.size() && i < 3; ++i) {
+		const yavcu::AudioDevice device = monitors[i];
+		sound_step("setMonitorDevice(\"" + device.name + "\")",
+			   [&] { engine.setMonitorDevice(device.name, device.id); });
+	}
+	sound_step("setMonitorDevice(\"Default\")", [&] { engine.setMonitorDevice("Default", "default"); });
+	sound_step("setMuted(true)", [&] { engine.setMuted(true); });
+	sound_step("setMuted(false)", [&] { engine.setMuted(false); });
+	Check(frames_throughout, "frames keep being published through every sound step (at least 5 in 300 ms each)");
 
 	engine.clearCapture();
 	Check(!engine.hasSource(), "no source after clearCapture");
+	uint32_t generation_before_stop = 0;
+	tap.withRing([&](const yavcu::RingInfo &ring) { generation_before_stop = ring.generation; });
 	engine.stop();
 	Check(!engine.running(), "engine stops");
+	uint32_t generation_after_stop = 0;
+	bool handles_null = true;
+	tap.withRing([&](const yavcu::RingInfo &ring) {
+		generation_after_stop = ring.generation;
+		for (void *handle : ring.handles)
+			handles_null = handles_null && handle == nullptr;
+	});
+	std::printf("ring generation: %u before stop, %u after\n", generation_before_stop, generation_after_stop);
+	Check(generation_after_stop > generation_before_stop && handles_null,
+	      "after stop the ring generation has risen again and every handle is null");
+
+	// The engine writes the leak count to its log on stop.
+	std::string leak_line;
+	FILE *log = nullptr;
+	if (fopen_s(&log, log_path.c_str(), "r") == 0 && log) {
+		char text[4096];
+		while (std::fgets(text, sizeof(text), log)) {
+			if (std::strstr(text, "Number of memory leaks:"))
+				leak_line = text;
+		}
+		std::fclose(log);
+	}
+	while (!leak_line.empty() && (leak_line.back() == '\n' || leak_line.back() == '\r'))
+		leak_line.pop_back();
+	std::printf("log: %s\n", leak_line.empty() ? "(no leak count found)" : leak_line.c_str());
+	Check(leak_line.size() > 3 && leak_line.compare(leak_line.size() - 3, 3, ": 0") == 0,
+	      "the engine stops with no memory leak");
 
 	const int folders_after = CountSubdirectories();
 	std::printf("folders in the program folder: %d before, %d after\n", folders_before, folders_after);

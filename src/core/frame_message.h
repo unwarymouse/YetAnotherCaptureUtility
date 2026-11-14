@@ -6,9 +6,22 @@
 
 namespace yavcu {
 
-constexpr uint32_t kRingSlots = 4;
+// Shared textures in the producer's ring. Up to kRingSlots - 2 of them may hold a frame whose GPU copy
+// has not finished yet; those are never written until their frame is published.
+constexpr uint32_t kRingSlots = 6;
 
 // One finished frame, published by the engine side for the output stage.
+//
+// What a consumer may rely on:
+// - A message is usable only when its ring_generation equals the current ring's generation (read in
+//   IFrameSource::withRing) and the ring's handles are not null.
+// - When a message is published, its slot holds exactly that frame's finished picture. The producer
+//   then reuses the slot for a later frame: with a queue of 15 messages and 6 slots, only the newest
+//   queued messages still name slots that hold their own frame. A consumer that takes the newest
+//   message is safe; one that uses an older message must check that no newer message names the same
+//   slot.
+// - Messages arrive in serial order (serials rise strictly). Serials have gaps where frames were
+//   picked up but skipped.
 struct FrameMessage {
 	uint32_t ring_generation = 0; // which ring the slot belongs to
 	uint32_t slot = 0;            // index into the ring
@@ -34,12 +47,22 @@ struct RingInfo {
 // What the output stage needs from the frame producer.
 class IFrameSource {
 public:
+	// Frame loss on the producer side, counted since the producer was created.
+	struct SourceLoss {
+		uint64_t skipped = 0;       // picked up but not published (queue full, pending overflow)
+		uint64_t late = 0;          // published on a later tick (not lost)
+		uint64_t upstream_gaps = 0; // lost before the tap saw them (estimated from timestamps)
+		bool device_lost = false;   // the engine's graphics device was removed
+	};
+
 	virtual ~IFrameSource() = default;
 	virtual bool pop(FrameMessage *message) = 0;
 	// Win32 auto-reset event that is set after every published frame.
 	virtual void *frameEvent() const = 0;
 	// Calls fn with the current ring while the ring cannot be replaced.
 	virtual void withRing(const std::function<void(const RingInfo &)> &fn) = 0;
+	// Safe to call from any thread.
+	virtual SourceLoss loss() const = 0;
 };
 
 } // namespace yavcu

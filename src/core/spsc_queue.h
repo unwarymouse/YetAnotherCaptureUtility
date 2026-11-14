@@ -12,6 +12,17 @@ template <class T, std::size_t N> class SpscQueue {
 	static_assert(N >= 2, "SpscQueue needs N >= 2 to hold any item");
 
 public:
+	static constexpr std::size_t kCapacity = N - 1; // the most items the queue holds
+
+	// Producer thread only: the number of queued items. The consumer may pop at the same time, so
+	// the true number can only be smaller than the one returned, never larger.
+	std::size_t size() const
+	{
+		const std::size_t head = head_.load(std::memory_order_relaxed);
+		const std::size_t tail = tail_.load(std::memory_order_acquire);
+		return (head + N - tail) % N;
+	}
+
 	// Producer thread only: true when a push would fail. With one producer, room seen here
 	// stays until that producer pushes, because the consumer can only make more room.
 	bool full() const

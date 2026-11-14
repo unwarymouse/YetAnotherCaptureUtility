@@ -110,11 +110,11 @@ bool CollectAudioDevice(void *data, const char *name, const char *id)
 struct Engine::Impl {
 	std::atomic<bool> running{false}; // read by log() on other threads
 	obs_source_t *source = nullptr;
-	bool source_is_capture = false;
 	uint32_t canvas_w = 1920;
 	uint32_t canvas_h = 1080;
 	int volume = 100;
 	bool muted = false;
+	bool video_failed = false; // the canvas could neither be changed nor restored
 	FrameTap tap;
 
 	void applyAudio()
@@ -132,11 +132,10 @@ struct Engine::Impl {
 		obs_source_set_monitoring_enabled(source, !muted);
 	}
 
-	void setSource(obs_source_t *new_source, bool is_capture)
+	void setSource(obs_source_t *new_source)
 	{
 		clearSource();
 		source = new_source;
-		source_is_capture = is_capture;
 		tap.attachTo(source);
 		obs_set_output_source(0, source);
 		applyAudio();
@@ -153,7 +152,6 @@ struct Engine::Impl {
 			obs_source_set_monitoring_enabled(source, false);
 		obs_source_release(source);
 		source = nullptr;
-		source_is_capture = false;
 		// The release only queues the destroy. Wait for it: a DirectShow source's destroy ends its
 		// graph and thread, so a new source on the same device does not find it in use.
 		obs_wait_for_destroy_queue();
@@ -275,18 +273,16 @@ void Engine::setCapture(const CaptureConfig &config)
 {
 	if (!d->running)
 		return;
+	// First, so the old capture has ended (and released its device) before the new one opens it.
+	d->clearSource();
 	obs_data_t *settings = DshowSettings(config);
-	if (d->source && d->source_is_capture) {
-		obs_source_update(d->source, settings);
-	} else {
-		obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
-		if (source)
-			d->setSource(source, true);
-	}
+	obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
 	obs_data_release(settings);
+	if (source)
+		d->setSource(source);
 }
 
-void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps)
+void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio)
 {
 	if (!d->running)
 		return;
@@ -295,12 +291,16 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps)
 	obs_data_set_int(settings, "width", width);
 	obs_data_set_int(settings, "height", height);
 	obs_data_set_int(settings, "fps", fps);
-	obs_source_t *source = obs_source_create("yavcu_test_pattern", "test pattern", settings, nullptr);
+	obs_data_set_bool(settings, "audio", with_audio);
+	// libobs reads a source type's output flags from its registration, so the audio variant is a
+	// second type (see RegisterTestPattern).
+	obs_source_t *source = obs_source_create(with_audio ? kTestPatternAudioId : kTestPatternId, "test pattern",
+						 settings, nullptr);
 	obs_data_release(settings);
 	if (!source)
 		return;
 	obs_source_set_async_unbuffered(source, true);
-	d->setSource(source, false);
+	d->setSource(source);
 }
 
 void Engine::clearCapture()
@@ -327,18 +327,36 @@ bool Engine::sourceSize(uint32_t *width, uint32_t *height) const
 	return true;
 }
 
-void Engine::setCanvasSize(uint32_t width, uint32_t height)
+bool Engine::setCanvasSize(uint32_t width, uint32_t height)
 {
 	if (!d->running || !width || !height)
-		return;
-	if (width == d->canvas_w && height == d->canvas_h)
-		return;
-	if (ResetVideo(width, height) == OBS_VIDEO_SUCCESS) {
+		return false;
+	if (width == d->canvas_w && height == d->canvas_h && !d->video_failed)
+		return false;
+	const int result = ResetVideo(width, height);
+	if (result == OBS_VIDEO_SUCCESS) {
 		d->canvas_w = width;
 		d->canvas_h = height;
-	} else {
-		blog(LOG_WARNING, "Could not change the canvas to %ux%u", width, height);
+		d->video_failed = false;
+		return true;
 	}
+	blog(LOG_WARNING, "Could not change the canvas to %ux%u: %s", width, height, VideoErrorText(result));
+	const int restored = ResetVideo(d->canvas_w, d->canvas_h);
+	if (restored == OBS_VIDEO_SUCCESS) {
+		d->video_failed = false;
+		blog(LOG_WARNING, "The canvas stays at %ux%u", d->canvas_w, d->canvas_h);
+		return false;
+	}
+	d->clearSource();
+	d->video_failed = true;
+	blog(LOG_ERROR, "Could not restore the canvas to %ux%u either (%s); video has stopped", d->canvas_w,
+	     d->canvas_h, VideoErrorText(restored));
+	return false;
+}
+
+bool Engine::videoFailed() const
+{
+	return d->video_failed;
 }
 
 std::vector<AudioDevice> Engine::monitorDevices() const

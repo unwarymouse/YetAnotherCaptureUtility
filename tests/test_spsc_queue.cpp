@@ -45,6 +45,33 @@ TEST(queue_full_is_true_only_when_a_push_would_fail)
 	CHECK(!q.full());
 }
 
+TEST(queue_size_counts_the_items_also_after_wrapping)
+{
+	yavcu::SpscQueue<int, 4> q;
+	CHECK_EQ(q.size(), 0u);
+	int v = 0;
+	// Several rounds, so head and tail wrap past the end of the storage.
+	for (int round = 0; round < 5; ++round) {
+		CHECK(q.push(1));
+		CHECK_EQ(q.size(), 1u);
+		CHECK(q.push(2));
+		CHECK_EQ(q.size(), 2u);
+		CHECK(q.push(3));
+		CHECK_EQ(q.size(), 3u); // N - 1 items: full
+		CHECK(q.full());
+		CHECK(q.pop(v));
+		CHECK_EQ(q.size(), 2u);
+		CHECK(q.pop(v));
+		CHECK(q.pop(v));
+		CHECK_EQ(q.size(), 0u);
+		CHECK(q.push(4)); // leave one item, so the next round starts one place further on
+		CHECK_EQ(q.size(), 1u);
+		CHECK(q.pop(v));
+		CHECK_EQ(q.size(), 0u);
+	}
+	CHECK_EQ((yavcu::SpscQueue<int, 16>::kCapacity), 15u);
+}
+
 TEST(queue_passes_every_item_between_two_threads)
 {
 	yavcu::SpscQueue<int, 64> q;

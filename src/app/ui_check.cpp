@@ -383,24 +383,32 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	RunFor(2000); // warm up
 	const StatsSnapshot before = window.stats();
 	const uint64_t skipped_before = engine.tap().skipped();
+	const uint64_t handoffs_before = engine.tap().handoffs();
+	const uint64_t late_before = engine.tap().late();
 	RunFor(options.seconds * 1000);
 	const StatsSnapshot after = window.stats();
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
 	const quint64 stage_dropped = after.dropped - before.dropped;
 	const quint64 tap_skipped = engine.tap().skipped() - skipped_before;
+	const quint64 handoffs = engine.tap().handoffs() - handoffs_before;
+	const quint64 tap_late = engine.tap().late() - late_before;
 	const quint64 dropped = stage_dropped + tap_skipped;
 
 	const QStringList status = window.statusTexts();
 	Line(QStringLiteral("title: %1").arg(window.windowTitle()));
 	Line(QStringLiteral("menus: %1").arg(window.menuTitles().join(", ")));
 	Line(QStringLiteral("status: %1").arg(status.join(" | ")));
-	Line(QStringLiteral("%1 seconds: %2 presented, %3 dropped, jitter %4 ms, delay %5 ms")
+	Line(QStringLiteral("%1 seconds: %2 handed off, %3 presented, %4 dropped, jitter %5 ms, delay %6 ms, "
+			    "frame tap: %7 skipped, %8 late")
 		     .arg(options.seconds)
+		     .arg(handoffs)
 		     .arg(presented)
 		     .arg(dropped)
 		     .arg(after.jitter_ms, 0, 'f', 2)
-		     .arg(after.delay_ms, 0, 'f', 2));
+		     .arg(after.delay_ms, 0, 'f', 2)
+		     .arg(tap_skipped)
+		     .arg(tap_late));
 	if (options.live) {
 		Line(QStringLiteral("dropped in the %1 seconds: %2 by the output stage, %3 skipped by the frame tap")
 			     .arg(options.seconds)
