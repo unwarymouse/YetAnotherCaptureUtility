@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <QRect>
+#include <QString>
+
+class MainWindow;
+class QLabel;
+class QWidget;
+
+namespace yavcu {
+class Engine;
+struct Settings;
+} // namespace yavcu
+
+// The parts of the UI check; RunUiCheck (ui_check.cpp) runs them in this order. Each writes its lines
+// and checks through the report harness (check_harness.h).
+namespace uicheck {
+
+// The name of the window's focus widget (its object name, else its class), "(none)" without one.
+QString FocusName(const QWidget &window);
+
+// Window checks, test-pattern mode: restarts with and without frames, the focus on the message and
+// picture pages and while the menu bar has it, zoom without a picture, device changes, the capture
+// field while a capture starts, fullscreen, maximize and zoom. `message` is the capture message
+// label; `rate` the chosen frame rate.
+void CheckWindowBehaviour(yavcu::Engine &engine, MainWindow &window, QLabel *message, double rate);
+// File > Capture Device: its place and shortcut; in test-pattern mode it must do nothing.
+void CheckCaptureDeviceEntry(MainWindow &window, bool live);
+// Test-pattern mode, after the check's window closed: a saved geometry entirely off screen gives a
+// window inside its screen at the default size (default_frame, measured on the check's window).
+void CheckOffScreenGeometry(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder,
+			    const QRect &default_frame);
+
+// Audio checks: the volume, mute and output device menus, and (test-pattern mode) the sound path.
+void CheckAudio(yavcu::Engine &engine, MainWindow &window, bool live);
+
+// Dialog checks: the Capture Device dialog's controls, names, tab order, lists, cache and keys.
+void CheckDeviceDialog(yavcu::Engine &engine, MainWindow &window);
+
+// Live checks, after the measuring period: three switches to another resolution (or rate) and back,
+// then the dialog's list query ten times while frames flow.
+void CheckRestarts(yavcu::Engine &engine, MainWindow &window);
+void CheckEnumeration(yavcu::Engine &engine, MainWindow &window);
+
+} // namespace uicheck
