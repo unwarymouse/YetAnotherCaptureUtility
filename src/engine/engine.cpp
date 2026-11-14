@@ -132,13 +132,11 @@ struct Engine::Impl {
 		obs_source_set_monitoring_enabled(source, !muted);
 	}
 
-	// nominal_interval_ns: the source's frame interval when known, 0 when not (for the frame tap's
-	// upstream gap estimate).
-	void setSource(obs_source_t *new_source, uint64_t nominal_interval_ns)
+	void setSource(obs_source_t *new_source)
 	{
 		clearSource();
 		source = new_source;
-		tap.attachTo(source, nominal_interval_ns);
+		tap.attachTo(source);
 		obs_set_output_source(0, source);
 		applyAudio();
 	}
@@ -280,13 +278,8 @@ void Engine::setCapture(const CaptureConfig &config)
 	obs_data_t *settings = DshowSettings(config);
 	obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
 	obs_data_release(settings);
-	// win-dshow uses the chosen interval only with a chosen resolution; otherwise, and for "highest"
-	// (0) or "match output" (-1), the device picks its default rate, which is not known here.
-	const uint64_t nominal_ns = !config.resolution.empty() && config.frame_interval > 0
-					    ? (uint64_t)config.frame_interval * 100ull // 100 ns units
-					    : 0;
 	if (source)
-		d->setSource(source, nominal_ns);
+		d->setSource(source);
 }
 
 void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio)
@@ -307,7 +300,7 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 	if (!source)
 		return;
 	obs_source_set_async_unbuffered(source, true);
-	d->setSource(source, fps ? 1'000'000'000ull / fps : 0);
+	d->setSource(source);
 }
 
 void Engine::clearCapture()

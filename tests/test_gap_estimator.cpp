@@ -41,12 +41,9 @@ TEST(gaps_steady_stream_counts_nothing)
 {
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, k30, 0, 300);
-	GapEstimator nominal;
-	nominal.reset(k30);
-	CHECK_EQ(Feed(nominal, ts), 0ull);
-	GapEstimator learning;
-	learning.reset();
-	CHECK_EQ(Feed(learning, ts), 0ull);
+	GapEstimator gaps;
+	gaps.reset();
+	CHECK_EQ(Feed(gaps, ts), 0ull);
 }
 
 TEST(gaps_one_missing_frame_counts_one)
@@ -54,7 +51,7 @@ TEST(gaps_one_missing_frame_counts_one)
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, k30, 0, 60, {30});
 	GapEstimator gaps;
-	gaps.reset(k30);
+	gaps.reset();
 	CHECK_EQ(Feed(gaps, ts), 1ull);
 }
 
@@ -63,7 +60,7 @@ TEST(gaps_two_missing_frames_in_a_row_count_two)
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, k30, 0, 60, {30, 31});
 	GapEstimator gaps;
-	gaps.reset(k30);
+	gaps.reset();
 	CHECK_EQ(Feed(gaps, ts), 2ull);
 }
 
@@ -74,12 +71,9 @@ TEST(gaps_one_early_timestamp_does_not_make_later_frames_count)
 	AddGrid(&ts, kStart, k30, 0, 20);
 	ts.push_back(kStart + 19 * k30 + k30 * 2 / 3);
 	AddGrid(&ts, kStart, k30, 21, 300);
-	GapEstimator learning;
-	learning.reset();
-	CHECK_EQ(Feed(learning, ts), 0ull);
-	GapEstimator nominal;
-	nominal.reset(k30);
-	CHECK_EQ(Feed(nominal, ts), 0ull);
+	GapEstimator gaps;
+	gaps.reset();
+	CHECK_EQ(Feed(gaps, ts), 0ull);
 }
 
 TEST(gaps_an_interruption_of_ten_seconds_counts_nothing)
@@ -87,17 +81,13 @@ TEST(gaps_an_interruption_of_ten_seconds_counts_nothing)
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, k30, 0, 30);
 	AddGrid(&ts, kStart + 10'000'000'000ull, k30, 30, 300);
-	GapEstimator nominal;
-	nominal.reset(k30);
-	CHECK_EQ(Feed(nominal, ts), 0ull);
-	GapEstimator learning;
-	learning.reset();
-	CHECK_EQ(Feed(learning, ts), 0ull);
+	GapEstimator gaps;
+	gaps.reset();
+	CHECK_EQ(Feed(gaps, ts), 0ull);
 	// Counting resumes once the estimator has learned again.
 	std::vector<uint64_t> more;
 	AddGrid(&more, kStart + 10'000'000'000ull, k30, 300, 340, {320});
-	CHECK_EQ(Feed(nominal, more), 1ull);
-	CHECK_EQ(Feed(learning, more), 1ull);
+	CHECK_EQ(Feed(gaps, more), 1ull);
 }
 
 TEST(gaps_more_than_ten_intervals_is_an_interruption)
@@ -106,7 +96,7 @@ TEST(gaps_more_than_ten_intervals_is_an_interruption)
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, k5994, 0, 60, {30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40});
 	GapEstimator gaps;
-	gaps.reset(k5994);
+	gaps.reset();
 	CHECK_EQ(Feed(gaps, ts), 0ull);
 }
 
@@ -117,13 +107,13 @@ TEST(gaps_more_than_250_ms_is_an_interruption)
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, interval, 0, 40, {20, 21});
 	GapEstimator gaps;
-	gaps.reset(interval);
+	gaps.reset();
 	CHECK_EQ(Feed(gaps, ts), 0ull);
 }
 
 TEST(gaps_learning_counts_nothing_for_eight_deltas_then_finds_a_missing_frame)
 {
-	// Without a nominal interval: a gap in the first eight deltas is not counted, a later one is.
+	// A gap in the first eight deltas is not counted, a later one is.
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, k30, 0, 40, {3, 30});
 	GapEstimator gaps;
@@ -142,12 +132,9 @@ TEST(gaps_a_backwards_or_repeated_timestamp_counts_nothing)
 	AddGrid(&ts, kStart, k30, 30, 60);
 	ts.push_back(kStart + 59 * k30); // repeated
 	AddGrid(&ts, kStart, k30, 60, 120);
-	GapEstimator nominal;
-	nominal.reset(k30);
-	CHECK_EQ(Feed(nominal, ts), 0ull);
-	GapEstimator learning;
-	learning.reset();
-	CHECK_EQ(Feed(learning, ts), 0ull);
+	GapEstimator gaps;
+	gaps.reset();
+	CHECK_EQ(Feed(gaps, ts), 0ull);
 }
 
 TEST(gaps_ntsc_rates_with_jitter_count_nothing)
@@ -158,25 +145,32 @@ TEST(gaps_ntsc_rates_with_jitter_count_nothing)
 		std::vector<uint64_t> ts;
 		for (int n = 0; n < 1000; ++n)
 			ts.push_back((uint64_t)((int64_t)(kStart + (uint64_t)n * interval) + jitter(random)));
-		GapEstimator nominal;
-		nominal.reset(interval);
-		CHECK_EQ(Feed(nominal, ts), 0ull);
-		GapEstimator learning;
-		learning.reset();
-		CHECK_EQ(Feed(learning, ts), 0ull);
+		GapEstimator gaps;
+		gaps.reset();
+		CHECK_EQ(Feed(gaps, ts), 0ull);
 	}
+}
+
+TEST(gaps_a_stream_at_half_the_expected_rate_counts_nothing)
+{
+	// 60 fps chosen, 30 fps delivered: the interval comes from the stream, so no frame is a gap.
+	std::vector<uint64_t> ts;
+	AddGrid(&ts, kStart, 2 * k5994, 0, 300);
+	GapEstimator gaps;
+	gaps.reset();
+	CHECK_EQ(Feed(gaps, ts), 0ull);
 }
 
 TEST(gaps_reset_starts_over)
 {
 	GapEstimator gaps;
-	gaps.reset(k30);
+	gaps.reset();
 	std::vector<uint64_t> ts;
 	AddGrid(&ts, kStart, k30, 0, 30);
 	CHECK_EQ(Feed(gaps, ts), 0ull);
 	// A new source at another rate and clock: the first frames after the reset are not compared with
 	// the old source's last timestamp.
-	gaps.reset(k5994);
+	gaps.reset();
 	std::vector<uint64_t> next;
 	AddGrid(&next, kStart + 2 * k30, k5994, 0, 60, {40});
 	CHECK_EQ(Feed(gaps, next), 1ull);

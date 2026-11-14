@@ -130,9 +130,6 @@ struct FrameTap::Impl {
 	// release/acquire pair orders it), so a pickup stamped with the current epoch is always of the
 	// current source. This needs no new lock on the graphics thread's path.
 	std::atomic<uint32_t> epoch{0};
-	// The attached source's nominal frame interval, written by attachTo before the filter is added
-	// and read by the filter when it sees a new epoch.
-	std::atomic<uint64_t> nominal_interval_ns{0};
 	std::atomic<uint32_t> force_late{0}; // see forceLateCopiesForCheck
 
 	// Owner thread.
@@ -499,12 +496,12 @@ struct FrameTap::Impl {
 	// keeps only its newest queued frame at each tick (the unbuffered branch of ready_async_frame in
 	// libobs/obs-source.c), so two capture frames inside one engine tick lose one without any counter
 	// moving. GapEstimator judges that from the capture timestamps; it starts over when the tap is
-	// attached to a source (a new epoch), with that source's nominal interval.
+	// attached to a source (a new epoch) and learns the interval from the stream.
 	void countUpstreamGaps(uint64_t timestamp, uint32_t current_epoch)
 	{
 		if (current_epoch != gap_epoch) {
 			gap_epoch = current_epoch;
-			gaps.reset(nominal_interval_ns.load(std::memory_order_acquire));
+			gaps.reset();
 		}
 		const uint64_t missing = gaps.onFrame(timestamp);
 		if (missing)
@@ -787,14 +784,11 @@ void FrameTap::uninstall()
 	d->installed = false;
 }
 
-void FrameTap::attachTo(void *source, uint64_t nominal_interval_ns)
+void FrameTap::attachTo(void *source)
 {
 	detach(); // also starts a new epoch, which resets the upstream gap estimate
 	if (!d->filter || !source)
 		return;
-	// Read by the filter at its first frame of the new epoch. obs_source_filter_add takes the filter
-	// mutex that the tick holds while it runs the filters, which also orders this store before it.
-	d->nominal_interval_ns.store(nominal_interval_ns, std::memory_order_release);
 	d->attached = static_cast<obs_source_t *>(source);
 	obs_source_filter_add(d->attached, d->filter);
 }

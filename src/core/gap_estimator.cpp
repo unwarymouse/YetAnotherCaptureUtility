@@ -10,9 +10,8 @@ constexpr uint64_t kInterruptionIntervals = 10;      // ... and above this many 
 
 } // namespace
 
-void GapEstimator::reset(uint64_t nominal_interval_ns)
+void GapEstimator::reset()
 {
-	nominal_ = nominal_interval_ns;
 	have_prev_ = false;
 	prev_ = 0;
 	restartLearning();
@@ -27,8 +26,6 @@ void GapEstimator::restartLearning()
 
 uint64_t GapEstimator::interval() const
 {
-	if (nominal_)
-		return nominal_;
 	if (!history_count_)
 		return 0;
 	std::array<uint64_t, kHistory> sorted = history_;

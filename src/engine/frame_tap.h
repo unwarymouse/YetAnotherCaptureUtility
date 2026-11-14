@@ -34,9 +34,7 @@ public:
 	void uninstall(); // before obs_shutdown
 	// True only when the frame event, the filter and the callbacks all exist.
 	bool installed() const;
-	// nominal_interval_ns: the source's frame interval when known (0 = unknown, learned from the
-	// timestamps), for the upstream gap estimate.
-	void attachTo(void *source, uint64_t nominal_interval_ns = 0);
+	void attachTo(void *source);
 	void detach();
 
 	// For the engine check only: the next `count` frames take the late path. Each skips the on-time
