@@ -738,8 +738,13 @@ void MainWindow::setZoom(int percent)
 		if (serial != zoom_serial_)
 			return; // a newer zoom was asked for
 		const QSize reached = stack_->size();
-		if (qAbs(reached.width() - target.width()) <= 1 && qAbs(reached.height() - target.height()) <= 1)
+		const int dw = reached.width() - target.width();
+		const int dh = reached.height() - target.height();
+		if (qAbs(dw) <= 1 && qAbs(dh) <= 1)
 			announceAlways(tr("Zoom %1 %").arg(percent));
+		else if (dw >= -1 && dh >= -1) // larger than asked for: the window's minimum size
+			announceAlways(tr("Zoom %1 % is smaller than the window can be; the window is as small as it can be.")
+					       .arg(percent));
 		else
 			announceAlways(tr("Zoom %1 % does not fit this screen; the window is as large as the screen allows.")
 					       .arg(percent));

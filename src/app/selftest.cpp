@@ -11,6 +11,7 @@
 #include <vector>
 #include "app/foreground_watch.h"
 #include "core/clock.h"
+#include "core/geometry.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/d3d11_presenter.h"
@@ -195,6 +196,8 @@ void CheckPresentedPicture(OutputStage &stage)
 	} else {
 		Line("presented picture: no frame was captured within 2 seconds");
 	}
+	Check(captured && picture.width == 640 && picture.height == 360,
+	      "the presented picture is 640x360, the back buffer's size");
 	Check(captured && IsBackground(picture.at(picture.width / 10, picture.height / 10)),
 	      "the presented picture has the pattern's background colour at 10 % of its width and height");
 	Check(captured && white * 20 >= picture.width && white * 100 <= picture.width * 15,
@@ -205,20 +208,33 @@ void CheckPresentedPicture(OutputStage &stage)
 	stage.setKeepAspect(true);
 	PumpFor(300);
 	Picture bars;
-	const bool bars_captured = CapturePicture(stage, &bars);
+	const bool bars_captured = CapturePicture(stage, &bars) && bars.width == 400 && bars.height == 300;
+	// Where the 640x360 picture lies in the 400x300 back buffer: 400x225 at (0,37).
+	const Rect fit = FitRect(640, 360, 400, 300, true);
+	const uint32_t first_row = (uint32_t)fit.y;
+	bool edges = false;
 	if (bars_captured) {
+		edges = first_row >= 1 && IsBackground(bars.at((uint32_t)fit.x, first_row)) &&
+			IsBackground(bars.at((uint32_t)(fit.x + fit.w - 1), first_row)) &&
+			IsBlack(bars.at(bars.width / 2, first_row - 1));
 		std::snprintf(line, sizeof(line),
-			      "presented picture %ux%u with keep-aspect on: top row black %s, bottom row black %s, centre %s",
+			      "presented picture %ux%u with keep-aspect on: top row black %s, bottom row black %s, centre %s; "
+			      "picture %dx%d at (%d,%d): first row %s and %s, row above %s",
 			      bars.width, bars.height, RowIs(bars, 0, IsBlack) ? "yes" : "no",
 			      RowIs(bars, bars.height - 1, IsBlack) ? "yes" : "no",
-			      PixelText(bars, bars.width / 2, bars.height * 2 / 5).c_str());
+			      PixelText(bars, bars.width / 2, bars.height * 2 / 5).c_str(), fit.w, fit.h, fit.x, fit.y,
+			      PixelText(bars, (uint32_t)fit.x, first_row).c_str(),
+			      PixelText(bars, (uint32_t)(fit.x + fit.w - 1), first_row).c_str(),
+			      first_row >= 1 ? PixelText(bars, bars.width / 2, first_row - 1).c_str() : "(none)");
 		Line(line);
 	} else {
-		Line("presented picture with keep-aspect on: no frame was captured within 2 seconds");
+		Line("presented picture with keep-aspect on: no 400x300 frame was captured within 2 seconds");
 	}
-	Check(bars_captured && bars.width == 400 && bars.height == 300 && RowIs(bars, 0, IsBlack) &&
-		      RowIs(bars, bars.height - 1, IsBlack),
+	Check(bars_captured, "with keep-aspect on, the presented picture is 400x300, the resized back buffer's size");
+	Check(bars_captured && RowIs(bars, 0, IsBlack) && RowIs(bars, bars.height - 1, IsBlack),
 	      "in a 400x300 back buffer with keep-aspect on, the top and bottom rows are black bars");
+	Check(edges, "in a 400x300 back buffer with keep-aspect on, the picture's first row has the background colour at "
+		     "both ends and the row above it is black (a 400x225 picture at (0,37))");
 	Check(bars_captured && IsBackground(bars.at(bars.width / 2, bars.height * 2 / 5)),
 	      "in a 400x300 back buffer with keep-aspect on, the centre has the background colour");
 
@@ -226,6 +242,8 @@ void CheckPresentedPicture(OutputStage &stage)
 	PumpFor(300);
 	Picture filled;
 	const bool filled_captured = CapturePicture(stage, &filled);
+	Check(filled_captured && filled.width == 400 && filled.height == 300,
+	      "with keep-aspect off, the presented picture is 400x300, the resized back buffer's size");
 	if (filled_captured) {
 		std::snprintf(line, sizeof(line), "presented picture %ux%u with keep-aspect off: top row %s, pixel %s",
 			      filled.width, filled.height, RowIs(filled, 0, IsBackground) ? "background" : "not background",

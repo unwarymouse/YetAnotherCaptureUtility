@@ -5,7 +5,9 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImage>
+#include <QScreen>
 #include <QTimer>
 #include <cstdio>
 #include <vector>
@@ -130,8 +132,47 @@ void CheckForeground(const ForegroundWatch &watch)
 	Check(watch.installed() && taken.isEmpty(), QStringLiteral("no window of the check took the keyboard focus"));
 }
 
+namespace {
+
+// The picture widget's client size in pixels (the size its back buffer must have).
+QSize PictureWidgetPixels(MainWindow &window)
+{
+	RECT client = {};
+	if (QWidget *picture = window.findChild<QWidget *>(QStringLiteral("capturePicture")))
+		GetClientRect(reinterpret_cast<HWND>(picture->winId()), &client);
+	return QSize((int)client.right, (int)client.bottom);
+}
+
+void CheckSizes(const QString &label, const QSize &widget, uint32_t width, uint32_t height)
+{
+	Line(QStringLiteral("%1picture widget %2x%3 pixels, presented picture %4x%5")
+		     .arg(label)
+		     .arg(widget.width())
+		     .arg(widget.height())
+		     .arg(width)
+		     .arg(height));
+	Check(widget.width() == (int)width && widget.height() == (int)height,
+	      QStringLiteral("%1the presented picture has the picture widget's size in pixels").arg(label));
+}
+
+} // namespace
+
+void CheckPictureSize(MainWindow &window, const QString &label)
+{
+	std::vector<uint8_t> bgra;
+	uint32_t width = 0, height = 0;
+	if (!window.captureFrameForCheck(&bgra, &width, &height, 3000) || !width || !height) {
+		Line(QStringLiteral("%1presented picture: no frame was captured within 3 seconds").arg(label));
+		Check(false, QStringLiteral("%1the presented picture has the picture widget's size in pixels").arg(label));
+		return;
+	}
+	CheckSizes(label, PictureWidgetPixels(window), width, height);
+}
+
 void CheckPresentedPicture(MainWindow &window, const QString &png_path, const QString &label)
 {
+	// An older picture must not stand in for this one if the capture or the save fails.
+	QFile::remove(png_path);
 	std::vector<uint8_t> bgra;
 	uint32_t width = 0, height = 0;
 	const bool captured = window.captureFrameForCheck(&bgra, &width, &height, 3000) && width && height;
@@ -141,7 +182,6 @@ void CheckPresentedPicture(MainWindow &window, const QString &png_path, const QS
 		return;
 	}
 	const QImage image(bgra.data(), (int)width, (int)height, (int)width * 4, QImage::Format_RGB32);
-	QFile::remove(png_path);
 	const bool saved = image.save(png_path, "PNG");
 
 	// The picture area: where the source picture is drawn inside the back buffer (without the bars).
@@ -176,19 +216,30 @@ void CheckPresentedPicture(MainWindow &window, const QString &png_path, const QS
 		     .arg(count ? sum / (double)count : 0.0, 0, 'f', 1)
 		     .arg(YesNo(one_colour), QDir::toNativeSeparators(png_path), YesNo(saved)));
 	Check(count > 0 && !one_colour, QStringLiteral("%1the presented picture is not blank").arg(label));
+	Check(saved, QStringLiteral("%1the presented picture was saved as %2").arg(label, QDir::toNativeSeparators(png_path)));
 
 	// The back buffer must have the picture widget's own size; a smaller one is stretched to it, blurred.
-	RECT client = {};
-	if (QWidget *picture = window.findChild<QWidget *>(QStringLiteral("capturePicture")))
-		GetClientRect(reinterpret_cast<HWND>(picture->winId()), &client);
-	Line(QStringLiteral("%1picture widget %2x%3 pixels, presented picture %4x%5")
-		     .arg(label)
-		     .arg(client.right)
-		     .arg(client.bottom)
-		     .arg(width)
-		     .arg(height));
-	Check((LONG)width == client.right && (LONG)height == client.bottom,
-	      QStringLiteral("%1the presented picture has the picture widget's size in pixels").arg(label));
+	CheckSizes(label, PictureWidgetPixels(window), width, height);
+}
+
+void Report(const std::vector<yavcu::RuleLine> &lines)
+{
+	for (const yavcu::RuleLine &line : lines) {
+		const QString text = QString::fromStdString(line.text);
+		if (line.kind == yavcu::RuleLine::Kind::Info)
+			Line(text);
+		else
+			Check(line.kind == yavcu::RuleLine::Kind::Pass, text);
+	}
+}
+
+void MonitorOf(const QWidget &window, std::string *name, double *refresh_hz)
+{
+	const QScreen *screen = window.screen();
+	*name = screen ? screen->name().toStdString() : std::string();
+	if (screen && screen == QGuiApplication::primaryScreen())
+		*name += " (primary)";
+	*refresh_hz = screen ? screen->refreshRate() : 0.0;
 }
 
 } // namespace check

@@ -22,8 +22,8 @@ namespace yavcu {
 // - A rate drop without an interruption counts a bounded burst: each of the next kHistory / 2 = 16
 //   frames counts round(new interval / old interval) - 1 (16 frames when the rate halves), until
 //   the new interval is the median; nothing after that.
-// - Sustained loss of half the frames or more reads as a lower rate: once such deltas are the
-//   median, they are the interval and count nothing.
+// - A stream that steadily loses half or more of its frames is learned as the slower rate and counts
+//   nothing: once such deltas are the median, they are the interval.
 class GapEstimator {
 public:
 	void reset(); // forgets the stream: the interval is learned again

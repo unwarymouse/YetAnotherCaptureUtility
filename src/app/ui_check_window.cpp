@@ -12,8 +12,10 @@
 #include <QStackedWidget>
 #include <QTimer>
 #include <QWidget>
+#include <QWindow>
 #include <functional>
 #include "app/check_harness.h"
+#include "core/geometry.h"
 #include "core/settings.h"
 #include "engine/engine.h"
 #include "ui/main_window.h"
@@ -70,6 +72,28 @@ QString ActiveActionName(QMenuBar *bar)
 {
 	QAction *active = bar ? bar->activeAction() : nullptr;
 	return active ? active->text().remove(QLatin1Char('&')) : QStringLiteral("(none)");
+}
+
+// What View > Zoom percent should announce for the current picture, from the screen's available area
+// and the window's minimum size, as the window sizes itself: the window grows or shrinks by the
+// difference between the zoomed picture and the picture area now.
+QString ExpectedZoomText(MainWindow &window, int percent)
+{
+	const QSize source = window.sourceSize();
+	const Size zoomed = ZoomedSize(source.width(), source.height(), percent);
+	const qreal ratio = window.devicePixelRatioF();
+	const QSize target(qRound(zoomed.w / ratio), qRound(zoomed.h / ratio));
+	const QWidget *stack = window.findChild<QWidget *>(QStringLiteral("pictureStack"));
+	const QSize wanted = window.size() + (target - (stack ? stack->size() : QSize()));
+	const QMargins frame = window.windowHandle() ? window.windowHandle()->frameMargins() : QMargins();
+	const QSize room = window.screen() ? window.screen()->availableGeometry().size().shrunkBy(frame) : QSize();
+	if (wanted.width() > room.width() || wanted.height() > room.height())
+		return QStringLiteral("Zoom %1 % does not fit this screen; the window is as large as the screen allows.")
+			.arg(percent);
+	if (wanted.width() < window.minimumWidth() || wanted.height() < window.minimumHeight())
+		return QStringLiteral("Zoom %1 % is smaller than the window can be; the window is as small as it can be.")
+			.arg(percent);
+	return QStringLiteral("Zoom %1 %").arg(percent);
 }
 
 // From the message page: Alt, a restart whose picture arrives while the menu bar is in keyboard
@@ -342,12 +366,17 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 			const bool was_fullscreen = window.isFullScreen();
 			const QRect full_geometry = window.geometry();
 			const QRect screen_geometry = window.screen() ? window.screen()->geometry() : QRect();
+			// The back buffer follows every size change (the picture-size check of the default size,
+			// again in fullscreen, after it and after a zoom).
+			check::CheckPictureSize(window, QStringLiteral("in fullscreen: "));
 			zoom50->trigger();
 			fullscreen->trigger();
 			RunFor(500);
 			const QRect frame_after = window.frameGeometry();
+			check::CheckPictureSize(window, QStringLiteral("after leaving fullscreen: "));
 			zoom100->trigger();
 			RunFor(300);
+			check::CheckPictureSize(window, QStringLiteral("after Zoom 100 %: "));
 			Line(QStringLiteral("fullscreen and zoom announcements: %1").arg(Announcements().join(" | ")));
 			Check(Announcements() == QStringList({QStringLiteral("Zoom 50 %"),
 							      QStringLiteral("Fullscreen on. Escape leaves fullscreen."),
@@ -399,17 +428,17 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 			for (int i = 0; i < 30 && window.sourceSize() != QSize(1920, 1080); ++i)
 				RunFor(100);
 			Announcements().clear();
+			const QString expected100 = ExpectedZoomText(window, 100);
 			zoom100->trigger();
 			RunFor(400);
+			const QString expected50 = ExpectedZoomText(window, 50);
 			zoom50->trigger();
 			RunFor(400);
-			Line(QStringLiteral("zoom with a 1920x1080 picture: %1").arg(Announcements().join(" | ")));
-			Check(window.sourceSize() == QSize(1920, 1080) &&
-				      Announcements() ==
-					      QStringList({QStringLiteral("Zoom 100 % does not fit this screen; the window is "
-									  "as large as the screen allows."),
-							   QStringLiteral("Zoom 50 %")}),
-			      "Zoom 100 % of a picture the screen cannot hold says so; Zoom 50 % then fits");
+			const QRect available = window.screen() ? window.screen()->availableGeometry() : QRect();
+			Line(QStringLiteral("zoom with a 1920x1080 picture on a screen with %1 available: %2 (expected: %3 | %4)")
+				     .arg(RectText(available), Announcements().join(" | "), expected100, expected50));
+			Check(window.sourceSize() == QSize(1920, 1080) && Announcements() == QStringList({expected100, expected50}),
+			      "Zoom 100 % and Zoom 50 % of a 1920x1080 picture say whether it fits the screen's available area");
 			window.restartCaptureForCheck(); // back to the 640x360 pattern
 			RunFor(1500);
 
