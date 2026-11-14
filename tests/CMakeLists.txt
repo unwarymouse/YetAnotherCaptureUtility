@@ -20,3 +20,6 @@ add_test(NAME engine COMMAND yavcu_engine_check WORKING_DIRECTORY "${YAVCU_DIST}
 add_test(NAME selftest
   COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+add_test(NAME ui
+  COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt"
+  WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")

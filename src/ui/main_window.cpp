@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "ui/main_window.h"
+#include <windows.h>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QContextMenuEvent>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QUrl>
+#include "core/capture_defaults.h"
+#include "core/capture_text.h"
+#include "core/clock.h"
+#include "core/geometry.h"
+#include "engine/engine.h"
+#include "engine/frame_tap.h"
+#include "output/d3d11_presenter.h"
+#include "output/output_stage.h"
+#include "ui/video_widget.h"
+
+using namespace yavcu;
+
+static CaptureConfig ToConfig(const Settings &s)
+{
+	CaptureConfig c;
+	c.device_id = s.device_id.toStdString();
+	c.resolution = s.resolution.toStdString();
+	c.frame_interval = s.frame_interval;
+	c.video_format = s.video_format;
+	c.use_custom_audio = s.use_custom_audio;
+	c.audio_device_id = s.audio_device_id.toStdString();
+	return c;
+}
+
+MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &settings_path,
+		       const QString &data_folder, bool test_pattern)
+	: engine_(engine),
+	  settings_(settings),
+	  settings_path_(settings_path),
+	  data_folder_(data_folder),
+	  test_pattern_(test_pattern)
+{
+	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
+
+	stack_ = new QStackedWidget(this);
+	message_ = new QLabel(tr("Starting the capture..."), stack_);
+	message_->setAlignment(Qt::AlignCenter);
+	message_->setWordWrap(true);
+	message_->setAccessibleName(tr("Capture status"));
+	message_->setFocusPolicy(Qt::TabFocus);
+	video_ = new VideoWidget(stack_);
+	stack_->addWidget(message_);
+	stack_->addWidget(video_);
+	setCentralWidget(stack_);
+
+	buildMenus();
+	buildStatusBar();
+
+	if (settings_.window_geometry.isEmpty() || !restoreGeometry(settings_.window_geometry))
+		resize(1280, 780);
+	statusBar()->setVisible(settings_.show_status_bar);
+
+	stage_ = std::make_unique<OutputStage>(engine_.tap(), std::make_unique<D3D11Presenter>());
+	std::string error;
+	stage_ok_ = stage_->start(reinterpret_cast<void *>(video_->winId()), &error);
+	stage_error_ = QString::fromStdString(error);
+	stage_->setKeepAspect(settings_.keep_aspect);
+	connect(video_, &VideoWidget::pixelSizeChanged, this,
+		[this](int w, int h) { stage_->resize((uint32_t)w, (uint32_t)h); });
+	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });
+	connect(video_, &VideoWidget::doubleClicked, this, &MainWindow::toggleFullscreen);
+
+	engine_.setVolume(settings_.volume_percent);
+	engine_.setMuted(settings_.muted);
+
+	save_timer_.setSingleShot(true);
+	save_timer_.setInterval(500);
+	connect(&save_timer_, &QTimer::timeout, this, &MainWindow::saveNow);
+	poll_timer_.setInterval(250);
+	connect(&poll_timer_, &QTimer::timeout, this, &MainWindow::poll);
+	poll_timer_.start();
+
+	startCapture();
+	if (settings_.always_on_top)
+		setAlwaysOnTop(true);
+}
+
+MainWindow::~MainWindow()
+{
+	poll_timer_.stop();
+	if (stage_)
+		stage_->stop();
+}
+
+void MainWindow::buildMenus()
+{
+	QMenu *file = menuBar()->addMenu(tr("&File"));
+	QAction *exit_action = file->addAction(tr("E&xit"));
+	exit_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
+	connect(exit_action, &QAction::triggered, this, &QWidget::close);
+
+	QMenu *view = menuBar()->addMenu(tr("&View"));
+	fullscreen_action_ = view->addAction(tr("&Fullscreen"));
+	fullscreen_action_->setCheckable(true);
+	fullscreen_action_->setShortcuts({QKeySequence(Qt::Key_F11), QKeySequence(Qt::ALT | Qt::Key_Return)});
+	connect(fullscreen_action_, &QAction::triggered, this, &MainWindow::toggleFullscreen);
+
+	on_top_action_ = view->addAction(tr("Always on &Top"));
+	on_top_action_->setCheckable(true);
+	on_top_action_->setChecked(settings_.always_on_top);
+	connect(on_top_action_, &QAction::toggled, this, [this](bool on) {
+		settings_.always_on_top = on;
+		setAlwaysOnTop(on);
+		scheduleSave();
+	});
+
+	view->addSeparator();
+	const int zooms[3] = {50, 100, 200};
+	const Qt::Key keys[3] = {Qt::Key_1, Qt::Key_2, Qt::Key_3};
+	for (int i = 0; i < 3; ++i) {
+		const int percent = zooms[i];
+		QAction *zoom = view->addAction(tr("Zoom %1 %").arg(percent));
+		zoom->setShortcut(QKeySequence(Qt::ALT | keys[i]));
+		connect(zoom, &QAction::triggered, this, [this, percent] { setZoom(percent); });
+	}
+
+	view->addSeparator();
+	aspect_action_ = view->addAction(tr("&Keep Aspect Ratio"));
+	aspect_action_->setCheckable(true);
+	aspect_action_->setChecked(settings_.keep_aspect);
+	connect(aspect_action_, &QAction::toggled, this, [this](bool on) {
+		settings_.keep_aspect = on;
+		stage_->setKeepAspect(on);
+		scheduleSave();
+	});
+
+	status_action_ = view->addAction(tr("Show &Status Bar"));
+	status_action_->setCheckable(true);
+	status_action_->setChecked(settings_.show_status_bar);
+	connect(status_action_, &QAction::toggled, this, [this](bool on) {
+		settings_.show_status_bar = on;
+		if (!isFullScreen())
+			statusBar()->setVisible(on);
+		scheduleSave();
+	});
+
+	QMenu *help = menuBar()->addMenu(tr("&Help"));
+	QAction *about = help->addAction(tr("&About"));
+	connect(about, &QAction::triggered, this, [this] {
+		QMessageBox::about(this, tr("About"),
+				   tr("Yet Another Video Capture Utility %1\n\n"
+				      "A live viewer for capture cards, built on the OBS Studio engine (libobs).\n\n"
+				      "Licence: GNU General Public License, version 2 or later.")
+					   .arg(QApplication::applicationVersion()));
+	});
+	QAction *log_folder = help->addAction(tr("Open &Log Folder"));
+	connect(log_folder, &QAction::triggered, this,
+		[this] { QDesktopServices::openUrl(QUrl::fromLocalFile(data_folder_)); });
+
+	menus_ = {file, view, help};
+	// The menu bar is hidden in fullscreen; adding the actions to the window keeps their shortcuts alive.
+	for (QMenu *menu : menus_)
+		addActions(menu->actions());
+}
+
+void MainWindow::buildStatusBar()
+{
+	auto make = [this](const QString &description) {
+		QLabel *label = new QLabel(this);
+		label->setAccessibleDescription(description);
+		statusBar()->addPermanentWidget(label);
+		return label;
+	};
+	capture_label_ = make(tr("Capture device and format"));
+	output_label_ = make(tr("Output rate"));
+	framegen_label_ = make(tr("Frame generation"));
+	api_label_ = make(tr("Renderer"));
+	delay_label_ = make(tr("Delay from capture pickup to screen"));
+	dropped_label_ = make(tr("Dropped frames"));
+	framegen_label_->setText(QStringLiteral("Frame gen: off"));
+}
+
+void MainWindow::startCapture()
+{
+	had_frames_ = false;
+	capture_started_ms_ = QDateTime::currentMSecsSinceEpoch();
+	const StatsSnapshot at_start = stage_ ? stage_->stats() : StatsSnapshot{};
+	presented_at_start_ = at_start.presented;
+	dropped_at_start_ = at_start.dropped;
+	skipped_at_start_ = engine_.tap().skipped();
+
+	if (test_pattern_) {
+		settings_.device_id = QStringLiteral("test");
+		settings_.device_name = QStringLiteral("YAVCU test pattern");
+		settings_.frame_interval = 333333;
+		engine_.setTestPattern(640, 360, 30);
+		return;
+	}
+
+	if (settings_.device_id.isEmpty()) {
+		// First start: the first device, 1920x1080 if offered (else its largest size), 30 fps.
+		const CaptureOptions all = engine_.captureOptions({});
+		if (all.devices.empty())
+			return;
+		CaptureConfig config;
+		config.device_id = all.devices[0].value;
+		std::vector<std::string> resolutions;
+		for (const ListItem &r : engine_.captureOptions(config).resolutions)
+			resolutions.push_back(r.value);
+		config.resolution = PickDefaultResolution(resolutions);
+		std::vector<int64_t> intervals;
+		for (const ListItem &r : engine_.captureOptions(config).frame_intervals)
+			intervals.push_back(r.int_value);
+		settings_.device_id = QString::fromStdString(config.device_id);
+		settings_.device_name = QString::fromStdString(all.devices[0].label);
+		settings_.resolution = QString::fromStdString(config.resolution);
+		settings_.frame_interval = PickDefaultInterval(intervals);
+		scheduleSave();
+	}
+	engine_.setCapture(ToConfig(settings_));
+}
+
+void MainWindow::poll()
+{
+	uint32_t w = 0, h = 0;
+	if (engine_.sourceSize(&w, &h) && (w != source_w_ || h != source_h_)) {
+		source_w_ = w;
+		source_h_ = h;
+		engine_.setCanvasSize(w, h);
+	}
+
+	const StatsSnapshot s = stage_->stats();
+	const uint64_t now = NowNs();
+	const bool flowing = s.last_present_ns != 0 && now > s.last_present_ns &&
+			     now - s.last_present_ns < 1'000'000'000ull && s.presented > presented_at_start_;
+	if (flowing)
+		had_frames_ = true;
+
+	if (!stage_ok_) {
+		showPicture(false, tr("The Direct3D 11 output could not start.\n%1").arg(stage_error_));
+	} else if (settings_.device_id.isEmpty()) {
+		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Device."));
+	} else if (had_frames_) {
+		showPicture(true);
+	} else if (QDateTime::currentMSecsSinceEpoch() - capture_started_ms_ > 3000) {
+		showPicture(false, tr("No picture from %1.\n"
+				      "The device may be missing, in use by another program (such as OBS), "
+				      "or have no signal.\nChoose File > Capture Device to try again.")
+					   .arg(settings_.device_name));
+	}
+
+	// Dropped since the capture last started: frames the output stage dropped plus frames the
+	// frame tap picked up but could not publish.
+	const quint64 dropped = (s.dropped - dropped_at_start_) + (engine_.tap().skipped() - skipped_at_start_);
+
+	capture_label_->setText(QString::fromStdString(CaptureLabel(settings_.device_name.toStdString(),
+								    flowing ? (int)source_w_ : 0,
+								    flowing ? (int)source_h_ : 0,
+								    settings_.frame_interval)));
+	output_label_->setText(QStringLiteral("Out %1 fps").arg(qRound(s.fps)));
+	api_label_->setText(QString::fromLatin1(stage_->apiName()));
+	delay_label_->setText(QStringLiteral("Delay %1 ms").arg(s.delay_ms, 0, 'f', 1));
+	dropped_label_->setText(QStringLiteral("Dropped %1").arg(dropped));
+}
+
+void MainWindow::showPicture(bool picture, const QString &message)
+{
+	if (picture) {
+		if (stack_->currentWidget() != video_)
+			stack_->setCurrentWidget(video_);
+		return;
+	}
+	if (message_->text() != message)
+		message_->setText(message);
+	if (stack_->currentWidget() != message_)
+		stack_->setCurrentWidget(message_);
+}
+
+void MainWindow::toggleFullscreen()
+{
+	if (isFullScreen()) {
+		showNormal();
+		menuBar()->show();
+		statusBar()->setVisible(settings_.show_status_bar);
+	} else {
+		menuBar()->hide();
+		statusBar()->hide();
+		showFullScreen();
+	}
+	fullscreen_action_->setChecked(isFullScreen());
+}
+
+void MainWindow::setAlwaysOnTop(bool on)
+{
+	// Qt's window flag would recreate the native windows and invalidate the swap chain.
+	SetWindowPos(reinterpret_cast<HWND>(winId()), on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+		     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void MainWindow::setZoom(int percent)
+{
+	if (!source_w_ || !source_h_ || isFullScreen() || isMaximized())
+		return;
+	const Size zoomed = ZoomedSize((int)source_w_, (int)source_h_, percent);
+	const qreal ratio = devicePixelRatioF();
+	const QSize target(qRound(zoomed.w / ratio), qRound(zoomed.h / ratio));
+	resize(size() + (target - stack_->size()));
+}
+
+void MainWindow::showNotice(const QString &text)
+{
+	statusBar()->showMessage(text, 10000);
+}
+
+QStringList MainWindow::menuTitles() const
+{
+	QStringList titles;
+	for (QMenu *menu : menus_)
+		titles << menu->title().remove(QLatin1Char('&'));
+	return titles;
+}
+
+QStringList MainWindow::statusTexts() const
+{
+	return {capture_label_->text(), output_label_->text(), framegen_label_->text(),
+		api_label_->text(),     delay_label_->text(),  dropped_label_->text()};
+}
+
+StatsSnapshot MainWindow::stats() const
+{
+	return stage_->stats();
+}
+
+void MainWindow::scheduleSave()
+{
+	save_timer_.start();
+}
+
+void MainWindow::saveNow()
+{
+	if (test_pattern_ || settings_path_.isEmpty())
+		return;
+	if (!isFullScreen())
+		settings_.window_geometry = saveGeometry();
+	SaveSettings(settings_path_, settings_);
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+	poll_timer_.stop();
+	save_timer_.stop();
+	saveNow();
+	stage_->stop();
+	engine_.clearCapture();
+	event->accept();
+}
+
+void MainWindow::contextMenuEvent(QContextMenuEvent *event)
+{
+	QMenu menu(this);
+	for (QMenu *top : menus_)
+		menu.addMenu(top);
+	menu.exec(event->globalPos());
+}
+
+void MainWindow::keyPressEvent(QKeyEvent *event)
+{
+	if (event->key() == Qt::Key_Escape && isFullScreen()) {
+		toggleFullscreen();
+		return;
+	}
+	QMainWindow::keyPressEvent(event);
+}

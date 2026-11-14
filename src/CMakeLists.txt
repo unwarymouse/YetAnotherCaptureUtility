@@ -27,8 +27,12 @@ yavcu_common(yavcu_output)
 
 add_executable(yavcu
   app/main.cpp
-  app/selftest.h app/selftest.cpp)
-target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output)
+  app/selftest.h app/selftest.cpp
+  app/ui_check.h app/ui_check.cpp
+  ui/video_widget.h ui/video_widget.cpp
+  ui/main_window.h ui/main_window.cpp)
+target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets)
+set_target_properties(yavcu PROPERTIES AUTOMOC ON)
 # A GUI program whose entry point is the ordinary main().
 target_link_options(yavcu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 yavcu_common(yavcu)
