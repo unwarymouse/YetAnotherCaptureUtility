@@ -5,6 +5,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(YAVCU_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
+# The post-build step copies obs_smoke.exe into the runtime tree, which must already exist.
+if(NOT IS_DIRECTORY "${YAVCU_ROOT}/dist/bin/64bit")
+  message(FATAL_ERROR "The runtime tree ${YAVCU_ROOT}/dist/bin/64bit does not exist. "
+                      "Run scripts\\make-dist.ps1 first, then configure obs_smoke again.")
+endif()
+
 set(OBS_ROOT "${YAVCU_ROOT}/obs-studio")
 file(GLOB _obs_deps "${OBS_ROOT}/.deps/obs-deps-20*-x64")
 list(PREPEND CMAKE_PREFIX_PATH "${OBS_ROOT}/build_x64/install-dev" ${_obs_deps})

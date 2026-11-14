@@ -1,5 +1,6 @@
-# Configures, builds and dev-installs OBS from the owner's clone. Takes 10 to 30 minutes
-# the first time and downloads about 1 GB of dependency packs into obs-studio\.deps.
+# Configures, builds and dev-installs OBS from the owner's clone. Measured on this machine:
+# about 2 minutes once the dependency packs are present; the first run takes longer because it
+# downloads about 1 GB of dependency packs into obs-studio\.deps.
 param([string[]]$ExtraOptions = @())
 . "$PSScriptRoot\env.ps1"
 $obs = Join-Path $Root 'obs-studio'
