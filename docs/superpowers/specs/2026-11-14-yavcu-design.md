@@ -133,10 +133,20 @@ GPU. No CPU readback.
 - The private filter is hidden: not offered in Add, not shown in the list,
   not saved.
 - Handoff: in OBS's "main rendered" callback, on the OBS graphics thread,
-  the finished main texture is copied into the next slot of a small ring
-  of shared textures (3 slots, 8-bit RGBA, capture resolution). The ring is
-  created on OBS's Direct3D 11 device by FrameTap. The copy is flushed and
-  confirmed complete before the slot is published.
+  the finished main texture is copied into the next free slot of a small
+  ring of shared textures (6 slots, 8-bit BGRA, capture resolution). The
+  ring is created on OBS's Direct3D 11 device by FrameTap. Each slot has
+  its own copy-completion query; the copy is flushed and the slot is
+  published only once its query reports the copy complete. The handoff
+  waits up to 5 ms for that in the same tick; a copy that is late is kept
+  pending (its slot is not written) and published on a later engine tick
+  instead of being discarded. A pending copy is cancelled when the ring,
+  the source or the device goes away.
+- The handoff counts what it could not publish on time: skipped (no queue
+  room, displaced by newer frames, failed, or still incomplete after one
+  second), late (published on a later tick), cancelled (ring, source or
+  device gone), and an estimate of upstream gaps (frames libobs discarded
+  before the tap saw them, judged from the capture timestamps).
 - Sharing type depends on the active presenter: a legacy shared handle for
   Direct3D 10, an NT shared handle for Direct3D 11 and 12. Switching the
   presenter rebuilds the ring.
@@ -294,7 +304,7 @@ status bar and the log.
 | A filter fails to create | The filter is left out; message names it. |
 | Frame generator cannot start or fails while running | Mode falls back to Off; reason shown. |
 | Chosen renderer cannot start | Falls back to Direct3D 11; reason shown. |
-| Graphics device lost (driver reset) | Output stage rebuilds; engine follows OBS's own rebuild. |
+| Graphics device lost (driver reset) | Output stage rebuilds. The engine cannot rebuild libobs's device: libobs rebuilds only through a libobs display, which the app does not use. FrameTap detects the loss and the app tells the user to close and restart the program. |
 | Sound device removed | Falls back to the default device. |
 | Settings file unreadable | Defaults; the bad file is kept as `settings.bad.json`. |
 
@@ -413,7 +423,11 @@ Settled on 2026-11-14 (see the plan for steps 1 and 2):
 Still open, for the later plans:
 
 - Whether the flush-and-confirm sync in FrameTap is enough for the
-  Direct3D 12 presenter or a shared fence is needed.
+  Direct3D 12 presenter or a shared fence is needed. A shared fence
+  (signalled on libobs's Direct3D 11 device, waited on by the Direct3D 12
+  queue) is the candidate for the Direct3D 11 to 12 synchronisation; it
+  would also remove FrameTap's on-time wait. It must be probed first, at
+  the start of the Direct3D 12 plan.
 - How AMF's FRC returns its frames in doubling mode; the probe in step 1
   records it.
 

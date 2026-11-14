@@ -144,20 +144,42 @@ One intermediate `obs_smoke` run of the first Task 2 attempt (before commit 71ee
 was on the safe list and the process ran elevated) let `win-capture`'s `update_hook_file` change
 `C:\ProgramData\obs-studio-hook`, the folder the installed OBS Studio 32.0.4 uses:
 
-- `graphics-hook32.dll` was replaced: it is now this build's unsigned 1.8.8.0 instead of the
-  installed OBS's signed 1.8.7.0 (write time 2026-11-14 04:10:51).
+- `graphics-hook32.dll` was replaced by this build's unsigned 1.8.8.0 instead of the installed
+  OBS's signed 1.8.7.0 (write time 2026-11-14 04:10:51).
 - `obs-vulkan32.json` and `obs-vulkan64.json` were rewritten with identical content (same write
   time).
 - `graphics-hook64.dll` was in use (error 32) and stayed 1.8.7.0.
 
-Every later run, including the final one below, left the folder unchanged (listings in the Task 2
-report).
+Every later run left the folder unchanged (listings in the Task 2 report). The replaced dev build of
+`graphics-hook32.dll` is kept at `build\hook-folder-backup\` (ignored).
 
-It was restored on 2026-11-14 on the owner's instruction: `graphics-hook32.dll` in
-`C:\ProgramData\obs-studio-hook` is again the installed OBS's signed 1.8.7.0 file, hash-identical to
-`C:\Program Files\obs-studio\data\obs-plugins\win-capture\graphics-hook32.dll`. Checked again in
-Task 11: both files have SHA-256 `64F1DC6B6562D838A240D1C21E74D4159D8E56D2A773B91D144E53DA6C31530E`,
-file version 1.8.7.0 and a valid Authenticode signature.
+The folder was restored on 2026-11-14 on the owner's instruction. State checked on 2026-11-14 in
+final wave part C with `Get-FileHash` (SHA-256) against
+`C:\Program Files\obs-studio\data\obs-plugins\win-capture` (installed OBS Studio 32.0.4): all four
+files are hash-identical to the installed OBS's.
+
+| File in `C:\ProgramData\obs-studio-hook` | SHA-256 | Same as the installed OBS's |
+|---|---|---|
+| `graphics-hook32.dll` (1.8.7.0, signature valid) | `64F1DC6B6562D838A240D1C21E74D4159D8E56D2A773B91D144E53DA6C31530E` | yes |
+| `graphics-hook64.dll` (1.8.7.0, signature valid) | `DB8D7EA45C7D29D02740EF5CA8EC3D957DCBF8A0D4082C0E051F8165AC392E56` | yes |
+| `obs-vulkan32.json` | `C16E0707AE66AD71E8A0720AEB6E6997A1017F19762333452AEF692115A9AB41` | yes |
+| `obs-vulkan64.json` | `7B6B0813FB58B276847A8583EB5C3F94AEE7D7AD0AE3A1EF6133D5D8771F20F4` | yes |
+
+The two json files still carry the write time 2026-11-14 04:10:51 of the rewrite; their content is
+the installed OBS's. The part C runs left the folder's listing (names, sizes, write times)
+unchanged.
+
+## Machine-wide folders libobs shares with the installed OBS
+
+- **Shader cache, `C:\ProgramData\obs-studio\shader-cache`.** libobs's Direct3D 11 renderer
+  (`libobs-d3d11`) reads compiled shaders from this folder, writes the ones it compiles, and can
+  delete an entry it finds corrupt. Entries are keyed by the shader text, so the app and the
+  installed OBS share the entries of identical shaders and add their own; the cache is additive.
+  The folder cannot be redirected without changing `obs-studio`, which this project does not do.
+- State on 2026-11-14: 161 files (334,056 bytes), newest write time 2025-12-23 05:11:38. The
+  listings (names, sizes, write times) taken before the final wave's real-card runs of 2026-11-14
+  and after them (`build\final-runs\folders-before.txt` and `build\final-runs\folders-after.txt`,
+  ignored build output) were identical: those runs neither added nor changed nor deleted an entry.
 
 ## obs_smoke output (final run of fix round 1, `dist\bin\64bit\obs_smoke.exe`)
 
