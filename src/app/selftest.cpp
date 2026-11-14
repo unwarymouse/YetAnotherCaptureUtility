@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/selftest.h"
 #include <windows.h>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
+#include "app/foreground_watch.h"
 #include "core/clock.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -29,6 +33,12 @@ void Line(const char *text)
 		std::fprintf(g_report, "%s\n", text);
 		std::fflush(g_report);
 	}
+	ForegroundWatch::setContext(text);
+}
+
+void Line(const std::string &text)
+{
+	Line(text.c_str());
 }
 
 void Check(bool ok, const char *what)
@@ -68,15 +78,17 @@ bool Near(int value, int target)
 	return std::abs(value - target) <= 3;
 }
 
-// Ends the process with a FAIL report when a stop() call has not returned after 10 seconds, so a
-// deadlock shows up as a failed check instead of a hung test.
+// Ends the process with a FAIL report when a stop() call has not returned in time, so a deadlock
+// shows up as a failed check instead of a hung test.
 class StopWatchdog {
 public:
-	StopWatchdog() : done_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+	explicit StopWatchdog(DWORD limit_ms = 10000,
+			      const char *what = "stop() returns (it had not returned after 10 seconds)")
+		: done_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
 	{
-		thread_ = std::thread([this] {
-			if (WaitForSingleObject(done_, 10000) == WAIT_TIMEOUT) {
-				Check(false, "stop() returns (it had not returned after 10 seconds)");
+		thread_ = std::thread([this, limit_ms, what] {
+			if (WaitForSingleObject(done_, limit_ms) == WAIT_TIMEOUT) {
+				Check(false, what);
 				Line("RESULT: FAIL");
 				TerminateProcess(GetCurrentProcess(), 3);
 			}
@@ -94,6 +106,320 @@ private:
 	std::thread thread_;
 };
 
+// One line with every loss counter of a measuring period.
+void LossLine(const char *period, uint64_t handed_off, uint64_t presented, uint64_t dropped,
+	      const IFrameSource::SourceLoss &before, const IFrameSource::SourceLoss &after)
+{
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "loss (%s): %llu handed off, %llu presented, %llu dropped by the output, %llu skipped, %llu late, "
+		      "%llu upstream gaps",
+		      period, (unsigned long long)handed_off, (unsigned long long)presented, (unsigned long long)dropped,
+		      (unsigned long long)(after.skipped - before.skipped), (unsigned long long)(after.late - before.late),
+		      (unsigned long long)(after.upstream_gaps - before.upstream_gaps));
+	Line(line);
+}
+
+// A presented frame, as the back buffer held it just before Present.
+struct Picture {
+	std::vector<uint8_t> bgra;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	const uint8_t *at(uint32_t x, uint32_t y) const { return bgra.data() + ((size_t)y * width + x) * 4; }
+};
+
+bool CapturePicture(OutputStage &stage, Picture *picture)
+{
+	return stage.captureFrame(&picture->bgra, &picture->width, &picture->height, 2000) && picture->width &&
+	       picture->height;
+}
+
+bool IsBackground(const uint8_t *p)
+{
+	return Near(p[0], 64) && Near(p[1], 128) && Near(p[2], 192);
+}
+
+bool IsWhite(const uint8_t *p)
+{
+	return Near(p[0], 255) && Near(p[1], 255) && Near(p[2], 255);
+}
+
+bool IsBlack(const uint8_t *p)
+{
+	return p[0] <= 3 && p[1] <= 3 && p[2] <= 3;
+}
+
+bool RowIs(const Picture &picture, uint32_t y, bool (*test)(const uint8_t *))
+{
+	for (uint32_t x = 0; x < picture.width; ++x)
+		if (!test(picture.at(x, y)))
+			return false;
+	return true;
+}
+
+std::string PixelText(const Picture &picture, uint32_t x, uint32_t y)
+{
+	const uint8_t *p = picture.at(x, y);
+	char text[96];
+	std::snprintf(text, sizeof(text), "(%u,%u) B=%d G=%d R=%d", x, y, p[0], p[1], p[2]);
+	return text;
+}
+
+// What the window shows: the presented back buffer, not the presenter's private copy.
+void CheckPresentedPicture(OutputStage &stage)
+{
+	// The window's 16:9 size. The pattern's white bar moves 8 pixels a frame and is cut at the right
+	// edge for a few frames; such a frame is replaced by the next one (at most three are taken).
+	Picture picture;
+	bool captured = false;
+	uint32_t white = 0, row = 0, attempt = 0;
+	while (attempt < 3) {
+		++attempt;
+		captured = CapturePicture(stage, &picture);
+		if (!captured)
+			break;
+		row = picture.height * 3 / 4;
+		white = 0;
+		for (uint32_t x = 0; x < picture.width; ++x)
+			white += IsWhite(picture.at(x, row)) ? 1 : 0;
+		if (!IsWhite(picture.at(picture.width - 1, row)))
+			break; // the bar is not cut by the right edge: this frame is judged
+	}
+	char line[512];
+	if (captured) {
+		std::snprintf(line, sizeof(line),
+			      "presented picture %ux%u (capture %u of at most 3): pixel %s; row %u: %u of %u pixels white",
+			      picture.width, picture.height, attempt,
+			      PixelText(picture, picture.width / 10, picture.height / 10).c_str(), row, white, picture.width);
+		Line(line);
+	} else {
+		Line("presented picture: no frame was captured within 2 seconds");
+	}
+	Check(captured && IsBackground(picture.at(picture.width / 10, picture.height / 10)),
+	      "the presented picture has the pattern's background colour at 10 % of its width and height");
+	Check(captured && white * 20 >= picture.width && white * 100 <= picture.width * 15,
+	      "the lower half of the presented picture has a white bar (5 to 15 % of the row at 75 % of the height)");
+
+	// A 4:3 back buffer: with keep-aspect black bars above and below, without it the picture fills it.
+	stage.resize(400, 300);
+	stage.setKeepAspect(true);
+	PumpFor(300);
+	Picture bars;
+	const bool bars_captured = CapturePicture(stage, &bars);
+	if (bars_captured) {
+		std::snprintf(line, sizeof(line),
+			      "presented picture %ux%u with keep-aspect on: top row black %s, bottom row black %s, centre %s",
+			      bars.width, bars.height, RowIs(bars, 0, IsBlack) ? "yes" : "no",
+			      RowIs(bars, bars.height - 1, IsBlack) ? "yes" : "no",
+			      PixelText(bars, bars.width / 2, bars.height * 2 / 5).c_str());
+		Line(line);
+	} else {
+		Line("presented picture with keep-aspect on: no frame was captured within 2 seconds");
+	}
+	Check(bars_captured && bars.width == 400 && bars.height == 300 && RowIs(bars, 0, IsBlack) &&
+		      RowIs(bars, bars.height - 1, IsBlack),
+	      "in a 400x300 back buffer with keep-aspect on, the top and bottom rows are black bars");
+	Check(bars_captured && IsBackground(bars.at(bars.width / 2, bars.height * 2 / 5)),
+	      "in a 400x300 back buffer with keep-aspect on, the centre has the background colour");
+
+	stage.setKeepAspect(false);
+	PumpFor(300);
+	Picture filled;
+	const bool filled_captured = CapturePicture(stage, &filled);
+	if (filled_captured) {
+		std::snprintf(line, sizeof(line), "presented picture %ux%u with keep-aspect off: top row %s, pixel %s",
+			      filled.width, filled.height, RowIs(filled, 0, IsBackground) ? "background" : "not background",
+			      PixelText(filled, filled.width / 10, 0).c_str());
+		Line(line);
+	} else {
+		Line("presented picture with keep-aspect off: no frame was captured within 2 seconds");
+	}
+	Check(filled_captured && RowIs(filled, 0, IsBackground),
+	      "in a 400x300 back buffer with keep-aspect off, the top row has the background colour");
+}
+
+// Wraps the real presenter and fails on request, so the output stage's recovery can be checked.
+class FlakyPresenter final : public IPresenter {
+public:
+	explicit FlakyPresenter(std::unique_ptr<IPresenter> inner)
+		: inner_(std::move(inner)), init_entered_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+	{
+	}
+	~FlakyPresenter() override { CloseHandle(init_entered_); }
+
+	// Set on the check's thread; read on the output thread.
+	void failNextPresent() { fail_presents_ = 1; }
+	void failNextInits(int count) { fail_inits_ = count; }
+	// From now on, every init first signals initEntered() and then sends `message` to `hwnd`.
+	void sendFromInit(HWND hwnd, UINT message)
+	{
+		send_hwnd_ = hwnd;
+		send_message_ = message;
+		ResetEvent(init_entered_);
+	}
+	HANDLE initEntered() const { return init_entered_; }
+	bool failuresUsed() const { return fail_presents_ == 0 && fail_inits_ == 0; }
+
+	bool init(void *hwnd, std::string *error) override
+	{
+		if (HWND target = send_hwnd_.load()) {
+			SetEvent(init_entered_);
+			SendMessageW(target, send_message_.load(), 0, 0);
+		}
+		if (fail_inits_ > 0) {
+			--fail_inits_;
+			if (error)
+				*error = "The self-test made init fail.";
+			return false;
+		}
+		return inner_->init(hwnd, error);
+	}
+	bool openRing(const RingInfo &ring, std::string *error) override { return inner_->openRing(ring, error); }
+	bool acquire(uint32_t slot) override { return inner_->acquire(slot); }
+	bool present(const PresentParams &params) override
+	{
+		if (fail_presents_ > 0) {
+			--fail_presents_;
+			return false;
+		}
+		return inner_->present(params);
+	}
+	bool resize(uint32_t width, uint32_t height) override { return inner_->resize(width, height); }
+	bool readPixel(uint32_t x, uint32_t y, uint8_t bgra[4]) override { return inner_->readPixel(x, y, bgra); }
+	bool readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) override
+	{
+		return inner_->readBackBuffer(bgra, width, height);
+	}
+	const char *apiName() const override { return inner_->apiName(); }
+
+private:
+	std::unique_ptr<IPresenter> inner_;
+	std::atomic<int> fail_presents_{0};
+	std::atomic<int> fail_inits_{0};
+	std::atomic<HWND> send_hwnd_{nullptr};
+	std::atomic<UINT> send_message_{0};
+	HANDLE init_entered_;
+};
+
+UINT g_ping_message = 0;          // registered private message the recovery window counts
+std::atomic<int> g_ping_count{0}; // window thread only, atomic for the report
+
+LRESULT CALLBACK RecoveryWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	if (g_ping_message && message == g_ping_message) {
+		++g_ping_count;
+		return 0;
+	}
+	return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+// The output stage's recovery, pinned with a presenter that fails on request: one failed present,
+// then two failed rebuilds; and a stop() while init sends a message to the window.
+void CheckRecovery(IFrameSource &frames, HINSTANCE instance)
+{
+	g_ping_message = RegisterWindowMessageW(L"YavcuSelfTestPing");
+	WNDCLASSW wc = {};
+	wc.lpfnWndProc = RecoveryWindowProc;
+	wc.hInstance = instance;
+	wc.lpszClassName = L"YavcuSelfTestRecovery";
+	RegisterClassW(&wc);
+	HWND hwnd = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"YAVCU self-test recovery", WS_POPUP, 720, 60,
+				    640, 360, nullptr, nullptr, instance, nullptr);
+	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+	auto flaky_owned = std::make_unique<FlakyPresenter>(std::make_unique<D3D11Presenter>());
+	FlakyPresenter *flaky = flaky_owned.get();
+	OutputStage stage(frames, std::move(flaky_owned));
+	std::mutex texts_mutex;
+	std::vector<std::string> texts;
+	stage.setLog([&](const std::string &text) {
+		{
+			std::lock_guard<std::mutex> lock(texts_mutex);
+			texts.push_back(text);
+		}
+		Line("recovery output log: " + text);
+	});
+	std::string error;
+	const bool started = stage.start(hwnd, &error);
+	if (!started)
+		Line("recovery output error: " + error);
+	Check(started, "the output with the failing presenter starts");
+	if (!started) {
+		DestroyWindow(hwnd);
+		return;
+	}
+	PumpFor(1000);
+	const uint64_t presented_before = stage.stats().presented;
+
+	// One failed present, then two failed rebuilds; the stage tries again once a second.
+	flaky->failNextInits(2);
+	flaky->failNextPresent();
+	const uint64_t start_ns = NowNs();
+	bool error_seen = false;
+	bool recovered = false;
+	bool used_seen = false;
+	uint64_t presented_when_used = 0;
+	uint64_t recovered_ms = 0;
+	while (NowNs() - start_ns < 4'000'000'000ull) {
+		PumpFor(20);
+		error_seen = error_seen || !stage.lastError().empty();
+		const uint64_t presented = stage.stats().presented;
+		if (!used_seen && flaky->failuresUsed()) {
+			used_seen = true;
+			presented_when_used = presented;
+		} else if (used_seen && presented >= presented_when_used + 5) {
+			recovered = true;
+			recovered_ms = (NowNs() - start_ns) / 1'000'000ull;
+			break;
+		}
+	}
+	PumpFor(200);
+	const std::string last_error = stage.lastError();
+	std::vector<std::string> logged;
+	{
+		std::lock_guard<std::mutex> lock(texts_mutex);
+		logged = texts;
+	}
+	bool distinct = true;
+	for (size_t i = 0; i < logged.size(); ++i)
+		for (size_t j = i + 1; j < logged.size(); ++j)
+			distinct = distinct && logged[i] != logged[j];
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "recovery: %llu presented before; frames presented again %s%llu ms after the failures were set; "
+		      "last error seen in between: %s; last error at the end: \"%s\"; log calls: %zu",
+		      (unsigned long long)presented_before, recovered ? "" : "not within 4000 ms, ",
+		      (unsigned long long)(recovered ? recovered_ms : 4000), error_seen ? "yes" : "no", last_error.c_str(),
+		      logged.size());
+	Line(line);
+	Check(recovered, "after a failed present and two failed rebuilds, frames are presented again within 4 seconds");
+	Check(error_seen, "lastError() reports the failure while the output recovers");
+	Check(last_error.empty(), "lastError() is empty once frames are presented again");
+	Check(logged.size() == 2 && distinct,
+	      "the log function was called once for each distinct failure text (the failed present, the failed init)");
+
+	// stop() while init, on the output thread, sends a message to the window of this thread.
+	flaky->sendFromInit(hwnd, g_ping_message);
+	const int pings_before = g_ping_count;
+	stage.rebuild();
+	const bool entered = WaitForSingleObject(flaky->initEntered(), 3000) == WAIT_OBJECT_0; // no pumping here
+	const uint64_t stop_start = NowNs();
+	{
+		StopWatchdog watchdog(5000, "stop() returns while init sends a message to the window (it had not returned "
+					    "after 5 seconds)");
+		stage.stop();
+	}
+	const uint64_t stop_ms = (NowNs() - stop_start) / 1'000'000ull;
+	std::snprintf(line, sizeof(line),
+		      "stop during an init that sends a window message: init entered %s, stop() returned after %llu ms, "
+		      "private messages received by the window: %d",
+		      entered ? "yes" : "no", (unsigned long long)stop_ms, g_ping_count - pings_before);
+	Line(line);
+	Check(entered && g_ping_count - pings_before == 1,
+	      "stop() returns while init sends a message to the window, and the window receives it");
+	DestroyWindow(hwnd);
+}
+
 } // namespace
 
 int RunSelfTest(const std::string &report_path)
@@ -104,6 +430,7 @@ int RunSelfTest(const std::string &report_path)
 		std::printf("The report file %s could not be opened.\n", report_path.c_str());
 		return 1;
 	}
+	const ForegroundWatch foreground_watch;
 
 	char temp[MAX_PATH];
 	GetTempPathA(MAX_PATH, temp);
@@ -122,16 +449,21 @@ int RunSelfTest(const std::string &report_path)
 	wc.hInstance = GetModuleHandleW(nullptr);
 	wc.lpszClassName = L"YavcuSelfTest";
 	RegisterClassW(&wc);
-	HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"YAVCU self-test", WS_POPUP, 60, 60, 640, 360, nullptr,
-				    nullptr, wc.hInstance, nullptr);
+	HWND hwnd = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"YAVCU self-test", WS_POPUP, 60, 60, 640, 360,
+				    nullptr, nullptr, wc.hInstance, nullptr);
 	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
-	char line[256];
+	char line[512];
 	std::snprintf(line, sizeof(line), "monitor refresh rate: %.0f Hz", MonitorRefreshHz(hwnd));
 	Line(line);
 
 	OutputStage stage(engine.tap(), std::make_unique<D3D11Presenter>());
-	stage.setLog([](const std::string &text) { Line(("output log: " + text).c_str()); });
+	// Every call is a failure; the clean part of the check must cause none.
+	std::atomic<int> log_calls{0};
+	stage.setLog([&log_calls](const std::string &text) {
+		++log_calls;
+		Line(("output log: " + text).c_str());
+	});
 	const bool stage_ok = stage.start(hwnd, &error);
 	if (!stage_ok)
 		Line(("output error: " + error).c_str());
@@ -171,10 +503,12 @@ int RunSelfTest(const std::string &report_path)
 		      (unsigned long long)(loss_after.late - loss_before.late),
 		      (unsigned long long)(loss_after.upstream_gaps - loss_before.upstream_gaps));
 	Line(line);
+	LossLine("3 seconds at 30 fps", handoffs, presented, dropped, loss_before, loss_after);
 	Check(handoffs >= 80 && handoffs <= 100, "about 90 frames are handed off in 3 seconds");
 	Check(presented >= 75, "at least 75 frames are presented in 3 seconds");
 	Check(dropped <= 5, "at most 5 frames are dropped");
 	Check(presented + dropped <= handoffs + 2, "no frame is counted twice");
+	Check(loss_after.skipped == loss_before.skipped, "the frame tap skips no frame at 30 fps");
 	Check(after.delay_ms < 50.0, "the mean delay from pickup to present is under 50 ms");
 
 	// Recovery: tear the presenter down and build it again on the same window.
@@ -189,6 +523,14 @@ int RunSelfTest(const std::string &report_path)
 	Check(presented_after_rebuild >= 30, "at least 30 frames are presented in the 1.5 seconds after a rebuild");
 	Check(last_error.empty(), "the output reports no error after the rebuild");
 
+	// The picture as presented, at the window's size (the rebuild took the window's 640x360) and 4:3.
+	CheckPresentedPicture(stage);
+
+	std::snprintf(line, sizeof(line), "output log calls during the clean run: %d", log_calls.load());
+	Line(line);
+	Check(log_calls == 0, "the output logs no failure during the clean run (resizes, redraw, keep-aspect, rebuild, "
+			      "picture captures)");
+
 	{
 		StopWatchdog watchdog;
 		stage.stop();
@@ -200,11 +542,12 @@ int RunSelfTest(const std::string &report_path)
 	Check(read && Near(bgra[0], 64) && Near(bgra[1], 128) && Near(bgra[2], 192),
 	      "the frame copied for presenting has the pattern's background colour (B 64, G 128, R 192)");
 
-	// Stop during work: a resize and a rebuild are pending or running when stop() is called. The
-	// first round calls stop() directly; the others first let the output thread get into the work
-	// for 1 to 9 ms while this (the window's) thread does not process messages.
+	// Stop during work: a resize (even rounds) or a rebuild (odd rounds) is pending or running when
+	// stop() is called. Separate rounds, because the loop drops a pending size while a rebuild is
+	// pending. The first round of each kind calls stop() directly; the others first let the output
+	// thread get into the work for 2 to 8 ms while this (the window's) thread does not process messages.
 	bool restarted = true;
-	uint64_t stop_ms = 0;
+	uint64_t stop_ms[2] = {0, 0}; // resize, rebuild
 	for (DWORD round = 0; round < 10 && restarted; ++round) {
 		restarted = stage.start(hwnd, &error);
 		if (!restarted) {
@@ -213,21 +556,27 @@ int RunSelfTest(const std::string &report_path)
 		}
 		PumpFor(200);
 		StopWatchdog watchdog;
-		stage.resize(round % 2 ? 480 : 560, round % 2 ? 270 : 315);
-		stage.rebuild();
-		if (round)
-			Sleep(round);
+		const int kind = round % 2;
+		if (kind == 0)
+			stage.resize(round % 4 ? 480 : 560, round % 4 ? 270 : 315);
+		else
+			stage.rebuild();
+		const DWORD delay = round / 2 * 2;
+		if (delay)
+			Sleep(delay);
 		const uint64_t stop_start = NowNs();
 		stage.stop();
 		const uint64_t ms = (NowNs() - stop_start) / 1'000'000ull;
-		if (ms > stop_ms)
-			stop_ms = ms;
+		if (ms > stop_ms[kind])
+			stop_ms[kind] = ms;
 	}
 	Check(restarted, "the output starts again after each stop");
-	std::snprintf(line, sizeof(line), "stop during a resize and a rebuild: longest of 10 rounds %llu ms",
-		      (unsigned long long)stop_ms);
+	std::snprintf(line, sizeof(line),
+		      "stop during a resize: longest of 5 rounds %llu ms; stop during a rebuild: longest of 5 rounds %llu ms",
+		      (unsigned long long)stop_ms[0], (unsigned long long)stop_ms[1]);
 	Line(line);
-	Check(stop_ms < 2000, "stop() during a resize and a rebuild returns within 2 seconds");
+	Check(stop_ms[0] < 2000, "stop() during a resize returns within 2 seconds");
+	Check(stop_ms[1] < 2000, "stop() during a rebuild returns within 2 seconds");
 
 	// The test pattern at 60 fps for 3 seconds. A frame arrives every second engine tick, so a frame
 	// published two ticks late reaches the output together with its successor, and the output, which
@@ -262,6 +611,7 @@ int RunSelfTest(const std::string &report_path)
 			      (unsigned long long)skipped_60, (unsigned long long)(loss_60.late - loss_60_before.late),
 			      (unsigned long long)(loss_60.upstream_gaps - loss_60_before.upstream_gaps));
 		Line(line);
+		LossLine("3 seconds at 60 fps", handoffs_60, presented_60, dropped_60, loss_60_before, loss_60);
 		std::snprintf(line, sizeof(line), "60 fps: the output dropped none: %s (printed, not required yet)",
 			      dropped_60 == 0 ? "yes" : "no");
 		Line(line);
@@ -275,9 +625,21 @@ int RunSelfTest(const std::string &report_path)
 		stage.stop();
 	}
 
+	// The recovery checks, on their own window and output stage, with the 30 fps pattern.
+	engine.setTestPattern(640, 360, 30);
+	PumpFor(300);
+	CheckRecovery(engine.frames(), wc.hInstance);
+
 	engine.clearCapture();
 	engine.stop();
 	DestroyWindow(hwnd);
+	PumpFor(100); // deliver the last foreground events
+	const std::vector<std::string> activations = foreground_watch.activations();
+	std::string taken;
+	for (const std::string &a : activations)
+		taken += (taken.empty() ? "" : "; ") + a;
+	Line("windows of the check that took the keyboard focus: " + (taken.empty() ? std::string("none") : taken));
+	Check(foreground_watch.installed() && activations.empty(), "no window of the check took the keyboard focus");
 	return Finish();
 }
 

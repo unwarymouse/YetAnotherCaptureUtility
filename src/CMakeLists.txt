@@ -32,6 +32,7 @@ add_executable(yavcu
   app/capture_choice.h app/capture_choice.cpp
   app/viewer.h app/viewer.cpp
   app/first_run_check.h app/first_run_check.cpp
+  app/foreground_watch.h app/foreground_watch.cpp
   app/selftest.h app/selftest.cpp
   app/ui_check.h app/ui_check.cpp
   ui/video_widget.h ui/video_widget.cpp
