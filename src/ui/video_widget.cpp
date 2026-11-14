@@ -14,11 +14,15 @@ VideoWidget::VideoWidget(QWidget *parent) : QWidget(parent)
 	setMinimumSize(160, 90);
 }
 
-void VideoWidget::resizeEvent(QResizeEvent *)
+bool VideoWidget::nativeEvent(const QByteArray &event_type, void *message, qintptr *result)
 {
-	RECT rc = {};
-	GetClientRect(reinterpret_cast<HWND>(winId()), &rc);
-	emit pixelSizeChanged(rc.right - rc.left, rc.bottom - rc.top);
+	// The native window's own size, when it changes. Qt's resize event is not that: a widget resized
+	// while hidden (the picture page behind the message page) gets its resize event when it is shown,
+	// before Qt gives the native window the new size, so the client size read then is the old one.
+	const MSG *msg = static_cast<const MSG *>(message);
+	if (msg->message == WM_SIZE && msg->wParam != SIZE_MINIMIZED)
+		emit pixelSizeChanged((int)LOWORD(msg->lParam), (int)HIWORD(msg->lParam));
+	return QWidget::nativeEvent(event_type, message, result);
 }
 
 void VideoWidget::paintEvent(QPaintEvent *)

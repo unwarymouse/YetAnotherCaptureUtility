@@ -16,7 +16,7 @@ signals:
 	void doubleClicked();
 
 protected:
-	void resizeEvent(QResizeEvent *event) override;
+	bool nativeEvent(const QByteArray &event_type, void *message, qintptr *result) override;
 	void paintEvent(QPaintEvent *event) override;
 	void mouseDoubleClickEvent(QMouseEvent *event) override;
 };
