@@ -17,6 +17,7 @@ public:
 	bool present(const PresentParams &params) override;
 	bool resize(uint32_t width, uint32_t height) override;
 	bool readPixel(uint32_t x, uint32_t y, uint8_t bgra[4]) override;
+	bool readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) override;
 	const char *apiName() const override { return "Direct3D 11"; }
 
 private:
@@ -34,6 +35,7 @@ private:
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, kRingSlots> ring_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;
+	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_; // staging copy of the back buffer (checks)
 	uint32_t frame_w_ = 0;
 	uint32_t frame_h_ = 0;
 	uint32_t back_w_ = 0;

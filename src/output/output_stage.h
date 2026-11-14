@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 #include "core/frame_message.h"
 #include "core/frame_stats.h"
 #include "output/presenter.h"
@@ -32,6 +33,12 @@ public:
 	void setKeepAspect(bool keep);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
+	// Checks: asks the output thread to copy the back buffer of the next new source frame it presents
+	// (not a plain redraw) and waits for it, at most timeout_ms. Like stop(), the wait lets messages
+	// sent to this thread's windows through and holds no lock the output thread needs. False when the
+	// stage is not running, no such frame was presented in time, or the copy failed.
+	bool captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
+
 	// The most recent failure text of init, openRing, resize or present; empty when the last of
 	// these operations succeeded.
 	std::string lastError() const;
@@ -47,6 +54,7 @@ private:
 	void openCurrentRing();
 	void addDropped(uint64_t count);
 	void noteResult(bool ok, const std::string &failure); // output thread
+	void finishCapture(bool presented); // output thread, after presenting a new frame
 
 	IFrameSource &source_;
 	std::unique_ptr<IPresenter> presenter_;
@@ -65,6 +73,19 @@ private:
 	std::function<void(const std::string &)> log_; // set before start, then called on the output thread
 	std::string logged_error_; // output thread: the last text passed to log_
 	uint32_t opened_generation_ = 0; // output thread
+
+	// captureFrame: the caller asks under capture_mutex_ and waits on capture_done_event_; the output
+	// thread checks the atomic flag, copies the back buffer, and answers under the mutex.
+	void *capture_done_event_ = nullptr; // auto-reset
+	std::atomic<bool> capture_requested_{false};
+	std::mutex capture_mutex_;
+	uint64_t capture_serial_ = 0;   // under capture_mutex_: the last request made
+	uint64_t capture_wanted_ = 0;   // under capture_mutex_: the open request, 0 = none
+	uint64_t capture_answered_ = 0; // under capture_mutex_: the request the result belongs to
+	bool capture_ok_ = false;       // under capture_mutex_
+	std::vector<uint8_t> capture_pixels_; // under capture_mutex_
+	uint32_t capture_width_ = 0;    // under capture_mutex_
+	uint32_t capture_height_ = 0;   // under capture_mutex_
 };
 
 } // namespace yavcu

@@ -8,12 +8,37 @@ namespace {
 
 constexpr uint64_t kRebuildIntervalNs = 1'000'000'000ull; // at most one rebuild attempt a second
 
+// Waits for handle at most timeout_ms (INFINITE: no limit) while delivering the messages other
+// threads send to this thread's windows: the output thread's DXGI calls (swap chain creation,
+// ResizeBuffers) may send a message to the window, which belongs to this thread, and a plain wait
+// would then wait forever. PeekMessageW delivers the sent messages without removing posted ones.
+// True when the handle was signalled.
+bool WaitLettingSentMessagesThrough(HANDLE handle, DWORD timeout_ms)
+{
+	const ULONGLONG start = GetTickCount64();
+	for (;;) {
+		MSG msg;
+		PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
+		DWORD left = INFINITE;
+		if (timeout_ms != INFINITE) {
+			const ULONGLONG spent = GetTickCount64() - start;
+			left = spent >= timeout_ms ? 0 : (DWORD)(timeout_ms - spent);
+		}
+		const DWORD result = MsgWaitForMultipleObjects(1, &handle, FALSE, left, QS_SENDMESSAGE);
+		if (result == WAIT_OBJECT_0)
+			return true;
+		if (result != WAIT_OBJECT_0 + 1)
+			return false; // timed out, or the wait failed
+	}
+}
+
 } // namespace
 
 OutputStage::OutputStage(IFrameSource &source, std::unique_ptr<IPresenter> presenter)
 	: source_(source), presenter_(std::move(presenter))
 {
 	wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr); // start() fails when this is null
+	capture_done_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr); // captureFrame fails when null
 }
 
 OutputStage::~OutputStage()
@@ -21,6 +46,8 @@ OutputStage::~OutputStage()
 	stop();
 	if (wake_)
 		CloseHandle(static_cast<HANDLE>(wake_));
+	if (capture_done_event_)
+		CloseHandle(static_cast<HANDLE>(capture_done_event_));
 }
 
 bool OutputStage::start(void *hwnd, std::string *error)
@@ -28,9 +55,12 @@ bool OutputStage::start(void *hwnd, std::string *error)
 	if (running_)
 		return true;
 	if (!wake_) {
+		const std::string text = "Could not create the output thread's wake-up event (Windows error " +
+					 std::to_string(GetLastError()) + ").";
 		if (error)
-			*error = "Could not create the output thread's wake-up event (Windows error " +
-				 std::to_string(GetLastError()) + ").";
+			*error = text;
+		if (log_)
+			log_(text); // the output thread is not running: called on this thread
 		return false;
 	}
 	hwnd_ = hwnd;
@@ -43,6 +73,8 @@ bool OutputStage::start(void *hwnd, std::string *error)
 	if (!ok) {
 		if (error)
 			*error = init_error;
+		if (log_)
+			log_(init_error); // the output thread is not running: called on this thread
 		return false;
 	}
 	opened_generation_ = 0;
@@ -61,16 +93,9 @@ void OutputStage::stop()
 	SetEvent(static_cast<HANDLE>(wake_));
 	if (!thread_.joinable())
 		return;
-	// The output thread's DXGI calls (swap chain creation, ResizeBuffers) may send a message to the
-	// window, which belongs to this thread; a plain join would then wait forever. PeekMessageW
-	// delivers the messages sent to this thread without removing posted ones.
-	HANDLE thread = static_cast<HANDLE>(thread_.native_handle());
-	for (;;) {
-		MSG msg;
-		PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
-		if (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_SENDMESSAGE) != WAIT_OBJECT_0 + 1)
-			break; // the thread has ended (or the wait failed, and the join waits instead)
-	}
+	// A plain join could wait forever for a window message the output thread sends (see
+	// WaitLettingSentMessagesThrough). If the wait fails, the join waits instead.
+	WaitLettingSentMessagesThrough(static_cast<HANDLE>(thread_.native_handle()), INFINITE);
 	thread_.join();
 }
 
@@ -98,6 +123,64 @@ void OutputStage::rebuild()
 {
 	rebuild_requested_ = true;
 	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+bool OutputStage::captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms)
+{
+	if (!running_ || !capture_done_event_)
+		return false;
+	uint64_t serial = 0;
+	{
+		std::lock_guard<std::mutex> lock(capture_mutex_);
+		serial = ++capture_serial_;
+		capture_wanted_ = serial;
+	}
+	capture_requested_ = true;
+	const ULONGLONG start = GetTickCount64();
+	for (;;) {
+		const ULONGLONG spent = GetTickCount64() - start;
+		const DWORD left = spent >= timeout_ms ? 0 : (DWORD)(timeout_ms - spent);
+		const bool signalled = WaitLettingSentMessagesThrough(static_cast<HANDLE>(capture_done_event_), left);
+		std::lock_guard<std::mutex> lock(capture_mutex_);
+		if (capture_answered_ == serial) {
+			if (capture_ok_) {
+				*bgra = std::move(capture_pixels_);
+				*width = capture_width_;
+				*height = capture_height_;
+			}
+			capture_pixels_.clear();
+			return capture_ok_;
+		}
+		if (!signalled) {
+			// Timed out: withdraw the request, so the output thread does not copy for nobody.
+			if (capture_wanted_ == serial) {
+				capture_wanted_ = 0;
+				capture_requested_ = false;
+			}
+			return false;
+		}
+		// An answer to an older request that had timed out: keep waiting for this one.
+	}
+}
+
+void OutputStage::finishCapture(bool presented)
+{
+	std::vector<uint8_t> pixels;
+	uint32_t width = 0, height = 0;
+	const bool ok = presented && presenter_->readBackBuffer(&pixels, &width, &height);
+	{
+		std::lock_guard<std::mutex> lock(capture_mutex_);
+		if (!capture_wanted_)
+			return; // withdrawn meanwhile
+		capture_answered_ = capture_wanted_;
+		capture_wanted_ = 0;
+		capture_requested_ = false;
+		capture_ok_ = ok;
+		capture_pixels_ = std::move(pixels);
+		capture_width_ = width;
+		capture_height_ = height;
+	}
+	SetEvent(static_cast<HANDLE>(capture_done_event_));
 }
 
 std::string OutputStage::lastError() const
@@ -240,7 +323,10 @@ void OutputStage::run()
 			continue;
 		PresentParams params;
 		params.keep_aspect = keep_aspect_;
+		params.capture = new_frame && capture_requested_;
 		const bool ok = presenter_->present(params);
+		if (params.capture)
+			finishCapture(ok);
 		const uint64_t now = NowNs();
 		if (new_frame) {
 			std::lock_guard<std::mutex> lock(stats_mutex_);

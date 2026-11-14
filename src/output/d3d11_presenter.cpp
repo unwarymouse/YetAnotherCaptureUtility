@@ -41,6 +41,7 @@ bool Fail(std::string *error, const char *what, HRESULT hr)
 void D3D11Presenter::releaseAll()
 {
 	target_.Reset();
+	captured_.Reset();
 	frame_view_.Reset();
 	frame_.Reset();
 	for (auto &t : ring_)
@@ -237,9 +238,47 @@ bool D3D11Presenter::present(const PresentParams &params)
 			context_->Draw(3, 0);
 		}
 	}
+	captured_.Reset();
+	if (params.capture) {
+		// Before Present: a flip-model back buffer is undefined afterwards. Buffer 0 is the current one.
+		ComPtr<ID3D11Texture2D> back;
+		if (SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&back)))) {
+			D3D11_TEXTURE2D_DESC desc;
+			back->GetDesc(&desc);
+			desc.BindFlags = 0;
+			desc.MiscFlags = 0;
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &captured_)))
+				context_->CopyResource(captured_.Get(), back.Get());
+		}
+	}
 	const bool tear = !params.vsync && tearing_;
 	const HRESULT hr = swap_->Present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
 	return SUCCEEDED(hr);
+}
+
+bool D3D11Presenter::readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height)
+{
+	if (!captured_)
+		return false;
+	D3D11_TEXTURE2D_DESC desc;
+	captured_->GetDesc(&desc);
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(context_->Map(captured_.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+		captured_.Reset();
+		return false;
+	}
+	const size_t row = (size_t)desc.Width * 4;
+	bgra->resize(row * desc.Height);
+	for (UINT y = 0; y < desc.Height; ++y)
+		std::memcpy(bgra->data() + row * y, static_cast<const uint8_t *>(mapped.pData) + (size_t)mapped.RowPitch * y,
+			    row);
+	context_->Unmap(captured_.Get(), 0);
+	captured_.Reset();
+	*width = desc.Width;
+	*height = desc.Height;
+	return true;
 }
 
 bool D3D11Presenter::resize(uint32_t width, uint32_t height)
