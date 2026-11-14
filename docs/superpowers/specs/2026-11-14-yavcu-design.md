@@ -249,7 +249,11 @@ Menus:
   on Top, Zoom 50 % / 100 % / 200 %, Keep Aspect Ratio, Show Status Bar,
   Dark Mode (Ctrl+Shift+D; default on: the whole program, title bars
   included, uses Qt's Fusion style with the dark colour scheme; off gives
-  the same style with the light scheme).
+  the same style with the light scheme). The theme installs the program's
+  own dark and light palettes through a proxy style around Fusion, because
+  the system palette's highlight could not be told from its background.
+  Windows high contrast overrides the theme: while it is on, the system's
+  colours are used and Dark Mode is disabled.
 - **Video**: Filters..., Frame Generation (Off / Built-in / Driver-assisted),
   Renderer (Direct3D 10 / Direct3D 11 / Direct3D 12).
 - **Audio**: Filters..., Output Device, Volume, Mute, Sync Offset...
@@ -287,7 +291,8 @@ device and format, audio input, the source with its filters (OBS save
 format), renderer, frame generation mode, generator choice, sound device,
 volume, mute, sync offset, VSync, window position and size, view options
 (among them `dark_mode` in the `view` object, default `true`; a file
-without it gets the dark theme).
+without it gets the dark theme; Windows high contrast overrides it without
+changing the saved value).
 
 Saved on change (debounced) and on exit. A missing or unreadable file means
 defaults: first capture device found, 1920x1080 if the device offers it

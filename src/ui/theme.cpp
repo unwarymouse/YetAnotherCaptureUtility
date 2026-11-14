@@ -4,10 +4,12 @@
 #include <dwmapi.h>
 #include <QApplication>
 #include <QGuiApplication>
+#include <QPainter>
 #include <QPalette>
 #include <QProxyStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
+#include <QStyleOption>
 #include <QWidget>
 
 namespace yavcu {
@@ -40,9 +42,12 @@ QPalette ThemePalette(bool dark)
 		{QPalette::BrightText, 0xff8080u, 0xff8080u, 0xb00000u, 0xb00000u},
 		{QPalette::ToolTipBase, 0x3c3c3cu, 0x3c3c3cu, 0xffffe1u, 0xffffe1u},
 		{QPalette::ToolTipText, 0xffffffu, 0xffffffu, 0x000000u, 0x000000u},
-		{QPalette::Highlight, 0x8ab4f8u, 0x4a4a4au, 0x0b57d0u, 0xc8c8c8u},
+		// Fusion draws a focused control's outline in Highlight.darker(125), and lightens it to an HSL
+		// lightness of 160 when that colour's HSV value is above 160: the light highlight keeps the HSV
+		// value at most about 198, so its outline stays dark (#0b57d0 gave a light #468efa, 2.8 to 1).
+		{QPalette::Highlight, 0x8ab4f8u, 0x4a4a4au, 0x0a52c6u, 0xc8c8c8u},
 		{QPalette::HighlightedText, 0x000000u, 0xd0d0d0u, 0xffffffu, 0x404040u},
-		{QPalette::Accent, 0x8ab4f8u, 0x4a4a4au, 0x0b57d0u, 0xc8c8c8u},
+		{QPalette::Accent, 0x8ab4f8u, 0x4a4a4au, 0x0a52c6u, 0xc8c8c8u},
 		{QPalette::Link, 0x8ab4f8u, 0x8a8a8au, 0x0b57d0u, 0x6e6e6eu},
 		{QPalette::LinkVisited, 0xc58af9u, 0x8a8a8au, 0x6b2fb3u, 0x6e6e6eu},
 		// Bevels and frame lines (Fusion draws its outlines from these and from the window colour).
@@ -64,11 +69,49 @@ QPalette ThemePalette(bool dark)
 
 // Fusion with the program's palettes. Qt builds the application palette and the per-class palettes
 // (menus, menu bar, buttons and the rest, which the Windows theme also supplies) through the style's
-// polish(QPalette &), also when the colour scheme changes, so every palette gets these colours.
+// polish(QPalette &), also when the colour scheme changes, so those palettes get these colours. Not
+// covered: Qt sets the palette of real tooltips from the Windows theme (QToolTip::setPalette), which
+// does not pass through the style; the UI check measures that palette's contrast instead.
 // Under Windows high contrast the palettes pass through untouched: they are the system's colours.
+// Also, in both themes: the generic focus rectangle is a solid line, and disabled menu entries can be
+// reached with the arrow keys.
 class ThemeStyle : public QProxyStyle {
 public:
 	ThemeStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion"))) {}
+	// Fusion draws the generic focus rectangle (around a check box's label, for example) as a faint,
+	// mostly transparent frame. Here a solid 2 pixel line in the highlight colour, which reaches more
+	// than 3 to 1 on the window in both themes. Only after a keyboard focus change, as Fusion does.
+	// Under high contrast Fusion's own, which follows the system's colours.
+	void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter,
+			   const QWidget *widget = nullptr) const override
+	{
+		if (element != PE_FrameFocusRect || g_high_contrast) {
+			QProxyStyle::drawPrimitive(element, option, painter, widget);
+			return;
+		}
+		if (!(option->state & State_KeyboardFocusChange))
+			return;
+		painter->save();
+		painter->setRenderHint(QPainter::Antialiasing, false);
+		painter->setPen(Qt::NoPen);
+		painter->setBrush(option->palette.color(QPalette::Highlight));
+		const QRect r = option->rect;
+		const int w = 2;
+		painter->drawRect(QRect(r.left(), r.top(), r.width(), w));
+		painter->drawRect(QRect(r.left(), r.bottom() - w + 1, r.width(), w));
+		painter->drawRect(QRect(r.left(), r.top() + w, w, r.height() - 2 * w));
+		painter->drawRect(QRect(r.right() - w + 1, r.top() + w, w, r.height() - 2 * w));
+		painter->restore();
+	}
+	// Fusion's 0 makes the arrow keys skip disabled menu entries, so the keyboard and a screen reader
+	// never reach them ("No sound output device", View > Dark Mode under high contrast).
+	int styleHint(StyleHint hint, const QStyleOption *option = nullptr, const QWidget *widget = nullptr,
+		      QStyleHintReturn *data = nullptr) const override
+	{
+		if (hint == SH_Menu_AllowActiveAndDisabled)
+			return 1;
+		return QProxyStyle::styleHint(hint, option, widget, data);
+	}
 	QPalette standardPalette() const override
 	{
 		return g_high_contrast ? QProxyStyle::standardPalette() : ThemePalette(g_dark);

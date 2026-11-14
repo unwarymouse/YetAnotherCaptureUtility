@@ -3,28 +3,37 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <QAccessible>
+#include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHash>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPainter>
 #include <QPalette>
 #include <QPixmap>
 #include <QProxyStyle>
+#include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
+#include <QStyleOption>
 #include <QToolTip>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 #include "app/check_harness.h"
 #include "engine/engine.h"
@@ -127,7 +136,7 @@ void CheckContrast(MainWindow &window, const QString &theme)
 		     .arg(theme, Ratio(window_text), Ratio(text), Ratio(button), Ratio(highlighted), Ratio(tooltip),
 			  Ratio(menu_highlighted)));
 	Line(QStringLiteral("%1 theme, for information: placeholder text on base %2, disabled text on base %3, disabled "
-			    "window text on window %4, highlight (focus frame, selection) on window %5, on base %6")
+			    "window text on window %4, selection colour (Highlight) on window %5, on base %6")
 		     .arg(theme, Ratio(Contrast(p.color(QPalette::PlaceholderText), p.color(QPalette::Base))),
 			  Ratio(Contrast(p.color(QPalette::Disabled, QPalette::Text), p.color(QPalette::Disabled, QPalette::Base))),
 			  Ratio(Contrast(p.color(QPalette::Disabled, QPalette::WindowText),
@@ -141,9 +150,42 @@ void CheckContrast(MainWindow &window, const QString &theme)
 		      .arg(theme));
 }
 
+// Puts the window above the others (without activating it) for a reading, and back where it was in
+// the Z order afterwards: after the window that was above it, and topmost only if it was topmost
+// before (so the program's own always-on-top state is never cleared).
+class RaisedForReading {
+public:
+	explicit RaisedForReading(HWND hwnd) : hwnd_(hwnd)
+	{
+		above_ = GetWindow(hwnd_, GW_HWNDPREV);
+		was_topmost_ = (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+		if (!was_topmost_)
+			SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	}
+	~RaisedForReading()
+	{
+		if (was_topmost_)
+			return;
+		const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+		SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+		// Directly below the window that was above it; at the top of the normal windows when that one is
+		// topmost (placing a window after a topmost one could make it topmost) or gone.
+		const bool above_usable = above_ && IsWindow(above_) && !(GetWindowLongPtrW(above_, GWL_EXSTYLE) & WS_EX_TOPMOST);
+		SetWindowPos(hwnd_, above_usable ? above_ : HWND_TOP, 0, 0, 0, 0, flags);
+	}
+	RaisedForReading(const RaisedForReading &) = delete;
+	RaisedForReading &operator=(const RaisedForReading &) = delete;
+
+private:
+	HWND hwnd_;
+	HWND above_ = nullptr;
+	bool was_topmost_ = false;
+};
+
 // The median brightness (0..255) of a strip across the middle of the window's title bar as the
-// screen shows it, or -1 when it could not be read. For the moment of the reading the window is put
-// above the others (without being activated), so no other window covers its title bar.
+// screen shows it, or -1 when it could not be read (another always-on-top window covers it, or the
+// desktop cannot be read, as when it is locked). For the moment of the reading the window is put
+// above the others (without being activated), then back where it was.
 double TitleBarBrightness(QWidget &top)
 {
 	const HWND hwnd = reinterpret_cast<HWND>(top.winId());
@@ -162,8 +204,13 @@ double TitleBarBrightness(QWidget &top)
 	const int y = frame.top + caption_h / 2 - 1;
 	const int rows = 3;
 
-	SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	const RaisedForReading raised(hwnd);
 	RunFor(300); // the compositor draws the window on top
+	// Another always-on-top window over the strip: not readable.
+	const POINT centre = {x + strip_w / 2, y + 1};
+	const HWND at = WindowFromPoint(centre);
+	if (!at || GetAncestor(at, GA_ROOT) != hwnd)
+		return -1.0;
 	double result = -1.0;
 	HDC screen = GetDC(nullptr);
 	HDC memory = CreateCompatibleDC(screen);
@@ -195,7 +242,6 @@ double TitleBarBrightness(QWidget &top)
 		DeleteDC(memory);
 	if (screen)
 		ReleaseDC(nullptr, screen);
-	SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 	return result;
 }
 
@@ -215,6 +261,13 @@ QString DarkFrameAttribute(QWidget &top)
 void CheckTitleBar(QWidget &top, const QString &what, bool dark)
 {
 	const double brightness = TitleBarBrightness(top);
+	if (brightness < 0.0) {
+		Line(QStringLiteral("%1 title bar in the %2 theme: title bar not readable (covered by another always-on-top "
+				    "window, or the desktop could not be read)")
+			     .arg(what, dark ? QStringLiteral("dark") : QStringLiteral("light")));
+		Check(false, QStringLiteral("the %1 title bar is readable on screen (title bar not readable)").arg(what));
+		return;
+	}
 	Line(QStringLiteral("%1 title bar in the %2 theme: brightness %3 of 255, immersive dark mode attribute %4")
 		     .arg(what, dark ? QStringLiteral("dark") : QStringLiteral("light"), QString::number(brightness, 'f', 1),
 			  DarkFrameAttribute(top)));
@@ -291,6 +344,204 @@ QString DarkModeAccessibleText(MainWindow &window)
 	return QStringLiteral("(entry not found)");
 }
 
+// The keyboard focus outline as the application's style draws it. The control is drawn into an
+// image filled with the window colour, once with State_HasFocus | State_KeyboardFocusChange and
+// once without (no real focus is needed); the pixels that differ are the outline, and its colour is
+// the most frequent one among them. Its contrast is taken against the window colour and, for a
+// control with a filled body, against that body's colour (read from the drawing without focus).
+struct Outline {
+	QString text;
+	double ratio = 0.0; // the lower of the two
+};
+
+Outline MeasureOutline(const QString &what, const QWidget &widget, const QSize &size, bool filled,
+		       const std::function<void(QPainter *, QStyle::State)> &draw)
+{
+	const QColor window_colour = widget.palette().color(QPalette::Window);
+	const int margin = 4;
+	auto render = [&](QStyle::State focus) {
+		QImage image(size + QSize(2 * margin, 2 * margin), QImage::Format_ARGB32);
+		image.fill(window_colour);
+		QPainter painter(&image);
+		painter.setFont(widget.font());
+		painter.translate(margin, margin);
+		draw(&painter, focus);
+		painter.end();
+		return image;
+	};
+	const QImage with = render(QStyle::State_HasFocus | QStyle::State_KeyboardFocusChange);
+	const QImage without = render(QStyle::State_None);
+	QHash<QRgb, int> counts;
+	for (int y = 0; y < with.height(); ++y)
+		for (int x = 0; x < with.width(); ++x)
+			if (with.pixel(x, y) != without.pixel(x, y))
+				++counts[with.pixel(x, y)];
+	if (counts.isEmpty())
+		return {QStringLiteral("%1: no outline drawn").arg(what), 0.0};
+	QRgb outline = counts.constBegin().key();
+	int pixels = 0;
+	for (auto it = counts.constBegin(); it != counts.constEnd(); ++it) {
+		pixels += it.value();
+		if (it.value() > counts.value(outline))
+			outline = it.key();
+	}
+	const QColor outline_colour = QColor::fromRgb(outline);
+	const double on_window = Contrast(outline_colour, window_colour);
+	Outline result;
+	result.ratio = on_window;
+	result.text = QStringLiteral("%1: outline %2 (%3 changed pixels), on window %4 %5")
+			      .arg(what, outline_colour.name())
+			      .arg(pixels)
+			      .arg(window_colour.name(), Ratio(on_window));
+	if (filled) {
+		const QColor body = QColor::fromRgb(without.pixel(margin + 5, margin + size.height() / 2));
+		const double on_body = Contrast(outline_colour, body);
+		result.ratio = std::min(result.ratio, on_body);
+		result.text += QStringLiteral(", on its body %1 %2").arg(body.name(), Ratio(on_body));
+	}
+	return result;
+}
+
+// A push button, a check box and a combo box, as the Capture Device dialog has them: their focus
+// outline must reach 3 to 1 against the window and the control.
+void CheckFocusOutline(const QString &theme)
+{
+	QStyle *style = QApplication::style();
+	QPushButton button(QStringLiteral("OK"));
+	QCheckBox box(QStringLiteral("Use a different &audio device"));
+	QComboBox combo;
+	combo.addItem(QStringLiteral("1920x1080"));
+	const QSize button_size(90, 28), box_size(230, 24), combo_size(160, 28);
+
+	const Outline on_button = MeasureOutline(QStringLiteral("push button"), button, button_size, true,
+						 [&](QPainter *p, QStyle::State focus) {
+							 QStyleOptionButton opt;
+							 opt.initFrom(&button);
+							 opt.rect = QRect(QPoint(0, 0), button_size);
+							 opt.state = QStyle::State_Enabled | QStyle::State_Raised | focus;
+							 opt.text = button.text();
+							 style->drawControl(QStyle::CE_PushButton, &opt, p, &button);
+						 });
+	const Outline on_box = MeasureOutline(QStringLiteral("check box"), box, box_size, false,
+					      [&](QPainter *p, QStyle::State focus) {
+						      QStyleOptionButton opt;
+						      opt.initFrom(&box);
+						      opt.rect = QRect(QPoint(0, 0), box_size);
+						      opt.state = QStyle::State_Enabled | QStyle::State_Off | focus;
+						      opt.text = box.text();
+						      style->drawControl(QStyle::CE_CheckBox, &opt, p, &box);
+					      });
+	const Outline on_combo = MeasureOutline(QStringLiteral("combo box"), combo, combo_size, true,
+						[&](QPainter *p, QStyle::State focus) {
+							QStyleOptionComboBox opt;
+							opt.initFrom(&combo);
+							opt.rect = QRect(QPoint(0, 0), combo_size);
+							opt.state = QStyle::State_Enabled | focus;
+							opt.currentText = combo.currentText();
+							opt.editable = false;
+							opt.frame = true;
+							opt.subControls = QStyle::SC_All;
+							style->drawComplexControl(QStyle::CC_ComboBox, &opt, p, &combo);
+							style->drawControl(QStyle::CE_ComboBoxLabel, &opt, p, &combo);
+						});
+	Line(QStringLiteral("%1 theme keyboard focus outline as drawn: %2; %3; %4")
+		     .arg(theme, on_button.text, on_box.text, on_combo.text));
+	Check(on_button.ratio >= 3.0 && on_box.ratio >= 3.0 && on_combo.ratio >= 3.0,
+	      QStringLiteral("in the %1 theme the keyboard focus outline of a push button, a check box and a combo box "
+			     "reaches 3 to 1 against the window and the control")
+		      .arg(theme));
+}
+
+// The contrast pairs of the dialog's buttons, check boxes and lists (the combo boxes and their
+// popup lists), each in its own palette, in the colours they are drawn with now: those of enabled
+// controls must reach 4.5 to 1; disabled ones (exempt, as in WCAG) are printed for information.
+void CheckDialogContrast(QWidget &dialog, const QString &what)
+{
+	double lowest = 1000.0, lowest_disabled = 1000.0;
+	QString lowest_pair, lowest_disabled_pair;
+	auto take = [&](const QWidget *w, double ratio, const QString &pair) {
+		double &low = w->isEnabled() ? lowest : lowest_disabled;
+		QString &low_pair = w->isEnabled() ? lowest_pair : lowest_disabled_pair;
+		if (ratio < low) {
+			low = ratio;
+			low_pair = pair;
+		}
+	};
+	int buttons = 0, boxes = 0, lists = 0, disabled = 0;
+	for (QPushButton *b : dialog.findChildren<QPushButton *>()) {
+		++buttons;
+		disabled += b->isEnabled() ? 0 : 1;
+		const QPalette p = b->palette();
+		take(b, Contrast(p.color(QPalette::ButtonText), p.color(QPalette::Button)),
+		     QStringLiteral("button \"%1\" text on button").arg(b->text().remove(QLatin1Char('&'))));
+	}
+	for (QCheckBox *c : dialog.findChildren<QCheckBox *>()) {
+		++boxes;
+		disabled += c->isEnabled() ? 0 : 1;
+		const QPalette p = c->palette();
+		take(c, Contrast(p.color(QPalette::WindowText), p.color(QPalette::Window)), QStringLiteral("check box text on window"));
+		take(c, Contrast(p.color(QPalette::Text), p.color(QPalette::Base)), QStringLiteral("check box mark on base"));
+	}
+	for (QComboBox *c : dialog.findChildren<QComboBox *>()) {
+		++lists;
+		disabled += c->isEnabled() ? 0 : 1;
+		const QPalette p = c->palette();
+		take(c, Contrast(p.color(QPalette::ButtonText), p.color(QPalette::Button)),
+		     QStringLiteral("list %1 text on button").arg(c->objectName()));
+		take(c, Contrast(p.color(QPalette::Text), p.color(QPalette::Base)),
+		     QStringLiteral("list %1 text on base").arg(c->objectName()));
+		if (QAbstractItemView *view = c->view()) {
+			// The popup opens only from an enabled list: its active colours.
+			const QPalette v = view->palette();
+			take(view, Contrast(v.color(QPalette::Active, QPalette::Text), v.color(QPalette::Active, QPalette::Base)),
+			     QStringLiteral("list %1 popup text on base").arg(c->objectName()));
+			take(view,
+			     Contrast(v.color(QPalette::Active, QPalette::HighlightedText), v.color(QPalette::Active, QPalette::Highlight)),
+			     QStringLiteral("list %1 popup selected text on highlight").arg(c->objectName()));
+		}
+	}
+	Line(QStringLiteral("%1: %2 buttons, %3 check boxes, %4 lists (%5 of them disabled now); lowest contrast of the "
+			    "enabled ones %6 (%7); for information, of the disabled ones %8 (%9)")
+		     .arg(what)
+		     .arg(buttons)
+		     .arg(boxes)
+		     .arg(lists)
+		     .arg(disabled)
+		     .arg(Ratio(lowest), lowest_pair,
+			  disabled ? Ratio(lowest_disabled) : QStringLiteral("-"),
+			  disabled ? lowest_disabled_pair : QStringLiteral("none")));
+	Check(buttons > 0 && lists > 0 && lowest >= 4.5,
+	      QStringLiteral("%1: the text of every button, check box and list (also its popup) reaches 4.5 to 1").arg(what));
+}
+
+// The message page in the current theme: a restart that delivers no frame shows "No picture from
+// ...", whose text must reach 4.5 to 1 on the window colour; then the picture comes back.
+void CheckMessagePage(Engine &engine, MainWindow &window, const QString &theme)
+{
+	auto *message = window.findChild<QLabel *>(QStringLiteral("captureMessage"));
+	auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("pictureStack"));
+	if (!message || !stack) {
+		Check(false, "the capture message and the picture stack exist");
+		return;
+	}
+	window.restartCaptureForCheck();
+	RunFor(100);
+	engine.clearCapture(); // the new capture is gone: no frame can come
+	RunFor(3500);
+	const bool shown = stack->currentWidget() == message;
+	const QColor text = message->palette().color(message->foregroundRole());
+	const QColor background = window.palette().color(QPalette::Window);
+	const double ratio = Contrast(text, background);
+	window.restartCaptureForCheck();
+	RunFor(1500);
+	const bool back = stack->currentWidget() == window.findChild<QWidget *>(QStringLiteral("capturePicture"));
+	Line(QStringLiteral("message page in the %1 theme: shown %2, text %3 on %4, contrast %5; picture back afterwards %6")
+		     .arg(theme, check::YesNo(shown), text.name(), background.name(), Ratio(ratio), check::YesNo(back)));
+	Check(shown && ratio >= 4.5,
+	      QStringLiteral("in the %1 theme the message page's text reaches 4.5 to 1 on its background").arg(theme));
+	Check(back, QStringLiteral("after the message page in the %1 theme the picture comes back").arg(theme));
+}
+
 } // namespace
 
 void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
@@ -303,10 +554,24 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 		     .arg(QStyleFactory::keys().join(QStringLiteral(", ")), style_name,
 			  proxy ? QStringLiteral(" (through a proxy style)") : QString()));
 	Check(style_name.compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0, "the application style is Fusion");
+	// Fusion skips disabled menu entries on the arrow keys; the program's style lets them be reached, so
+	// a screen reader reads them ("No sound output device", View > Dark Mode under high contrast).
+	const int disabled_reachable = style->styleHint(QStyle::SH_Menu_AllowActiveAndDisabled);
+	Line(QStringLiteral("style hint SH_Menu_AllowActiveAndDisabled: %1").arg(disabled_reachable));
+	Check(disabled_reachable == 1, "disabled menu entries can be reached with the arrow keys");
 
-	// At the start, with the default settings: dark.
 	QAction *dark = window.findChild<QAction *>(QStringLiteral("darkMode"));
 	QMenu *view = ViewMenu(window);
+	// Under real Windows high contrast the system decides the colours: the absolute assertions below
+	// cannot hold, and CheckHighContrast proves both behaviours through the override.
+	if (HighContrastOn()) {
+		Line(QStringLiteral("Windows high contrast is on: the theme section's absolute assertions (the dark palette at "
+				    "the start, the 4.5 to 1 pairs, the focus outline, the title bar brightness) are skipped, "
+				    "because the system decides the colours"));
+		return;
+	}
+
+	// At the start, with the default settings: dark.
 	Line(QStringLiteral("at the start: colour scheme %1, window palette dark %2")
 		     .arg(SchemeName(Scheme()), check::YesNo(IsDarkPalette(window.palette()))));
 	Check(Scheme() == Qt::ColorScheme::Dark && IsDarkPalette(window.palette()),
@@ -338,6 +603,8 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 	      "View > Dark Mode's mnemonic letter is its own in the View menu, and no other entry has Ctrl+Shift+D");
 
 	CheckContrast(window, QStringLiteral("dark"));
+	CheckFocusOutline(QStringLiteral("dark"));
+	CheckMessagePage(engine, window, QStringLiteral("dark"));
 	CheckTitleBar(window, QStringLiteral("main window"), true);
 	SaveGrab(window, report_path + QStringLiteral(".dark.png"));
 
@@ -350,10 +617,21 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 	const WId picture_id = picture->winId();
 	Line(QStringLiteral("current page before the switch: %1").arg(stack->currentWidget()->objectName()));
 
+	// Every switch below goes through here: the keyboard focus must stay on the same widget.
+	QStringList focus_steps;
+	bool focus_kept = true;
+	auto toggle = [&] {
+		QWidget *before = window.focusWidget();
+		dark->trigger();
+		RunFor(300);
+		const bool same = window.focusWidget() == before;
+		focus_kept = focus_kept && same;
+		focus_steps << QStringLiteral("%1%2").arg(FocusName(window), same ? QString() : QStringLiteral(" (moved)"));
+	};
+
 	// To light.
 	Announcements().clear();
-	dark->trigger();
-	RunFor(300);
+	toggle();
 	quint64 flowed = 0;
 	bool flowing = FramesFlow(window, &flowed);
 	Line(QStringLiteral("after View > Dark Mode: colour scheme %1, entry ticked %2, setting dark_mode %3, status bar "
@@ -372,13 +650,14 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 	      "after switching to light the picture keeps its window handle and frames still flow");
 	check::CheckPictureSize(window, QStringLiteral("after switching to light: "));
 	CheckContrast(window, QStringLiteral("light"));
+	CheckFocusOutline(QStringLiteral("light"));
+	CheckMessagePage(engine, window, QStringLiteral("light"));
 	CheckTitleBar(window, QStringLiteral("main window"), false);
 	SaveGrab(window, report_path + QStringLiteral(".light.png"));
 
 	// Back to dark.
 	Announcements().clear();
-	dark->trigger();
-	RunFor(300);
+	toggle();
 	flowing = FramesFlow(window, &flowed);
 	Line(QStringLiteral("after View > Dark Mode again: colour scheme %1, entry ticked %2, setting dark_mode %3, "
 			    "announced: %4; picture window handle unchanged %5, %6 frames presented in 500 ms")
@@ -402,20 +681,37 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 					 dialog.palette().color(QPalette::Window) == window.palette().color(QPalette::Window);
 		Line(QStringLiteral("Capture Device dialog in the dark theme: %1").arg(PaletteText(dialog.palette())));
 		Check(dialog_dark, "the Capture Device dialog opens with the dark palette of the window");
+		CheckDialogContrast(dialog, QStringLiteral("Capture Device dialog in the dark theme"));
 		CheckTitleBar(dialog, QStringLiteral("Capture Device dialog"), true);
-		dark->trigger();
-		RunFor(300);
+		toggle();
 		const bool dialog_light = !IsDarkPalette(dialog.palette()) &&
 					  dialog.palette().color(QPalette::Window) == window.palette().color(QPalette::Window);
 		Line(QStringLiteral("Capture Device dialog after switching to light while it is open: %1")
 			     .arg(PaletteText(dialog.palette())));
 		Check(dialog_light, "the open Capture Device dialog follows a switch to the light theme");
 		CheckTitleBar(dialog, QStringLiteral("Capture Device dialog"), false);
-		dark->trigger();
-		RunFor(300);
+		toggle();
 		Check(IsDarkPalette(dialog.palette()), "the open Capture Device dialog follows the switch back to dark");
 		dialog.close();
 	}
+
+	// The Capture Device dialog created while the theme is light.
+	toggle();
+	{
+		DeviceDialog dialog(engine, CaptureConfig{}, &window);
+		dialog.setAttribute(Qt::WA_ShowWithoutActivating);
+		dialog.show();
+		RunFor(300);
+		const bool dialog_light = !IsDarkPalette(dialog.palette()) &&
+					  IsProgramPalette(dialog.palette(), false) &&
+					  dialog.palette().color(QPalette::Window) == window.palette().color(QPalette::Window);
+		Line(QStringLiteral("Capture Device dialog created in the light theme: %1").arg(PaletteText(dialog.palette())));
+		Check(dialog_light, "the Capture Device dialog created in the light theme opens with the light palette");
+		CheckDialogContrast(dialog, QStringLiteral("Capture Device dialog in the light theme"));
+		CheckTitleBar(dialog, QStringLiteral("Capture Device dialog created in the light theme"), false);
+		dialog.close();
+	}
+	toggle();
 
 	// A switch in fullscreen: the picture keeps its window handle, and the back buffer its size.
 	QAction *fullscreen = window.findChild<QAction *>(QStringLiteral("fullscreen"));
@@ -426,8 +722,7 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 	fullscreen->trigger();
 	RunFor(500);
 	const bool was_fullscreen = window.isFullScreen();
-	dark->trigger();
-	RunFor(300);
+	toggle();
 	const bool light_in_fullscreen = Scheme() == Qt::ColorScheme::Light;
 	flowing = FramesFlow(window, &flowed);
 	Line(QStringLiteral("switch in fullscreen: fullscreen %1, colour scheme %2, picture window handle unchanged %3, "
@@ -435,8 +730,7 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 		     .arg(check::YesNo(was_fullscreen), SchemeName(Scheme()), check::YesNo(picture->winId() == picture_id))
 		     .arg(flowed));
 	check::CheckPictureSize(window, QStringLiteral("after a theme switch in fullscreen: "));
-	dark->trigger();
-	RunFor(300);
+	toggle();
 	fullscreen->trigger();
 	RunFor(500);
 	check::CheckPictureSize(window, QStringLiteral("after switching back and leaving fullscreen: "));
@@ -445,6 +739,8 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 	      "a theme switch in fullscreen keeps the picture's window handle and frames flowing");
 	Line(QStringLiteral("picture window handle the same through every theme switch: %1")
 		     .arg(check::YesNo(picture->winId() == picture_id)));
+	Line(QStringLiteral("keyboard focus after each theme switch: %1").arg(focus_steps.join(QStringLiteral(", "))));
+	Check(focus_kept, "the keyboard focus stays on the same widget through every theme switch");
 }
 
 void CheckStatusMessage(MainWindow &window, const QString &report_path)
@@ -542,10 +838,21 @@ void CheckHighContrast(MainWindow &window)
 		     .arg(check::YesNo(HighContrastOn()), check::YesNo(dark->isEnabled()), check::YesNo(ticked_before),
 			  check::YesNo(setting_before), check::YesNo(IsProgramPalette(window.palette(), true))));
 
+	QWidget *focus_before = window.focusWidget();
+
 	// High contrast on.
 	Announcements().clear();
 	SetHighContrastForCheck(true);
 	settings_changed();
+	const bool focus_kept_on = window.focusWidget() == focus_before;
+	// The disabled entry can be reached with the arrow keys, so a screen reader reads it.
+	const int reachable = QApplication::style()->styleHint(QStyle::SH_Menu_AllowActiveAndDisabled, nullptr, view);
+	Line(QStringLiteral("with high contrast reported on: keyboard focus %1 (unchanged %2); disabled View menu entries "
+			    "reachable with the arrow keys: %3")
+		     .arg(FocusName(window), check::YesNo(focus_kept_on), check::YesNo(reachable == 1)));
+	Check(focus_kept_on && reachable == 1,
+	      "with Windows high contrast on, the keyboard focus stays where it was and the disabled View > Dark Mode can "
+	      "be reached with the arrow keys");
 	const QPalette on_palette = window.palette();
 	const QPalette on_menu = view->palette();
 	quint64 flowed = 0;
@@ -590,6 +897,9 @@ void CheckHighContrast(MainWindow &window)
 	Announcements().clear();
 	SetHighContrastForCheck(false);
 	settings_changed();
+	Line(QStringLiteral("with high contrast reported off: keyboard focus %1 (unchanged %2)")
+		     .arg(FocusName(window), check::YesNo(window.focusWidget() == focus_before)));
+	Check(window.focusWidget() == focus_before, "with Windows high contrast off again, the keyboard focus stays where it was");
 	flowing = FramesFlow(window, &flowed);
 	Line(QStringLiteral("with high contrast reported off: View > Dark Mode enabled %1, ticked %2, tooltip \"%3\"; colour "
 			    "scheme %4; window palette the program's dark one %5, menu %6; announced: %7")
