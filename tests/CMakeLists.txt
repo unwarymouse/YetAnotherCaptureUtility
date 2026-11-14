@@ -4,7 +4,8 @@ add_executable(yavcu_tests
   test_geometry.cpp
   test_frame_stats.cpp
   test_capture_text.cpp
-  test_capture_defaults.cpp)
+  test_capture_defaults.cpp
+  test_settings.cpp)
 target_link_libraries(yavcu_tests PRIVATE yavcu_core)
 yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)
