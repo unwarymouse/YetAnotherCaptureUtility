@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <windows.h>
+#include <shlobj.h>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -7,11 +8,11 @@
 #include <QString>
 #include <cstdio>
 #include <string>
+#include "app/first_run_check.h"
 #include "app/selftest.h"
 #include "app/ui_check.h"
-#include "core/settings.h"
+#include "app/viewer.h"
 #include "engine/engine.h"
-#include "ui/main_window.h"
 
 // libobs resolves ../../core and ../../data/libobs from the working directory.
 static void SetWorkingDirectoryToExe()
@@ -38,7 +39,8 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text]\n");
+			     "       yavcu --live-check <report> <seconds> [device text]\n"
+			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
 // Writes a failing report, so a stale passing report cannot survive.
@@ -47,6 +49,53 @@ static void WriteFailedReport(const QString &path, const QString &error)
 	QFile file(path);
 	if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
 		file.write(QStringLiteral("The engine could not start: %1\nRESULT: FAIL\n").arg(error).toUtf8());
+}
+
+// The normal start runs once per user session. The kernel closes the handle, and so ends the
+// mutex, when the process ends for any reason. The handle is not inherited by child processes.
+class InstanceLock {
+public:
+	InstanceLock()
+		: handle_(CreateMutexW(nullptr, FALSE, L"Local\\YetAnotherVideoCaptureUtility.Instance")),
+		  last_error_(GetLastError())
+	{
+	}
+	~InstanceLock()
+	{
+		if (handle_)
+			CloseHandle(handle_);
+	}
+	InstanceLock(const InstanceLock &) = delete;
+	InstanceLock &operator=(const InstanceLock &) = delete;
+	// False when another normal start holds it (also one started elevated, whose mutex this process
+	// may not open). A mutex that could not be created for another reason does not stop the program.
+	bool acquired() const
+	{
+		return handle_ ? last_error_ != ERROR_ALREADY_EXISTS : last_error_ != ERROR_ACCESS_DENIED;
+	}
+
+private:
+	HANDLE handle_ = nullptr; // declared before last_error_: initialised first
+	DWORD last_error_ = 0;    // GetLastError() right after CreateMutexW
+};
+
+// %APPDATA%\YetAnotherVideoCaptureUtility from the Windows known-folder API, created if missing.
+static bool DataFolder(QString *folder, QString *error)
+{
+	PWSTR roaming = nullptr;
+	const HRESULT hr = SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, nullptr, &roaming);
+	const QString base = SUCCEEDED(hr) && roaming ? QString::fromWCharArray(roaming) : QString();
+	CoTaskMemFree(roaming); // also on failure, as the documentation asks
+	if (base.isEmpty()) {
+		*error = QStringLiteral("The application data folder of this Windows account could not be found.");
+		return false;
+	}
+	*folder = QDir(base).filePath(QStringLiteral("YetAnotherVideoCaptureUtility"));
+	if (!QDir().mkpath(*folder)) {
+		*error = QStringLiteral("The settings folder %1 could not be created.").arg(QDir::toNativeSeparators(*folder));
+		return false;
+	}
+	return true;
 }
 
 int main(int argc, char **argv)
@@ -58,7 +107,8 @@ int main(int argc, char **argv)
 	const bool selftest = mode == "--selftest" && argc == 3;
 	const bool ui_check = mode == "--ui-check" && argc == 3;
 	const bool live_check = mode == "--live-check" && (argc == 4 || argc == 5);
-	if (!viewer && !selftest && !ui_check && !live_check) {
+	const bool first_run_check = mode == "--first-run-check" && (argc == 3 || argc == 4);
+	if (!viewer && !selftest && !ui_check && !live_check && !first_run_check) {
 		PrintUsage();
 		return 2;
 	}
@@ -89,53 +139,46 @@ int main(int argc, char **argv)
 	QApplication::setApplicationName(QStringLiteral("Yet Another Video Capture Utility"));
 	QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
-	const bool checking = ui_check || live_check;
-	const QString folder = checking ? QDir(QDir::tempPath()).filePath("yavcu-check")
-					: QDir(qEnvironmentVariable("APPDATA")).filePath("YetAnotherVideoCaptureUtility");
+	if (viewer) {
+		// Only the normal start takes the lock: the check modes use their own folders.
+		const InstanceLock lock;
+		if (!lock.acquired()) {
+			QMessageBox::information(nullptr, QApplication::applicationName(),
+						 QStringLiteral("Yet Another Video Capture Utility is already running."));
+			return 1;
+		}
+		ViewerOptions options;
+		QString error;
+		if (!DataFolder(&options.data_folder, &error)) {
+			QMessageBox::critical(nullptr, QApplication::applicationName(), error);
+			return 1;
+		}
+		return RunViewer(app, options, nullptr);
+	}
+
+	if (first_run_check)
+		return RunFirstRunCheck(app, QString::fromStdString(report),
+					argc == 4 ? QString::fromLocal8Bit(argv[3]) : QString());
+
+	const QString folder = QDir(QDir::tempPath()).filePath("yavcu-check");
 	QDir().mkpath(folder);
-	const QString settings_path = QDir(folder).filePath("settings.json");
-	const QString log_path = QDir(folder).filePath(checking ? "yavcu-check.log" : "yavcu.log");
+	const QString log_path = QDir(folder).filePath("yavcu-check.log");
 
 	yavcu::Engine engine;
 	std::string error;
 	if (!engine.start(log_path.toStdString(), QDir(folder).filePath("plugin_config").toStdString(), &error)) {
-		if (checking) {
-			WriteFailedReport(QString::fromStdString(report), QString::fromStdString(error));
-			return 1;
-		}
-		QMessageBox::critical(nullptr, QApplication::applicationName(),
-				      QString::fromStdString(error) + QStringLiteral("\n\nThe log is at ") + log_path);
+		WriteFailedReport(QString::fromStdString(report), QString::fromStdString(error));
 		return 1;
 	}
 
-	int result = 0;
-	if (checking) {
-		UiCheckOptions options;
-		options.report_path = QString::fromStdString(report);
-		options.live = live_check;
-		if (live_check)
-			options.seconds = seconds;
-		if (argc == 5)
-			options.device_text = QString::fromLocal8Bit(argv[4]);
-		result = RunUiCheck(engine, options);
-	} else {
-		yavcu::Settings settings;
-		const yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings);
-		// An unreadable file must not be overwritten: an empty path turns saving off.
-		const bool unreadable = loaded == yavcu::LoadResult::Unreadable;
-		MainWindow window(engine, settings, unreadable ? QString() : settings_path, folder);
-		window.show();
-		// A message box, not a status bar message, so a screen reader reads it.
-		if (loaded == yavcu::LoadResult::Bad)
-			QMessageBox::warning(&window, QApplication::applicationName(),
-					     QStringLiteral("The settings file could not be read and was set aside as "
-							    "settings.bad.json. Defaults are in use."));
-		else if (unreadable)
-			QMessageBox::warning(&window, QApplication::applicationName(),
-					     QStringLiteral("The settings file could not be read. Defaults are in use, and "
-							    "changes are not saved in this session."));
-		result = app.exec();
-	}
+	UiCheckOptions options;
+	options.report_path = QString::fromStdString(report);
+	options.live = live_check;
+	if (live_check)
+		options.seconds = seconds;
+	if (argc == 5)
+		options.device_text = QString::fromLocal8Bit(argv[4]);
+	const int result = RunUiCheck(engine, options);
 	engine.stop();
 	return result;
 }

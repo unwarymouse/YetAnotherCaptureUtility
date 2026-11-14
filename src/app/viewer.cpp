@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "app/viewer.h"
+#include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QScreen>
+#include <QTimer>
+#include <string>
+#include "engine/engine.h"
+#include "ui/main_window.h"
+
+int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report)
+{
+	const QDir folder(options.data_folder);
+	const QString settings_path = folder.filePath(QStringLiteral("settings.json"));
+	const QString log_path = folder.filePath(QStringLiteral("yavcu.log"));
+
+	yavcu::Engine engine;
+	std::string error;
+	if (!engine.start(log_path.toStdString(), folder.filePath(QStringLiteral("plugin_config")).toStdString(), &error)) {
+		if (window_report) {
+			window_report->engine_error = QString::fromStdString(error);
+			return 1;
+		}
+		QMessageBox::critical(nullptr, QApplication::applicationName(),
+				      QString::fromStdString(error) + QStringLiteral("\n\nThe log is at ") + log_path);
+		return 1;
+	}
+
+	int result = 0;
+	{
+		const bool existed = QFileInfo::exists(settings_path);
+		yavcu::Settings settings;
+		const yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings);
+		if (options.force_muted)
+			settings.muted = true;
+		// An unreadable file must not be overwritten: an empty path turns saving off.
+		const bool unreadable = loaded == yavcu::LoadResult::Unreadable;
+		MainWindow window(engine, settings, unreadable ? QString() : settings_path, options.data_folder, false,
+				  options.no_activate);
+		window.show();
+		if (window_report) {
+			window_report->settings_existed = existed;
+			window_report->load = loaded;
+			window_report->device_name = window.settings().device_name; // chosen or restored at start
+		} else if (loaded == yavcu::LoadResult::Bad) {
+			// A message box, not a status bar message, so a screen reader reads it.
+			QMessageBox::warning(&window, QApplication::applicationName(),
+					     QStringLiteral("The settings file could not be read and was set aside as "
+							    "settings.bad.json. Defaults are in use."));
+		} else if (unreadable) {
+			QMessageBox::warning(&window, QApplication::applicationName(),
+					     QStringLiteral("The settings file could not be read. Defaults are in use, and "
+							    "changes are not saved in this session."));
+		}
+		if (options.close_after_ms > 0)
+			QTimer::singleShot(options.close_after_ms, &window, &QWidget::close);
+		result = app.exec();
+		if (window_report) {
+			window_report->frame_geometry = window.frameGeometry();
+			const QScreen *screen = window.screen();
+			window_report->screen_available = screen ? screen->availableGeometry() : QRect();
+			window_report->frames_presented = window.stats().presented;
+			window_report->settings_at_close = window.settings();
+		}
+	}
+	engine.stop();
+	return result;
+}
