@@ -10,6 +10,7 @@ target_link_libraries(yavcu_tests PRIVATE yavcu_core)
 yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)
 set_tests_properties(unit PROPERTIES
+  TIMEOUT 60
   ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${YAVCU_DIST}/bin/64bit")
 add_executable(yavcu_engine_check engine_check.cpp)
 target_link_libraries(yavcu_engine_check PRIVATE yavcu_engine)
@@ -20,6 +21,8 @@ add_test(NAME engine COMMAND yavcu_engine_check WORKING_DIRECTORY "${YAVCU_DIST}
 add_test(NAME selftest
   COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+set_tests_properties(selftest PROPERTIES TIMEOUT 120)
 add_test(NAME ui
   COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+set_tests_properties(ui PROPERTIES TIMEOUT 120)

@@ -32,6 +32,8 @@ public:
 	QStringList statusTexts() const;      // the six status fields, left to right
 	yavcu::StatsSnapshot stats() const;
 	const yavcu::Settings &settings() const { return settings_; }
+	QString statusAnnouncement() const; // what View > Announce Status says
+	void restartCaptureForCheck();      // restarts the capture the way a device change does
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -49,6 +51,7 @@ private:
 	void showPicture(bool picture, const QString &message = QString());
 	void scheduleSave();
 	void saveNow();
+	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
 
 	yavcu::Engine &engine_;
 	yavcu::Settings settings_;
@@ -82,8 +85,15 @@ private:
 	uint32_t source_w_ = 0;
 	uint32_t source_h_ = 0;
 	qint64 capture_started_ms_ = 0;
+	// Counters taken at the first poll at least 250 ms after the capture (re)started, so frames
+	// of a capture that was just replaced do not count.
+	bool baseline_taken_ = false;
 	quint64 presented_at_start_ = 0;
-	quint64 dropped_at_start_ = 0; // output stage drops when the capture last started
-	quint64 skipped_at_start_ = 0; // frame tap skips when the capture last started
+	quint64 dropped_at_start_ = 0; // output stage drops
+	quint64 skipped_at_start_ = 0; // frame tap skips
 	bool had_frames_ = false;
+	bool signal_lost_ = false;  // frames had arrived and then stopped
+	bool was_maximized_ = false; // maximized when fullscreen was entered
+	bool save_failure_shown_ = false;
+	QString last_announcement_;
 };

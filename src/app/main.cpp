@@ -2,7 +2,9 @@
 #include <windows.h>
 #include <QApplication>
 #include <QDir>
+#include <QFile>
 #include <QMessageBox>
+#include <QString>
 #include <cstdio>
 #include <string>
 #include "app/selftest.h"
@@ -31,26 +33,63 @@ static bool FullPath(const char *path, std::string *full_path)
 	return true;
 }
 
+static void PrintUsage()
+{
+	std::fprintf(stderr, "Usage: yavcu\n"
+			     "       yavcu --selftest <report>\n"
+			     "       yavcu --ui-check <report>\n"
+			     "       yavcu --live-check <report> <seconds> [device text]\n");
+}
+
+// Writes a failing report, so a stale passing report cannot survive.
+static void WriteFailedReport(const QString &path, const QString &error)
+{
+	QFile file(path);
+	if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
+		file.write(QStringLiteral("The engine could not start: %1\nRESULT: FAIL\n").arg(error).toUtf8());
+}
+
 int main(int argc, char **argv)
 {
-	// Resolve report paths before the working directory changes.
+	// Only no arguments at all starts the viewer; any other command line must be a complete check
+	// mode, or the program ends before it opens anything.
 	const std::string mode = argc >= 2 ? argv[1] : "";
+	const bool viewer = argc == 1;
+	const bool selftest = mode == "--selftest" && argc == 3;
+	const bool ui_check = mode == "--ui-check" && argc == 3;
+	const bool live_check = mode == "--live-check" && (argc == 4 || argc == 5);
+	if (!viewer && !selftest && !ui_check && !live_check) {
+		PrintUsage();
+		return 2;
+	}
+	int seconds = 0;
+	if (live_check) {
+		bool ok = false;
+		seconds = QString::fromLocal8Bit(argv[3]).toInt(&ok);
+		if (!ok || seconds <= 0) {
+			std::fprintf(stderr, "The seconds value %s is not a positive whole number.\n", argv[3]);
+			PrintUsage();
+			return 2;
+		}
+	}
+
+	// Resolve the report path before the working directory changes.
 	std::string report;
-	if (argc >= 3 && !FullPath(argv[2], &report)) {
+	if (!viewer && !FullPath(argv[2], &report)) {
 		std::fprintf(stderr, "The report path %s could not be resolved.\n", argv[2]);
 		return 2;
 	}
 	SetWorkingDirectoryToExe();
 
-	if (mode == "--selftest" && !report.empty())
+	if (selftest)
 		return yavcu::RunSelfTest(report);
 
 	QApplication app(argc, argv);
 	QApplication::setApplicationName(QStringLiteral("Yet Another Video Capture Utility"));
 	QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
-	const bool checking = (mode == "--ui-check" || mode == "--live-check") && !report.empty();
-	const QString folder = checking ? QDir::tempPath()
+	const bool checking = ui_check || live_check;
+	const QString folder = checking ? QDir(QDir::tempPath()).filePath("yavcu-check")
 					: QDir(qEnvironmentVariable("APPDATA")).filePath("YetAnotherVideoCaptureUtility");
 	QDir().mkpath(folder);
 	const QString settings_path = QDir(folder).filePath("settings.json");
@@ -59,8 +98,10 @@ int main(int argc, char **argv)
 	yavcu::Engine engine;
 	std::string error;
 	if (!engine.start(log_path.toStdString(), QDir(folder).filePath("plugin_config").toStdString(), &error)) {
-		if (checking)
+		if (checking) {
+			WriteFailedReport(QString::fromStdString(report), QString::fromStdString(error));
 			return 1;
+		}
 		QMessageBox::critical(nullptr, QApplication::applicationName(),
 				      QString::fromStdString(error) + QStringLiteral("\n\nThe log is at ") + log_path);
 		return 1;
@@ -70,13 +111,11 @@ int main(int argc, char **argv)
 	if (checking) {
 		UiCheckOptions options;
 		options.report_path = QString::fromStdString(report);
-		options.live = mode == "--live-check";
-		if (options.live && argc >= 4)
-			options.seconds = QString::fromLatin1(argv[3]).toInt();
-		if (options.live && argc >= 5)
+		options.live = live_check;
+		if (live_check)
+			options.seconds = seconds;
+		if (argc == 5)
 			options.device_text = QString::fromLocal8Bit(argv[4]);
-		if (options.seconds <= 0)
-			options.seconds = 4;
 		result = RunUiCheck(engine, options);
 	} else {
 		yavcu::Settings settings;
@@ -84,13 +123,16 @@ int main(int argc, char **argv)
 		// An unreadable file must not be overwritten: an empty path turns saving off.
 		const bool unreadable = loaded == yavcu::LoadResult::Unreadable;
 		MainWindow window(engine, settings, unreadable ? QString() : settings_path, folder);
-		if (loaded == yavcu::LoadResult::Bad)
-			window.showNotice(QStringLiteral(
-				"The settings file could not be read and was set aside as settings.bad.json. Defaults are in use."));
-		else if (unreadable)
-			window.showNotice(QStringLiteral("The settings file could not be read. Defaults are in use, and "
-							 "changes are not saved in this session."));
 		window.show();
+		// A message box, not a status bar message, so a screen reader reads it.
+		if (loaded == yavcu::LoadResult::Bad)
+			QMessageBox::warning(&window, QApplication::applicationName(),
+					     QStringLiteral("The settings file could not be read and was set aside as "
+							    "settings.bad.json. Defaults are in use."));
+		else if (unreadable)
+			QMessageBox::warning(&window, QApplication::applicationName(),
+					     QStringLiteral("The settings file could not be read. Defaults are in use, and "
+							    "changes are not saved in this session."));
 		result = app.exec();
 	}
 	engine.stop();

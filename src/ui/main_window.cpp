@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "ui/main_window.h"
 #include <windows.h>
+#include <QAccessible>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
@@ -49,12 +50,16 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
 
 	stack_ = new QStackedWidget(this);
+	stack_->setObjectName(QStringLiteral("pictureStack"));
 	message_ = new QLabel(tr("Starting the capture..."), stack_);
+	message_->setObjectName(QStringLiteral("captureMessage"));
 	message_->setAlignment(Qt::AlignCenter);
 	message_->setWordWrap(true);
-	message_->setAccessibleName(tr("Capture status"));
+	// The accessible name stays the label's text, so a screen reader reads the message itself.
+	message_->setAccessibleDescription(tr("Capture status"));
 	message_->setFocusPolicy(Qt::TabFocus);
 	video_ = new VideoWidget(stack_);
+	video_->setObjectName(QStringLiteral("capturePicture"));
 	stack_->addWidget(message_);
 	stack_->addWidget(video_);
 	setCentralWidget(stack_);
@@ -151,6 +156,15 @@ void MainWindow::buildMenus()
 		scheduleSave();
 	});
 
+	// F10 is taken from the menu bar on purpose; Alt still reaches the menu bar.
+	QAction *announce_status = view->addAction(tr("&Announce Status"));
+	announce_status->setObjectName(QStringLiteral("announceStatus"));
+	announce_status->setShortcut(QKeySequence(Qt::Key_F10));
+	connect(announce_status, &QAction::triggered, this, [this] {
+		last_announcement_.clear(); // asked for: say it even when nothing changed
+		announce(statusAnnouncement());
+	});
+
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
 	QAction *about = help->addAction(tr("&About"));
 	connect(about, &QAction::triggered, this, [this] {
@@ -189,8 +203,17 @@ void MainWindow::buildStatusBar()
 
 void MainWindow::startCapture()
 {
+	// A restart always creates a new source, so no frame of the old one can follow.
+	if (!test_pattern_ && engine_.hasSource())
+		engine_.clearCapture();
+
 	had_frames_ = false;
+	signal_lost_ = false;
+	baseline_taken_ = false;
+	source_w_ = 0;
+	source_h_ = 0;
 	capture_started_ms_ = QDateTime::currentMSecsSinceEpoch();
+	// Until poll() takes the real baseline, the dropped counter starts from here.
 	const StatsSnapshot at_start = stage_ ? stage_->stats() : StatsSnapshot{};
 	presented_at_start_ = at_start.presented;
 	dropped_at_start_ = at_start.dropped;
@@ -209,22 +232,46 @@ void MainWindow::startCapture()
 		const CaptureOptions all = engine_.captureOptions({});
 		if (all.devices.empty())
 			return;
+		// Disabled entries are the configured but unsupported ones: never pick them.
+		const ListItem *device = nullptr;
+		for (const ListItem &d : all.devices) {
+			if (!d.disabled) {
+				device = &d;
+				break;
+			}
+		}
+		if (!device)
+			return;
 		CaptureConfig config;
-		config.device_id = all.devices[0].value;
+		config.device_id = device->value;
 		std::vector<std::string> resolutions;
 		for (const ListItem &r : engine_.captureOptions(config).resolutions)
-			resolutions.push_back(r.value);
+			if (!r.disabled)
+				resolutions.push_back(r.value);
 		config.resolution = PickDefaultResolution(resolutions);
 		std::vector<int64_t> intervals;
-		for (const ListItem &r : engine_.captureOptions(config).frame_intervals)
-			intervals.push_back(r.int_value);
+		if (!config.resolution.empty())
+			for (const ListItem &r : engine_.captureOptions(config).frame_intervals)
+				if (!r.disabled)
+					intervals.push_back(r.int_value);
+		if (intervals.empty()) {
+			engine_.log("No enabled frame rate for " + (config.resolution.empty() ? std::string("any size")
+												 : config.resolution) +
+				    " on " + device->label + "; using the device default.");
+			config.resolution.clear();
+		}
 		settings_.device_id = QString::fromStdString(config.device_id);
-		settings_.device_name = QString::fromStdString(all.devices[0].label);
+		settings_.device_name = QString::fromStdString(device->label);
 		settings_.resolution = QString::fromStdString(config.resolution);
 		settings_.frame_interval = PickDefaultInterval(intervals);
 		scheduleSave();
 	}
 	engine_.setCapture(ToConfig(settings_));
+}
+
+void MainWindow::restartCaptureForCheck()
+{
+	startCapture();
 }
 
 void MainWindow::poll()
@@ -237,13 +284,19 @@ void MainWindow::poll()
 	}
 
 	const StatsSnapshot s = stage_->stats();
+	const qint64 since_start_ms = QDateTime::currentMSecsSinceEpoch() - capture_started_ms_;
+	if (!baseline_taken_ && since_start_ms >= 250) {
+		baseline_taken_ = true;
+		presented_at_start_ = s.presented;
+		dropped_at_start_ = s.dropped;
+		skipped_at_start_ = engine_.tap().skipped();
+	}
 	const uint64_t now = NowNs();
-	const bool flowing = s.last_present_ns != 0 && now > s.last_present_ns &&
-			     now - s.last_present_ns < 1'000'000'000ull && s.presented > presented_at_start_;
-	if (flowing)
-		had_frames_ = true;
 	const bool presented_recently = s.last_present_ns != 0 && now > s.last_present_ns &&
 					now - s.last_present_ns < 1'000'000'000ull;
+	const bool flowing = baseline_taken_ && presented_recently && s.presented > presented_at_start_;
+	if (flowing)
+		had_frames_ = true;
 	const std::string output_error = stage_ok_ ? stage_->lastError() : std::string();
 
 	if (!stage_ok_) {
@@ -254,8 +307,16 @@ void MainWindow::poll()
 	} else if (settings_.device_id.isEmpty()) {
 		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Device."));
 	} else if (had_frames_) {
+		// A signal lost later keeps the last picture; the capture field reads "no signal".
 		showPicture(true);
-	} else if (QDateTime::currentMSecsSinceEpoch() - capture_started_ms_ > 3000) {
+		if (!flowing && !signal_lost_) {
+			signal_lost_ = true;
+			announce(tr("Capture signal lost"));
+		} else if (flowing && signal_lost_) {
+			signal_lost_ = false;
+			announce(tr("Picture restored"));
+		}
+	} else if (since_start_ms > 3000) {
 		showPicture(false, tr("No picture from %1.\n"
 				      "The device may be missing, in use by another program (such as OBS), "
 				      "or have no signal.\nChoose File > Capture Device to try again.")
@@ -279,23 +340,46 @@ void MainWindow::poll()
 void MainWindow::showPicture(bool picture, const QString &message)
 {
 	if (picture) {
-		if (stack_->currentWidget() != video_)
+		if (stack_->currentWidget() != video_) {
 			stack_->setCurrentWidget(video_);
+			last_announcement_.clear(); // the message is gone: the same message may come back
+		}
 		return;
 	}
+	const bool changed = message_->text() != message || stack_->currentWidget() != message_;
 	if (message_->text() != message)
 		message_->setText(message);
 	if (stack_->currentWidget() != message_)
 		stack_->setCurrentWidget(message_);
+	if (changed)
+		announce(message);
+}
+
+void MainWindow::announce(const QString &text)
+{
+	if (text == last_announcement_)
+		return;
+	last_announcement_ = text;
+	QAccessibleAnnouncementEvent event(this, text);
+	QAccessible::updateAccessibility(&event);
+}
+
+QString MainWindow::statusAnnouncement() const
+{
+	return statusTexts().join(QStringLiteral(", "));
 }
 
 void MainWindow::toggleFullscreen()
 {
 	if (isFullScreen()) {
-		showNormal();
+		if (was_maximized_)
+			showMaximized();
+		else
+			showNormal();
 		menuBar()->show();
 		statusBar()->setVisible(settings_.show_status_bar);
 	} else {
+		was_maximized_ = isMaximized();
 		menuBar()->hide();
 		statusBar()->hide();
 		showFullScreen();
@@ -355,7 +439,12 @@ void MainWindow::saveNow()
 		return;
 	if (!isFullScreen())
 		settings_.window_geometry = saveGeometry();
-	SaveSettings(settings_path_, settings_);
+	if (!SaveSettings(settings_path_, settings_) && !save_failure_shown_) {
+		save_failure_shown_ = true;
+		const QString notice = tr("The settings could not be saved.");
+		showNotice(notice);
+		announce(notice);
+	}
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
