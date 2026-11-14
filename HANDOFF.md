@@ -1,7 +1,14 @@
 # YAVCU handoff
 
-State at the end of plan 1: branch `plan-1-foundations-viewer`, program at c7d7f90, real-card runs
-of 2026-11-14 recorded in `docs/notes/live-check.md`.
+State at the end of plan 1: merged into `master` on 2026-11-14 (the branch
+`plan-1-foundations-viewer` is deleted), program at c7d7f90, real-card runs of 2026-11-14 recorded
+in `docs/notes/live-check.md`.
+
+Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
+some runs of `selftest` and `ui` (a check window is activated although it is shown without
+activation; seen right after the merge, when the run was started from the program that had the
+foreground, and passing on the next run). When it fails, the menu-focus lines of the UI check can
+fail with it. Find the cause before the next plan relies on these checks.
 
 ## What exists
 - `yavcu.exe` in `dist\bin\64bit`: a live viewer for a capture card on the OBS engine (libobs
