@@ -1,0 +1,16 @@
+# The owner's OBS Studio clone: its own repository, never committed here
+/obs-studio/
+
+# Build output
+/build/
+/dist/
+/out/
+/.vs/
+CMakeUserPresets.json
+
+# Fetched third-party SDKs
+/third_party/amf/
+/third_party/nvof/
+
+# Session tooling
+/.superpowers/
