@@ -10,3 +10,9 @@ add_library(yavcu_core STATIC
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)
+add_library(yavcu_engine STATIC
+  engine/obs_log.h engine/obs_log.cpp
+  engine/test_pattern.h engine/test_pattern.cpp
+  engine/engine.h engine/engine.cpp)
+target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 dxgi)
+yavcu_common(yavcu_engine)

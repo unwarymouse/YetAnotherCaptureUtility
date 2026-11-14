@@ -11,3 +11,9 @@ yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)
 set_tests_properties(unit PROPERTIES
   ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${YAVCU_DIST}/bin/64bit")
+add_executable(yavcu_engine_check engine_check.cpp)
+target_link_libraries(yavcu_engine_check PRIVATE yavcu_engine)
+yavcu_common(yavcu_engine_check)
+set_target_properties(yavcu_engine_check PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${YAVCU_DIST}/bin/64bit")
+add_test(NAME engine COMMAND yavcu_engine_check WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")

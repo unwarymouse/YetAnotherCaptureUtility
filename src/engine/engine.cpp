@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "engine/engine.h"
+#include "engine/obs_log.h"
+#include "engine/test_pattern.h"
+#include <algorithm>
+#include <obs.h>
+#include <util/bmem.h>
+#include <util/platform.h>
+
+namespace yavcu {
+namespace {
+
+int ResetVideo(uint32_t width, uint32_t height)
+{
+	obs_video_info ovi = {};
+	ovi.graphics_module = "libobs-d3d11";
+	ovi.fps_num = 120; // a new capture frame waits at most about 8 ms for the next tick
+	ovi.fps_den = 1;
+	ovi.base_width = width;
+	ovi.base_height = height;
+	ovi.output_width = width;
+	ovi.output_height = height;
+	ovi.output_format = VIDEO_FORMAT_BGRA;
+	ovi.adapter = 0;
+	ovi.gpu_conversion = true;
+	ovi.colorspace = VIDEO_CS_SRGB;
+	ovi.range = VIDEO_RANGE_FULL;
+	ovi.scale_type = OBS_SCALE_BILINEAR;
+	return obs_reset_video(&ovi);
+}
+
+const char *VideoErrorText(int code)
+{
+	switch (code) {
+	case OBS_VIDEO_NOT_SUPPORTED:
+		return "the graphics card does not support Direct3D 11";
+	case OBS_VIDEO_INVALID_PARAM:
+		return "the video settings are invalid";
+	case OBS_VIDEO_CURRENTLY_ACTIVE:
+		return "video is in use";
+	case OBS_VIDEO_MODULE_NOT_FOUND:
+		return "libobs-d3d11.dll was not found";
+	default:
+		return "the renderer failed to start";
+	}
+}
+
+// libobs appends "/<module>/<file>" to the module config path, so it gets forward slashes and no
+// trailing separator.
+std::string ModuleConfigPath(const std::string &dir)
+{
+	std::string path = dir;
+	std::replace(path.begin(), path.end(), '\\', '/');
+	while (path.size() > 1 && path.back() == '/')
+		path.pop_back();
+	return path;
+}
+
+std::vector<ListItem> ReadList(obs_properties_t *props, const char *name)
+{
+	std::vector<ListItem> out;
+	obs_property_t *p = obs_properties_get(props, name);
+	if (!p)
+		return out;
+	const bool is_int = obs_property_list_format(p) == OBS_COMBO_FORMAT_INT;
+	const size_t count = obs_property_list_item_count(p);
+	for (size_t i = 0; i < count; ++i) {
+		ListItem item;
+		const char *label = obs_property_list_item_name(p, i);
+		item.label = label ? label : "";
+		if (is_int) {
+			item.int_value = obs_property_list_item_int(p, i);
+		} else {
+			const char *value = obs_property_list_item_string(p, i);
+			item.value = value ? value : "";
+		}
+		item.disabled = obs_property_list_item_disabled(p, i);
+		out.push_back(std::move(item));
+	}
+	return out;
+}
+
+obs_data_t *DshowSettings(const CaptureConfig &config)
+{
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "video_device_id", config.device_id.c_str());
+	obs_data_set_int(s, "res_type", config.resolution.empty() ? 0 : 1);
+	obs_data_set_string(s, "resolution", config.resolution.c_str());
+	obs_data_set_int(s, "frame_interval", config.frame_interval);
+	obs_data_set_int(s, "video_format", config.video_format);
+	obs_data_set_int(s, "buffering", 2);         // off: always the newest frame
+	obs_data_set_int(s, "audio_output_mode", 0); // capture the audio into libobs
+	obs_data_set_bool(s, "use_custom_audio_device", config.use_custom_audio);
+	obs_data_set_string(s, "audio_device_id", config.audio_device_id.c_str());
+	obs_data_set_bool(s, "deactivate_when_not_showing", false);
+	obs_data_set_bool(s, "active", true);
+	return s;
+}
+
+bool CollectAudioDevice(void *data, const char *name, const char *id)
+{
+	static_cast<std::vector<AudioDevice> *>(data)->push_back({name ? name : "", id ? id : ""});
+	return true;
+}
+
+} // namespace
+
+struct Engine::Impl {
+	bool running = false;
+	obs_source_t *source = nullptr;
+	bool source_is_capture = false;
+	uint32_t canvas_w = 1920;
+	uint32_t canvas_h = 1080;
+	int volume = 100;
+	bool muted = false;
+
+	void applyAudio()
+	{
+		if (!source)
+			return;
+		// libobs removes a source from the monitoring mix on destroy only when the source has audio,
+		// so monitoring a video-only source (the test pattern) leaves a dangling mix entry that
+		// crashes obs_shutdown.
+		if (!(obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO))
+			return;
+		obs_source_set_audio_mixers(source, 0); // sound device only, no output mix
+		obs_source_set_volume(source, (float)volume / 100.0f);
+		// The monitor ignores the source's mute flag, so mute switches monitoring off.
+		obs_source_set_monitoring_enabled(source, !muted);
+	}
+
+	void setSource(obs_source_t *new_source, bool is_capture)
+	{
+		clearSource();
+		source = new_source;
+		source_is_capture = is_capture;
+		obs_set_output_source(0, source);
+		applyAudio();
+	}
+
+	void clearSource()
+	{
+		if (!source)
+			return;
+		obs_set_output_source(0, nullptr);
+		obs_source_release(source);
+		source = nullptr;
+		source_is_capture = false;
+	}
+};
+
+Engine::Engine() : d(std::make_unique<Impl>()) {}
+
+Engine::~Engine()
+{
+	stop();
+}
+
+bool Engine::start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error)
+{
+	if (d->running)
+		return true;
+	OpenLog(log_path);
+	auto fail = [&](const std::string &message, bool shutdown) {
+		if (shutdown)
+			obs_shutdown();
+		CloseLog();
+		if (error)
+			*error = message;
+		return false;
+	};
+
+	const std::string config_path = ModuleConfigPath(plugin_config_dir);
+	if (config_path.empty() || os_mkdirs(config_path.c_str()) == MKDIR_ERROR)
+		return fail("The plugin settings folder " + plugin_config_dir + " could not be created.", false);
+
+	if (!obs_startup("en-US", config_path.c_str(), nullptr))
+		return fail("The OBS engine failed to start.", false);
+
+	obs_audio_info2 ai = {};
+	ai.samples_per_sec = 48000;
+	ai.speakers = SPEAKERS_STEREO;
+	if (!obs_reset_audio2(&ai))
+		return fail("The OBS engine could not start audio.", true);
+
+	const int video = ResetVideo(d->canvas_w, d->canvas_h);
+	if (video != OBS_VIDEO_SUCCESS)
+		return fail(std::string("The OBS engine could not start video: ") + VideoErrorText(video) + ".", true);
+
+	// obs_load_core_modules() would otherwise try all 28 bundled plugins: frontend-tools crashes the
+	// process without the OBS main window, win-capture rewrites the machine-wide OBS hook folder, and
+	// rtmp-services contacts obsproject.com. Core plugins not on a non-empty safe list are skipped.
+	static const char *const kCorePlugins[] = {"win-dshow", "win-wasapi", "obs-filters", "obs-vst", "nv-filters"};
+	for (const char *name : kCorePlugins)
+		obs_add_safe_module(name);
+
+	if (!obs_load_core_modules())
+		return fail("The OBS core plugins failed to load. Is the program running from dist\\bin\\64bit?", true);
+	obs_post_load_modules();
+	if (!obs_source_get_display_name("dshow_input"))
+		return fail("The capture plugin (win-dshow) did not load.", true);
+	RegisterTestPattern();
+
+	blog(LOG_INFO, "YAVCU engine started, libobs %s", obs_get_version_string());
+	d->running = true;
+	return true;
+}
+
+void Engine::stop()
+{
+	if (!d->running)
+		return;
+	d->clearSource();
+	obs_shutdown();
+	blog(LOG_INFO, "Number of memory leaks: %ld", bnum_allocs());
+	CloseLog();
+	d->running = false;
+}
+
+bool Engine::running() const
+{
+	return d->running;
+}
+
+CaptureOptions Engine::captureOptions(const CaptureConfig &partial) const
+{
+	CaptureOptions out;
+	if (!d->running)
+		return out;
+	obs_properties_t *props = obs_get_source_properties("dshow_input");
+	if (!props)
+		return out;
+	obs_data_t *settings = DshowSettings(partial);
+	obs_data_set_bool(settings, "use_custom_audio_device", true); // so the audio list is filled
+	obs_properties_apply_settings(props, settings);
+
+	out.devices = ReadList(props, "video_device_id");
+	out.resolutions = ReadList(props, "resolution");
+	out.video_formats = ReadList(props, "video_format");
+	out.audio_devices = ReadList(props, "audio_device_id");
+	for (ListItem &item : ReadList(props, "frame_interval")) {
+		if (item.int_value > 0) // drop "match output" (-1) and "highest" (0)
+			out.frame_intervals.push_back(std::move(item));
+	}
+
+	obs_data_release(settings);
+	obs_properties_destroy(props);
+	return out;
+}
+
+void Engine::setCapture(const CaptureConfig &config)
+{
+	if (!d->running)
+		return;
+	obs_data_t *settings = DshowSettings(config);
+	if (d->source && d->source_is_capture) {
+		obs_source_update(d->source, settings);
+	} else {
+		obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
+		if (source)
+			d->setSource(source, true);
+	}
+	obs_data_release(settings);
+}
+
+void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps)
+{
+	if (!d->running)
+		return;
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "width", width);
+	obs_data_set_int(settings, "height", height);
+	obs_data_set_int(settings, "fps", fps);
+	obs_source_t *source = obs_source_create("yavcu_test_pattern", "test pattern", settings, nullptr);
+	obs_data_release(settings);
+	if (!source)
+		return;
+	obs_source_set_async_unbuffered(source, true);
+	d->setSource(source, false);
+}
+
+void Engine::clearCapture()
+{
+	if (d->running)
+		d->clearSource();
+}
+
+bool Engine::hasSource() const
+{
+	return d->source != nullptr;
+}
+
+bool Engine::sourceSize(uint32_t *width, uint32_t *height) const
+{
+	if (!d->source)
+		return false;
+	const uint32_t w = obs_source_get_width(d->source);
+	const uint32_t h = obs_source_get_height(d->source);
+	if (!w || !h)
+		return false;
+	*width = w;
+	*height = h;
+	return true;
+}
+
+void Engine::setCanvasSize(uint32_t width, uint32_t height)
+{
+	if (!d->running || !width || !height)
+		return;
+	if (width == d->canvas_w && height == d->canvas_h)
+		return;
+	if (ResetVideo(width, height) == OBS_VIDEO_SUCCESS) {
+		d->canvas_w = width;
+		d->canvas_h = height;
+	} else {
+		blog(LOG_WARNING, "Could not change the canvas to %ux%u", width, height);
+	}
+}
+
+std::vector<AudioDevice> Engine::monitorDevices() const
+{
+	std::vector<AudioDevice> out;
+	if (d->running)
+		obs_enum_audio_monitoring_devices(CollectAudioDevice, &out);
+	return out;
+}
+
+void Engine::setMonitorDevice(const std::string &name, const std::string &id)
+{
+	if (d->running)
+		obs_set_audio_monitoring_device(name.c_str(), id.c_str());
+}
+
+void Engine::setVolume(int percent)
+{
+	d->volume = std::clamp(percent, 0, 100);
+	d->applyAudio();
+}
+
+void Engine::setMuted(bool muted)
+{
+	d->muted = muted;
+	d->applyAudio();
+}
+
+} // namespace yavcu

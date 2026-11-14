@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace yavcu {
+
+struct ListItem {
+	std::string label;
+	std::string value;     // for text lists
+	int64_t int_value = 0; // for number lists
+	bool disabled = false;
+};
+
+struct CaptureConfig {
+	std::string device_id;  // win-dshow device id
+	std::string resolution; // "1920x1080"; empty = device default
+	int64_t frame_interval = 333333; // 100 ns units
+	int video_format = 0;            // DShow::VideoFormat; 0 = any
+	bool use_custom_audio = false;
+	std::string audio_device_id;
+};
+
+struct CaptureOptions {
+	std::vector<ListItem> devices;         // value = device id
+	std::vector<ListItem> resolutions;     // value = "WxH"
+	std::vector<ListItem> frame_intervals; // int_value = interval in 100 ns units, always > 0
+	std::vector<ListItem> video_formats;   // int_value = DShow::VideoFormat
+	std::vector<ListItem> audio_devices;   // value = audio device id
+};
+
+struct AudioDevice {
+	std::string name;
+	std::string id;
+};
+
+class Engine {
+public:
+	Engine();
+	~Engine();
+	// The working directory must be dist\bin\64bit. plugin_config_dir is a UTF-8 folder path outside
+	// dist where OBS plugins keep their own files; it is created if missing.
+	// Returns false and sets *error on failure.
+	bool start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error);
+	void stop();
+	bool running() const;
+
+	// The lists that are valid for a partly chosen configuration.
+	CaptureOptions captureOptions(const CaptureConfig &partial) const;
+	void setCapture(const CaptureConfig &config); // creates or updates the capture source
+	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps); // synthetic source instead
+	void clearCapture();
+	bool hasSource() const;
+	bool sourceSize(uint32_t *width, uint32_t *height) const; // false until frames arrive
+	void setCanvasSize(uint32_t width, uint32_t height);
+
+	std::vector<AudioDevice> monitorDevices() const;
+	void setMonitorDevice(const std::string &name, const std::string &id);
+	void setVolume(int percent); // 0..100
+	void setMuted(bool muted);
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> d;
+};
+
+} // namespace yavcu
