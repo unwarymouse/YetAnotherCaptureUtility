@@ -35,6 +35,9 @@ public:
 	const yavcu::Settings &settings() const { return settings_; }
 	QString statusAnnouncement() const; // what View > Announce Status says
 	void restartCaptureForCheck();      // restarts the capture the way a device change does
+	// Restarts the capture as File > Capture Device does after OK, also in test-pattern mode: the
+	// change is announced when the first frames of the new capture flow.
+	void restartAsDeviceChangeForCheck();
 	// File > Capture Device: asks for the device and format, then restarts the capture with them.
 	// Does nothing in test-pattern mode.
 	void chooseCaptureDevice();
@@ -48,6 +51,12 @@ private:
 	void buildMenus();
 	void buildStatusBar();
 	void startCapture();
+	// Restarts the capture with the settings just chosen; poll() announces the result.
+	void beginDeviceChange();
+	QString deviceChangeText() const; // "Capture device changed to <name>, <W>x<H> at <fps> fps"
+	// The saved frame interval as the window shows it: 0 (no rate) for the device default, whose rate
+	// the capture plugin chooses.
+	qint64 shownInterval() const;
 	void poll();
 	void toggleFullscreen();
 	void setAlwaysOnTop(bool on);
@@ -56,6 +65,7 @@ private:
 	void scheduleSave();
 	void saveNow();
 	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
+	void announceAlways(const QString &text); // asked for by the user: spoken even when it repeats
 	void rebuildOutputDevices(QMenu *menu);
 	void changeVolume(int delta);
 	void applySoundDevice();
@@ -103,6 +113,8 @@ private:
 	quint64 skipped_at_start_ = 0; // frame tap skips
 	bool had_frames_ = false;
 	bool signal_lost_ = false;  // frames had arrived and then stopped
+	// A device change waits for its result: the first frames of the new capture, or "No picture".
+	bool change_pending_ = false;
 	bool was_maximized_ = false; // maximized when fullscreen was entered
 	bool save_failure_shown_ = false;
 	QString last_announcement_;

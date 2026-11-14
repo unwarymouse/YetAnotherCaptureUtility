@@ -242,6 +242,22 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		      "a restart that delivers no frame shows \"No picture from ...\"");
 		Check(dead_announced, "the \"No picture from ...\" message is announced");
 
+		// A device change that is tried again on the same dead device: the same failure text is the
+		// result again, and it must be spoken again. No device change may be announced.
+		g_announcements.clear();
+		window.restartAsDeviceChangeForCheck();
+		RunFor(100);
+		engine.clearCapture();
+		RunFor(3500);
+		const QString retry_page = current_page();
+		const QString retry_text = message ? message->text() : QString();
+		Line(QStringLiteral("device change retried without frames: current page %1, announced: %2")
+			     .arg(retry_page, QString(g_announcements.join(" | ")).replace(QLatin1Char('\n'), QLatin1Char(' '))));
+		Check(retry_page == QStringLiteral("captureMessage") && retry_text == dead_text &&
+			      g_announcements == QStringList({QStringLiteral("Starting the capture..."), retry_text}),
+		      "a device change retried on a dead device announces \"Starting the capture...\", then the same "
+		      "\"No picture from ...\" message again, and no device change");
+
 		// Restarting again brings the picture back, from frames of the new capture.
 		g_announcements.clear();
 		const quint64 presented_before_restart = window.stats().presented;
@@ -261,6 +277,36 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		Check(g_announcements.value(0) == QStringLiteral("Starting the capture...") &&
 			      g_announcements.contains(QStringLiteral("Picture shown")),
 		      "a restart from the message announces \"Starting the capture...\", then \"Picture shown\"");
+		Check(g_announcements.filter(QStringLiteral("Capture device changed")).isEmpty(),
+		      "a plain restart after a failed device change announces no device change");
+
+		// A device change is announced when the new capture's first frames flow, with the real size.
+		const QString changed = QStringLiteral("Capture device changed to YAVCU test pattern, 640x360 at 30 fps");
+		g_announcements.clear();
+		window.restartAsDeviceChangeForCheck();
+		RunFor(2000);
+		Line(QStringLiteral("device change from the picture: current page %1, announced: %2")
+			     .arg(current_page(), g_announcements.join(" | ")));
+		Check(current_page() == QStringLiteral("capturePicture") && g_announcements == QStringList({changed}),
+		      QStringLiteral("a device change from the picture announces only \"%1\"").arg(changed));
+
+		// From the message page: "Starting the capture...", then the change, and no "Picture shown".
+		window.restartCaptureForCheck();
+		RunFor(100);
+		engine.clearCapture();
+		RunFor(3500);
+		g_announcements.clear();
+		window.restartAsDeviceChangeForCheck();
+		RunFor(2000);
+		Line(QStringLiteral("device change from the message: current page %1, announced: %2")
+			     .arg(current_page(), g_announcements.join(" | ")));
+		Check(current_page() == QStringLiteral("capturePicture") &&
+			      g_announcements == QStringList({QStringLiteral("Starting the capture..."), changed}),
+		      QStringLiteral("a device change from the message announces \"Starting the capture...\", then \"%1\", "
+				     "and not \"Picture shown\"")
+			      .arg(changed));
+		Check(window.statusTexts().value(0) == QStringLiteral("YAVCU test pattern, 360p 30"),
+		      "the capture field reads \"YAVCU test pattern, 360p 30\" after the device change");
 	}
 
 	// File > Capture Device.
@@ -287,8 +333,17 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	// Audio > Volume Up, Volume Down and Mute. The test pattern has no sound: this proves the menu,
-	// the settings and the announcements, not what is heard.
-	{
+	// the settings and the announcements, not what is heard. With a real capture card an unmute
+	// would play its sound and a device switch would move it, so live mode only looks at the menu.
+	if (options.live) {
+		QAction *audio_menu = window.menuBar()->actions().value(2);
+		QAction *up = window.findChild<QAction *>("volumeUp");
+		QAction *down = window.findChild<QAction *>("volumeDown");
+		QAction *mute = window.findChild<QAction *>("mute");
+		Check(audio_menu && audio_menu->menu() && up && down && mute,
+		      "the Audio menu has Volume Up, Volume Down and Mute");
+		Check(mute && mute->isChecked(), "Mute is ticked when the settings say muted");
+	} else {
 		QAction *up = window.findChild<QAction *>("volumeUp");
 		QAction *down = window.findChild<QAction *>("volumeDown");
 		QAction *mute = window.findChild<QAction *>("mute");
@@ -300,40 +355,67 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 				      window.actions().contains(down) && window.actions().contains(mute),
 			      "Volume Up, Volume Down and Mute have the shortcuts Ctrl+Up, Ctrl+Down and Ctrl+M, also in fullscreen");
 			Check(mute->isChecked(), "Mute is ticked when the settings say muted");
+			Check(!mute->autoRepeat(), "holding Ctrl+M does not repeat Mute");
+			QAction *fullscreen = nullptr;
+			for (QAction *a : window.actions())
+				if (a->shortcuts().contains(QKeySequence(Qt::Key_F11)))
+					fullscreen = a;
+			Check(fullscreen && !fullscreen->autoRepeat(), "holding F11 does not repeat Fullscreen");
 			const int start = window.settings().volume_percent; // 100 in the check's settings
 			g_announcements.clear();
 			down->trigger();
 			down->trigger();
 			Check(window.settings().volume_percent == start - 10, "Volume Down lowers the volume by 5 each time");
-			const QString lowered = QStringLiteral("Volume %1 %").arg(start - 10);
+			const QString lowered = QStringLiteral("Volume %1 %, muted").arg(start - 10);
 			Check(window.statusBar()->currentMessage() == lowered,
-			      QStringLiteral("the status bar shows \"%1\"").arg(lowered));
+			      QStringLiteral("the status bar shows \"%1\" while muted").arg(lowered));
 			up->trigger();
 			Check(window.settings().volume_percent == start - 5, "Volume Up raises the volume by 5");
 			up->trigger();
 			up->trigger();
 			Check(window.settings().volume_percent == 100, "the volume stops at 100");
 			Line(QStringLiteral("volume announcements: %1").arg(g_announcements.join(" | ")));
-			Check(g_announcements == QStringList({"Volume 95 %", "Volume 90 %", "Volume 95 %", "Volume 100 %",
-							      "Volume 100 %"}),
-			      "every volume step is announced, also a repeat at the limit");
+			Check(g_announcements == QStringList({"Volume 95 %, muted", "Volume 90 %, muted", "Volume 95 %, muted",
+							      "Volume 100 %, muted", "Volume 100 %, muted"}),
+			      "every volume step is announced with \"muted\" while muted, also a repeat at the limit");
 			mute->trigger();
 			Check(!window.settings().muted, "Mute toggles the setting");
 			Line(QStringLiteral("unmute announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
 			Check(g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Sound on, volume 100 %") &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Sound on, volume 100 %"),
 			      "unmuting shows and announces \"Sound on, volume 100 %\"");
+			g_announcements.clear();
+			down->trigger();
+			up->trigger();
+			Line(QStringLiteral("volume announcements with sound on: %1").arg(g_announcements.join(" | ")));
+			Check(g_announcements == QStringList({"Volume 95 %", "Volume 100 %"}) &&
+				      window.statusBar()->currentMessage() == QStringLiteral("Volume 100 %"),
+			      "with sound on a volume step shows and announces \"Volume n %\" alone");
 			mute->trigger();
 			Check(window.settings().muted, "Mute toggles back");
 			Line(QStringLiteral("mute announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
 			Check(g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Muted") &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Muted"),
 			      "muting shows and announces \"Muted\"");
+
+			// The clamp at 0.
+			for (int i = 0; i < 21; ++i)
+				down->trigger();
+			const int bottom = window.settings().volume_percent;
+			up->trigger();
+			const int one_up = window.settings().volume_percent;
+			Line(QStringLiteral("volume clamp: 21 x Volume Down from 100 gives %1, then Volume Up gives %2")
+				     .arg(bottom)
+				     .arg(one_up));
+			Check(bottom == 0 && one_up == 5, "the volume stops at 0, and Volume Up from there gives 5");
+			for (int i = 0; i < 20 && window.settings().volume_percent < 100; ++i)
+				up->trigger();
+			Check(window.settings().volume_percent == 100, "the volume is back at 100");
 		}
 	}
 
-	// Audio > Output Device.
-	{
+	// Audio > Output Device. Test-pattern mode only: choosing a device moves the sound.
+	if (!options.live) {
 		QMenu *devices = window.findChild<QMenu *>(QStringLiteral("outputDevice"));
 		QAction *audio_menu = window.menuBar()->actions().value(2);
 		Check(devices && audio_menu && audio_menu->menu() && !audio_menu->menu()->actions().isEmpty() &&
@@ -440,22 +522,46 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			}
 			Check(labelled, "every control in the dialog has a label with a mnemonic");
 
-			// Tab order: the six controls in visual order, then the buttons.
-			const QList<QWidget *> visual = {device, resolution, rate_list, format, custom_audio, audio_device};
+			// Tab order: the six controls in visual order, then OK and Cancel.
+			QDialogButtonBox *box = dialog.findChild<QDialogButtonBox *>();
+			QPushButton *ok = box ? box->button(QDialogButtonBox::Ok) : nullptr;
+			QPushButton *cancel = box ? box->button(QDialogButtonBox::Cancel) : nullptr;
+			const QList<QWidget *> visual = {device, resolution, rate_list, format, custom_audio, audio_device, ok, cancel};
 			QList<QWidget *> chain;
 			QWidget *w = device;
 			for (int i = 0; i < 64 && chain.size() < visual.size(); ++i, w = w->nextInFocusChain())
 				if (visual.contains(w) && !chain.contains(w))
 					chain << w;
-			Check(chain == visual, "the dialog's tab order follows the visual order");
-			Check(dialog.focusWidget() == device, "the device list has the focus when the dialog opens");
+			Check(ok && cancel && chain == visual, "the dialog's tab order follows the visual order, then OK and Cancel");
 
-			Check(!audio_device->isEnabled() && !audio_device->accessibleDescription().isEmpty(),
-			      "the audio device list is disabled until the check box is ticked, and says why");
-			custom_audio->setChecked(true);
-			Check(audio_device->isEnabled() && audio_device->accessibleDescription().isEmpty(),
-			      "ticking the check box enables the audio device list");
-			custom_audio->setChecked(false);
+			if (enabled_devices.empty()) {
+				Check(!device->isEnabled() &&
+					      device->accessibleDescription() == QStringLiteral("No capture device was found") &&
+					      ok && !ok->isEnabled() && dialog.focusWidget() == cancel,
+				      "with no capture device the device list is disabled and says \"No capture device was found\", "
+				      "OK is disabled and Cancel has the focus");
+			} else {
+				Check(device->isEnabled() && device->accessibleDescription().isEmpty() && ok && ok->isEnabled(),
+				      "with a capture device the device list and OK are enabled");
+				Check(dialog.focusWidget() == device, "the device list has the focus when the dialog opens");
+			}
+
+			Line(QStringLiteral("audio devices in the dialog: %1").arg(audio_device->count()));
+			if (audio_device->count() == 0) {
+				Check(!custom_audio->isEnabled() && !custom_audio->isChecked() &&
+					      custom_audio->accessibleDescription() == QStringLiteral("No other audio device was found"),
+				      "with no audio device the check box is disabled, unticked, and says \"No other audio device "
+				      "was found\"");
+			} else {
+				Check(custom_audio->isEnabled() && custom_audio->accessibleDescription().isEmpty(),
+				      "with audio devices the check box is enabled");
+				Check(!audio_device->isEnabled() && !audio_device->accessibleDescription().isEmpty(),
+				      "the audio device list is disabled until the check box is ticked, and says why");
+				custom_audio->setChecked(true);
+				Check(audio_device->isEnabled() && audio_device->accessibleDescription().isEmpty(),
+				      "ticking the check box enables the audio device list");
+				custom_audio->setChecked(false);
+			}
 
 			if (!enabled_devices.empty()) {
 				Check(dialog.config().device_id == enabled_devices[0]->value,
@@ -464,50 +570,72 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			}
 
 			// The device default has no rate or format to choose.
+			if (resolution->count() >= 2)
+				resolution->setCurrentIndex(1);
 			resolution->setCurrentIndex(0);
+			Check(dialog.config().resolution.empty(), "with \"Device default\" the dialog's choice has no resolution");
 			Check(!rate_list->isEnabled() &&
 				      rate_list->accessibleDescription() == QStringLiteral("Choose a resolution first") &&
 				      !format->isEnabled() &&
 				      format->accessibleDescription() == QStringLiteral("Choose a resolution first"),
 			      "with \"Device default\" the rate and format lists are disabled and say \"Choose a resolution first\"");
 
-			// The format list belongs to one rate: every rate must offer at least one format.
-			if (resolution->count() >= 2) {
-				int index = resolution->findText(QStringLiteral("1920x1080"));
-				resolution->setCurrentIndex(index >= 1 ? index : 1);
-			}
-			if (resolution->currentIndex() >= 1 && rate_list->count() >= 2) {
-				bool all_have_formats = true;
-				QStringList counts;
+			// The format list belongs to one rate: for each rate of the first resolution it must hold the
+			// enabled formats the engine lists for that rate, in the same order.
+			if (resolution->count() >= 2)
+				resolution->setCurrentIndex(1);
+			if (resolution->currentIndex() >= 1 && rate_list->count() >= 1) {
+				bool all_match = rate_list->isEnabled();
+				QStringList lines;
 				for (int i = 0; i < rate_list->count(); ++i) {
 					rate_list->setCurrentIndex(i);
-					counts << QStringLiteral("%1: %2").arg(rate_list->itemText(i)).arg(format->count());
-					all_have_formats = all_have_formats && format->count() > 0;
+					CaptureConfig partial;
+					partial.device_id = device->currentData().toString().toStdString();
+					partial.resolution = resolution->currentData().toString().toStdString();
+					partial.frame_interval = rate_list->currentData().toLongLong();
+					QStringList expected_labels, shown_labels;
+					QList<int> expected_values, shown_values;
+					for (const ListItem &f : engine.captureOptions(partial).video_formats) {
+						if (f.disabled)
+							continue;
+						expected_labels << QString::fromStdString(f.label);
+						expected_values << (int)f.int_value;
+					}
+					for (int j = 0; j < format->count(); ++j) {
+						shown_labels << format->itemText(j);
+						shown_values << format->itemData(j).toInt();
+					}
+					const bool match = shown_labels == expected_labels && shown_values == expected_values;
+					lines << QStringLiteral("%1: %2 (%3)")
+							 .arg(rate_list->itemText(i), shown_labels.join(", "),
+							      match ? QStringLiteral("matches") : QStringLiteral("engine: ") + expected_labels.join(", "));
+					all_match = all_match && match && format->isEnabled() == !expected_labels.isEmpty();
 				}
 				Line(QStringLiteral("formats for %1 on %2: %3")
-					     .arg(resolution->currentText(), device->currentText(), counts.join(", ")));
-				Check(all_have_formats && rate_list->isEnabled() && format->isEnabled(),
-				      "every rate offers at least one format");
+					     .arg(resolution->currentText(), device->currentText(), lines.join("; ")));
+				Check(all_match, "for each rate the format list holds the engine's enabled formats for that rate, "
+						 "in the same order");
 			} else {
-				Line(QStringLiteral("skipped \"every rate offers at least one format\": the first device lists "
-						    "no resolution with at least two rates"));
+				Line(QStringLiteral("skipped the format comparison: the first device lists no resolution with a rate"));
 			}
 
 			// Enter accepts and Esc cancels.
 			dialog.setAttribute(Qt::WA_ShowWithoutActivating);
-			auto press = [&dialog, device](int key) {
+			auto press = [&dialog](int key) {
 				dialog.show();
 				RunFor(100);
 				QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
-				QApplication::sendEvent(device, &event);
+				// The widget that has the focus when the dialog opens: the device list, or Cancel.
+				QApplication::sendEvent(dialog.focusWidget() ? dialog.focusWidget() : &dialog, &event);
 				RunFor(100);
 			};
-			QDialogButtonBox *buttons = dialog.findChild<QDialogButtonBox *>();
-			dialog.setResult(QDialog::Rejected);
-			press(Qt::Key_Return);
-			Check(buttons && buttons->button(QDialogButtonBox::Ok)->isDefault() &&
-				      dialog.result() == QDialog::Accepted && !dialog.isVisible(),
-			      "Enter accepts the dialog (OK is the default button)");
+			// OK is disabled without a device, so Enter can only be checked with one.
+			if (!enabled_devices.empty()) {
+				dialog.setResult(QDialog::Rejected);
+				press(Qt::Key_Return);
+				Check(ok && ok->isDefault() && dialog.result() == QDialog::Accepted && !dialog.isVisible(),
+				      "Enter accepts the dialog (OK is the default button)");
+			}
 			press(Qt::Key_Escape);
 			Check(dialog.result() == QDialog::Rejected && !dialog.isVisible(), "Esc cancels the dialog");
 		}

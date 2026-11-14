@@ -351,8 +351,18 @@ std::vector<AudioDevice> Engine::monitorDevices() const
 
 void Engine::setMonitorDevice(const std::string &name, const std::string &id)
 {
-	if (d->running && !obs_set_audio_monitoring_device(name.c_str(), id.c_str()))
+	if (!d->running)
+		return;
+	if (!obs_set_audio_monitoring_device(name.c_str(), id.c_str()))
 		blog(LOG_WARNING, "Could not set the sound output device \"%s\" (%s)", name.c_str(), id.c_str());
+	// libobs moves existing monitors only when the id changes, resolves "default" only when a monitor
+	// is created, and never retries a monitor that failed to be created. Switching monitoring off and
+	// on destroys the current source's monitor and creates a new one on the device now set. Only a
+	// source with audio is ever monitored (see applyAudio), and a muted one has no monitor.
+	if (d->source && (obs_source_get_output_flags(d->source) & OBS_SOURCE_AUDIO) && !d->muted) {
+		obs_source_set_monitoring_enabled(d->source, false);
+		obs_source_set_monitoring_enabled(d->source, true);
+	}
 }
 
 void Engine::setVolume(int percent)

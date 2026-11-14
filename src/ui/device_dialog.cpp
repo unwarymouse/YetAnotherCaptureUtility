@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include "core/capture_defaults.h"
@@ -59,13 +60,17 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 	layout->addLayout(form);
 	layout->addWidget(buttons);
 
-	// The tab order follows the visual order, top to bottom, then the buttons.
+	ok_ = buttons->button(QDialogButtonBox::Ok);
+	QPushButton *cancel = buttons->button(QDialogButtonBox::Cancel);
+
+	// The tab order follows the visual order, top to bottom, then OK and Cancel.
 	setTabOrder(device_, resolution_);
 	setTabOrder(resolution_, rate_);
 	setTabOrder(rate_, format_);
 	setTabOrder(format_, custom_audio_);
 	setTabOrder(custom_audio_, audio_device_);
-	setTabOrder(audio_device_, buttons);
+	setTabOrder(audio_device_, ok_);
+	setTabOrder(ok_, cancel);
 
 	const CaptureOptions all = engine_.captureOptions({});
 	for (const ListItem &d : all.devices)
@@ -73,37 +78,47 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 			device_->addItem(QString::fromStdString(d.label), QString::fromStdString(d.value));
 	const int device_index = device_->findData(QString::fromStdString(wanted_.device_id));
 	device_->setCurrentIndex(device_index >= 0 ? device_index : (device_->count() ? 0 : -1));
+	const bool have_device = device_->count() > 0;
+	SetAvailable(device_, have_device, tr("No capture device was found"));
+	ok_->setEnabled(have_device); // there is nothing to accept
 
 	for (const ListItem &a : all.audio_devices)
 		audio_device_->addItem(QString::fromStdString(a.label), QString::fromStdString(a.value));
 	const int audio_index = audio_device_->findData(QString::fromStdString(wanted_.audio_device_id));
 	if (audio_index >= 0)
 		audio_device_->setCurrentIndex(audio_index);
-	custom_audio_->setChecked(wanted_.use_custom_audio);
+	// Ticked with no device to choose, the capture plugin would switch the audio off.
+	const bool have_audio = audio_device_->count() > 0;
+	custom_audio_->setChecked(have_audio && wanted_.use_custom_audio);
+	custom_audio_->setEnabled(have_audio);
+	custom_audio_->setAccessibleDescription(have_audio ? QString() : tr("No other audio device was found"));
 	updateAudioAvailability();
 	connect(custom_audio_, &QCheckBox::toggled, this, &DeviceDialog::updateAudioAvailability);
 
 	reloadResolutions();
 
 	connect(device_, &QComboBox::currentIndexChanged, this, [this] {
-		wanted_ = config();
+		wanted_ = selection();
 		reloadResolutions();
 	});
 	connect(resolution_, &QComboBox::currentIndexChanged, this, [this] {
-		wanted_ = config();
+		wanted_ = selection();
 		reloadRates();
 	});
 	connect(rate_, &QComboBox::currentIndexChanged, this, [this] {
-		wanted_ = config();
+		wanted_ = selection();
 		reloadFormats();
 	});
 
-	device_->setFocus();
+	if (have_device)
+		device_->setFocus();
+	else
+		cancel->setFocus();
 }
 
 void DeviceDialog::updateAudioAvailability()
 {
-	SetAvailable(audio_device_, custom_audio_->isChecked(),
+	SetAvailable(audio_device_, custom_audio_->isChecked() && audio_device_->count() > 0,
 		     tr("Tick \"Use a different audio device\" first"));
 }
 
@@ -153,7 +168,8 @@ void DeviceDialog::reloadRates()
 	if (partial.resolution.empty())
 		SetAvailable(rate_, false, tr("Choose a resolution first"));
 	else
-		SetAvailable(rate_, rate_->count() > 0, tr("This resolution offers no frame rate"));
+		SetAvailable(rate_, rate_->count() > 0,
+			     tr("This resolution offers no frame rate; the device default is used"));
 	reloadFormats();
 }
 
@@ -176,15 +192,25 @@ void DeviceDialog::reloadFormats()
 			format_->setCurrentIndex(format_index >= 0 ? format_index : (format_->count() ? 0 : -1));
 		}
 	}
-	if (partial.resolution.empty())
-		SetAvailable(format_, false, tr("Choose a resolution first"));
-	else if (!have_rate)
-		SetAvailable(format_, false, tr("Choose a frame rate first"));
-	else
+	if (!have_rate) {
+		// Without a rate the format list is unavailable for the rate list's own reason.
+		const QString why = rate_->accessibleDescription();
+		SetAvailable(format_, false, why.isEmpty() ? tr("Choose a frame rate first") : why);
+	} else {
 		SetAvailable(format_, format_->count() > 0, tr("This frame rate offers no video format"));
+	}
 }
 
 CaptureConfig DeviceDialog::config() const
+{
+	CaptureConfig c = selection();
+	// A resolution without an enabled rate cannot be asked for: the device default is used.
+	if (rate_->count() == 0)
+		c.resolution.clear();
+	return c;
+}
+
+CaptureConfig DeviceDialog::selection() const
 {
 	CaptureConfig c;
 	c.device_id = device_->currentData().toString().toStdString();

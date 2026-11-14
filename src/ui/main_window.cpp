@@ -19,6 +19,7 @@
 #include "core/capture_text.h"
 #include "core/clock.h"
 #include "core/geometry.h"
+#include "core/sound_device.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/d3d11_presenter.h"
@@ -122,6 +123,7 @@ void MainWindow::buildMenus()
 	fullscreen_action_ = view->addAction(tr("&Fullscreen"));
 	fullscreen_action_->setCheckable(true);
 	fullscreen_action_->setShortcuts({QKeySequence(Qt::Key_F11), QKeySequence(Qt::ALT | Qt::Key_Return)});
+	fullscreen_action_->setAutoRepeat(false); // holding the key must not flip it back and forth
 	connect(fullscreen_action_, &QAction::triggered, this, &MainWindow::toggleFullscreen);
 
 	on_top_action_ = view->addAction(tr("Always on &Top"));
@@ -167,10 +169,7 @@ void MainWindow::buildMenus()
 	QAction *announce_status = view->addAction(tr("&Announce Status"));
 	announce_status->setObjectName(QStringLiteral("announceStatus"));
 	announce_status->setShortcut(QKeySequence(Qt::Key_F10));
-	connect(announce_status, &QAction::triggered, this, [this] {
-		last_announcement_.clear(); // asked for: say it even when nothing changed
-		announce(statusAnnouncement());
-	});
+	connect(announce_status, &QAction::triggered, this, [this] { announceAlways(statusAnnouncement()); });
 
 	QMenu *audio = menuBar()->addMenu(tr("&Audio"));
 	QMenu *devices = audio->addMenu(tr("&Output Device"));
@@ -190,6 +189,7 @@ void MainWindow::buildMenus()
 	mute->setCheckable(true);
 	mute->setChecked(settings_.muted);
 	mute->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+	mute->setAutoRepeat(false); // holding Ctrl+M must not flip it back and forth
 	connect(mute, &QAction::toggled, this, [this](bool on) {
 		settings_.muted = on;
 		engine_.setMuted(on);
@@ -264,6 +264,7 @@ void MainWindow::startCapture()
 	if (test_pattern_) {
 		settings_.device_id = QStringLiteral("test");
 		settings_.device_name = QStringLiteral("YAVCU test pattern");
+		settings_.resolution = QStringLiteral("640x360");
 		settings_.frame_interval = 333333;
 		engine_.setTestPattern(640, 360, 30);
 		return;
@@ -316,6 +317,33 @@ void MainWindow::restartCaptureForCheck()
 	startCapture();
 }
 
+void MainWindow::restartAsDeviceChangeForCheck()
+{
+	beginDeviceChange();
+}
+
+void MainWindow::beginDeviceChange()
+{
+	// The capture plugin opens the device later on its own thread, so the result is not known yet.
+	change_pending_ = true;
+	startCapture();
+}
+
+QString MainWindow::deviceChangeText() const
+{
+	QString text = tr("Capture device changed to %1, %2x%3")
+			       .arg(settings_.device_name, QString::number(source_w_), QString::number(source_h_));
+	const QString fps = QString::fromStdString(FpsText(shownInterval()));
+	if (!fps.isEmpty())
+		text += tr(" at %1 fps").arg(fps);
+	return text;
+}
+
+qint64 MainWindow::shownInterval() const
+{
+	return settings_.resolution.isEmpty() ? 0 : settings_.frame_interval;
+}
+
 void MainWindow::chooseCaptureDevice()
 {
 	if (test_pattern_)
@@ -333,16 +361,8 @@ void MainWindow::chooseCaptureDevice()
 	settings_.video_format = chosen.video_format;
 	settings_.use_custom_audio = chosen.use_custom_audio;
 	settings_.audio_device_id = QString::fromStdString(chosen.audio_device_id);
-	startCapture();
+	beginDeviceChange();
 	scheduleSave();
-
-	const QString format = settings_.resolution.isEmpty()
-				       ? tr("device default format")
-				       : tr("%1 at %2 fps")
-						 .arg(settings_.resolution,
-						      QString::fromStdString(FpsText(settings_.frame_interval)));
-	last_announcement_.clear(); // asked for: say it even when the choice did not change
-	announce(tr("Capture device changed to %1, %2").arg(settings_.device_name, format));
 }
 
 void MainWindow::poll()
@@ -379,8 +399,17 @@ void MainWindow::poll()
 	} else if (settings_.device_id.isEmpty()) {
 		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Device."));
 	} else if (had_frames_) {
+		if (change_pending_) {
+			// The first frames of a device change: its result, with the real picture size, is said
+			// instead of "Picture shown".
+			change_pending_ = false;
+			if (stack_->currentWidget() != video_)
+				stack_->setCurrentWidget(video_);
+			announceAlways(deviceChangeText());
+		} else {
+			showPicture(true);
+		}
 		// A signal lost later keeps the last picture; the capture field reads "no signal".
-		showPicture(true);
 		if (!flowing && !signal_lost_) {
 			signal_lost_ = true;
 			announce(tr("Capture signal lost"));
@@ -393,6 +422,10 @@ void MainWindow::poll()
 				      "The device may be missing, in use by another program (such as OBS), "
 				      "or have no signal.\nChoose File > Capture Device to try again.")
 					   .arg(settings_.device_name));
+		// This message is the result of a device change that shows no frame. startCapture() put
+		// "Starting the capture..." on the message page or left the picture page, so showPicture()
+		// announces it, also when the same failure text comes back after a retry.
+		change_pending_ = false;
 	}
 
 	// Dropped since the capture last started: frames the output stage dropped plus frames the
@@ -401,8 +434,7 @@ void MainWindow::poll()
 
 	capture_label_->setText(QString::fromStdString(CaptureLabel(settings_.device_name.toStdString(),
 								    flowing ? (int)source_w_ : 0,
-								    flowing ? (int)source_h_ : 0,
-								    settings_.frame_interval)));
+								    flowing ? (int)source_h_ : 0, shownInterval())));
 	output_label_->setText(QStringLiteral("Out %1 fps").arg(qRound(s.fps)));
 	api_label_->setText(QString::fromLatin1(stage_->apiName()));
 	delay_label_->setText(QStringLiteral("Delay %1 ms").arg(s.delay_ms, 0, 'f', 1));
@@ -438,25 +470,30 @@ void MainWindow::announce(const QString &text)
 	QAccessible::updateAccessibility(&event);
 }
 
+void MainWindow::announceAlways(const QString &text)
+{
+	last_announcement_.clear();
+	announce(text);
+}
+
 void MainWindow::soundFeedback(const QString &text)
 {
 	statusBar()->showMessage(text, 2000);
-	last_announcement_.clear(); // asked for: say it even when it repeats (Volume Up at 100 %)
-	announce(text);
+	announceAlways(text); // also a repeat, such as Volume Up at 100 %
 }
 
 void MainWindow::applySoundDevice()
 {
-	// "default" follows the Windows default device; libobs does not list it. A saved device that is
-	// no longer present falls back to it.
-	bool present = settings_.monitor_id == QStringLiteral("default");
+	// "default" is resolved to the Windows default device when the source's monitor is created; libobs
+	// does not list it. A saved device that is no longer present falls back to it.
+	std::vector<std::string> listed;
 	for (const AudioDevice &device : engine_.monitorDevices())
-		present = present || device.id == settings_.monitor_id.toStdString();
-	if (!present) {
-		settings_.monitor_id = QStringLiteral("default");
-		settings_.monitor_name = QStringLiteral("Default");
-	}
-	engine_.setMonitorDevice(settings_.monitor_name.toStdString(), settings_.monitor_id.toStdString());
+		listed.push_back(device.id);
+	const SoundDevice chosen = ResolveSoundDevice(listed, settings_.monitor_id.toStdString(),
+						      settings_.monitor_name.toStdString());
+	settings_.monitor_id = QString::fromStdString(chosen.id);
+	settings_.monitor_name = QString::fromStdString(chosen.name);
+	engine_.setMonitorDevice(chosen.name, chosen.id);
 }
 
 void MainWindow::rebuildOutputDevices(QMenu *menu)
@@ -485,8 +522,7 @@ void MainWindow::rebuildOutputDevices(QMenu *menu)
 			settings_.monitor_name = name;
 			settings_.monitor_id = id;
 			engine_.setMonitorDevice(name.toStdString(), id.toStdString());
-			last_announcement_.clear();
-			announce(tr("Sound output: %1").arg(name));
+			announceAlways(tr("Sound output: %1").arg(name));
 			scheduleSave();
 		});
 	}
@@ -496,7 +532,8 @@ void MainWindow::changeVolume(int delta)
 {
 	settings_.volume_percent = qBound(0, settings_.volume_percent + delta, 100);
 	engine_.setVolume(settings_.volume_percent);
-	soundFeedback(tr("Volume %1 %").arg(settings_.volume_percent));
+	soundFeedback(settings_.muted ? tr("Volume %1 %, muted").arg(settings_.volume_percent)
+				      : tr("Volume %1 %").arg(settings_.volume_percent));
 	scheduleSave();
 }
 
