@@ -102,8 +102,9 @@ Wraps libobs. Nothing outside this unit includes OBS headers except the
 filters window, which uses the OBS properties panel.
 
 - Starts and stops OBS (`obs_startup`, `obs_reset_video`, `obs_reset_audio`).
-- Loads plugins from the app's own plugin folder and from
-  `%ProgramData%\obs-studio\plugins`. A plugin that fails to load is logged
+- Loads the bundled OBS plugins (OBS 33 keeps them in `core\<name>\`) and
+  third-party plugins from `%ProgramData%\obs-studio\plugins` and the
+  legacy `obs-plugins\64bit` layout. A plugin that fails to load is logged
   and reported; the rest carry on.
 - Owns exactly one capture source (`dshow_input`), set as OBS output
   channel 0. The source runs unbuffered, so the newest frame is always the
@@ -122,13 +123,13 @@ filters window, which uses the OBS properties panel.
 Moves each new, filtered frame from the engine to the output stage on the
 GPU. No CPU readback.
 
-- New-frame detection: the app registers a private pass-through OBS filter
-  that counts arriving capture frames and keeps the latest capture
-  timestamp. The counter is sampled in the engine's tick callback, which
-  runs before OBS uploads the frame for that tick. A frame is handed off
-  when the sampled counter differs from the last one handed off. A frame
-  that arrives between the sample and the upload can cause one duplicate
-  handoff; it can never cause a lost frame.
+- New-frame detection: the app registers a private pass-through OBS filter.
+  libobs calls an async source's filters on its graphics thread during the
+  tick, exactly once for each newly selected frame, just before that frame
+  is rendered (`async_tick`, `libobs/obs-source.c`). The filter counts the
+  frame and keeps its timestamp; the handoff later in the same tick copies
+  the picture only when the count has changed. Detection is therefore
+  exact: no duplicates, no lost frames.
 - The private filter is hidden: not offered in Add, not shown in the list,
   not saved.
 - Handoff: in OBS's "main rendered" callback, on the OBS graphics thread,
@@ -218,8 +219,10 @@ frame.
 
 - The capture source's audio goes through OBS's audio filters and OBS's
   monitoring output to the chosen sound device (default: the Windows
-  default device).
-- Volume and mute act on the source.
+  default device). The source is taken out of OBS's output mix, so the
+  sound device is the only place it plays.
+- Volume acts on the source. OBS's monitor ignores the source's mute flag,
+  so Mute switches monitoring off.
 - Sync: a delay equal to the video path's measured added delay is applied
   to the audio automatically when the frame generation mode changes; the
   Sync Offset setting adds a manual correction in milliseconds on top.
@@ -272,8 +275,9 @@ format), renderer, frame generation mode, generator choice, sound device,
 volume, mute, sync offset, VSync, window position and size, view options.
 
 Saved on change (debounced) and on exit. A missing or unreadable file means
-defaults: first capture device found, its highest resolution at 30 fps if
-offered, Direct3D 11, frame generation Off.
+defaults: first capture device found, 1920x1080 if the device offers it
+(otherwise its largest size), the rate closest to 30 fps, Direct3D 11,
+frame generation Off.
 
 The log is `yavcu.log` in the same folder; OBS's own log lines go into it.
 
@@ -296,7 +300,11 @@ status bar and the log.
 
 ## 7. Performance targets
 
-Measured by the app's own counters, on the owner's machine, 1080p source:
+Measured by the app's own counters, on the owner's machine, 1080p source.
+The delay counter runs from the engine picking a frame up to the present
+call returning. It cannot see the capture card's own delay, and it excludes
+the wait of up to 8.3 ms for the engine's next tick, because the capture
+plugin's timestamps are not on a system clock.
 
 - Frame generation Off: added delay from capture timestamp to present no
   more than 25 ms on the 60 Hz monitor.
@@ -314,15 +322,17 @@ than the target being moved.
 - `obs-studio/` is the owner's clone and stays untouched at commit
   `fe1ed79`. It is ignored by the project's git repository.
 - OBS is built once from that tree with its `windows-x64` preset, with the
-  OBS frontend, browser, websocket and scripting parts switched off. OBS's
-  build script downloads its dependency pack (prebuilt libraries, about
-  1 GB) from OBS's GitHub releases and checks each file's SHA-256.
+  browser, websocket and scripting parts switched off. The OBS frontend is
+  built too: several plugins need Qt regardless, and only the frontend
+  build copies the runtime libraries into the output tree. `obs64.exe`
+  itself is left out of `dist/`. OBS's build script downloads its
+  dependency packs (prebuilt libraries and Qt, about 1 GB) from OBS's
+  GitHub releases and checks each file's SHA-256.
 - AMF headers (MIT) are fetched from
   `GPUOpen-LibrariesAndSDKs/AMF` at a pinned tag into `third_party/amf`.
   The AMF runtime is part of the AMD driver.
-- The app uses Qt 6 Widgets. Which Qt build (the one in OBS's dependency
-  pack, or `C:\Qt\6.10.3`) is settled in the implementation plan by what
-  lets third-party OBS plugins that use Qt load.
+- The app uses Qt 6 Widgets from OBS's dependency pack, so the app, OBS's
+  own Qt-using plugins and third-party plugins share one Qt.
 - Licence: the app links libobs and compiles in OBS's properties panel, so
   it is GPL v2 or later.
 - `build.bat` configures and builds everything; `run.bat` starts the app.
@@ -394,11 +404,18 @@ Each step ends in something that runs and is checked before the next.
 
 ## 13. Open points for the implementation plan
 
-- Which Qt build the app links (section 8).
-- Exact libobs calls for monitoring, since some older ones are deprecated
-  in OBS 33.
+Settled on 2026-11-14 (see the plan for steps 1 and 2):
+
+- Qt: the build in OBS's dependency pack (section 8).
+- Monitoring: `obs_source_set_monitoring_enabled` plus
+  `obs_source_set_audio_mixers(source, 0)` (section 5.5).
+
+Still open, for the later plans:
+
 - Whether the flush-and-confirm sync in FrameTap is enough for the
   Direct3D 12 presenter or a shared fence is needed.
+- How AMF's FRC returns its frames in doubling mode; the probe in step 1
+  records it.
 
 ## 14. Sources
 
