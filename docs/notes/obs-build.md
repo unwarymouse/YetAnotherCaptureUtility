@@ -180,6 +180,8 @@ unchanged.
   listings (names, sizes, write times) taken before the final wave's real-card runs of 2026-11-14
   and after them (`build\final-runs\folders-before.txt` and `build\final-runs\folders-after.txt`,
   ignored build output) were identical: those runs neither added nor changed nor deleted an entry.
+  The same holds for the final runs on c7d7f90 (`folders-before-final.txt`,
+  `folders-after-final.txt`, 15:10 to 15:24): still 161 files, newest 2025-12-23 05:11:38.
 
 ## obs_smoke output (final run of fix round 1, `dist\bin\64bit\obs_smoke.exe`)
 

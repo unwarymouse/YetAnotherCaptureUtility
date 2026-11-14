@@ -1,102 +1,163 @@
-# Live check on the GC573 (Task 11, 2026-11-14)
+# Live checks on the GC573 (final runs, 2026-11-14)
 
-## Setup
+The runs that are the evidence for plan 1 were made on 2026-11-14 on the final build c7d7f90 (dark
+theme on by default), started through `scripts\run-check.ps1`. Every report and its companion
+files (`.png`, `.log`, `.run1.*`, `.run2.*`, `.settings.json`) are kept in `build\final-runs\`
+(ignored build output). Times are the reports' write times.
+
+## Setup and machine state
 - Device: "AVerMedia HD Capture GC573 1" (the engine also lists "AVerMedia U3 Video Capture").
-  Source: a Nintendo Switch, which sends 1080p at 60 Hz.
-- Requested: 1920x1080, interval 333333 (30 fps), video format "any", the first-start choice
-  (`PickDefaultResolution` / `PickDefaultInterval`).
-- Delivered: 1920x1080 (the engine's source size; status field "1080p 30"). The rate was 30 fps:
-  900 frames presented in 30 s, 17992 in 600 s, and the status bar read "Out 30 fps". So the card
-  delivered the requested mode, converting the Switch's 60 Hz signal to 30 fps itself.
-- Command: `dist\bin\64bit\yavcu.exe --live-check build\live-30.txt 30 GC573` (and
-  `build\live-600.txt 600` for the long run), with full paths, started with `Start-Process`. OBS Studio was not running before either run. The check stayed muted, used
-  `%TEMP%\yavcu-check` for its settings and log, and did not change the volume or the sound device.
-- Monitor: the window opened where Windows placed it and was not moved. The report's line for both
-  runs: `window on monitor: RTK UHD (primary), 960x720 at (0,0), refresh rate 42.00 Hz, scale 1.75`.
-  That is the primary monitor at 42 Hz with display scaling (the 960x720 is in Qt's scaled units).
-  The 60 Hz monitor ("DP", 59 Hz in the OBS adapter list) was not used.
-- Build: `build.bat` before the runs, 4 of 4 ctest entries passed, no compiler warnings.
+  Source: a Nintendo Switch, on and showing a game (see "Pictures").
+- Requested and delivered at 30 fps: 1920x1080, interval 333333 (the first-start choice);
+  status field "1080p 30", "Out 30 fps"; 18000 frames handed off in 600 s. At 60 fps (`-Fps 60`):
+  interval 166666, status "1080p 60"; 3599 handed off in 60 s, so the card delivered 60 fps.
+- Monitors: `\\.\DISPLAY1` 1680x1260, 42 Hz, primary ("RTK UHD (primary)" in the reports, scale
+  1.75, 960x720 in Qt's scaled units); `\\.\DISPLAY2` 1920x1080, 59 Hz. Every window of every run
+  opened on the primary 42 Hz monitor and was not moved; the 60 Hz monitor was not measured.
+- GPUs: AMD Radeon RX 7900 XTX (driver 32.0.31019.2002, used by libobs) and AMD Radeon(TM)
+  Graphics. GPU load before the runs (`build\final-runs\gpu-before-final.txt`): 3D engines 0.5 %,
+  top processes csrss 0.3 %, dwm 0.2 %. During the 10 minute run (`gpu-load-final.txt`, one
+  sample a minute): 3D engines 5.4 to 6.4 %, of which yavcu 5.3 to 6.3 %, dwm 1.1 to 1.5 %, except
+  one sample at 15:14:51 with 11.8 % (uzdoom 4.9 % running beside it).
+- OBS Studio was not running. `%APPDATA%\YetAnotherVideoCaptureUtility` did not exist before or
+  after the runs. `C:\ProgramData\obs-studio-hook` and `C:\ProgramData\obs-studio\shader-cache`
+  were identical before and after (`folders-before-final.txt`, `folders-after-final.txt`).
+- Build: `scripts\build.ps1` on c7d7f90: no compiler warnings, ctest 4 of 4 (unit 87 tests 0.08 s,
+  engine 10.21 s, selftest 16.25 s, ui 78.71 s), `build-output-final.txt`.
 
 ## What the delay figure measures
 The delay counter runs from the engine picking a frame up to the present call returning. It
-therefore excludes the capture card's own delay and the wait of up to 8.3 ms for the engine's next
-tick (120 fps), because the capture plugin's timestamps are not on a system clock. It is not a
-glass-to-glass figure.
+excludes the capture card's own delay and the wait of up to 8.3 ms for the engine's next tick (120
+fps), because the capture plugin's timestamps are not on a system clock. It includes a present
+call that waits for the monitor: at 60 fps on the 42 Hz monitor the present waits for a free
+vertical blank, which is why the 60 fps figure is 33 ms. It is a mean over the last 256 frames when
+the report was taken, not a maximum, and not a glass-to-glass figure.
 
-## Results
+## The runs
 
-| Run | Presented | Dropped (output stage + frame tap) | Jitter | Mean delay | Result |
-|---|---|---|---|---|---|
-| 30 s (`build\live-30.txt`, 06:14:29) | 901 | 0 (0 + 0) | 1.39 ms | 1.40 ms | PASS, exit 0 |
-| 600 s (`build\live-600.txt`, 06:15:24 to 06:25:39) | 17992 | 8 (0 + 8) | 1.54 ms | 1.41 ms | PASS, exit 0 |
+| Run (report) | Time | Exit, RESULT | First picture | Loss line | Jitter | Delay |
+|---|---|---|---|---|---|---|
+| First-run check (`first-run-final.txt`) | 15:11:14 | 0, PASS | 0.24 s / 0.22 s | run 1: 237 handed off, 237 presented, 0 dropped by the output, 0 skipped, 0 late, 0 upstream gaps; run 2: 238, 238, 0, 0, 0, 0 | not reported | not reported |
+| Live 600 s at 30 fps (`live-600-final.txt`) | 15:21:48 | 0, PASS | 0.23 s | 18000 handed off, 18000 presented, 0 dropped by the output, 0 skipped, 17 late, 0 upstream gaps | 0.20 ms | 1.15 ms |
+| Live 60 s at 60 fps (`live-60fps-final.txt`) | 15:23:25 | 1, FAIL | 0.27 s | 3599 handed off, 2518 presented, 1081 dropped by the output, 0 skipped, 0 late, 0 upstream gaps | 0.20 ms | 33.19 ms |
+| Live 30 s at 30 fps (`live-30-final.txt`) | 15:24:14 | 0, PASS | 0.21 s | 900 handed off, 900 presented, 0 dropped by the output, 0 skipped, 1 late, 0 upstream gaps | 1.47 ms | 1.30 ms |
 
-An earlier 30 s run (06:12, before the restart check also waited for the capture field and before
-the monitor line was added) gave 900 presented, 0 dropped, jitter 1.80 ms, delay 1.48 ms, PASS.
+"Late" frames are not lost: their GPU copy missed the on-time wait (5 ms) and they were published
+on a later engine tick.
 
-The 8 frames of the 10 minute run were skipped by the frame tap, not dropped by the output stage.
-The check log (`%TEMP%\yavcu-check\yavcu-check.log`) has nine warnings of the form
-`YAVCU frame tap: 1 frame(s) not published since the last warning: 0 because the queue was full,
-1 because the GPU copy did not finish in time`, at 06:15:40, 06:19:11, 06:21:11, 06:22:32, 06:23:40,
-06:23:59, 06:24:44, 06:24:54 and 06:25:29. The first eight fall in the measuring period (06:15:27 to
-06:25:27); the last came after it. So each skip was a single frame whose GPU copy on the engine's
-graphics thread missed its deadline, spread over the run. The owner may have been using the machine
-during the run; whether other GPU work caused the late copies is not determined.
+10 minute run, spec verdict line: `spec target (no lost frames in 10 minutes): met`.
 
-## The three checks added in Task 11 (lines of the 10 minute run; the 30 s run is alike)
+60 fps run: it failed two of its own lines, both expected on a 42 Hz monitor: "the mean delay from
+pickup to present is at most 25 ms" (33.19 ms) and "frames kept flowing during the enumerations (at
+least 80 % of the expected count)" (15 presented, 22 expected: the expected count is taken at the
+capture rate, while a 42 Hz monitor can show about 16 frames in those 377 ms). The report itself
+says `the monitor (42 Hz) cannot show every frame of a 60 fps capture: output drops are expected and
+not judged`. The card delivered 60 fps and nothing was lost before the output (0 skipped, 0 late,
+0 upstream gaps); the output took the newest frame at each vertical blank and dropped the rest
+(1081 of 3599, 30 %).
 
-Restart on the same device, through the Capture Device dialog's path (settings changed, then the
-window's restart). The card lists 1280x720 with 50 fps but not 30 fps enabled, so the check
-switched to 1280x720 at 50 fps (the enabled rate closest to 30) and back to 1920x1080 at 30:
+### First-run check (`first-run-final.txt`), every line of both runs in summary
+- An empty temporary data folder was used (`%TEMP%\Yet Another Video Capture Utility-WOulSV`).
+- Run 1 (first start): settings file did not exist (Missing); the first-start choice ran and the
+  default size was used: window frame 864x559 at (48,80), inside the available 960x720; device
+  "AVerMedia HD Capture GC573 1", 1920x1080, interval 333333; the window was moved and resized to
+  804x499 at (88,120) and closed; 237 frames presented, 237 of 235 expected; settings.json then
+  loaded as Loaded with that device, resolution and rate and volume 90 (two Volume Down steps from
+  100); yavcu.log 6787 bytes. Presented picture 1512x851 equal to the picture widget; saved as
+  `first-run-final.txt.run1.png`.
+- Run 2 (restore): Loaded; no first-start choice ran; the saved geometry was applied (frame
+  804x499 at (88,120), not the default); device, resolution and rate equal the saved ones; volume
+  the saved 90 and mute the saved one (muted: the check mutes); 238 frames presented, 238 of 236
+  expected; yavcu.previous.log kept and equal to run 1's log. Presented picture 1407x746 equal to
+  the picture widget, picture area 1326x746 at (40,0); saved as `first-run-final.txt.run2.png`.
+- `windows of the check that took the keyboard focus: none`. RESULT: PASS.
 
-```
-restart check: switching between 1920x1080 and 1280x720 at 50 fps
-restart 1: to 1280x720 blocked 95 ms, picture at the chosen size after 302 ms, capture field after 959 ms, size 1280x720, capture field "AVerMedia HD Capture GC573 1, 720p 50"; back to 1920x1080 blocked 93 ms, picture at the chosen size after 455 ms, capture field after 656 ms, size 1920x1080, capture field "AVerMedia HD Capture GC573 1, 1080p 30"
-restart 2: to 1280x720 blocked 93 ms, picture at the chosen size after 252 ms, capture field after 1061 ms, size 1280x720, capture field "AVerMedia HD Capture GC573 1, 720p 50"; back to 1920x1080 blocked 94 ms, picture at the chosen size after 252 ms, capture field after 1162 ms, size 1920x1080, capture field "AVerMedia HD Capture GC573 1, 1080p 30"
-restart 3: to 1280x720 blocked 94 ms, picture at the chosen size after 252 ms, capture field after 1161 ms, size 1280x720, capture field "AVerMedia HD Capture GC573 1, 720p 50"; back to 1920x1080 blocked 94 ms, picture at the chosen size after 455 ms, capture field after 618 ms, size 1920x1080, capture field "AVerMedia HD Capture GC573 1, 1080p 30"
-```
+### Restart and enumeration lines (live runs)
 
-All three passed. Each restart blocked the UI thread for 93 to 95 ms (in the 30 s run, 91 to 95 ms),
-a time that includes the wait for libobs to destroy the old source (not measured separately). No switch ended in "No picture".
+| Run | Restart blocked the UI thread | Picture at the chosen size after | Capture field after | Enumeration per call |
+|---|---|---|---|---|
+| 600 s, 30 fps (1920x1080 at 30 <-> 1280x720 at 50) | 100 to 106 ms | 150 to 202 ms | 610 to 758 ms | 36.3 to 44.1 ms (10 calls in 394.2 ms; 12 presented, 11 expected) |
+| 60 s, 60 fps (1920x1080 at 60 <-> 1280x720 at 60) | 96 to 110 ms | 150 to 252 ms | 606 to 662 ms | 35.6 to 40.6 ms (10 calls in 377.1 ms; 15 presented, 22 expected) |
+| 30 s, 30 fps | 100 to 105 ms | 150 to 202 ms | 605 to 660 ms | 39.6 to 47.6 ms (10 calls in 440.5 ms; 13 presented, 13 expected) |
 
-- "blocked": how long the restart call took on the UI thread.
-- "picture at the chosen size": when the engine first reported the chosen size; the check then
-  also waits for 10 more presented frames.
-- "capture field": when the window's status field showed the chosen mode. It lags the picture by
-  0.2 to 0.9 s, because the window takes its counters' baseline at a poll (every 250 ms) at least
-  250 ms after the canvas size change, and until then the field reads "no signal". The first version
-  of the check read the field 300 ms after the frames and caught it reading "no signal" in rounds 2
-  and 3 (`build\live-30-first.txt`). That is the status field only; frames were flowing.
+Every restart showed frames at the chosen size and the capture field showed the chosen mode
+within 5 seconds; none ended in "No picture". The UI thread is blocked about 100 ms per restart,
+including the wait for libobs to destroy the old source. The capture field lags the picture by
+about 0.4 to 0.6 s (it reads "starting" meanwhile). On the GC573, 1280x720 offers 50 fps but not
+30 fps. Task 11 measured 131 to 139 ms per enumeration call; the final runs measured 29 to 48 ms
+(why it is faster now is not determined).
 
-Enumeration while streaming (`Engine::captureOptions` for the current device and resolution, ten
-times on the UI thread):
+### Frame tap (from the kept logs)
 
-```
-enumeration while streaming: 10 calls in 1347.6 ms, 131.7 ms to 138.7 ms per call; 41 presented, 40 expected
-```
+| Run | Totals line (main source) | Late lines |
+|---|---|---|
+| First-run run 1 / run 2 | 237 taken, 237 published on time, 0 late, 0 skipped, 0 cancelled; longest on-time wait 2.42 ms; 236 under 1 ms, 0 1-2 ms, 1 2-3 ms / 238 taken, 238 on time; longest 1.66 ms; 236 under 1 ms, 2 1-2 ms | none |
+| 600 s (`live-600-final.txt.log`, 15:21:43) | 18099 taken, 18082 published on time, 16 late by one tick, 1 late by more, 0 skipped, 0 cancelled; longest on-time wait 4.86 ms; on-time waits 18019 under 1 ms, 34 1-2 ms, 11 2-3 ms, 10 3-4 ms, 8 4-5 ms | 7 lines at 15:12:01, 15:13:59, 15:16:26, 15:16:27 (7 frames), 15:18:27 (4), 15:19:21, 15:19:30; most late 7.9 to 16.1 ms |
+| 60 s at 60 fps (15:23:20) | 3801 taken, 3801 on time, 0 late, 0 skipped, 0 cancelled; longest on-time wait 3.40 ms; 3774 under 1 ms, 24 1-2 ms, 2 2-3 ms, 1 3-4 ms | none |
+| 30 s (15:24:09) | 1002 taken, 999 published on time, 3 late by one tick, 0 late by more, 0 skipped, 0 cancelled; longest on-time wait 2.97 ms; 993 under 1 ms, 3 1-2 ms, 3 2-3 ms (the report counts 1 late inside its 30 s) | 15:23:37 (9.8 ms), 15:24:04 (14.6 ms), 15:24:08 (7.7 ms) |
 
-The 30 s run: 10 calls in 1347.7 ms, 131.2 ms to 139.1 ms per call; 40 presented, 40 expected.
-Frames kept flowing during the calls, so presenting did not wait for the blocked UI thread. Each call
-holds the UI thread for about 135 ms; the Capture Device dialog makes one call per selection change.
-
-Counting: `dropped in the 600 seconds: 0 by the output stage, 8 skipped by the frame tap`
-(30 s run: 0 and 0). The "at most 0.5 %" check counts both.
+The totals line counts every frame of the source's life, including the steps after the measuring
+period. No libobs lagged-frames line appeared in any kept log.
 
 ## Spec section 7 targets for frame generation Off
 
 | Target | Measured | Verdict |
 |---|---|---|
-| Added delay from pickup to present at most 25 ms on the 60 Hz monitor | 1.41 ms mean (600 s), 1.40 ms (30 s), on the 42 Hz primary monitor | met on the 42 Hz monitor; not measured on the 60 Hz monitor |
-| No dropped capture frames in a 10 minute run | 8 skipped by the frame tap (GPU copy late), 0 dropped by the output stage, of 18000 | missed |
+| Added delay from pickup to present at most 25 ms on the 60 Hz monitor | 1.15 ms mean (600 s, 30 fps), 1.30 ms (30 s), on the 42 Hz primary monitor; 33.19 ms at 60 fps on the 42 Hz monitor, where the present waits for the slower monitor | met at 30 fps on the 42 Hz monitor; not measured on the 60 Hz monitor (the target's monitor) |
+| No dropped capture frames in a 10 minute run | 0 lost of 18000 (0 dropped by the output, 0 skipped, 0 upstream gaps; 17 published one tick late) | met (`live-600-final.txt`) |
 
-Jitter (1.54 ms over 600 s) has a target only for Built-in frame generation (at most 2 ms); there is
-none for Off. The delay figure is a mean over the last 256 frames when the report was taken, not a
-maximum.
+Jitter (0.20 ms over 600 s) has a target only for Built-in frame generation (at most 2 ms); there
+is none for Off.
 
-The live check's own thresholds (at least 90 % of the expected frames, at most 0.5 % dropped, mean
-delay at most 25 ms) passed in both runs; they are looser than the spec's "no dropped frames".
+## Pictures (each saved PNG looked at)
+- `first-run-final.txt.run1.png` (1512x851): the console's picture, a game's dark pause menu (the
+  game's own dimmed menu screen); sharp at the stated size, colours plausible, no stretching, no
+  bars needed (the picture fills the widget).
+- `first-run-final.txt.run2.png` (1407x746): the same menu, with black bars of about 40 pixels at
+  the left and right, as expected for a 16:9 picture in a wider widget; sharp, correct proportions.
+- `live-600-final.txt.png`, `live-60fps-final.txt.png`, `live-30-final.txt.png` (1512x851): the same
+  paused menu (the selection frame's corners differ between them, so the picture was live); sharp,
+  correct proportions.
+What cannot be judged from these: motion smoothness, tearing and colour accuracy against the
+console's own screen; the menu was nearly still during these runs.
+
+## Earlier runs, kept for the record (not the evidence)
+- On 7aebd6b (before the dark theme), 2026-11-14 13:25 to 13:27: first-run check PASS
+  (`first-run.txt`, 241 and 239 frames, 0 lost) and live 30 s PASS on the second try (`live-30.txt`:
+  900 handed off, 900 presented, 0 dropped, 0 skipped, 0 late, 0 upstream gaps, jitter 0.38 ms, delay
+  1.24 ms); the first try (`live-30-a.txt`) failed only because a check window took the keyboard
+  focus while the owner was using the machine. Their pictures show a game title menu, sharp.
+- Two 10 minute runs on 7aebd6b were interrupted by the owner and are not evidence:
+  `live-600-closed-by-owner.*` (the owner switched to 60 fps at 13:30:00 and closed the window
+  about 13:31:05) and `live-600-rate-changed-by-owner.*` (the owner used the Capture Device dialog:
+  60 fps from 13:46:02 to 13:46:32; its "missed: 540 lost" verdict is 538 output drops of that 30 s
+  at 60 fps on the 42 Hz monitor plus 2 upstream gaps of undetermined origin). Its 7.5 minutes at
+  30 fps before the change (13:38:29 to 13:46:02) showed 13,571 frames, 0 skipped, 0 dropped and
+  203 late (published 7.4 to 7.9 ms later), while the owner was playing and using the PC: late
+  copies become frequent under GPU load from other programs.
+- A live check whose window is closed does not end: in `live-600-closed-by-owner` it kept running
+  without a window, ran its later steps, ended by itself within the time limit with exit 1, and
+  reported failures that follow from the missing window.
+- `build\final-runs\no-signal-attempt\first-run.txt` (10:21): the first-run check PASSED while the
+  console was off; both pictures show the GC573's own "No Signal" screen. The checks' "not blank"
+  rule (not one colour) accepts that screen.
+
+## History
+Before the final wave the live runs (Task 11, 2026-11-14 06:12 to 06:25: 30 s with 901 presented,
+10 minutes with 17,992 presented and 8 skipped) were made without looking at the picture, and the
+same check passes on the card's "No Signal" screen, so they very probably captured that screen:
+their frame counts and delay describe the pipeline, not a console picture. The final runs above
+replace them as the evidence.
+
+That first 10 minute run lost 8 of 18,000 frames because the frame tap discarded a frame whose GPU
+copy was not finished by its deadline, and the picture was drawn into a 280x158 back buffer and
+stretched to the window, until a check that read the presented picture found it. Both were fixed in
+the final wave: a late copy is now published on a later engine tick (17 such frames in the final 10
+minute run, none lost), and the back buffer is sized from the picture's native window (the
+presented picture equals the widget's size in every final run).
 
 ## Not exercised by these runs
-- Sound: the check stays muted and does not switch the sound device.
-- The 60 Hz monitor, fullscreen, zoom, always on top, and the screen reader speaking the
-  announcements (the check records them instead of passing them to the platform).
-- Signal loss and recovery on the real card (the console stayed on).
+- Sound: the checks stay muted and do not switch the sound device.
+- The 60 Hz monitor, fullscreen, zoom, always on top, the theme switch on the card, and a screen
+  reader speaking (the checks record the announcements instead of passing them to the platform).
+- Signal loss and recovery on the real card; motion (the game was paused).
