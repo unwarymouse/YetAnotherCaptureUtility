@@ -8,17 +8,24 @@ Source: `obs-studio\` at fe1ed7955f300efd17fc59f65938388e43d8bb06 (libobs report
 - Two Visual Studio 2026 instances are installed: Build Tools (18.5, MSVC 14.50) and Community
   (18.7, default MSVC 14.51). Only Community has the C++ ATL component
   (`Microsoft.VisualStudio.Component.VC.ATL`).
-- `scripts\env.ps1` picks the Build Tools `cmake.exe` (4.2.3-msvc3). With it the generator used the
-  Build Tools instance and the first build failed: `atlbase.h`, `atlcomcli.h` and `atlstr.h` not
-  found in `obs-virtualcam-module` (libdshowcapture), `obs-qsv11` and `frontend-tools`
-  (via the SDK's `sphelper.h`). Configure itself had passed.
-- `scripts\build-obs.ps1` therefore finds the instance with the ATL component through vswhere, runs
-  that instance's own `cmake.exe` (4.3.1-msvc1) and passes `-DCMAKE_GENERATOR_INSTANCE`. OBS
+- The first OBS build used the Build Tools `cmake.exe` (4.2.3-msvc3), which the original `env.ps1`
+  picked. With it the generator used the Build Tools instance and the build failed: `atlbase.h`,
+  `atlcomcli.h` and `atlstr.h` not found in `obs-virtualcam-module` (libdshowcapture), `obs-qsv11`
+  and `frontend-tools` (via the SDK's `sphelper.h`). Configure itself had passed.
+- `scripts\env.ps1` now chooses the toolchain for every build: it asks vswhere for a Visual Studio
+  2026 installation (`-version '[18.0,19.0)'`) with `Microsoft.VisualStudio.Component.VC.ATL`, takes
+  the first one that has its bundled `cmake.exe`, and defines `$CMake` (that `cmake.exe`, 4.3.1-msvc1),
+  `$CTest` and `$VsInstance` (`C:\Program Files\Microsoft Visual Studio\18\Community`). Without such an
+  installation it stops with "Visual Studio 2026 with the C++ ATL component ... is required."
+- `scripts\build-obs.ps1` uses `$CMake` and passes `-DCMAKE_GENERATOR_INSTANCE=$VsInstance`. OBS
   configures `build_x86` itself without passing the instance on, so it is the choice of `cmake.exe`
-  that makes the Win32 tree use Community too. `build_x64` and `build_x86` from the failed attempt
-  were deleted before the second run (a VS generator instance cannot change in an existing tree).
-- OBS was compiled with MSVC 19.51.36248.0, Windows SDK 10.0.26100.0. `obs_smoke` is built with
-  `env.ps1`'s Build Tools cmake (MSVC 19.50); it links only libobs's import library and works.
+  that makes the Win32 tree use Community too. A build folder configured with another instance must
+  be deleted before it is configured again (a VS generator instance cannot change in an existing
+  tree); this was done for `build_x64` and `build_x86` after the failed attempt, and for
+  `build\frc_probe` and `build\obs_smoke` when `env.ps1` changed.
+- OBS was compiled with MSVC 19.51.36248.0, Windows SDK 10.0.26100.0. `obs_smoke` is now built with
+  the same Community toolchain (MSVC 19.51.36248.0); after the rebuild `dist\bin\64bit\obs_smoke.exe`
+  printed `RESULT: PASS`. OBS itself was not rebuilt after the `env.ps1` change.
 
 ## Configure options
 
