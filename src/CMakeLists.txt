@@ -4,6 +4,7 @@ add_library(yavcu_core STATIC
   core/clock.h
   core/geometry.h core/geometry.cpp
   core/frame_stats.h core/frame_stats.cpp
+  core/gap_estimator.h core/gap_estimator.cpp
   core/capture_text.h core/capture_text.cpp
   core/capture_defaults.h core/capture_defaults.cpp
   core/settings.h core/settings.cpp

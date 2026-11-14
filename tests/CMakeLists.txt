@@ -1,6 +1,7 @@
 add_executable(yavcu_tests
   main.cpp check.h
   test_spsc_queue.cpp
+  test_gap_estimator.cpp
   test_geometry.cpp
   test_frame_stats.cpp
   test_capture_text.cpp
