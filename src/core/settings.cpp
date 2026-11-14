@@ -77,18 +77,22 @@ LoadResult LoadSettings(const QString &path, Settings *out)
 	if (!file.exists())
 		return LoadResult::Missing;
 
-	QJsonDocument doc;
-	bool ok = false;
-	if (file.open(QIODevice::ReadOnly)) {
-		QJsonParseError error;
-		doc = QJsonDocument::fromJson(file.readAll(), &error);
-		ok = error.error == QJsonParseError::NoError && doc.isObject();
-		file.close();
-	}
-	if (!ok) {
+	if (!file.open(QIODevice::ReadOnly))
+		return LoadResult::Unreadable;
+	const QByteArray bytes = file.readAll();
+	const bool read_ok = file.error() == QFileDevice::NoError;
+	file.close();
+	if (!read_ok)
+		return LoadResult::Unreadable;
+
+	QJsonParseError error;
+	const QJsonDocument doc = QJsonDocument::fromJson(bytes, &error);
+	if (error.error != QJsonParseError::NoError || !doc.isObject()) {
 		const QString bad = QFileInfo(path).dir().filePath(QStringLiteral("settings.bad.json"));
-		QFile::remove(bad);
-		QFile::rename(path, bad);
+		if (QFile::exists(bad) && !QFile::remove(bad))
+			return LoadResult::Unreadable;
+		if (!QFile::rename(path, bad))
+			return LoadResult::Unreadable;
 		return LoadResult::Bad;
 	}
 	*out = FromJson(doc.object());

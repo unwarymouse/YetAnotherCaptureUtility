@@ -26,8 +26,17 @@ struct Settings {
 	QByteArray window_geometry; // QWidget::saveGeometry()
 	bool operator==(const Settings &) const = default;
 };
-enum class LoadResult { Loaded, Missing, Bad };
+enum class LoadResult {
+	Loaded,     // *out holds the file's settings
+	Missing,    // no file; *out holds the defaults
+	Bad,        // the file was not valid settings JSON and has been moved to settings.bad.json; defaults
+	Unreadable, // the file exists but could not be read, or could not be set aside; it is left
+	            // untouched; defaults. The caller must not save to this path.
+};
+
+// Always leaves *out valid. See LoadResult for what happens to the file.
 LoadResult LoadSettings(const QString &path, Settings *out);
+// Writes atomically; creates the folder if needed.
 bool SaveSettings(const QString &path, const Settings &settings);
 
 } // namespace yavcu
