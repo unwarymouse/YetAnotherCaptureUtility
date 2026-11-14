@@ -29,7 +29,7 @@ TEST(stats_report_sixty_even_frames)
 	}
 	const uint64_t last = t - interval;
 	const StatsSnapshot s = stats.snapshot(last);
-	CHECK_EQ(s.fps, 60.0);
+	CHECK_NEAR(s.fps, 60.0, 0.001); // 59 intervals of 16.67 ms
 	CHECK_NEAR(s.jitter_ms, 0.0, 0.001);
 	CHECK_NEAR(s.delay_ms, 5.0, 0.001);
 	CHECK_EQ(s.presented, 60ull);
@@ -53,8 +53,59 @@ TEST(stats_only_count_the_last_second_for_the_rate)
 	FrameStats stats;
 	stats.onPresent(0, 1'000'000'000ull);
 	stats.onPresent(0, 1'500'000'000ull);
+	stats.onPresent(0, 2'500'000'000ull);
 	stats.onPresent(0, 3'000'000'000ull);
-	CHECK_EQ(stats.snapshot(3'200'000'000ull).fps, 1.0);
+	// The last second holds the presents at 2.5 s and 3.0 s: one interval of 0.5 s.
+	CHECK_NEAR(stats.snapshot(3'200'000'000ull).fps, 2.0, 0.001);
+}
+
+TEST(stats_rate_is_zero_with_fewer_than_two_recent_presents)
+{
+	FrameStats stats;
+	stats.onPresent(0, 1'000'000'000ull);
+	stats.onPresent(0, 3'000'000'000ull);
+	CHECK_EQ(stats.snapshot(3'200'000'000ull).fps, 0.0);
+}
+
+TEST(stats_steady_thirty_fps_reads_thirty)
+{
+	FrameStats stats;
+	uint64_t t = 1'000'000'000ull;
+	for (int i = 0; i < 90; ++i) {
+		stats.onPresent(t, t);
+		t += 33'333'333ull;
+	}
+	// 31 presents fall inside the inclusive second, which a plain count would read as 31.
+	CHECK_NEAR(stats.snapshot(t - 33'333'333ull).fps, 30.0, 0.001);
+}
+
+TEST(stats_stay_right_after_the_window_wraps)
+{
+	FrameStats stats;
+	const uint64_t interval = 3'333'333ull; // 300 fps: more presents a second than the 256-entry window
+	uint64_t t = 2'000'000'000ull;
+	for (int i = 0; i < 600; ++i) {
+		stats.onPresent(t - 4'000'000ull, t); // each frame waited 4 ms
+		t += interval;
+	}
+	stats.onDropped(7);
+	const uint64_t last = t - interval;
+	const StatsSnapshot s = stats.snapshot(last);
+	CHECK_NEAR(s.fps, 300.0, 0.01);
+	CHECK_NEAR(s.delay_ms, 4.0, 0.001);
+	CHECK_NEAR(s.jitter_ms, 0.0, 0.001);
+	CHECK_EQ(s.presented, 600ull);
+	CHECK_EQ(s.dropped, 7ull);
+	CHECK_EQ(s.last_present_ns, last);
+}
+
+TEST(stats_clamp_a_pickup_later_than_the_present_to_no_delay)
+{
+	FrameStats stats;
+	stats.onPresent(2'000'000'000ull, 1'000'000'000ull);
+	const StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.delay_ms, 0.0);
+	CHECK_EQ(s.presented, 1ull);
 }
 
 TEST(stats_add_up_dropped_frames)

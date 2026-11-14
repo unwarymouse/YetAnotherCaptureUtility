@@ -33,7 +33,9 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	double interval_sum = 0.0;
 	double interval_sq = 0.0;
 	std::size_t intervals = 0;
-	std::size_t recent = 0;
+	std::size_t recent = 0; // presents in the last second
+	uint64_t recent_oldest = 0;
+	uint64_t recent_newest = 0;
 	for (std::size_t i = 0; i < count_; ++i) {
 		const std::size_t k = (first + i) % kWindow;
 		const uint64_t t = present_[k];
@@ -45,12 +47,19 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 		}
 		prev = t;
 		delay_sum += (double)delay_[k] / 1e6;
-		if (t <= now_ns && now_ns - t <= 1'000'000'000ull)
+		if (t <= now_ns && now_ns - t <= 1'000'000'000ull) {
+			if (!recent)
+				recent_oldest = t;
+			recent_newest = t;
 			++recent;
+		}
 	}
 	s.last_present_ns = prev;
 	s.delay_ms = delay_sum / (double)count_;
-	s.fps = (double)recent;
+	// Intervals per second between the presents of the last second: a steady rate reads exactly, and
+	// it does not saturate at the window size.
+	if (recent >= 2 && recent_newest > recent_oldest)
+		s.fps = (double)(recent - 1) * 1e9 / (double)(recent_newest - recent_oldest);
 	if (intervals >= 2) {
 		const double mean = interval_sum / (double)intervals;
 		const double variance = interval_sq / (double)intervals - mean * mean;

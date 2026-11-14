@@ -7,7 +7,9 @@
 namespace yavcu {
 
 struct StatsSnapshot {
-	double fps = 0.0;       // frames presented in the last second
+	// (n - 1) / span over the n presents of the last second, span from the oldest to the newest of
+	// them; 0 with fewer than two.
+	double fps = 0.0;
 	double jitter_ms = 0.0; // standard deviation of the present intervals
 	double delay_ms = 0.0;  // mean time from engine pickup to present
 	uint64_t presented = 0;

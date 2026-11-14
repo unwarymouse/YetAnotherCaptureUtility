@@ -10,9 +10,9 @@ struct SoundDevice {
 	std::string name;
 };
 
-// The sound output device to use at start-up: the saved one when it is "default" or still among the
-// listed device ids, otherwise "default" with the name "Default".
-SoundDevice ResolveSoundDevice(const std::vector<std::string> &listed_ids, const std::string &saved_id,
-			       const std::string &saved_name);
+// The sound output device to use at start-up: the listed device with the saved id, with its listed
+// name (libobs rejects an empty name, so the saved name is not used); otherwise, also for the id
+// "default", "default" with the name "Default".
+SoundDevice ResolveSoundDevice(const std::vector<SoundDevice> &listed, const std::string &saved_id);
 
 } // namespace yavcu

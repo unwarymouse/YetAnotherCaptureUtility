@@ -30,6 +30,12 @@ TEST(capture_label_names_device_height_and_rate)
 		 std::string("AVerMedia HD Capture GC573 1, 1080p 30"));
 }
 
+TEST(capture_label_leaves_out_the_rate_for_no_interval)
+{
+	CHECK_EQ(CaptureLabel("AVerMedia HD Capture GC573 1", 1920, 1080, 0),
+		 std::string("AVerMedia HD Capture GC573 1, 1080p"));
+}
+
 TEST(capture_label_says_when_there_is_no_picture)
 {
 	CHECK_EQ(CaptureLabel("AVerMedia HD Capture GC573 1", 0, 0, 333333),

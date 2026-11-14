@@ -496,11 +496,10 @@ void MainWindow::applySoundDevice()
 {
 	// "default" is resolved to the Windows default device when the source's monitor is created; libobs
 	// does not list it. A saved device that is no longer present falls back to it.
-	std::vector<std::string> listed;
+	std::vector<SoundDevice> listed;
 	for (const AudioDevice &device : engine_.monitorDevices())
-		listed.push_back(device.id);
-	const SoundDevice chosen = ResolveSoundDevice(listed, settings_.monitor_id.toStdString(),
-						      settings_.monitor_name.toStdString());
+		listed.push_back({device.id, device.name});
+	const SoundDevice chosen = ResolveSoundDevice(listed, settings_.monitor_id.toStdString());
 	settings_.monitor_id = QString::fromStdString(chosen.id);
 	settings_.monitor_name = QString::fromStdString(chosen.name);
 	engine_.setMonitorDevice(chosen.name, chosen.id);

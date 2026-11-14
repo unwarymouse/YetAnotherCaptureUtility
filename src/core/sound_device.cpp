@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/sound_device.h"
-#include <algorithm>
 
 namespace yavcu {
 
-SoundDevice ResolveSoundDevice(const std::vector<std::string> &listed_ids, const std::string &saved_id,
-			       const std::string &saved_name)
+SoundDevice ResolveSoundDevice(const std::vector<SoundDevice> &listed, const std::string &saved_id)
 {
-	const bool present = saved_id == "default" ||
-			     std::find(listed_ids.begin(), listed_ids.end(), saved_id) != listed_ids.end();
-	if (present && !saved_id.empty())
-		return {saved_id, saved_name};
+	if (saved_id != "default" && !saved_id.empty()) {
+		for (const SoundDevice &device : listed) {
+			// libobs rejects an empty name, so a listed device without one counts as missing.
+			if (device.id == saved_id && !device.name.empty())
+				return device;
+		}
+	}
 	return {"default", "Default"};
 }
 

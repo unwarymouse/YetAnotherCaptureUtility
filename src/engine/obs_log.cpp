@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
+#include <string>
 #include <util/base.h>
 
 namespace yavcu {
@@ -27,6 +28,15 @@ static void LogHandler(int level, const char *format, va_list args, void *)
 	fflush(g_log);
 }
 
+// "<folder>\yavcu.log" -> "<folder>\yavcu.previous.log"
+static std::wstring PreviousLogPath(const std::wstring &path)
+{
+	const size_t dot = path.find_last_of(L'.');
+	const size_t slash = path.find_last_of(L"\\/");
+	const bool has_extension = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash);
+	return (has_extension ? path.substr(0, dot) : path) + L".previous.log";
+}
+
 bool OpenLog(const std::string &path)
 {
 	wchar_t wide[1024];
@@ -35,6 +45,10 @@ bool OpenLog(const std::string &path)
 	std::lock_guard<std::mutex> lock(g_log_mutex);
 	if (g_log)
 		fclose(g_log);
+	g_log = nullptr;
+	// Keep the last run's log (for example the evidence of a failed start), replacing an older one.
+	// A missing log is the normal first start; any other failure only means the old log is overwritten.
+	MoveFileExW(wide, PreviousLogPath(wide).c_str(), MOVEFILE_REPLACE_EXISTING);
 	g_log = _wfsopen(wide, L"w", _SH_DENYWR);
 	base_set_log_handler(LogHandler, nullptr);
 	return g_log != nullptr;
