@@ -24,9 +24,11 @@ struct CaptureConfig;
 class MainWindow : public QMainWindow {
 	Q_OBJECT
 public:
-	// An empty settings_path turns saving off.
+	// An empty settings_path turns saving off. show_without_activating (checks only) keeps the window
+	// from taking the keyboard focus when it is shown; it must be known before the window's native
+	// handle exists, which the constructor creates for the output stage.
 	MainWindow(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &settings_path,
-		   const QString &data_folder, bool test_pattern = false);
+		   const QString &data_folder, bool test_pattern = false, bool show_without_activating = false);
 	~MainWindow() override;
 
 	void showNotice(const QString &text); // status bar message for 10 seconds
@@ -35,7 +37,9 @@ public:
 	yavcu::StatsSnapshot stats() const;
 	const yavcu::Settings &settings() const { return settings_; }
 	QString statusAnnouncement() const; // what View > Announce Status says
-	void restartCaptureForCheck();      // restarts the capture the way a device change does
+	// Restarts the current capture as a plain restart: nothing is announced as a device change, and
+	// the result is "Picture shown" or the "No picture" message, as after the first start.
+	void restartCaptureForCheck();
 	// Restarts the capture as File > Capture Device does after OK, also in test-pattern mode: the
 	// change is announced when the first frames of the new capture flow.
 	void restartAsDeviceChangeForCheck();
@@ -54,7 +58,12 @@ protected:
 private:
 	void buildMenus();
 	void buildStatusBar();
+	// Without saved geometry (or with one that lies mostly outside every screen): a picture area of
+	// 1280x720, at most 90 % of the screen's available area, centred on that screen.
+	void applyDefaultGeometry();
 	void startCapture();
+	void createCapture(); // the source for the current settings; the first-start choice when none
+	void updateCaptureField(bool flowing);
 	// Restarts the capture with the settings just chosen; poll() announces the result.
 	void beginDeviceChange();
 	// Stores a chosen device and format in the settings and restarts the capture with them.
@@ -68,6 +77,9 @@ private:
 	void setAlwaysOnTop(bool on);
 	void setZoom(int percent);
 	void showPicture(bool picture, const QString &message = QString());
+	// The message page with this text; the message label takes the keyboard focus, so a screen reader
+	// reads it also without the announcement.
+	void showMessage(const QString &text);
 	void scheduleSave();
 	void saveNow();
 	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
@@ -115,13 +127,15 @@ private:
 	// copies that miss their deadline while the canvas textures are recreated are not drops.
 	bool baseline_taken_ = false;
 	quint64 presented_at_start_ = 0;
-	quint64 dropped_at_start_ = 0; // output stage drops
-	quint64 skipped_at_start_ = 0; // frame tap skips
+	quint64 dropped_at_start_ = 0;   // output stage drops
+	quint64 source_lost_at_start_ = 0; // frame tap skips plus frames lost before the tap
+	bool graphics_lost_ = false;     // the engine's graphics device was reset; stays
 	bool had_frames_ = false;
 	bool signal_lost_ = false;  // frames had arrived and then stopped
 	// A device change waits for its result: the first frames of the new capture, or "No picture".
 	bool change_pending_ = false;
 	bool was_maximized_ = false; // maximized when fullscreen was entered
+	QByteArray normal_geometry_; // saveGeometry() when fullscreen was entered; saved while in fullscreen
 	bool save_failure_shown_ = false;
 	QString last_announcement_;
 };

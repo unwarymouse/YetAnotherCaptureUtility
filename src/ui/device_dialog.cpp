@@ -3,7 +3,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QAccessible>
 #include <QFormLayout>
+#include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
@@ -33,6 +35,11 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 {
 	setWindowTitle(tr("Capture Device"));
 
+	// Shown at the top only when there is no capture device (see below and showEvent).
+	no_device_ = new QLabel(tr("No capture device was found. Connect one and open this dialog again."), this);
+	no_device_->setObjectName(QStringLiteral("noDeviceMessage"));
+	no_device_->setWordWrap(true);
+
 	device_ = MakeCombo(this, "device", tr("Device"));
 	resolution_ = MakeCombo(this, "resolution", tr("Resolution"));
 	rate_ = MakeCombo(this, "rate", tr("Frame rate"));
@@ -57,6 +64,7 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
 	QVBoxLayout *layout = new QVBoxLayout(this);
+	layout->addWidget(no_device_);
 	layout->addLayout(form);
 	layout->addWidget(buttons);
 
@@ -72,7 +80,7 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 	setTabOrder(audio_device_, ok_);
 	setTabOrder(ok_, cancel);
 
-	const CaptureOptions all = engine_.captureOptions({});
+	const CaptureOptions all = options({});
 	for (const ListItem &d : all.devices)
 		if (!d.disabled)
 			device_->addItem(QString::fromStdString(d.label), QString::fromStdString(d.value));
@@ -81,6 +89,10 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 	const bool have_device = device_->count() > 0;
 	SetAvailable(device_, have_device, tr("No capture device was found"));
 	ok_->setEnabled(have_device); // there is nothing to accept
+	// The disabled list's description alone is skipped by Tab: say it at the top and as the dialog's own
+	// description, and announce it when the dialog opens.
+	no_device_->setVisible(!have_device);
+	setAccessibleDescription(have_device ? QString() : no_device_->text());
 
 	for (const ListItem &a : all.audio_devices)
 		audio_device_->addItem(QString::fromStdString(a.label), QString::fromStdString(a.value));
@@ -118,20 +130,23 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 
 void DeviceDialog::updateAudioAvailability()
 {
-	SetAvailable(audio_device_, custom_audio_->isChecked() && audio_device_->count() > 0,
-		     tr("Tick \"Use a different audio device\" first"));
+	// With no audio device to choose, the list is unavailable for the check box's own reason.
+	if (audio_device_->count() == 0)
+		SetAvailable(audio_device_, false, tr("No other audio device was found"));
+	else
+		SetAvailable(audio_device_, custom_audio_->isChecked(), tr("Tick \"Use a different audio device\" first"));
 }
 
 void DeviceDialog::reloadResolutions()
 {
 	CaptureConfig partial;
 	partial.device_id = device_->currentData().toString().toStdString();
-	const CaptureOptions options = engine_.captureOptions(partial);
+	const CaptureOptions found = options(partial);
 	{
 		const QSignalBlocker blocker(resolution_);
 		resolution_->clear();
 		resolution_->addItem(tr("Device default"), QString());
-		for (const ListItem &r : options.resolutions)
+		for (const ListItem &r : found.resolutions)
 			if (!r.disabled)
 				resolution_->addItem(QString::fromStdString(r.value), QString::fromStdString(r.value));
 		const int index = resolution_->findData(QString::fromStdString(wanted_.resolution));
@@ -152,7 +167,7 @@ void DeviceDialog::reloadRates()
 		// The engine lists no rate for the device default.
 		if (!partial.resolution.empty()) {
 			std::vector<int64_t> intervals;
-			for (const ListItem &r : engine_.captureOptions(partial).frame_intervals) {
+			for (const ListItem &r : options(partial).frame_intervals) {
 				if (r.disabled)
 					continue;
 				rate_->addItem(tr("%1 fps").arg(QString::fromStdString(FpsText(r.int_value))),
@@ -185,7 +200,7 @@ void DeviceDialog::reloadFormats()
 		// The format list belongs to one rate; without a rate there is nothing to choose.
 		if (have_rate) {
 			partial.frame_interval = rate_->currentData().toLongLong();
-			for (const ListItem &f : engine_.captureOptions(partial).video_formats)
+			for (const ListItem &f : options(partial).video_formats)
 				if (!f.disabled)
 					format_->addItem(QString::fromStdString(f.label), (int)f.int_value);
 			const int format_index = format_->findData(wanted_.video_format);
@@ -199,6 +214,28 @@ void DeviceDialog::reloadFormats()
 	} else {
 		SetAvailable(format_, format_->count() > 0, tr("This frame rate offers no video format"));
 	}
+}
+
+void DeviceDialog::showEvent(QShowEvent *event)
+{
+	QDialog::showEvent(event);
+	if (device_->count() == 0) {
+		QAccessibleAnnouncementEvent announcement(this, no_device_->text());
+		QAccessible::updateAccessibility(&announcement);
+	}
+}
+
+CaptureOptions DeviceDialog::options(const CaptureConfig &partial)
+{
+	// Each engine query holds the UI thread (about 135 ms on a real card), so every answer is kept for
+	// the life of the dialog. The dialog's queries set only the device, the resolution and the rate.
+	const OptionsKey key{partial.device_id, partial.resolution, partial.frame_interval};
+	auto found = options_cache_.find(key);
+	if (found == options_cache_.end()) {
+		++options_calls_;
+		found = options_cache_.emplace(key, engine_.captureOptions(partial)).first;
+	}
+	return found->second;
 }
 
 CaptureConfig DeviceDialog::config() const

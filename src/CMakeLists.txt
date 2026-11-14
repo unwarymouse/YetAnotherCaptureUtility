@@ -28,6 +28,7 @@ yavcu_common(yavcu_output)
 
 add_executable(yavcu
   app/main.cpp
+  app/capture_choice.h app/capture_choice.cpp
   app/selftest.h app/selftest.cpp
   app/ui_check.h app/ui_check.cpp
   ui/video_widget.h ui/video_widget.cpp

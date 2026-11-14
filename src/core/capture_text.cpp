@@ -18,11 +18,14 @@ std::string FpsText(int64_t frame_interval_100ns)
 	return text;
 }
 
-std::string CaptureLabel(const std::string &device, int width, int height, int64_t frame_interval_100ns)
+std::string CaptureLabel(const std::string &device, CaptureState state, int width, int height,
+			 int64_t frame_interval_100ns)
 {
 	if (device.empty())
 		return "No capture device";
-	if (width <= 0 || height <= 0)
+	if (state == CaptureState::Starting)
+		return device + ", starting";
+	if (state == CaptureState::NoSignal || width <= 0 || height <= 0)
 		return device + ", no signal";
 	std::string label = device + ", " + std::to_string(height) + "p";
 	const std::string fps = FpsText(frame_interval_100ns);
