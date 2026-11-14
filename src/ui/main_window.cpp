@@ -2,6 +2,7 @@
 #include "ui/main_window.h"
 #include <windows.h>
 #include <QAccessible>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
@@ -83,6 +84,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });
 	connect(video_, &VideoWidget::doubleClicked, this, &MainWindow::toggleFullscreen);
 
+	applySoundDevice();
 	engine_.setVolume(settings_.volume_percent);
 	engine_.setMuted(settings_.muted);
 
@@ -171,6 +173,31 @@ void MainWindow::buildMenus()
 		announce(statusAnnouncement());
 	});
 
+	QMenu *audio = menuBar()->addMenu(tr("&Audio"));
+	QMenu *devices = audio->addMenu(tr("&Output Device"));
+	devices->setObjectName(QStringLiteral("outputDevice"));
+	connect(devices, &QMenu::aboutToShow, this, [this, devices] { rebuildOutputDevices(devices); });
+	audio->addSeparator();
+	QAction *volume_up = audio->addAction(tr("Volume &Up"));
+	volume_up->setObjectName(QStringLiteral("volumeUp"));
+	volume_up->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Up));
+	connect(volume_up, &QAction::triggered, this, [this] { changeVolume(5); });
+	QAction *volume_down = audio->addAction(tr("Volume &Down"));
+	volume_down->setObjectName(QStringLiteral("volumeDown"));
+	volume_down->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Down));
+	connect(volume_down, &QAction::triggered, this, [this] { changeVolume(-5); });
+	QAction *mute = audio->addAction(tr("&Mute"));
+	mute->setObjectName(QStringLiteral("mute"));
+	mute->setCheckable(true);
+	mute->setChecked(settings_.muted);
+	mute->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+	connect(mute, &QAction::toggled, this, [this](bool on) {
+		settings_.muted = on;
+		engine_.setMuted(on);
+		soundFeedback(on ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent));
+		scheduleSave();
+	});
+
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
 	QAction *about = help->addAction(tr("&About"));
 	connect(about, &QAction::triggered, this, [this] {
@@ -184,7 +211,7 @@ void MainWindow::buildMenus()
 	connect(log_folder, &QAction::triggered, this,
 		[this] { QDesktopServices::openUrl(QUrl::fromLocalFile(data_folder_)); });
 
-	menus_ = {file, view, help};
+	menus_ = {file, view, audio, help};
 	// The menu bar is hidden in fullscreen; adding the actions to the window keeps their shortcuts alive.
 	for (QMenu *menu : menus_)
 		addActions(menu->actions());
@@ -397,6 +424,68 @@ void MainWindow::announce(const QString &text)
 	last_announcement_ = text;
 	QAccessibleAnnouncementEvent event(this, text);
 	QAccessible::updateAccessibility(&event);
+}
+
+void MainWindow::soundFeedback(const QString &text)
+{
+	statusBar()->showMessage(text, 2000);
+	last_announcement_.clear(); // asked for: say it even when it repeats (Volume Up at 100 %)
+	announce(text);
+}
+
+void MainWindow::applySoundDevice()
+{
+	// "default" follows the Windows default device; libobs does not list it. A saved device that is
+	// no longer present falls back to it.
+	bool present = settings_.monitor_id == QStringLiteral("default");
+	for (const AudioDevice &device : engine_.monitorDevices())
+		present = present || device.id == settings_.monitor_id.toStdString();
+	if (!present) {
+		settings_.monitor_id = QStringLiteral("default");
+		settings_.monitor_name = QStringLiteral("Default");
+	}
+	engine_.setMonitorDevice(settings_.monitor_name.toStdString(), settings_.monitor_id.toStdString());
+}
+
+void MainWindow::rebuildOutputDevices(QMenu *menu)
+{
+	menu->clear();
+	qDeleteAll(menu->findChildren<QActionGroup *>(Qt::FindDirectChildrenOnly));
+	const std::vector<AudioDevice> listed = engine_.monitorDevices();
+	if (listed.empty()) {
+		menu->addAction(tr("No sound output device"))->setEnabled(false);
+		return;
+	}
+	QList<AudioDevice> entries = {{tr("Default").toStdString(), "default"}};
+	for (const AudioDevice &device : listed)
+		entries << device;
+	QActionGroup *group = new QActionGroup(menu);
+	group->setExclusive(true);
+	for (const AudioDevice &device : entries) {
+		const QString name = QString::fromStdString(device.name);
+		const QString id = QString::fromStdString(device.id);
+		// "&&" keeps an ampersand in a device name from becoming a mnemonic; the accessible name stays the name.
+		QAction *action = menu->addAction(QString(name).replace(QLatin1Char('&'), QStringLiteral("&&")));
+		action->setCheckable(true);
+		action->setChecked(id == settings_.monitor_id);
+		group->addAction(action);
+		connect(action, &QAction::triggered, this, [this, name, id] {
+			settings_.monitor_name = name;
+			settings_.monitor_id = id;
+			engine_.setMonitorDevice(name.toStdString(), id.toStdString());
+			last_announcement_.clear();
+			announce(tr("Sound output: %1").arg(name));
+			scheduleSave();
+		});
+	}
+}
+
+void MainWindow::changeVolume(int delta)
+{
+	settings_.volume_percent = qBound(0, settings_.volume_percent + delta, 100);
+	engine_.setVolume(settings_.volume_percent);
+	soundFeedback(tr("Volume %1 %").arg(settings_.volume_percent));
+	scheduleSave();
 }
 
 QString MainWindow::statusAnnouncement() const

@@ -2,6 +2,7 @@
 #include "app/ui_check.h"
 #include <QAccessible>
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -14,6 +15,7 @@
 #include <QFile>
 #include <QLabel>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <cstdio>
@@ -168,7 +170,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		     .arg(after.delay_ms, 0, 'f', 2));
 
 	Check(window.windowTitle() == QStringLiteral("Yet Another Video Capture Utility"), "the window title is correct");
-	Check(window.menuTitles() == QStringList({"File", "View", "Help"}), "the menus are File, View, Help");
+	Check(window.menuTitles() == QStringList({"File", "View", "Audio", "Help"}),
+	      "the menus are File, View, Audio, Help");
 	Check(status.size() == 6 && !status.contains(QString()), "none of the six status bar fields is empty");
 	if (status.size() == 6) {
 		Check(status[2] == QStringLiteral("Frame gen: off"), "the frame generation field reads \"Frame gen: off\"");
@@ -247,6 +250,118 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		RunFor(700);
 		Check(!dialog_opened && window.settings().device_id == QStringLiteral("test"),
 		      "File > Capture Device does nothing in test-pattern mode");
+	}
+
+	// Audio > Volume Up, Volume Down and Mute. The test pattern has no sound: this proves the menu,
+	// the settings and the announcements, not what is heard.
+	{
+		QAction *up = window.findChild<QAction *>("volumeUp");
+		QAction *down = window.findChild<QAction *>("volumeDown");
+		QAction *mute = window.findChild<QAction *>("mute");
+		Check(up && down && mute, "the Audio menu has Volume Up, Volume Down and Mute");
+		if (up && down && mute) {
+			Check(up->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Up) &&
+				      down->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Down) &&
+				      mute->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_M) && window.actions().contains(up) &&
+				      window.actions().contains(down) && window.actions().contains(mute),
+			      "Volume Up, Volume Down and Mute have the shortcuts Ctrl+Up, Ctrl+Down and Ctrl+M, also in fullscreen");
+			Check(mute->isChecked(), "Mute is ticked when the settings say muted");
+			const int start = window.settings().volume_percent; // 100 in the check's settings
+			g_announcements.clear();
+			down->trigger();
+			down->trigger();
+			Check(window.settings().volume_percent == start - 10, "Volume Down lowers the volume by 5 each time");
+			const QString lowered = QStringLiteral("Volume %1 %").arg(start - 10);
+			Check(window.statusBar()->currentMessage() == lowered,
+			      QStringLiteral("the status bar shows \"%1\"").arg(lowered));
+			up->trigger();
+			Check(window.settings().volume_percent == start - 5, "Volume Up raises the volume by 5");
+			up->trigger();
+			up->trigger();
+			Check(window.settings().volume_percent == 100, "the volume stops at 100");
+			Line(QStringLiteral("volume announcements: %1").arg(g_announcements.join(" | ")));
+			Check(g_announcements == QStringList({"Volume 95 %", "Volume 90 %", "Volume 95 %", "Volume 100 %",
+							      "Volume 100 %"}),
+			      "every volume step is announced, also a repeat at the limit");
+			mute->trigger();
+			Check(!window.settings().muted, "Mute toggles the setting");
+			Line(QStringLiteral("unmute announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
+			Check(g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Sound on, volume 100 %") &&
+				      window.statusBar()->currentMessage() == QStringLiteral("Sound on, volume 100 %"),
+			      "unmuting shows and announces \"Sound on, volume 100 %\"");
+			mute->trigger();
+			Check(window.settings().muted, "Mute toggles back");
+			Line(QStringLiteral("mute announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
+			Check(g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Muted") &&
+				      window.statusBar()->currentMessage() == QStringLiteral("Muted"),
+			      "muting shows and announces \"Muted\"");
+		}
+	}
+
+	// Audio > Output Device.
+	{
+		QMenu *devices = window.findChild<QMenu *>(QStringLiteral("outputDevice"));
+		QAction *audio_menu = window.menuBar()->actions().value(2);
+		Check(devices && audio_menu && audio_menu->menu() && !audio_menu->menu()->actions().isEmpty() &&
+			      audio_menu->menu()->actions().first() == devices->menuAction(),
+		      "Output Device is the first Audio entry, a submenu");
+		if (devices) {
+			emit devices->aboutToShow();
+			const std::vector<AudioDevice> listed = engine.monitorDevices();
+			QStringList names;
+			for (const AudioDevice &d : listed)
+				names << QString::fromStdString(d.name);
+			Line(QStringLiteral("sound output devices: %1").arg(names.isEmpty() ? QStringLiteral("(none)")
+										       : names.join(", ")));
+			const QList<QAction *> entries = devices->actions();
+			if (listed.empty()) {
+				Check(entries.size() == 1 && !entries[0]->isEnabled() &&
+					      entries[0]->text() == QStringLiteral("No sound output device"),
+				      "with no sound output device the submenu shows one disabled entry \"No sound output device\"");
+			} else {
+				const QStringList expected_names = QStringList({QStringLiteral("Default")}) + names;
+				Check(entries.size() == expected_names.size(),
+				      "the Output Device submenu lists Default and every sound output device the engine reports");
+				QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(devices);
+				QStringList accessible;
+				bool grouped = entries.size() == expected_names.size() && iface && iface->childCount() == entries.size();
+				for (int i = 0; grouped && i < entries.size(); ++i) {
+					QAccessibleInterface *child = iface->child(i);
+					accessible << (child ? child->text(QAccessible::Name) : QString());
+					grouped = entries[i]->isCheckable() && entries[i]->actionGroup() &&
+						  entries[i]->actionGroup() == entries[0]->actionGroup() &&
+						  entries[i]->actionGroup()->isExclusive();
+				}
+				Line(QStringLiteral("output device accessible names: %1").arg(accessible.join(" | ")));
+				Check(grouped && accessible == expected_names,
+				      "every Output Device entry is checkable, in one exclusive group, with the device name as its accessible name");
+				int ticked = 0;
+				for (QAction *entry : entries)
+					ticked += entry->isChecked() ? 1 : 0;
+				Check(ticked == 1 && !entries.isEmpty() && entries[0]->isChecked(),
+				      "Default is ticked with the default settings");
+			}
+			if (!listed.empty() && entries.size() == (int)listed.size() + 1) {
+				const QStringList expected_names = QStringList({QStringLiteral("Default")}) + names;
+				g_announcements.clear();
+				entries.value(1)->trigger();
+				const QString chosen = QStringLiteral("Sound output: %1").arg(names[0]);
+				Line(QStringLiteral("device announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
+				Check(window.settings().monitor_id == QString::fromStdString(listed[0].id) &&
+					      window.settings().monitor_name == names[0] &&
+					      g_announcements.value(g_announcements.size() - 1) == chosen,
+				      "choosing a device stores it and announces \"Sound output: <name>\"");
+				emit devices->aboutToShow(); // rebuilt: the old entries are gone
+				Check(devices->actions().size() == expected_names.size() && devices->actions().value(1)->isChecked() &&
+					      !devices->actions().value(0)->isChecked(),
+				      "the chosen device is ticked when the submenu opens again");
+				devices->actions().value(0)->trigger();
+				Check(window.settings().monitor_id == QStringLiteral("default") &&
+					      window.settings().monitor_name == QStringLiteral("Default") &&
+					      g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Sound output: Default"),
+				      "choosing Default goes back to the default device");
+			}
+		}
 	}
 
 	{

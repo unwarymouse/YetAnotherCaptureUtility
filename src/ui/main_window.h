@@ -55,6 +55,10 @@ private:
 	void scheduleSave();
 	void saveNow();
 	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
+	void rebuildOutputDevices(QMenu *menu);
+	void changeVolume(int delta);
+	void applySoundDevice();
+	void soundFeedback(const QString &text); // status bar for 2 seconds and an announcement, always
 
 	yavcu::Engine &engine_;
 	yavcu::Settings settings_;
