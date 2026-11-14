@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "engine/engine.h"
+#include "engine/frame_tap.h"
 #include "engine/obs_log.h"
 #include "engine/test_pattern.h"
 #include <algorithm>
@@ -113,6 +114,7 @@ struct Engine::Impl {
 	uint32_t canvas_h = 1080;
 	int volume = 100;
 	bool muted = false;
+	FrameTap tap;
 
 	void applyAudio()
 	{
@@ -134,6 +136,7 @@ struct Engine::Impl {
 		clearSource();
 		source = new_source;
 		source_is_capture = is_capture;
+		tap.attachTo(source);
 		obs_set_output_source(0, source);
 		applyAudio();
 	}
@@ -143,6 +146,7 @@ struct Engine::Impl {
 		if (!source)
 			return;
 		obs_set_output_source(0, nullptr);
+		tap.detach();
 		obs_source_release(source);
 		source = nullptr;
 		source_is_capture = false;
@@ -200,6 +204,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	if (!obs_source_get_display_name("dshow_input"))
 		return fail("The capture plugin (win-dshow) did not load.", true);
 	RegisterTestPattern();
+	d->tap.install();
 
 	blog(LOG_INFO, "YAVCU engine started, libobs %s", obs_get_version_string());
 	d->running = true;
@@ -211,6 +216,7 @@ void Engine::stop()
 	if (!d->running)
 		return;
 	d->clearSource();
+	d->tap.uninstall();
 	obs_shutdown();
 	blog(LOG_INFO, "Number of memory leaks: %ld", bnum_allocs());
 	CloseLog();
@@ -341,6 +347,11 @@ void Engine::setMuted(bool muted)
 {
 	d->muted = muted;
 	d->applyAudio();
+}
+
+FrameTap &Engine::tap()
+{
+	return d->tap;
 }
 
 } // namespace yavcu

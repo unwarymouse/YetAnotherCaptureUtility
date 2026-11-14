@@ -36,6 +36,8 @@ struct AudioDevice {
 	std::string id;
 };
 
+class FrameTap;
+
 class Engine {
 public:
 	Engine();
@@ -60,6 +62,7 @@ public:
 	void setMonitorDevice(const std::string &name, const std::string &id);
 	void setVolume(int percent); // 0..100
 	void setMuted(bool muted);
+	FrameTap &tap(); // valid for the lifetime of the Engine
 
 private:
 	struct Impl;

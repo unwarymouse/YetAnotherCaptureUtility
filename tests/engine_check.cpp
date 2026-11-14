@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "engine/engine.h"
+#include "engine/frame_tap.h"
 
 static int g_failures = 0;
 
@@ -95,6 +96,43 @@ int main()
 	const bool sized = WaitFor([&] { return engine.sourceSize(&w, &h); }, 3000);
 	Check(sized && w == 640 && h == 360, "the test pattern reports 640x360 within 3 seconds");
 	engine.setCanvasSize(640, 360);
+	// Frame handoff: about 30 frames a second must arrive, in order, with a usable ring.
+	// The check consumes the queue the whole time, as the output stage will; a frame is
+	// only published while the queue has room.
+	yavcu::FrameTap &tap = engine.tap();
+	yavcu::FrameMessage message;
+	Sleep(500); // let the canvas change settle
+	while (tap.pop(&message)) {
+	}
+	const uint64_t before = tap.handoffs();
+	uint64_t last_serial = 0;
+	bool ordered = true, sized_ok = true, slots_ok = true;
+	int popped = 0;
+	const DWORD loop_start = GetTickCount();
+	while (GetTickCount() - loop_start < 2000) {
+		while (tap.pop(&message)) {
+			ordered = ordered && message.serial > last_serial;
+			last_serial = message.serial;
+			sized_ok = sized_ok && message.width == 640 && message.height == 360;
+			slots_ok = slots_ok && message.slot < yavcu::kRingSlots && message.pickup_ns != 0;
+			++popped;
+		}
+		Sleep(5);
+	}
+	const uint64_t published = tap.handoffs() - before;
+	std::printf("frames published in 2 seconds: %llu, received: %d\n", (unsigned long long)published, popped);
+	Check(published >= 50 && published <= 70, "about 60 frames are published in 2 seconds at 30 fps");
+	Check(popped >= 50 && ordered, "the messages arrive with rising serial numbers");
+	Check(sized_ok, "messages carry the canvas size 640x360");
+	Check(slots_ok, "messages carry a valid slot and pickup time");
+	Check(WaitForSingleObject(tap.frameEvent(), 1000) == WAIT_OBJECT_0, "the frame event is signalled");
+	bool ring_ok = false;
+	tap.withRing([&](const yavcu::RingInfo &ring) {
+		ring_ok = ring.generation != 0 && ring.width == 640 && ring.height == 360;
+		for (void *handle : ring.handles)
+			ring_ok = ring_ok && handle != nullptr;
+	});
+	Check(ring_ok, "the ring has four shared handles at 640x360");
 	engine.setVolume(50);
 	engine.setMuted(true);
 	engine.setMuted(false);
