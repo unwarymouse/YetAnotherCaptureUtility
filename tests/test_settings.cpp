@@ -213,3 +213,50 @@ TEST(settings_wrong_typed_field_falls_back_to_its_default)
 	CHECK_EQ(s.muted, false);
 	CHECK(s == Settings{});
 }
+
+TEST(settings_dark_mode_defaults_to_on)
+{
+	CHECK(Settings{}.dark_mode);
+}
+
+TEST(settings_dark_mode_round_trips)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("settings.json");
+	Settings a;
+	a.dark_mode = false;
+	CHECK(SaveSettings(path, a));
+	Settings b;
+	CHECK(LoadSettings(path, &b) == LoadResult::Loaded);
+	CHECK_EQ(b.dark_mode, false);
+	CHECK(a == b);
+	a.dark_mode = true;
+	CHECK(SaveSettings(path, a));
+	CHECK(LoadSettings(path, &b) == LoadResult::Loaded);
+	CHECK_EQ(b.dark_mode, true);
+}
+
+TEST(settings_file_without_dark_mode_loads_as_dark)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("settings.json");
+	// A file written before the dark theme existed.
+	CHECK(WriteBytes(path, R"({"version":1,"view":{"keep_aspect":true,"always_on_top":false,"show_status_bar":true}})"));
+	Settings s;
+	s.dark_mode = false;
+	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
+	CHECK_EQ(s.dark_mode, true);
+}
+
+TEST(settings_file_with_dark_mode_false_loads_as_light)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("settings.json");
+	CHECK(WriteBytes(path, R"({"version":1,"view":{"dark_mode":false}})"));
+	Settings s;
+	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
+	CHECK_EQ(s.dark_mode, false);
+}

@@ -41,6 +41,12 @@ void CheckAudio(yavcu::Engine &engine, MainWindow &window, bool live);
 // Dialog checks: the Capture Device dialog's controls, names, tab order, lists, cache and keys.
 void CheckDeviceDialog(yavcu::Engine &engine, MainWindow &window);
 
+// Theme checks, test-pattern mode: the dark theme at the start, View > Dark Mode, the contrast of the
+// palette's main pairs in both themes, the title bars, the Capture Device dialog, and the picture's
+// window handle and frames through every switch (also in fullscreen). Saves the window's grab in
+// each theme as <report_path>.dark.png and <report_path>.light.png.
+void CheckTheme(MainWindow &window, yavcu::Engine &engine, const QString &report_path);
+
 // Live checks, after the measuring period: three switches to another resolution (or rate) and back,
 // then the dialog's list query ten times while frames flow.
 void CheckRestarts(yavcu::Engine &engine, MainWindow &window);

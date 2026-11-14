@@ -246,7 +246,10 @@ Menus:
 
 - **File**: Capture Device..., Options..., Exit.
 - **View**: Fullscreen (double-click, Alt+Enter, F11; Esc leaves), Always
-  on Top, Zoom 50 % / 100 % / 200 %, Keep Aspect Ratio, Show Status Bar.
+  on Top, Zoom 50 % / 100 % / 200 %, Keep Aspect Ratio, Show Status Bar,
+  Dark Mode (Ctrl+Shift+D; default on: the whole program, title bars
+  included, uses Qt's Fusion style with the dark colour scheme; off gives
+  the same style with the light scheme).
 - **Video**: Filters..., Frame Generation (Off / Built-in / Driver-assisted),
   Renderer (Direct3D 10 / Direct3D 11 / Direct3D 12).
 - **Audio**: Filters..., Output Device, Volume, Mute, Sync Offset...
@@ -282,7 +285,9 @@ the shortcuts remain.
 `%APPDATA%\YetAnotherVideoCaptureUtility\settings.json` holds: capture
 device and format, audio input, the source with its filters (OBS save
 format), renderer, frame generation mode, generator choice, sound device,
-volume, mute, sync offset, VSync, window position and size, view options.
+volume, mute, sync offset, VSync, window position and size, view options
+(among them `dark_mode` in the `view` object, default `true`; a file
+without it gets the dark theme).
 
 Saved on change (debounced) and on exit. A missing or unreadable file means
 defaults: first capture device found, 1920x1080 if the device offers it

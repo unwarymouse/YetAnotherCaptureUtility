@@ -23,6 +23,7 @@ struct Settings {
 	bool keep_aspect = true;
 	bool always_on_top = false;
 	bool show_status_bar = true;
+	bool dark_mode = true; // the dark theme; a file without the field gets it
 	QByteArray window_geometry; // QWidget::saveGeometry()
 	bool operator==(const Settings &) const = default;
 };

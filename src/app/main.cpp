@@ -13,7 +13,9 @@
 #include "app/selftest.h"
 #include "app/ui_check.h"
 #include "app/viewer.h"
+#include "core/settings.h"
 #include "engine/engine.h"
+#include "ui/theme.h"
 
 // libobs resolves ../../core and ../../data/libobs from the working directory.
 static void SetWorkingDirectoryToExe()
@@ -181,6 +183,9 @@ int main(int argc, char **argv)
 	QApplication app(argc, argv);
 	QApplication::setApplicationName(QStringLiteral("Yet Another Video Capture Utility"));
 	QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+	// The default theme, dark, before anything is shown: a message box before the settings are loaded
+	// uses it. The normal start applies the saved choice once the settings are loaded.
+	yavcu::ApplyTheme(yavcu::Settings{}.dark_mode);
 
 	if (viewer) {
 		// Only the normal start takes the lock: the check modes use their own folders.

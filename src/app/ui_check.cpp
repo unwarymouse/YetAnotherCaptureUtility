@@ -22,6 +22,7 @@
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "ui/main_window.h"
+#include "ui/theme.h"
 
 using namespace yavcu;
 using check::Announcements;
@@ -97,6 +98,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(settings.frame_interval));
 	}
 
+	// The check's settings choose the theme before the window is constructed, as the normal start does.
+	ApplyTheme(settings.dark_mode);
 	// Never take the keyboard focus from the owner.
 	MainWindow window(engine, settings, temp.filePath("settings.json"), temp.path(), !options.live, true);
 	window.show();
@@ -265,6 +268,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	uicheck::CheckAudio(engine, window, options.live);
 
 	uicheck::CheckDeviceDialog(engine, window);
+
+	if (!options.live)
+		uicheck::CheckTheme(window, engine, options.report_path);
 
 	// Live only, after the measuring period: restarts on the same device, then the dialog's list query
 	// while frames flow.

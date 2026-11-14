@@ -31,6 +31,7 @@ static QJsonObject ToJson(const Settings &s)
 	view["keep_aspect"] = s.keep_aspect;
 	view["always_on_top"] = s.always_on_top;
 	view["show_status_bar"] = s.show_status_bar;
+	view["dark_mode"] = s.dark_mode;
 	view["window_geometry"] = QString::fromLatin1(s.window_geometry.toBase64());
 
 	QJsonObject root;
@@ -66,6 +67,7 @@ static Settings FromJson(const QJsonObject &root)
 	s.keep_aspect = view["keep_aspect"].toBool(true);
 	s.always_on_top = view["always_on_top"].toBool(false);
 	s.show_status_bar = view["show_status_bar"].toBool(true);
+	s.dark_mode = view["dark_mode"].toBool(true);
 	s.window_geometry = QByteArray::fromBase64(view["window_geometry"].toString().toLatin1());
 	return s;
 }

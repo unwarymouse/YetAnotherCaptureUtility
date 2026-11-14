@@ -12,6 +12,7 @@
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "ui/main_window.h"
+#include "ui/theme.h"
 
 int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report)
 {
@@ -38,6 +39,8 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		const yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings);
 		if (options.force_muted)
 			settings.muted = true;
+		// Before the window is constructed, so nothing is shown in the other theme first.
+		yavcu::ApplyTheme(settings.dark_mode);
 		// An unreadable file must not be overwritten: an empty path turns saving off.
 		const bool unreadable = loaded == yavcu::LoadResult::Unreadable;
 		MainWindow window(engine, settings, unreadable ? QString() : settings_path, options.data_folder, false,

@@ -112,7 +112,7 @@ private:
 	void rebuildOutputDevices(QMenu *menu);
 	void changeVolume(int delta);
 	void applySoundDevice();
-	void soundFeedback(const QString &text); // status bar for 2 seconds and an announcement, always
+	void feedback(const QString &text); // status bar for 2 seconds and an announcement, always
 
 	yavcu::Engine &engine_;
 	yavcu::Settings settings_;
@@ -133,6 +133,7 @@ private:
 	QAction *on_top_action_ = nullptr;
 	QAction *aspect_action_ = nullptr;
 	QAction *status_action_ = nullptr;
+	QAction *dark_action_ = nullptr;
 
 	QLabel *capture_label_ = nullptr;
 	QLabel *output_label_ = nullptr;

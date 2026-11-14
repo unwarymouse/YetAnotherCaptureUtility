@@ -38,10 +38,12 @@ add_executable(yavcu
   app/selftest.h app/selftest.cpp
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
+  app/ui_check_theme.cpp
+  ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/main_window.h ui/main_window.cpp
   ui/device_dialog.h ui/device_dialog.cpp)
-target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid)
+target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid dwmapi)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
 # A GUI program whose entry point is the ordinary main().
 target_link_options(yavcu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)

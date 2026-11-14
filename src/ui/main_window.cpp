@@ -31,6 +31,7 @@
 #include "output/d3d11_presenter.h"
 #include "output/output_stage.h"
 #include "ui/device_dialog.h"
+#include "ui/theme.h"
 #include "ui/video_widget.h"
 
 using namespace yavcu;
@@ -218,6 +219,19 @@ void MainWindow::buildMenus()
 		scheduleSave();
 	});
 
+	dark_action_ = view->addAction(tr("&Dark Mode"));
+	dark_action_->setObjectName(QStringLiteral("darkMode"));
+	dark_action_->setCheckable(true);
+	dark_action_->setChecked(settings_.dark_mode);
+	dark_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
+	dark_action_->setAutoRepeat(false); // holding the keys must not flip it back and forth
+	connect(dark_action_, &QAction::toggled, this, [this](bool on) {
+		settings_.dark_mode = on;
+		ApplyTheme(on); // every open window follows at once
+		feedback(on ? tr("Dark mode on") : tr("Dark mode off"));
+		scheduleSave();
+	});
+
 	// F10 is taken from the menu bar on purpose; Alt still reaches the menu bar.
 	QAction *announce_status = view->addAction(tr("&Announce Status"));
 	announce_status->setObjectName(QStringLiteral("announceStatus"));
@@ -246,7 +260,7 @@ void MainWindow::buildMenus()
 	connect(mute, &QAction::toggled, this, [this](bool on) {
 		settings_.muted = on;
 		engine_.setMuted(on);
-		soundFeedback(on ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent));
+		feedback(on ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent));
 		scheduleSave();
 	});
 
@@ -600,7 +614,7 @@ void MainWindow::announceAlways(const QString &text)
 	announce(text);
 }
 
-void MainWindow::soundFeedback(const QString &text)
+void MainWindow::feedback(const QString &text)
 {
 	statusBar()->showMessage(text, 2000);
 	announceAlways(text); // also a repeat, such as Volume Up at 100 %
@@ -655,8 +669,8 @@ void MainWindow::changeVolume(int delta)
 {
 	settings_.volume_percent = qBound(0, settings_.volume_percent + delta, 100);
 	engine_.setVolume(settings_.volume_percent);
-	soundFeedback(settings_.muted ? tr("Volume %1 %, muted").arg(settings_.volume_percent)
-				      : tr("Volume %1 %").arg(settings_.volume_percent));
+	feedback(settings_.muted ? tr("Volume %1 %, muted").arg(settings_.volume_percent)
+				 : tr("Volume %1 %").arg(settings_.volume_percent));
 	scheduleSave();
 }
 
