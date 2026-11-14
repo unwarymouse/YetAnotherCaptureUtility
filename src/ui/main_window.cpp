@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
+#include <QDataStream>
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -44,6 +45,20 @@ static CaptureConfig ToConfig(const Settings &s)
 	c.use_custom_audio = s.use_custom_audio;
 	c.audio_device_id = s.audio_device_id.toStdString();
 	return c;
+}
+
+// The frame rectangle a saveGeometry() blob holds. Qt's format starts with the magic number
+// 0x1D9D0CB, a major and a minor version, then the frame geometry (QDataStream version Qt_4_0).
+// Read here so a saved position can be judged before restoreGeometry, which itself moves a window
+// that would be lost onto a screen, keeping its size.
+static bool SavedFrame(const QByteArray &geometry, QRect *frame)
+{
+	QDataStream stream(geometry);
+	stream.setVersion(QDataStream::Qt_4_0);
+	quint32 magic = 0;
+	quint16 major = 0, minor = 0;
+	stream >> magic >> major >> minor >> *frame;
+	return stream.status() == QDataStream::Ok && magic == 0x1D9D0CB && major >= 1;
 }
 
 // True when less than half of the rectangle lies on the screens.
@@ -91,11 +106,18 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	stack_->addWidget(message_);
 	stack_->addWidget(video_);
 	setCentralWidget(stack_);
-	message_->setFocus(); // the message page is shown first
+	moveFocusTo(message_); // the message page is shown first
 
 	buildMenus();
 	buildStatusBar();
 	statusBar()->setVisible(settings_.show_status_bar);
+
+	// The saved geometry is restored before the native window exists (created below for the output
+	// stage), as Qt expects; one that lies mostly outside every screen is not used.
+	QRect saved_frame;
+	geometry_restored_ = !settings_.window_geometry.isEmpty() && SavedFrame(settings_.window_geometry, &saved_frame) &&
+			     !MostlyOffScreen(saved_frame) && restoreGeometry(settings_.window_geometry) &&
+			     !MostlyOffScreen(geometry());
 
 	stage_ = std::make_unique<OutputStage>(engine_.frames(), std::make_unique<D3D11Presenter>());
 	stage_->setLog([&engine](const std::string &text) { engine.log(text); });
@@ -108,9 +130,9 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });
 	connect(video_, &VideoWidget::doubleClicked, this, &MainWindow::toggleFullscreen);
 
-	// After the output stage took the picture's window handle, so the window (and its frame size) exists.
-	if (settings_.window_geometry.isEmpty() || !restoreGeometry(settings_.window_geometry) ||
-	    MostlyOffScreen(geometry()))
+	// The default size needs the window's screen and its frame size: after the output stage took the
+	// picture's window handle, so the native window exists.
+	if (!geometry_restored_)
 		applyDefaultGeometry();
 
 	applySoundDevice();
@@ -333,6 +355,7 @@ void MainWindow::createCapture()
 		settings_.resolution = QStringLiteral("640x360");
 		settings_.frame_interval = 333333;
 	} else if (settings_.device_id.isEmpty()) {
+		first_start_choice_ran_ = true;
 		if (!ChooseFirstCapture(engine_, QString(), &settings_))
 			return; // no capture device: poll() says so
 		scheduleSave();
@@ -350,6 +373,12 @@ void MainWindow::createCapture()
 
 void MainWindow::updateCaptureField(bool flowing)
 {
+	if (!stage_ok_) {
+		// No capture was tried: nothing could show it.
+		const QString device = settings_.device_name.isEmpty() ? tr("No capture device") : settings_.device_name;
+		capture_label_->setText(tr("%1, output unavailable").arg(device));
+		return;
+	}
 	CaptureState state = CaptureState::Flowing;
 	if (!flowing)
 		state = !had_frames_ && capture_clock_.elapsed() <= 3000 ? CaptureState::Starting : CaptureState::NoSignal;
@@ -422,6 +451,8 @@ void MainWindow::applyDeviceChoice(const CaptureConfig &chosen, const QString &d
 
 void MainWindow::poll()
 {
+	if (pending_focus_ && !menuInUse())
+		moveFocusTo(pending_focus_);
 	uint32_t w = 0, h = 0;
 	if (engine_.sourceSize(&w, &h) && (w != source_w_ || h != source_h_)) {
 		source_w_ = w;
@@ -467,7 +498,7 @@ void MainWindow::poll()
 			change_pending_ = false;
 			if (stack_->currentWidget() != video_) {
 				stack_->setCurrentWidget(video_);
-				video_->setFocus();
+				moveFocusTo(video_);
 			}
 			announceAlways(deviceChangeText());
 		} else {
@@ -508,7 +539,7 @@ void MainWindow::showPicture(bool picture, const QString &message)
 	if (picture) {
 		if (stack_->currentWidget() != video_) {
 			stack_->setCurrentWidget(video_);
-			video_->setFocus();
+			moveFocusTo(video_);
 			// Always: the message is gone, so the same message may come back. Also the first picture
 			// after the start: it tells a screen reader user the capture works.
 			announceAlways(tr("Picture shown"));
@@ -527,7 +558,24 @@ void MainWindow::showMessage(const QString &text)
 		message_->setText(text);
 	if (stack_->currentWidget() != message_)
 		stack_->setCurrentWidget(message_);
-	message_->setFocus();
+	moveFocusTo(message_);
+}
+
+bool MainWindow::menuInUse() const
+{
+	// The menu bar takes the window's focus while it is used by keyboard; a popup menu is open
+	// (a menu of the bar, its submenu, or the context menu).
+	return focusWidget() == menuBar() || QApplication::activePopupWidget() != nullptr;
+}
+
+void MainWindow::moveFocusTo(QWidget *target)
+{
+	if (menuInUse()) {
+		pending_focus_ = target; // poll() moves it once the menu is left
+		return;
+	}
+	pending_focus_ = nullptr;
+	target->setFocus();
 }
 
 void MainWindow::announce(const QString &text)
@@ -658,8 +706,39 @@ void MainWindow::setZoom(int percent)
 	const Size zoomed = ZoomedSize((int)source_w_, (int)source_h_, percent);
 	const qreal ratio = devicePixelRatioF();
 	const QSize target(qRound(zoomed.w / ratio), qRound(zoomed.h / ratio));
-	resize(size() + (target - stack_->size()));
-	announceAlways(tr("Zoom %1 %").arg(percent));
+	QSize wanted = size() + (target - stack_->size());
+	// The window stays within the available area of its screen: as large as it allows, and moved
+	// back onto it where the new size would reach past an edge.
+	if (const QScreen *screen = this->screen()) {
+		const QRect available = screen->availableGeometry();
+		const QMargins frame = windowHandle() ? windowHandle()->frameMargins() : QMargins();
+		wanted = wanted.boundedTo(available.size().shrunkBy(frame));
+		QRect outer(pos(), wanted.grownBy(frame)); // a window's position is that of its frame
+		if (outer.right() > available.right())
+			outer.moveRight(available.right());
+		if (outer.bottom() > available.bottom())
+			outer.moveBottom(available.bottom());
+		if (outer.left() < available.left())
+			outer.moveLeft(available.left());
+		if (outer.top() < available.top())
+			outer.moveTop(available.top());
+		if (outer.topLeft() != pos())
+			move(outer.topLeft());
+	}
+	resize(wanted);
+	// The layout follows the new size through the event loop: what was achieved is known a moment
+	// later.
+	const int serial = ++zoom_serial_;
+	QTimer::singleShot(100, this, [this, serial, percent, target] {
+		if (serial != zoom_serial_)
+			return; // a newer zoom was asked for
+		const QSize reached = stack_->size();
+		if (qAbs(reached.width() - target.width()) <= 1 && qAbs(reached.height() - target.height()) <= 1)
+			announceAlways(tr("Zoom %1 %").arg(percent));
+		else
+			announceAlways(tr("Zoom %1 % does not fit this screen; the window is as large as the screen allows.")
+					       .arg(percent));
+	});
 }
 
 void MainWindow::showNotice(const QString &text)
@@ -679,6 +758,12 @@ QStringList MainWindow::statusTexts() const
 {
 	return {capture_label_->text(), output_label_->text(), framegen_label_->text(),
 		api_label_->text(),     delay_label_->text(),  dropped_label_->text()};
+}
+
+bool MainWindow::captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height,
+				      uint32_t timeout_ms)
+{
+	return stage_ok_ && stage_->captureFrame(bgra, width, height, timeout_ms);
 }
 
 StatsSnapshot MainWindow::stats() const

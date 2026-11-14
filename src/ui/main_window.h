@@ -5,7 +5,9 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <cstdint>
 #include <memory>
+#include <vector>
 #include "core/frame_stats.h"
 #include "core/settings.h"
 
@@ -49,6 +51,14 @@ public:
 	// File > Capture Device: asks for the device and format, then restarts the capture with them.
 	// Does nothing in test-pattern mode.
 	void chooseCaptureDevice();
+	// Checks: whether the first-start device choice ran, and whether the saved geometry was applied
+	// (false: the default size was used).
+	bool firstStartChoiceRan() const { return first_start_choice_ran_; }
+	bool savedGeometryApplied() const { return geometry_restored_; }
+	// Checks: the size of the source picture (0x0 before the first frames), and a copy of the next new
+	// frame as presented (see OutputStage::captureFrame). False when the output did not start.
+	QSize sourceSize() const { return QSize((int)source_w_, (int)source_h_); }
+	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -80,6 +90,10 @@ private:
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
 	// reads it also without the announcement.
 	void showMessage(const QString &text);
+	// Gives target the keyboard focus, unless the menu is in use: moving the focus then would end the
+	// menu's keyboard mode or make a screen reader jump. The move is made once the menu is left.
+	void moveFocusTo(QWidget *target);
+	bool menuInUse() const; // the menu bar has the focus, or a popup menu is open
 	void scheduleSave();
 	void saveNow();
 	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
@@ -138,4 +152,8 @@ private:
 	QByteArray normal_geometry_; // saveGeometry() when fullscreen was entered; saved while in fullscreen
 	bool save_failure_shown_ = false;
 	QString last_announcement_;
+	QWidget *pending_focus_ = nullptr; // a focus move held back while the menu is in use
+	int zoom_serial_ = 0;              // the newest zoom; an older one's result is not announced
+	bool first_start_choice_ran_ = false;
+	bool geometry_restored_ = false;   // the saved geometry was applied at construction
 };

@@ -2,8 +2,11 @@
 #pragma once
 #include <QRect>
 #include <QString>
+#include <functional>
+#include "core/frame_message.h"
 #include "core/settings.h"
 
+class MainWindow;
 class QApplication;
 
 struct ViewerOptions {
@@ -11,6 +14,10 @@ struct ViewerOptions {
 	bool force_muted = false;   // checks only: start muted whatever the settings say
 	bool no_activate = false;   // checks only: show without taking the keyboard focus
 	int close_after_ms = 0;     // checks only: close the window by itself after this time
+	// Checks only: runs just before the window closes itself (with close_after_ms): 500 ms before
+	// that time, and the close follows 500 ms after it returns, so what it changes has settled when
+	// the window saves its settings.
+	std::function<void(MainWindow &)> before_close;
 };
 
 // What a check needs to know about one run of the viewer. Filling it changes nothing the window does;
@@ -24,6 +31,13 @@ struct ViewerReport {
 	QRect screen_available;        // the available geometry of the window's screen then
 	quint64 frames_presented = 0;  // frames the window presented in the whole run
 	yavcu::Settings settings_at_close; // the window's settings after it closed (what it saved)
+	bool first_start_choice = false; // the first-start device choice ran
+	bool geometry_restored = false;  // the saved window geometry was applied (else the default size)
+	// Loss over the whole run: frames the frame tap handed off, the output stage's dropped frames,
+	// and the frame tap's own counters.
+	quint64 handed_off = 0;
+	quint64 output_dropped = 0;
+	yavcu::IFrameSource::SourceLoss loss;
 };
 
 // Loads the settings, starts the engine, shows the window, runs until it is closed, stops the

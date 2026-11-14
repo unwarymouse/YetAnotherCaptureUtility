@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "app/check_harness.h"
+#include <windows.h>
+#include <QAccessible>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QImage>
+#include <QTimer>
+#include <cstdio>
+#include <vector>
+#include "app/foreground_watch.h"
+#include "core/geometry.h"
+#include "ui/main_window.h"
+
+namespace check {
+namespace {
+
+QFile *g_report = nullptr;
+int g_failures = 0;
+QStringList g_announcements;
+QAccessible::UpdateHandler g_previous_handler = nullptr;
+bool g_recording = false;
+
+void RecordAnnouncements(QAccessibleEvent *event)
+{
+	if (event->type() == QAccessible::Announcement) {
+		if (auto *announcement = dynamic_cast<QAccessibleAnnouncementEvent *>(event))
+			g_announcements << announcement->message();
+		return;
+	}
+	// Other events go to the previous handler; with none installed (the usual case) they are dropped,
+	// so the check also keeps them from the platform.
+	if (g_previous_handler)
+		g_previous_handler(event);
+}
+
+} // namespace
+
+bool Open(const QString &report_path)
+{
+	auto *file = new QFile(report_path);
+	if (!file->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+		std::fprintf(stderr, "The report file %s could not be opened.\n", report_path.toUtf8().constData());
+		delete file;
+		return false;
+	}
+	g_report = file;
+	g_failures = 0;
+	g_announcements.clear();
+	g_previous_handler = QAccessible::installUpdateHandler(&RecordAnnouncements);
+	g_recording = true;
+	return true;
+}
+
+void Line(const QString &text)
+{
+	const QByteArray utf8 = text.toUtf8();
+	ForegroundWatch::setContext(utf8.toStdString());
+	std::printf("%s\n", utf8.constData());
+	if (g_report) {
+		g_report->write(utf8);
+		g_report->write("\n");
+		g_report->flush();
+	}
+}
+
+void Check(bool ok, const QString &what)
+{
+	Line(QStringLiteral("[%1] %2").arg(ok ? QStringLiteral("PASS") : QStringLiteral("FAIL"), what));
+	if (!ok)
+		++g_failures;
+}
+
+int Finish()
+{
+	Line(g_failures ? QStringLiteral("RESULT: FAIL") : QStringLiteral("RESULT: PASS"));
+	delete g_report;
+	g_report = nullptr;
+	if (g_recording)
+		QAccessible::installUpdateHandler(g_previous_handler);
+	g_previous_handler = nullptr;
+	g_recording = false;
+	return g_failures ? 1 : 0;
+}
+
+void RunFor(int ms)
+{
+	QEventLoop loop;
+	QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+	loop.exec();
+}
+
+QString RectText(const QRect &r)
+{
+	return QStringLiteral("%1x%2 at (%3,%4)").arg(r.width()).arg(r.height()).arg(r.x()).arg(r.y());
+}
+
+QString YesNo(bool value)
+{
+	return value ? QStringLiteral("yes") : QStringLiteral("no");
+}
+
+QStringList &Announcements()
+{
+	return g_announcements;
+}
+
+QString LossLine(const QString &label, quint64 handed_off, quint64 presented, quint64 output_dropped,
+		 const yavcu::IFrameSource::SourceLoss &loss)
+{
+	return QStringLiteral("loss%1: %2 handed off, %3 presented, %4 dropped by the output, %5 skipped, %6 late, "
+			      "%7 upstream gaps")
+		.arg(label)
+		.arg(handed_off)
+		.arg(presented)
+		.arg(output_dropped)
+		.arg(loss.skipped)
+		.arg(loss.late)
+		.arg(loss.upstream_gaps);
+}
+
+void CheckForeground(const ForegroundWatch &watch)
+{
+	QStringList taken;
+	for (const std::string &a : watch.activations())
+		taken << QString::fromStdString(a);
+	Line(QStringLiteral("windows of the check that took the keyboard focus: %1")
+		     .arg(taken.isEmpty() ? QStringLiteral("none") : taken.join(QStringLiteral("; "))));
+	Check(watch.installed() && taken.isEmpty(), QStringLiteral("no window of the check took the keyboard focus"));
+}
+
+void CheckPresentedPicture(MainWindow &window, const QString &png_path, const QString &label)
+{
+	std::vector<uint8_t> bgra;
+	uint32_t width = 0, height = 0;
+	const bool captured = window.captureFrameForCheck(&bgra, &width, &height, 3000) && width && height;
+	if (!captured) {
+		Line(QStringLiteral("%1presented picture: no frame was captured within 3 seconds").arg(label));
+		Check(false, QStringLiteral("%1the presented picture is not blank").arg(label));
+		return;
+	}
+	const QImage image(bgra.data(), (int)width, (int)height, (int)width * 4, QImage::Format_RGB32);
+	QFile::remove(png_path);
+	const bool saved = image.save(png_path, "PNG");
+
+	// The picture area: where the source picture is drawn inside the back buffer (without the bars).
+	const QSize source = window.sourceSize();
+	yavcu::Rect area = {0, 0, (int)width, (int)height};
+	if (source.width() > 0 && source.height() > 0)
+		area = yavcu::FitRect(source.width(), source.height(), (int)width, (int)height, window.settings().keep_aspect);
+	double sum = 0.0;
+	quint64 count = 0;
+	bool one_colour = true;
+	const uint8_t *first = nullptr;
+	for (int y = area.y; y < area.y + area.h; ++y) {
+		for (int x = area.x; x < area.x + area.w; ++x) {
+			const uint8_t *p = bgra.data() + ((size_t)y * width + (size_t)x) * 4;
+			if (!first)
+				first = p;
+			else if (p[0] != first[0] || p[1] != first[1] || p[2] != first[2])
+				one_colour = false;
+			sum += 0.0722 * p[0] + 0.7152 * p[1] + 0.2126 * p[2];
+			++count;
+		}
+	}
+	Line(QStringLiteral("%1presented picture %2x%3, picture area %4x%5 at (%6,%7), mean brightness %8 of 255, "
+			    "one colour: %9, saved as %10: %11")
+		     .arg(label)
+		     .arg(width)
+		     .arg(height)
+		     .arg(area.w)
+		     .arg(area.h)
+		     .arg(area.x)
+		     .arg(area.y)
+		     .arg(count ? sum / (double)count : 0.0, 0, 'f', 1)
+		     .arg(YesNo(one_colour), QDir::toNativeSeparators(png_path), YesNo(saved)));
+	Check(count > 0 && !one_colour, QStringLiteral("%1the presented picture is not blank").arg(label));
+
+	// The back buffer must have the picture widget's own size; a smaller one is stretched to it, blurred.
+	RECT client = {};
+	if (QWidget *picture = window.findChild<QWidget *>(QStringLiteral("capturePicture")))
+		GetClientRect(reinterpret_cast<HWND>(picture->winId()), &client);
+	Line(QStringLiteral("%1picture widget %2x%3 pixels, presented picture %4x%5")
+		     .arg(label)
+		     .arg(client.right)
+		     .arg(client.bottom)
+		     .arg(width)
+		     .arg(height));
+	Check((LONG)width == client.right && (LONG)height == client.bottom,
+	      QStringLiteral("%1the presented picture has the picture widget's size in pixels").arg(label));
+}
+
+} // namespace check

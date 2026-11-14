@@ -2,6 +2,8 @@
 #include "app/ui_check.h"
 #include <windows.h>
 #include "app/capture_choice.h"
+#include "app/check_harness.h"
+#include "app/foreground_watch.h"
 #include <QAccessible>
 #include <QAction>
 #include <QActionGroup>
@@ -38,93 +40,11 @@ using namespace yavcu;
 
 namespace {
 
-QFile *g_report = nullptr;
-int g_failures = 0;
-QStringList g_announcements; // screen reader announcements the window raised
-QAccessible::UpdateHandler g_previous_handler = nullptr;
-QString g_last_line;       // the last report line, to say where a window was activated
-QStringList g_activations; // windows of the check that became the foreground window, and when
-
-void Line(const QString &text)
-{
-	g_last_line = text;
-	std::printf("%s\n", text.toUtf8().constData());
-	if (g_report) {
-		g_report->write(text.toUtf8());
-		g_report->write("\n");
-		g_report->flush();
-	}
-}
-
-void Check(bool ok, const QString &what)
-{
-	Line(QStringLiteral("[%1] %2").arg(ok ? QStringLiteral("PASS") : QStringLiteral("FAIL"), what));
-	if (!ok)
-		++g_failures;
-}
-
-void RunFor(int ms)
-{
-	QEventLoop loop;
-	QTimer::singleShot(ms, &loop, &QEventLoop::quit);
-	loop.exec();
-}
-
-// Records announcements instead of passing them to the platform, so the check does not talk over
-// the owner's screen reader. Other events go to the previous handler; with none installed (the
-// usual case) they are dropped, so the check also keeps them from the platform.
-void RecordAnnouncements(QAccessibleEvent *event)
-{
-	if (event->type() == QAccessible::Announcement) {
-		if (auto *announcement = dynamic_cast<QAccessibleAnnouncementEvent *>(event))
-			g_announcements << announcement->message();
-		return;
-	}
-	if (g_previous_handler)
-		g_previous_handler(event);
-}
-
-// Records every window of this process that becomes the foreground window, that is, takes the keyboard
-// focus from the owner. (Qt's own active window is not that: Windows may activate a window of a
-// background thread without giving it the keyboard.)
-void CALLBACK OnForeground(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object_id, LONG, DWORD, DWORD)
-{
-	if (!hwnd || object_id != OBJID_WINDOW)
-		return;
-	wchar_t title[256] = {};
-	GetWindowTextW(hwnd, title, 256);
-	g_activations << QStringLiteral("\"%1\" after the line \"%2\"").arg(QString::fromWCharArray(title), g_last_line);
-}
-
-struct ForegroundWatch {
-	ForegroundWatch()
-		: hook(SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, &OnForeground,
-				       GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT))
-	{
-	}
-	~ForegroundWatch()
-	{
-		if (hook)
-			UnhookWinEvent(hook);
-	}
-	ForegroundWatch(const ForegroundWatch &) = delete;
-	ForegroundWatch &operator=(const ForegroundWatch &) = delete;
-	HWINEVENTHOOK hook;
-};
-
-int Finish()
-{
-	Line(g_failures ? QStringLiteral("RESULT: FAIL") : QStringLiteral("RESULT: PASS"));
-	g_report = nullptr;
-	QAccessible::installUpdateHandler(g_previous_handler);
-	g_previous_handler = nullptr;
-	return g_failures ? 1 : 0;
-}
-
-QString RectText(const QRect &r)
-{
-	return QStringLiteral("%1x%2 at (%3,%4)").arg(r.width()).arg(r.height()).arg(r.x()).arg(r.y());
-}
+using check::Announcements;
+using check::Check;
+using check::Line;
+using check::RectText;
+using check::RunFor;
 
 QString FocusName(const QWidget &window)
 {
@@ -333,7 +253,9 @@ void CheckRestarts(Engine &engine, MainWindow &window)
 void CheckEnumeration(Engine &engine, MainWindow &window)
 {
 	const CaptureConfig config = ConfigOf(window.settings());
-	const double rate = 10'000'000.0 / (double)window.settings().frame_interval;
+	const double rate = window.settings().resolution.isEmpty() || window.settings().frame_interval <= 0
+				    ? 0.0
+				    : 10'000'000.0 / (double)window.settings().frame_interval;
 	const quint64 presented_before = window.stats().presented;
 	QElapsedTimer all;
 	all.start();
@@ -355,6 +277,11 @@ void CheckEnumeration(Engine &engine, MainWindow &window)
 		     .arg(max_ms, 0, 'f', 1)
 		     .arg(presented)
 		     .arg(expected, 0, 'f', 0));
+	if (window.settings().resolution.isEmpty() || window.settings().frame_interval <= 0) {
+		Line(QStringLiteral("enumeration frame count check skipped: the capture uses the device default, whose rate "
+				    "is not known"));
+		return;
+	}
 	Check((double)presented >= std::floor(expected * 0.8),
 	      "frames kept flowing during the enumerations (at least 80 % of the expected count)");
 }
@@ -363,16 +290,8 @@ void CheckEnumeration(Engine &engine, MainWindow &window)
 
 int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 {
-	g_failures = 0;
-	QFile report(options.report_path);
-	if (!report.open(QIODevice::WriteOnly | QIODevice::Text)) {
-		std::fprintf(stderr, "The report file %s could not be opened.\n", options.report_path.toUtf8().constData());
+	if (!check::Open(options.report_path))
 		return 1;
-	}
-	g_report = &report;
-	g_announcements.clear();
-	g_previous_handler = QAccessible::installUpdateHandler(&RecordAnnouncements);
-	g_activations.clear();
 	const ForegroundWatch foreground_watch;
 
 	QTemporaryDir temp;
@@ -390,7 +309,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		const bool chosen = ChooseFirstCapture(engine, options.device_text, &settings);
 		Check(chosen, QStringLiteral("a capture device matching \"%1\" is present").arg(options.device_text));
 		if (!chosen)
-			return Finish();
+			return check::Finish();
 		Line(QStringLiteral("device: %1, %2, interval %3")
 			     .arg(settings.device_name,
 				  settings.resolution.isEmpty() ? QStringLiteral("device default (no enabled rate)")
@@ -403,18 +322,23 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	window.show();
 	RunFor(2000); // warm up
 	const StatsSnapshot before = window.stats();
-	const uint64_t skipped_before = engine.tap().skipped();
+	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
 	const uint64_t handoffs_before = engine.tap().handoffs();
-	const uint64_t late_before = engine.tap().late();
 	RunFor(options.seconds * 1000);
 	const StatsSnapshot after = window.stats();
+	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
 	const quint64 stage_dropped = after.dropped - before.dropped;
-	const quint64 tap_skipped = engine.tap().skipped() - skipped_before;
+	const quint64 tap_skipped = loss_after.skipped - loss_before.skipped;
 	const quint64 handoffs = engine.tap().handoffs() - handoffs_before;
-	const quint64 tap_late = engine.tap().late() - late_before;
+	const quint64 tap_late = loss_after.late - loss_before.late;
+	const quint64 upstream_gaps = loss_after.upstream_gaps - loss_before.upstream_gaps;
 	const quint64 dropped = stage_dropped + tap_skipped;
+	IFrameSource::SourceLoss period_loss;
+	period_loss.skipped = tap_skipped;
+	period_loss.late = tap_late;
+	period_loss.upstream_gaps = upstream_gaps;
 
 	const QStringList status = window.statusTexts();
 	Line(QStringLiteral("title: %1").arg(window.windowTitle()));
@@ -430,6 +354,23 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		     .arg(after.delay_ms, 0, 'f', 2)
 		     .arg(tap_skipped)
 		     .arg(tap_late));
+	Line(check::LossLine(QStringLiteral(" in the %1 seconds").arg(options.seconds), handoffs, presented, stage_dropped,
+			     period_loss));
+	if (!options.live)
+		Check(tap_skipped == 0, "the frame tap skipped no frame in the measuring period");
+	if (options.live && options.seconds >= 600) {
+		// What the documents quote: the specification's target, separate from the check's 0.5 % rule.
+		const quint64 lost = stage_dropped + tap_skipped + upstream_gaps;
+		Line(lost == 0 ? QStringLiteral("spec target (no lost frames in 10 minutes): met")
+			       : QStringLiteral("spec target (no lost frames in 10 minutes): missed: %1 lost (output %2, "
+						"skipped %3, upstream %4)")
+					 .arg(lost)
+					 .arg(stage_dropped)
+					 .arg(tap_skipped)
+					 .arg(upstream_gaps));
+	}
+	// The presented picture as evidence, beside the report.
+	check::CheckPresentedPicture(window, options.report_path + QStringLiteral(".png"), QString());
 	if (options.live) {
 		Line(QStringLiteral("dropped in the %1 seconds: %2 by the output stage, %3 skipped by the frame tap")
 			     .arg(options.seconds)
@@ -458,10 +399,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	// The default size: the check's settings hold no window geometry.
+	const QRect default_frame = window.frameGeometry();
 	{
 		const QScreen *screen = window.screen();
 		const QRect available = screen ? screen->availableGeometry() : QRect();
-		const QRect frame = window.frameGeometry();
+		const QRect frame = default_frame;
 		QWidget *stack = window.findChild<QWidget *>(QStringLiteral("pictureStack"));
 		Line(QStringLiteral("default size: window frame %1, picture area %2x%3, screen available %4")
 			     .arg(RectText(frame))
@@ -479,7 +421,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		      "a saved sound device that is not present falls back to \"default\"");
 	}
 
-	const double rate = 10'000'000.0 / (double)window.settings().frame_interval;
+	// The expected count needs the rate that was chosen; with the device default it is not known.
+	const bool rate_known = !window.settings().resolution.isEmpty() && window.settings().frame_interval > 0;
+	const double rate = rate_known ? 10'000'000.0 / (double)window.settings().frame_interval : 0.0;
 	const double expected = rate * options.seconds;
 	if (!options.live) {
 		if (status.size() == 6)
@@ -487,7 +431,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			      "the capture field reads \"YAVCU test pattern, 360p 30\"");
 		Check((double)presented >= expected * 0.85, "at least 85 % of the expected frames were presented");
 	} else {
-		Check((double)presented >= expected * 0.9, "at least 90 % of the expected frames were presented");
+		if (rate_known)
+			Check((double)presented >= expected * 0.9, "at least 90 % of the expected frames were presented");
+		else
+			Line(QStringLiteral("frame count check skipped: the capture uses the device default, whose rate is not "
+					    "known"));
 		Check(dropped * 200 <= presented, "at most 0.5 % of the frames were dropped");
 		Check(after.delay_ms <= 25.0, "the mean delay from pickup to present is at most 25 ms");
 	}
@@ -501,20 +449,20 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Check(message && message_name == message->text() && message_name != QStringLiteral("Capture status"),
 	      "the capture message's accessible name is its text");
 
-	Line(QStringLiteral("announcements since the start: %1").arg(g_announcements.join(" | ")));
-	Check(g_announcements.contains(QStringLiteral("Picture shown")), "the first picture is announced as \"Picture shown\"");
+	Line(QStringLiteral("announcements since the start: %1").arg(Announcements().join(" | ")));
+	Check(Announcements().contains(QStringLiteral("Picture shown")), "the first picture is announced as \"Picture shown\"");
 
 	// View > Announce Status.
 	QAction *announce =window.findChild<QAction *>(QStringLiteral("announceStatus"));
 	Check(announce && announce->shortcut() == QKeySequence(Qt::Key_F10) && window.actions().contains(announce),
 	      "View > Announce Status has the shortcut F10, also in fullscreen");
-	g_announcements.clear();
+	Announcements().clear();
 	if (announce)
 		announce->trigger();
 	const QString status_text = window.statusAnnouncement();
-	Line(QStringLiteral("status announcement: %1").arg(g_announcements.isEmpty() ? QStringLiteral("(none)")
-										      : g_announcements.last()));
-	Check(!g_announcements.isEmpty() && g_announcements.last() == status_text,
+	Line(QStringLiteral("status announcement: %1").arg(Announcements().isEmpty() ? QStringLiteral("(none)")
+										      : Announcements().last()));
+	Check(!Announcements().isEmpty() && Announcements().last() == status_text,
 	      "Announce Status announces the status text");
 	Check(status_text.contains(QStringLiteral("Direct3D 11")) && status_text.contains(QStringLiteral("Frame gen: off")),
 	      "the status announcement names \"Direct3D 11\" and \"Frame gen: off\"");
@@ -527,14 +475,14 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 
 		// A restart whose new capture delivers nothing must end on the "No picture" message, although
 		// frames of the old capture were still presented just after the restart.
-		g_announcements.clear();
+		Announcements().clear();
 		window.restartCaptureForCheck();
 		RunFor(100);
 		engine.clearCapture(); // the new capture is gone: no frame can come
 		RunFor(3500);
 		const QString dead_page = current_page();
 		const QString dead_text = message ? message->text() : QString();
-		const bool dead_announced = g_announcements.contains(dead_text);
+		const bool dead_announced = Announcements().contains(dead_text);
 		Line(QStringLiteral("restart without frames: current page %1, message \"%2\", announced %3")
 			     .arg(dead_page, QString(dead_text).replace(QLatin1Char('\n'), QLatin1Char(' ')),
 				  dead_announced ? QStringLiteral("yes") : QStringLiteral("no")));
@@ -546,18 +494,41 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		      "the message label has the keyboard focus while the message page is shown");
 		// Zoom without a picture says why it does nothing.
 		if (QAction *zoom50 = window.findChild<QAction *>(QStringLiteral("zoom50"))) {
-			g_announcements.clear();
+			Announcements().clear();
 			zoom50->trigger();
-			Line(QStringLiteral("zoom without a picture: %1").arg(g_announcements.join(" | ")));
-			Check(g_announcements == QStringList({QStringLiteral("Zoom needs a picture first")}),
+			Line(QStringLiteral("zoom without a picture: %1").arg(Announcements().join(" | ")));
+			Check(Announcements() == QStringList({QStringLiteral("Zoom needs a picture first")}),
 			      "Zoom without a picture announces \"Zoom needs a picture first\"");
 		} else {
 			Check(false, "View > Zoom 50 % exists");
 		}
 
+		// While the menu bar has the focus (its keyboard mode), a new message must not take the focus:
+		// the focus moves to the message once the menu is left.
+		{
+			window.menuBar()->setFocus();
+			const bool menu_focused = window.focusWidget() == window.menuBar();
+			window.restartCaptureForCheck(); // the message page shows "Starting the capture..."
+			RunFor(100);
+			engine.clearCapture();
+			RunFor(300);
+			const QString focus_in_menu = FocusName(window);
+			const bool kept = window.focusWidget() == window.menuBar();
+			window.menuBar()->clearFocus(); // the menu is left
+			RunFor(400);
+			const QString focus_after = FocusName(window);
+			const bool moved = message && window.focusWidget() == message;
+			RunFor(3200); // the "No picture from ..." message again
+			Line(QStringLiteral("focus while the menu bar has it: %1 after a new message, %2 once the menu is left; "
+					    "page then %3")
+				     .arg(focus_in_menu, focus_after, current_page()));
+			Check(menu_focused && kept, "a new message does not take the focus while the menu bar has it");
+			Check(moved, "the message label takes the focus once the menu is left");
+		}
+
 		// A device change that is tried again on the same dead device: the same failure text is the
 		// result again, and it must be spoken again. No device change may be announced.
-		g_announcements.clear();
+		Announcements().clear();
 		window.restartAsDeviceChangeForCheck();
 		RunFor(100);
 		engine.clearCapture();
@@ -565,14 +536,14 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		const QString retry_page = current_page();
 		const QString retry_text = message ? message->text() : QString();
 		Line(QStringLiteral("device change retried without frames: current page %1, announced: %2")
-			     .arg(retry_page, QString(g_announcements.join(" | ")).replace(QLatin1Char('\n'), QLatin1Char(' '))));
+			     .arg(retry_page, QString(Announcements().join(" | ")).replace(QLatin1Char('\n'), QLatin1Char(' '))));
 		Check(retry_page == QStringLiteral("captureMessage") && retry_text == dead_text &&
-			      g_announcements == QStringList({QStringLiteral("Starting the capture..."), retry_text}),
+			      Announcements() == QStringList({QStringLiteral("Starting the capture..."), retry_text}),
 		      "a device change retried on a dead device announces \"Starting the capture...\", then the same "
 		      "\"No picture from ...\" message again, and no device change");
 
 		// Restarting again brings the picture back, from frames of the new capture.
-		g_announcements.clear();
+		Announcements().clear();
 		const quint64 presented_before_restart = window.stats().presented;
 		window.restartCaptureForCheck();
 		RunFor(2000);
@@ -582,7 +553,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		Line(QStringLiteral("restart with frames: %1 presented in 2 seconds, current page %2, capture field \"%3\", "
 				    "announced: %4")
 			     .arg(after_restart)
-			     .arg(live_page, capture_field, g_announcements.join(" | ")));
+			     .arg(live_page, capture_field, Announcements().join(" | ")));
 		Check(live_page == QStringLiteral("capturePicture"), "the picture page is current after the second restart");
 		Line(QStringLiteral("focus on the picture page: %1").arg(FocusName(window)));
 		Check(window.focusWidget() && window.focusWidget()->objectName() == QStringLiteral("capturePicture"),
@@ -590,20 +561,20 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		Check((double)after_restart >= rate * 2 * 0.5, "frames were presented after the second restart");
 		Check(capture_field == QStringLiteral("YAVCU test pattern, 360p 30"),
 		      "the capture field reads \"YAVCU test pattern, 360p 30\" after the second restart");
-		Check(g_announcements.value(0) == QStringLiteral("Starting the capture...") &&
-			      g_announcements.contains(QStringLiteral("Picture shown")),
+		Check(Announcements().value(0) == QStringLiteral("Starting the capture...") &&
+			      Announcements().contains(QStringLiteral("Picture shown")),
 		      "a restart from the message announces \"Starting the capture...\", then \"Picture shown\"");
-		Check(g_announcements.filter(QStringLiteral("Capture device changed")).isEmpty(),
+		Check(Announcements().filter(QStringLiteral("Capture device changed")).isEmpty(),
 		      "a plain restart after a failed device change announces no device change");
 
 		// A device change is announced when the new capture's first frames flow, with the real size.
 		const QString changed = QStringLiteral("Capture device changed to YAVCU test pattern, 640x360 at 30 fps");
-		g_announcements.clear();
+		Announcements().clear();
 		window.restartAsDeviceChangeForCheck();
 		RunFor(2000);
 		Line(QStringLiteral("device change from the picture: current page %1, announced: %2")
-			     .arg(current_page(), g_announcements.join(" | ")));
-		Check(current_page() == QStringLiteral("capturePicture") && g_announcements == QStringList({changed}),
+			     .arg(current_page(), Announcements().join(" | ")));
+		Check(current_page() == QStringLiteral("capturePicture") && Announcements() == QStringList({changed}),
 		      QStringLiteral("a device change from the picture announces only \"%1\"").arg(changed));
 
 		// From the message page: "Starting the capture...", then the change, and no "Picture shown".
@@ -611,13 +582,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		RunFor(100);
 		engine.clearCapture();
 		RunFor(3500);
-		g_announcements.clear();
+		Announcements().clear();
 		window.restartAsDeviceChangeForCheck();
 		RunFor(2000);
 		Line(QStringLiteral("device change from the message: current page %1, announced: %2")
-			     .arg(current_page(), g_announcements.join(" | ")));
+			     .arg(current_page(), Announcements().join(" | ")));
 		Check(current_page() == QStringLiteral("capturePicture") &&
-			      g_announcements == QStringList({QStringLiteral("Starting the capture..."), changed}),
+			      Announcements() == QStringList({QStringLiteral("Starting the capture..."), changed}),
 		      QStringLiteral("a device change from the message announces \"Starting the capture...\", then \"%1\", "
 				     "and not \"Picture shown\"")
 			      .arg(changed));
@@ -660,26 +631,100 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			QAction *zoom50 = window.findChild<QAction *>(QStringLiteral("zoom50"));
 			QAction *zoom100 = window.findChild<QAction *>(QStringLiteral("zoom100"));
 			Check(fullscreen && zoom50 && zoom100, "View has Fullscreen, Zoom 50 % and Zoom 100 %");
-			if (fullscreen && zoom50 && zoom100) {
+			QWidget *picture = window.findChild<QWidget *>(QStringLiteral("capturePicture"));
+			if (fullscreen && zoom50 && zoom100 && picture) {
+				const WId picture_id = picture->winId();
 				RunFor(300);
-				g_announcements.clear();
+				Announcements().clear();
 				zoom50->trigger();
 				RunFor(300);
+				const QRect frame_before = window.frameGeometry();
 				fullscreen->trigger();
 				RunFor(500);
 				const bool was_fullscreen = window.isFullScreen();
+				const QRect full_geometry = window.geometry();
+				const QRect screen_geometry = window.screen() ? window.screen()->geometry() : QRect();
 				zoom50->trigger();
 				fullscreen->trigger();
 				RunFor(500);
+				const QRect frame_after = window.frameGeometry();
 				zoom100->trigger();
 				RunFor(300);
-				Line(QStringLiteral("fullscreen and zoom announcements: %1").arg(g_announcements.join(" | ")));
-				Check(g_announcements == QStringList({QStringLiteral("Zoom 50 %"),
+				Line(QStringLiteral("fullscreen and zoom announcements: %1").arg(Announcements().join(" | ")));
+				Check(Announcements() == QStringList({QStringLiteral("Zoom 50 %"),
 								      QStringLiteral("Fullscreen on. Escape leaves fullscreen."),
 								      QStringLiteral("Zoom is not available in fullscreen"),
 								      QStringLiteral("Fullscreen off."), QStringLiteral("Zoom 100 %")}),
 				      "Zoom, Fullscreen on, Zoom in fullscreen and Fullscreen off are each announced");
 				Check(was_fullscreen && !window.isFullScreen(), "the window entered fullscreen and left it again");
+				Line(QStringLiteral("fullscreen: window %1 on a screen of %2; frame %3 before, %4 after leaving")
+					     .arg(RectText(full_geometry), RectText(screen_geometry), RectText(frame_before),
+						  RectText(frame_after)));
+				Check(screen_geometry.isValid() && full_geometry == screen_geometry,
+				      "in fullscreen the window's geometry equals its screen's geometry");
+				Check(frame_after == frame_before, "after leaving fullscreen the frame is back where it was");
+
+				// A maximized window: zoom says why it does nothing, and fullscreen returns to maximized.
+				// A visible window is maximized with SW_MAXIMIZE, which activates it, and so is a window
+				// that leaves fullscreen for maximized. The check must not take the keyboard focus, so it
+				// makes those two changes while its window is hidden, where Qt only records the state: the
+				// first is shown again (Qt shows it maximized without activating it); for the second the
+				// check reads the state the window chose when leaving fullscreen. That Qt then shows that
+				// state on the screen is not checked here.
+				Announcements().clear();
+				window.hide();
+				window.setWindowState(Qt::WindowMaximized);
+				window.show();
+				RunFor(500);
+				const bool maximized = window.isMaximized();
+				zoom50->trigger();
+				fullscreen->trigger();
+				RunFor(500);
+				const bool maximized_fullscreen = window.isFullScreen();
+				window.hide();
+				fullscreen->trigger();
+				const bool maximized_again = window.isMaximized() && !window.isFullScreen(); // the state the window chose
+				window.setWindowState(Qt::WindowNoState);
+				window.show();
+				RunFor(500);
+				Line(QStringLiteral("maximized: %1, fullscreen from maximized: %2, maximized again after: %3; "
+						    "announced: %4")
+					     .arg(check::YesNo(maximized), check::YesNo(maximized_fullscreen),
+						  check::YesNo(maximized_again), Announcements().join(" | ")));
+				Check(Announcements().value(0) == QStringLiteral("Zoom is not available while the window is maximized"),
+				      "zoom on a maximized window announces \"Zoom is not available while the window is maximized\"");
+				Check(maximized && maximized_fullscreen && maximized_again,
+				      "a maximized window that goes fullscreen is maximized again when it leaves fullscreen");
+
+				// A picture larger than the screen allows at 100 %.
+				engine.setTestPattern(1920, 1080, 30);
+				for (int i = 0; i < 30 && window.sourceSize() != QSize(1920, 1080); ++i)
+					RunFor(100);
+				Announcements().clear();
+				zoom100->trigger();
+				RunFor(400);
+				zoom50->trigger();
+				RunFor(400);
+				Line(QStringLiteral("zoom with a 1920x1080 picture: %1").arg(Announcements().join(" | ")));
+				Check(window.sourceSize() == QSize(1920, 1080) &&
+					      Announcements() ==
+						      QStringList({QStringLiteral("Zoom 100 % does not fit this screen; the window is "
+										  "as large as the screen allows."),
+								   QStringLiteral("Zoom 50 %")}),
+				      "Zoom 100 % of a picture the screen cannot hold says so; Zoom 50 % then fits");
+				window.restartCaptureForCheck(); // back to the 640x360 pattern
+				RunFor(1500);
+
+				const quint64 presented_before = window.stats().presented;
+				RunFor(1000);
+				const quint64 presented_after = window.stats().presented - presented_before;
+				Line(QStringLiteral("picture window handle the same throughout: %1; %2 frames presented in the "
+						    "second after")
+					     .arg(check::YesNo(picture->winId() == picture_id))
+					     .arg(presented_after));
+				Check(picture->winId() == picture_id && presented_after >= 20,
+				      "the picture keeps its window handle through fullscreen, maximize and zoom, and frames "
+				      "still flow");
 			}
 		}
 	}
@@ -737,7 +782,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					fullscreen = a;
 			Check(fullscreen && !fullscreen->autoRepeat(), "holding F11 does not repeat Fullscreen");
 			const int start = window.settings().volume_percent; // 100 in the check's settings
-			g_announcements.clear();
+			Announcements().clear();
 			down->trigger();
 			down->trigger();
 			Check(window.settings().volume_percent == start - 10, "Volume Down lowers the volume by 5 each time");
@@ -749,27 +794,27 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			up->trigger();
 			up->trigger();
 			Check(window.settings().volume_percent == 100, "the volume stops at 100");
-			Line(QStringLiteral("volume announcements: %1").arg(g_announcements.join(" | ")));
-			Check(g_announcements == QStringList({"Volume 95 %, muted", "Volume 90 %, muted", "Volume 95 %, muted",
+			Line(QStringLiteral("volume announcements: %1").arg(Announcements().join(" | ")));
+			Check(Announcements() == QStringList({"Volume 95 %, muted", "Volume 90 %, muted", "Volume 95 %, muted",
 							      "Volume 100 %, muted", "Volume 100 %, muted"}),
 			      "every volume step is announced with \"muted\" while muted, also a repeat at the limit");
 			mute->trigger();
 			Check(!window.settings().muted, "Mute toggles the setting");
-			Line(QStringLiteral("unmute announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
-			Check(g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Sound on, volume 100 %") &&
+			Line(QStringLiteral("unmute announcement: %1").arg(Announcements().value(Announcements().size() - 1)));
+			Check(Announcements().value(Announcements().size() - 1) == QStringLiteral("Sound on, volume 100 %") &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Sound on, volume 100 %"),
 			      "unmuting shows and announces \"Sound on, volume 100 %\"");
-			g_announcements.clear();
+			Announcements().clear();
 			down->trigger();
 			up->trigger();
-			Line(QStringLiteral("volume announcements with sound on: %1").arg(g_announcements.join(" | ")));
-			Check(g_announcements == QStringList({"Volume 95 %", "Volume 100 %"}) &&
+			Line(QStringLiteral("volume announcements with sound on: %1").arg(Announcements().join(" | ")));
+			Check(Announcements() == QStringList({"Volume 95 %", "Volume 100 %"}) &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Volume 100 %"),
 			      "with sound on a volume step shows and announces \"Volume n %\" alone");
 			mute->trigger();
 			Check(window.settings().muted, "Mute toggles back");
-			Line(QStringLiteral("mute announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
-			Check(g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Muted") &&
+			Line(QStringLiteral("mute announcement: %1").arg(Announcements().value(Announcements().size() - 1)));
+			Check(Announcements().value(Announcements().size() - 1) == QStringLiteral("Muted") &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Muted"),
 			      "muting shows and announces \"Muted\"");
 
@@ -834,13 +879,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			}
 			if (!listed.empty() && entries.size() == (int)listed.size() + 1) {
 				const QStringList expected_names = QStringList({QStringLiteral("Default")}) + names;
-				g_announcements.clear();
+				Announcements().clear();
 				entries.value(1)->trigger();
 				const QString chosen = QStringLiteral("Sound output: %1").arg(names[0]);
-				Line(QStringLiteral("device announcement: %1").arg(g_announcements.value(g_announcements.size() - 1)));
+				Line(QStringLiteral("device announcement: %1").arg(Announcements().value(Announcements().size() - 1)));
 				Check(window.settings().monitor_id == QString::fromStdString(listed[0].id) &&
 					      window.settings().monitor_name == names[0] &&
-					      g_announcements.value(g_announcements.size() - 1) == chosen,
+					      Announcements().value(Announcements().size() - 1) == chosen,
 				      "choosing a device stores it and announces \"Sound output: <name>\"");
 				emit devices->aboutToShow(); // rebuilt: the old entries are gone
 				Check(devices->actions().size() == expected_names.size() && devices->actions().value(1)->isChecked() &&
@@ -849,7 +894,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 				devices->actions().value(0)->trigger();
 				Check(window.settings().monitor_id == QStringLiteral("default") &&
 					      window.settings().monitor_name == QStringLiteral("Default") &&
-					      g_announcements.value(g_announcements.size() - 1) == QStringLiteral("Sound output: Default"),
+					      Announcements().value(Announcements().size() - 1) == QStringLiteral("Sound output: Default"),
 				      "choosing Default goes back to the default device");
 
 				// The sound path itself: with the test pattern's silent audio, sound on, a device chosen
@@ -877,7 +922,15 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 						      presented_with_sound > 0,
 					      "with silent audio, choosing a sound device while unmuted and muting again keeps the "
 					      "picture flowing");
+				} else {
+					Line(QStringLiteral("sound path check skipped: %1")
+						     .arg(mute ? QStringLiteral("the window is not muted at this point")
+							       : QStringLiteral("Audio > Mute was not found")));
 				}
+			} else {
+				Line(QStringLiteral("sound device choice and sound path checks skipped: %1")
+					     .arg(listed.empty() ? QStringLiteral("no sound output device is listed")
+								 : QStringLiteral("the submenu does not list Default and every device")));
 			}
 		}
 	}
@@ -1092,8 +1145,29 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	window.close();
-	Line(QStringLiteral("windows of the check that took the keyboard focus: %1")
-		     .arg(g_activations.isEmpty() ? QStringLiteral("none") : g_activations.join(QStringLiteral("; "))));
-	Check(g_activations.isEmpty(), "no window of the check took the keyboard focus");
-	return Finish();
+
+	// A saved geometry that lies entirely off every screen is replaced by the default size.
+	if (!options.live) {
+		QWidget probe; // never shown: its frame is its geometry
+		probe.setGeometry(-20000, -20000, 800, 600);
+		Settings off_screen = settings;
+		off_screen.window_geometry = probe.saveGeometry();
+		MainWindow second(engine, off_screen, QString(), temp.path(), true, true);
+		second.show();
+		RunFor(1000);
+		const QScreen *screen = second.screen();
+		const QRect available = screen ? screen->availableGeometry() : QRect();
+		const QRect frame = second.frameGeometry();
+		Line(QStringLiteral("saved geometry entirely off screen (frame %1): window frame %2, saved geometry applied %3, "
+				    "default frame %4, screen available %5")
+			     .arg(RectText(probe.frameGeometry()), RectText(frame), check::YesNo(second.savedGeometryApplied()),
+				  RectText(default_frame), RectText(available)));
+		Check(available.isValid() && available.contains(frame) && frame.size() == default_frame.size() &&
+			      !second.savedGeometryApplied(),
+		      "a saved geometry entirely off screen gives a window inside its screen at the default size");
+		second.close();
+	}
+
+	check::CheckForeground(foreground_watch);
+	return check::Finish();
 }

@@ -33,6 +33,7 @@ add_executable(yavcu
   app/viewer.h app/viewer.cpp
   app/first_run_check.h app/first_run_check.cpp
   app/foreground_watch.h app/foreground_watch.cpp
+  app/check_harness.h app/check_harness.cpp
   app/selftest.h app/selftest.cpp
   app/ui_check.h app/ui_check.cpp
   ui/video_widget.h ui/video_widget.cpp

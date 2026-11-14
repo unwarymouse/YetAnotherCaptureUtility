@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QMessageBox>
 #include <QString>
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include "app/first_run_check.h"
@@ -51,32 +52,61 @@ static void WriteFailedReport(const QString &path, const QString &error)
 		file.write(QStringLiteral("The engine could not start: %1\nRESULT: FAIL\n").arg(error).toUtf8());
 }
 
-// The normal start runs once per user session. The kernel closes the handle, and so ends the
-// mutex, when the process ends for any reason. The handle is not inherited by child processes.
+// The normal start runs once per user session. The instance owns the mutex until it has stopped the
+// engine; when the process ends for any reason the kernel releases it (abandoned) and closes the
+// handle. The handle is not inherited by child processes.
 class InstanceLock {
 public:
-	InstanceLock()
-		: handle_(CreateMutexW(nullptr, FALSE, L"Local\\YetAnotherVideoCaptureUtility.Instance")),
-		  last_error_(GetLastError())
+	// A start right after the previous instance was closed may meet it still stopping: wait up to
+	// wait_ms for it to end before giving up.
+	explicit InstanceLock(DWORD wait_ms)
 	{
+		const ULONGLONG start = GetTickCount64();
+		for (;;) {
+			handle_ = CreateMutexW(nullptr, TRUE, L"Local\\YetAnotherVideoCaptureUtility.Instance");
+			const DWORD error = GetLastError();
+			const ULONGLONG spent = GetTickCount64() - start;
+			const DWORD left = spent >= wait_ms ? 0 : (DWORD)(wait_ms - spent);
+			if (handle_ && error != ERROR_ALREADY_EXISTS) {
+				owned_ = true; // created, and owned from the start
+				return;
+			}
+			if (handle_) {
+				// Another instance owns it: wait for it to end (an ended owner leaves it abandoned).
+				const DWORD wait = WaitForSingleObject(handle_, left);
+				owned_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+				acquired_ = owned_;
+				return;
+			}
+			if (error != ERROR_ACCESS_DENIED) {
+				// Could not be created for another reason: that does not stop the program.
+				acquired_ = true;
+				return;
+			}
+			// The mutex of an instance started elevated, which this process may not open: try again.
+			if (!left) {
+				acquired_ = false;
+				return;
+			}
+			Sleep(std::min<DWORD>(100, left));
+		}
 	}
 	~InstanceLock()
 	{
+		if (owned_)
+			ReleaseMutex(handle_);
 		if (handle_)
 			CloseHandle(handle_);
 	}
 	InstanceLock(const InstanceLock &) = delete;
 	InstanceLock &operator=(const InstanceLock &) = delete;
-	// False when another normal start holds it (also one started elevated, whose mutex this process
-	// may not open). A mutex that could not be created for another reason does not stop the program.
-	bool acquired() const
-	{
-		return handle_ ? last_error_ != ERROR_ALREADY_EXISTS : last_error_ != ERROR_ACCESS_DENIED;
-	}
+	// False when another normal start still holds it after the wait.
+	bool acquired() const { return acquired_; }
 
 private:
-	HANDLE handle_ = nullptr; // declared before last_error_: initialised first
-	DWORD last_error_ = 0;    // GetLastError() right after CreateMutexW
+	HANDLE handle_ = nullptr;
+	bool owned_ = false;
+	bool acquired_ = true;
 };
 
 // %APPDATA%\YetAnotherVideoCaptureUtility from the Windows known-folder API, created if missing.
@@ -141,7 +171,7 @@ int main(int argc, char **argv)
 
 	if (viewer) {
 		// Only the normal start takes the lock: the check modes use their own folders.
-		const InstanceLock lock;
+		const InstanceLock lock(3000);
 		if (!lock.acquired()) {
 			QMessageBox::information(nullptr, QApplication::applicationName(),
 						 QStringLiteral("Yet Another Video Capture Utility is already running."));
@@ -180,5 +210,13 @@ int main(int argc, char **argv)
 		options.device_text = QString::fromLocal8Bit(argv[4]);
 	const int result = RunUiCheck(engine, options);
 	engine.stop();
+	if (live_check) {
+		// The check log is overwritten by every check run: keep this one beside the report, complete
+		// with the engine's shutdown.
+		const QString kept = options.report_path + QStringLiteral(".log");
+		QFile::remove(kept);
+		const bool copied = QFile::copy(log_path, kept);
+		std::printf("check log kept as %s: %s\n", kept.toUtf8().constData(), copied ? "yes" : "no");
+	}
 	return result;
 }

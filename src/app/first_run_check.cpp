@@ -1,51 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/first_run_check.h"
+#include <QAction>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
-#include <cstdio>
+#include <cmath>
+#include "app/check_harness.h"
+#include "app/foreground_watch.h"
 #include "app/viewer.h"
 #include "core/settings.h"
+#include "ui/main_window.h"
 
 using namespace yavcu;
+using check::Check;
+using check::Line;
+using check::RectText;
+using check::YesNo;
 
 namespace {
 
 constexpr int kRunMs = 8000;
-
-class Report {
-public:
-	explicit Report(QFile *file) : file_(file) {}
-	void line(const QString &text)
-	{
-		std::printf("%s\n", text.toUtf8().constData());
-		file_->write(text.toUtf8());
-		file_->write("\n");
-		file_->flush();
-	}
-	void check(bool ok, const QString &what)
-	{
-		line(QStringLiteral("[%1] %2").arg(ok ? QStringLiteral("PASS") : QStringLiteral("FAIL"), what));
-		if (!ok)
-			++failures_;
-	}
-	int finish()
-	{
-		line(failures_ ? QStringLiteral("RESULT: FAIL") : QStringLiteral("RESULT: PASS"));
-		return failures_ ? 1 : 0;
-	}
-
-private:
-	QFile *file_;
-	int failures_ = 0;
-};
-
-QString RectText(const QRect &r)
-{
-	return QStringLiteral("%1x%2 at (%3,%4)").arg(r.width()).arg(r.height()).arg(r.x()).arg(r.y());
-}
 
 QString LoadText(LoadResult result)
 {
@@ -62,11 +38,6 @@ QString LoadText(LoadResult result)
 	return QStringLiteral("(unknown)");
 }
 
-QString YesNo(bool value)
-{
-	return value ? QStringLiteral("yes") : QStringLiteral("no");
-}
-
 QByteArray ReadAll(const QString &path)
 {
 	QFile file(path);
@@ -74,29 +45,52 @@ QByteArray ReadAll(const QString &path)
 }
 
 // Keeps a file of the temporary folder beside the report.
-void Keep(Report &report, const QString &from, const QString &to)
+void Keep(const QString &from, const QString &to)
 {
 	QFile::remove(to);
-	report.line(QStringLiteral("kept %1 as %2: %3")
-			    .arg(QFileInfo(from).fileName(), to, YesNo(QFile::copy(from, to))));
+	Line(QStringLiteral("kept %1 as %2: %3").arg(QFileInfo(from).fileName(), to, YesNo(QFile::copy(from, to))));
+}
+
+// At least 80 % of the frames expected in a run of kRunMs at the chosen rate. Without a chosen rate
+// (the device default) the count is not checked: the rate is not known.
+void CheckFrameCount(const QString &run, const ViewerReport &report)
+{
+	const Settings &s = report.settings_at_close;
+	Line(QStringLiteral("%1: %2 frames presented").arg(run).arg(report.frames_presented));
+	if (s.resolution.isEmpty() || s.frame_interval <= 0) {
+		Line(QStringLiteral("%1: frame count check skipped: the capture uses the device default, whose rate is not "
+				    "known")
+			     .arg(run));
+		Check(report.frames_presented > 0, QStringLiteral("%1: frames were presented").arg(run));
+		return;
+	}
+	const double expected = 10'000'000.0 / (double)s.frame_interval * (kRunMs / 1000.0);
+	Check((double)report.frames_presented >= std::floor(expected * 0.8),
+	      QStringLiteral("%1: at least 80 % of the %2 frames expected in %3 seconds were presented")
+		      .arg(run)
+		      .arg(expected, 0, 'f', 0)
+		      .arg(kRunMs / 1000));
+}
+
+void PrintLoss(const QString &run, const ViewerReport &report)
+{
+	Line(check::LossLine(QStringLiteral(" in %1").arg(run), report.handed_off, report.frames_presented,
+			     report.output_dropped, report.loss));
 }
 
 } // namespace
 
 int RunFirstRunCheck(QApplication &app, const QString &report_path, const QString &device_text)
 {
-	QFile file(report_path);
-	if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-		std::fprintf(stderr, "The report file %s could not be opened.\n", report_path.toUtf8().constData());
+	if (!check::Open(report_path))
 		return 1;
-	}
-	Report report(&file);
+	const ForegroundWatch foreground_watch;
 
 	QTemporaryDir temp;
-	report.check(temp.isValid() && QDir(temp.path()).isEmpty(),
-		     QStringLiteral("an empty temporary data folder exists: %1").arg(temp.path()));
+	Check(temp.isValid() && QDir(temp.path()).isEmpty(),
+	      QStringLiteral("an empty temporary data folder exists: %1").arg(temp.path()));
 	if (!temp.isValid())
-		return report.finish();
+		return check::Finish();
 	const QDir folder(temp.path());
 	const QString settings_path = folder.filePath(QStringLiteral("settings.json"));
 	const QString log_path = folder.filePath(QStringLiteral("yavcu.log"));
@@ -108,98 +102,127 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	options.no_activate = true;
 	options.close_after_ms = kRunMs;
 
-	// Run 1: the first start.
+	// Run 1: the first start. Before it closes, the picture is kept as evidence, and the volume and
+	// the window's place are changed, so run 2 can prove it restored them and did not start fresh.
+	QRect default_frame;
+	options.before_close = [&](MainWindow &window) {
+		check::CheckPresentedPicture(window, report_path + QStringLiteral(".png"), QStringLiteral("run 1: "));
+		default_frame = window.frameGeometry();
+		QAction *down = window.findChild<QAction *>(QStringLiteral("volumeDown"));
+		if (down) {
+			down->trigger();
+			down->trigger();
+		}
+		window.move(window.pos() + QPoint(40, 40));
+		window.resize(window.width() - 60, window.height() - 60);
+	};
 	ViewerReport first;
 	const int first_code = RunViewer(app, options, &first);
-	report.line(QStringLiteral("run 1: exit code %1, settings file before the run: %2, load result %3")
-			    .arg(first_code)
-			    .arg(first.settings_existed ? QStringLiteral("existed") : QStringLiteral("did not exist"),
-				 LoadText(first.load)));
+	Line(QStringLiteral("run 1: exit code %1, settings file before the run: %2, load result %3")
+		     .arg(first_code)
+		     .arg(first.settings_existed ? QStringLiteral("existed") : QStringLiteral("did not exist"),
+			  LoadText(first.load)));
 	if (!first.engine_error.isEmpty()) {
-		report.check(false, QStringLiteral("run 1: the engine starts (%1)").arg(first.engine_error));
-		Keep(report, log_path, report_path + QStringLiteral(".run1.log"));
-		return report.finish();
+		Check(false, QStringLiteral("run 1: the engine starts (%1)").arg(first.engine_error));
+		Keep(log_path, report_path + QStringLiteral(".run1.log"));
+		return check::Finish();
 	}
-	report.check(first_code == 0, "run 1: the viewer ends with exit code 0");
-	report.check(!first.settings_existed && first.load == LoadResult::Missing,
-		     "run 1: the settings file did not exist (LoadSettings returns Missing)");
-	report.line(QStringLiteral("run 1: device chosen: %1, resolution %2, interval %3")
-			    .arg(first.device_name.isEmpty() ? QStringLiteral("(none)") : first.device_name,
-				 first.settings_at_close.resolution.isEmpty() ? QStringLiteral("device default")
-									      : first.settings_at_close.resolution)
-			    .arg(first.settings_at_close.frame_interval));
-	report.check(!first.device_name.isEmpty(), "run 1: a capture device was chosen");
+	Check(first_code == 0, "run 1: the viewer ends with exit code 0");
+	Check(!first.settings_existed && first.load == LoadResult::Missing,
+	      "run 1: the settings file did not exist (LoadSettings returns Missing)");
+	Line(QStringLiteral("run 1: first-start choice ran: %1, saved geometry applied: %2")
+		     .arg(YesNo(first.first_start_choice), YesNo(first.geometry_restored)));
+	Check(first.first_start_choice && !first.geometry_restored,
+	      "run 1: the first-start choice ran and the default size was used");
+	Line(QStringLiteral("run 1: device chosen: %1, resolution %2, interval %3")
+		     .arg(first.device_name.isEmpty() ? QStringLiteral("(none)") : first.device_name,
+			  first.settings_at_close.resolution.isEmpty() ? QStringLiteral("device default")
+								       : first.settings_at_close.resolution)
+		     .arg(first.settings_at_close.frame_interval));
+	Check(!first.device_name.isEmpty(), "run 1: a capture device was chosen");
 	if (!device_text.isEmpty())
-		report.check(first.device_name.contains(device_text, Qt::CaseInsensitive),
-			     QStringLiteral("run 1: the chosen device's name contains \"%1\"").arg(device_text));
-	report.line(QStringLiteral("run 1: window frame %1, screen available %2")
-			    .arg(RectText(first.frame_geometry), RectText(first.screen_available)));
-	report.check(first.screen_available.isValid() && first.screen_available.contains(first.frame_geometry),
-		     "run 1: the window fits inside the available geometry of the screen it opened on");
-	report.line(QStringLiteral("run 1: %1 frames presented").arg(first.frames_presented));
-	report.check(first.frames_presented > 0, "run 1: frames were presented");
+		Check(first.device_name.contains(device_text, Qt::CaseInsensitive),
+		      QStringLiteral("run 1: the chosen device's name contains \"%1\"").arg(device_text));
+	Line(QStringLiteral("run 1: window frame at the default size %1, after the move and resize %2, screen available %3")
+		     .arg(RectText(default_frame), RectText(first.frame_geometry), RectText(first.screen_available)));
+	Check(first.screen_available.isValid() && first.screen_available.contains(default_frame) &&
+		      first.screen_available.contains(first.frame_geometry),
+	      "run 1: the window fits inside the available geometry of the screen it opened on");
+	Check(default_frame.isValid() && first.frame_geometry != default_frame,
+	      "run 1: before closing, the window was moved and resized away from the default");
+	CheckFrameCount(QStringLiteral("run 1"), first);
+	PrintLoss(QStringLiteral("run 1"), first);
 
 	Settings saved;
 	const LoadResult saved_load = LoadSettings(settings_path, &saved);
-	report.line(QStringLiteral("run 1: after closing, settings.json exists: %1, load result %2, device %3 (%4), "
-				   "resolution %5, interval %6")
-			    .arg(YesNo(QFileInfo::exists(settings_path)), LoadText(saved_load), saved.device_name,
-				 saved.device_id, saved.resolution)
-			    .arg(saved.frame_interval));
-	report.check(saved_load == LoadResult::Loaded && saved.device_id == first.settings_at_close.device_id &&
-			     !saved.device_id.isEmpty() && saved.device_name == first.device_name &&
-			     saved.resolution == first.settings_at_close.resolution &&
-			     saved.frame_interval == first.settings_at_close.frame_interval,
-		     "run 1: settings.json loads as Loaded with the chosen device, resolution and rate");
+	Line(QStringLiteral("run 1: after closing, settings.json exists: %1, load result %2, device %3 (%4), "
+			    "resolution %5, interval %6, volume %7")
+		     .arg(YesNo(QFileInfo::exists(settings_path)), LoadText(saved_load), saved.device_name, saved.device_id,
+			  saved.resolution)
+		     .arg(saved.frame_interval)
+		     .arg(saved.volume_percent));
+	Check(saved_load == LoadResult::Loaded && saved.device_id == first.settings_at_close.device_id &&
+		      !saved.device_id.isEmpty() && saved.device_name == first.device_name &&
+		      saved.resolution == first.settings_at_close.resolution &&
+		      saved.frame_interval == first.settings_at_close.frame_interval,
+	      "run 1: settings.json loads as Loaded with the chosen device, resolution and rate");
+	Check(saved.volume_percent == 90, "run 1: the volume saved after two Volume Down steps from 100 is 90");
 	const QByteArray first_log = ReadAll(log_path);
-	report.line(QStringLiteral("run 1: yavcu.log exists: %1, %2 bytes")
-			    .arg(YesNo(QFileInfo::exists(log_path)))
-			    .arg(first_log.size()));
-	report.check(!first_log.isEmpty(), "run 1: yavcu.log exists and is not empty");
-	Keep(report, log_path, report_path + QStringLiteral(".run1.log"));
+	Line(QStringLiteral("run 1: yavcu.log exists: %1, %2 bytes").arg(YesNo(QFileInfo::exists(log_path))).arg(first_log.size()));
+	Check(!first_log.isEmpty(), "run 1: yavcu.log exists and is not empty");
+	Keep(log_path, report_path + QStringLiteral(".run1.log"));
 
 	// Between the runs nothing is edited; what was saved is recorded.
-	report.line(QStringLiteral("saved: device %1, geometry %2 bytes, volume %3, muted %4")
-			    .arg(saved.device_name)
-			    .arg(saved.window_geometry.size())
-			    .arg(saved.volume_percent)
-			    .arg(YesNo(saved.muted)));
+	Line(QStringLiteral("saved: device %1, geometry %2 bytes, volume %3, muted %4")
+		     .arg(saved.device_name)
+		     .arg(saved.window_geometry.size())
+		     .arg(saved.volume_percent)
+		     .arg(YesNo(saved.muted)));
 
-	// Run 2: the same folder.
+	// Run 2: the same folder, nothing changed before it closes.
+	options.before_close = nullptr;
 	ViewerReport second;
 	const int second_code = RunViewer(app, options, &second);
-	report.line(QStringLiteral("run 2: exit code %1, load result %2").arg(second_code).arg(LoadText(second.load)));
+	Line(QStringLiteral("run 2: exit code %1, load result %2").arg(second_code).arg(LoadText(second.load)));
 	if (!second.engine_error.isEmpty()) {
-		report.check(false, QStringLiteral("run 2: the engine starts (%1)").arg(second.engine_error));
-		Keep(report, log_path, report_path + QStringLiteral(".run2.log"));
-		return report.finish();
+		Check(false, QStringLiteral("run 2: the engine starts (%1)").arg(second.engine_error));
+		Keep(log_path, report_path + QStringLiteral(".run2.log"));
+		return check::Finish();
 	}
-	report.check(second_code == 0, "run 2: the viewer ends with exit code 0");
-	report.check(second.settings_existed && second.load == LoadResult::Loaded, "run 2: the settings load as Loaded");
-	report.line(QStringLiteral("run 2: device %1, volume %2, muted %3")
-			    .arg(second.settings_at_close.device_name)
-			    .arg(second.settings_at_close.volume_percent)
-			    .arg(YesNo(second.settings_at_close.muted)));
-	report.check(second.settings_at_close.device_id == saved.device_id &&
-			     second.device_name == saved.device_name &&
-			     second.settings_at_close.volume_percent == saved.volume_percent &&
-			     second.settings_at_close.muted == saved.muted,
-		     "run 2: the window's device, volume and mute equal the saved ones");
-	report.line(QStringLiteral("run 2: window frame %1 (run 1 closed at %2), saved geometry the same bytes again: %3")
-			    .arg(RectText(second.frame_geometry), RectText(first.frame_geometry),
-				 YesNo(second.settings_at_close.window_geometry == saved.window_geometry)));
-	report.check(!saved.window_geometry.isEmpty() && second.frame_geometry == first.frame_geometry,
-		     "run 2: the window's geometry equals the saved geometry");
-	report.line(QStringLiteral("run 2: %1 frames presented").arg(second.frames_presented));
-	report.check(second.frames_presented > 0, "run 2: frames were presented");
+	Check(second_code == 0, "run 2: the viewer ends with exit code 0");
+	Check(second.settings_existed && second.load == LoadResult::Loaded, "run 2: the settings load as Loaded");
+	Line(QStringLiteral("run 2: first-start choice ran: %1, saved geometry applied: %2")
+		     .arg(YesNo(second.first_start_choice), YesNo(second.geometry_restored)));
+	Check(!second.first_start_choice, "run 2: no first-start choice ran");
+	Line(QStringLiteral("run 2: device %1 (%2), resolution %3, interval %4, volume %5, muted %6")
+		     .arg(second.settings_at_close.device_name, second.settings_at_close.device_id,
+			  second.settings_at_close.resolution)
+		     .arg(second.settings_at_close.frame_interval)
+		     .arg(second.settings_at_close.volume_percent)
+		     .arg(YesNo(second.settings_at_close.muted)));
+	Check(second.settings_at_close.device_id == saved.device_id && second.device_name == saved.device_name &&
+		      second.settings_at_close.resolution == saved.resolution &&
+		      second.settings_at_close.frame_interval == saved.frame_interval,
+	      "run 2: the window's device, resolution and rate equal the saved ones");
+	Check(second.settings_at_close.volume_percent == 90 && second.settings_at_close.muted == saved.muted,
+	      "run 2: the volume is the saved 90 and the mute equals the saved one");
+	Line(QStringLiteral("run 2: window frame %1 (run 1 closed at %2, the default was %3), saved geometry the same bytes "
+			    "again: %4")
+		     .arg(RectText(second.frame_geometry), RectText(first.frame_geometry), RectText(default_frame),
+			  YesNo(second.settings_at_close.window_geometry == saved.window_geometry)));
+	Check(second.geometry_restored && !saved.window_geometry.isEmpty() &&
+		      second.frame_geometry == first.frame_geometry && second.frame_geometry != default_frame,
+	      "run 2: the saved geometry was applied: the window's frame equals the one run 1 saved, not the default");
+	CheckFrameCount(QStringLiteral("run 2"), second);
+	PrintLoss(QStringLiteral("run 2"), second);
 	const QByteArray previous_log = ReadAll(previous_log_path);
-	report.line(QStringLiteral("run 2: yavcu.previous.log exists: %1, %2 bytes, the same as run 1's log: %3")
-			    .arg(YesNo(QFileInfo::exists(previous_log_path)))
-			    .arg(previous_log.size())
-			    .arg(YesNo(previous_log == first_log)));
-	report.check(!previous_log.isEmpty() && previous_log == first_log,
-		     "run 2: the previous log was kept as yavcu.previous.log");
-	Keep(report, log_path, report_path + QStringLiteral(".run2.log"));
-	Keep(report, settings_path, report_path + QStringLiteral(".settings.json"));
-	return report.finish();
+	Line(QStringLiteral("run 2: yavcu.previous.log exists: %1, %2 bytes, the same as run 1's log: %3")
+		     .arg(YesNo(QFileInfo::exists(previous_log_path)))
+		     .arg(previous_log.size())
+		     .arg(YesNo(previous_log == first_log)));
+	Check(!previous_log.isEmpty() && previous_log == first_log, "run 2: the previous log was kept as yavcu.previous.log");
+	Keep(log_path, report_path + QStringLiteral(".run2.log"));
+	Keep(settings_path, report_path + QStringLiteral(".settings.json"));
+	check::CheckForeground(foreground_watch);
+	return check::Finish();
 }

@@ -6,8 +6,10 @@
 #include <QMessageBox>
 #include <QScreen>
 #include <QTimer>
+#include <algorithm>
 #include <string>
 #include "engine/engine.h"
+#include "engine/frame_tap.h"
 #include "ui/main_window.h"
 
 int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report)
@@ -54,15 +56,28 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 					     QStringLiteral("The settings file could not be read. Defaults are in use, and "
 							    "changes are not saved in this session."));
 		}
-		if (options.close_after_ms > 0)
+		if (options.close_after_ms > 0 && options.before_close) {
+			// The hook may take a while (a frame capture); the close follows 500 ms after it returns.
+			QTimer::singleShot(std::max(0, options.close_after_ms - 500), &window, [&window, &options] {
+				options.before_close(window);
+				QTimer::singleShot(500, &window, &QWidget::close);
+			});
+		} else if (options.close_after_ms > 0) {
 			QTimer::singleShot(options.close_after_ms, &window, &QWidget::close);
+		}
 		result = app.exec();
 		if (window_report) {
 			window_report->frame_geometry = window.frameGeometry();
 			const QScreen *screen = window.screen();
 			window_report->screen_available = screen ? screen->availableGeometry() : QRect();
-			window_report->frames_presented = window.stats().presented;
+			const yavcu::StatsSnapshot stats = window.stats();
+			window_report->frames_presented = stats.presented;
+			window_report->output_dropped = stats.dropped;
 			window_report->settings_at_close = window.settings();
+			window_report->first_start_choice = window.firstStartChoiceRan();
+			window_report->geometry_restored = window.savedGeometryApplied();
+			window_report->handed_off = engine.tap().handoffs();
+			window_report->loss = engine.frames().loss();
 		}
 	}
 	engine.stop();
