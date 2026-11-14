@@ -66,8 +66,9 @@ int main(int argc, char **argv)
 	if (live_check) {
 		bool ok = false;
 		seconds = QString::fromLocal8Bit(argv[3]).toInt(&ok);
-		if (!ok || seconds <= 0) {
-			std::fprintf(stderr, "The seconds value %s is not a positive whole number.\n", argv[3]);
+		// The check multiplies the seconds by 1000 into an int: at most one day.
+		if (!ok || seconds <= 0 || seconds > 86400) {
+			std::fprintf(stderr, "The seconds value %s is not a whole number from 1 to 86400.\n", argv[3]);
 			PrintUsage();
 			return 2;
 		}

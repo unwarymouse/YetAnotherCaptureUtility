@@ -60,7 +60,8 @@ void RunFor(int ms)
 }
 
 // Records announcements instead of passing them to the platform, so the check does not talk over
-// the owner's screen reader. Other events go on as before.
+// the owner's screen reader. Other events go to the previous handler; with none installed (the
+// usual case) they are dropped, so the check also keeps them from the platform.
 void RecordAnnouncements(QAccessibleEvent *event)
 {
 	if (event->type() == QAccessible::Announcement) {
@@ -200,8 +201,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Check(message && message_name == message->text() && message_name != QStringLiteral("Capture status"),
 	      "the capture message's accessible name is its text");
 
+	Line(QStringLiteral("announcements since the start: %1").arg(g_announcements.join(" | ")));
+	Check(g_announcements.contains(QStringLiteral("Picture shown")), "the first picture is announced as \"Picture shown\"");
+
 	// View > Announce Status.
-	QAction *announce = window.findChild<QAction *>(QStringLiteral("announceStatus"));
+	QAction *announce =window.findChild<QAction *>(QStringLiteral("announceStatus"));
 	Check(announce && announce->shortcut() == QKeySequence(Qt::Key_F10) && window.actions().contains(announce),
 	      "View > Announce Status has the shortcut F10, also in fullscreen");
 	g_announcements.clear();
@@ -216,17 +220,47 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	      "the status announcement names \"Direct3D 11\" and \"Frame gen: off\"");
 
 	if (!options.live) {
-		// A restart (a device change) must show the picture again, from frames of the new capture.
+		auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("pictureStack"));
+		auto current_page = [stack] {
+			return stack && stack->currentWidget() ? stack->currentWidget()->objectName() : QStringLiteral("(none)");
+		};
+
+		// A restart whose new capture delivers nothing must end on the "No picture" message, although
+		// frames of the old capture were still presented just after the restart.
+		g_announcements.clear();
+		window.restartCaptureForCheck();
+		RunFor(100);
+		engine.clearCapture(); // the new capture is gone: no frame can come
+		RunFor(3500);
+		const QString dead_page = current_page();
+		const QString dead_text = message ? message->text() : QString();
+		const bool dead_announced = g_announcements.contains(dead_text);
+		Line(QStringLiteral("restart without frames: current page %1, message \"%2\", announced %3")
+			     .arg(dead_page, QString(dead_text).replace(QLatin1Char('\n'), QLatin1Char(' ')),
+				  dead_announced ? QStringLiteral("yes") : QStringLiteral("no")));
+		Check(dead_page == QStringLiteral("captureMessage") && dead_text.startsWith(QStringLiteral("No picture from")),
+		      "a restart that delivers no frame shows \"No picture from ...\"");
+		Check(dead_announced, "the \"No picture from ...\" message is announced");
+
+		// Restarting again brings the picture back, from frames of the new capture.
+		g_announcements.clear();
 		const quint64 presented_before_restart = window.stats().presented;
 		window.restartCaptureForCheck();
 		RunFor(2000);
 		const quint64 after_restart = window.stats().presented - presented_before_restart;
-		auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("pictureStack"));
-		const QString current = stack && stack->currentWidget() ? stack->currentWidget()->objectName()
-									: QStringLiteral("(none)");
-		Line(QStringLiteral("restart: %1 presented in 2 seconds, current page %2").arg(after_restart).arg(current));
-		Check(current == QStringLiteral("capturePicture"), "the picture page is current after a restart");
-		Check((double)after_restart >= rate * 2 * 0.5, "frames were presented after the restart");
+		const QString live_page = current_page();
+		const QString capture_field = window.statusTexts().value(0);
+		Line(QStringLiteral("restart with frames: %1 presented in 2 seconds, current page %2, capture field \"%3\", "
+				    "announced: %4")
+			     .arg(after_restart)
+			     .arg(live_page, capture_field, g_announcements.join(" | ")));
+		Check(live_page == QStringLiteral("capturePicture"), "the picture page is current after the second restart");
+		Check((double)after_restart >= rate * 2 * 0.5, "frames were presented after the second restart");
+		Check(capture_field == QStringLiteral("YAVCU test pattern, 360p 30"),
+		      "the capture field reads \"YAVCU test pattern, 360p 30\" after the second restart");
+		Check(g_announcements.value(0) == QStringLiteral("Starting the capture...") &&
+			      g_announcements.contains(QStringLiteral("Picture shown")),
+		      "a restart from the message announces \"Starting the capture...\", then \"Picture shown\"");
 	}
 
 	// File > Capture Device.

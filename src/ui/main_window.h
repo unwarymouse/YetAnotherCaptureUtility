@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QString>
 #include <QStringList>
@@ -91,9 +92,11 @@ private:
 	QTimer save_timer_;
 	uint32_t source_w_ = 0;
 	uint32_t source_h_ = 0;
-	qint64 capture_started_ms_ = 0;
-	// Counters taken at the first poll at least 250 ms after the capture (re)started, so frames
-	// of a capture that was just replaced do not count.
+	QElapsedTimer capture_clock_; // since the capture last (re)started
+	qint64 canvas_changed_ms_ = 0; // capture_clock_ time of the last canvas size change
+	// Counters taken at the first poll at least 250 ms after the capture (re)started and after the
+	// last canvas size change, so frames of a capture that was just replaced do not count, and the
+	// copies that miss their deadline while the canvas textures are recreated are not drops.
 	bool baseline_taken_ = false;
 	quint64 presented_at_start_ = 0;
 	quint64 dropped_at_start_ = 0; // output stage drops

@@ -154,6 +154,9 @@ struct Engine::Impl {
 		obs_source_release(source);
 		source = nullptr;
 		source_is_capture = false;
+		// The release only queues the destroy. Wait for it: a DirectShow source's destroy ends its
+		// graph and thread, so a new source on the same device does not find it in use.
+		obs_wait_for_destroy_queue();
 	}
 };
 
@@ -287,6 +290,7 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps)
 {
 	if (!d->running)
 		return;
+	d->clearSource(); // first, so the new source's name is free
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_int(settings, "width", width);
 	obs_data_set_int(settings, "height", height);

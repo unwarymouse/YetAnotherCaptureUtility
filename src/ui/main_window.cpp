@@ -6,7 +6,6 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
-#include <QDateTime>
 #include <QDesktopServices>
 #include <QKeyEvent>
 #include <QLabel>
@@ -236,6 +235,15 @@ void MainWindow::buildStatusBar()
 
 void MainWindow::startCapture()
 {
+	// A new capture may lose its signal or come back with the same words as the last one.
+	last_announcement_.clear();
+	if (stack_->currentWidget() == message_) {
+		// Say at once that something happens, also when a dead device is tried again.
+		const QString starting = tr("Starting the capture...");
+		message_->setText(starting);
+		announce(starting);
+	}
+
 	// A restart always creates a new source, so no frame of the old one can follow.
 	if (!test_pattern_ && engine_.hasSource())
 		engine_.clearCapture();
@@ -245,7 +253,8 @@ void MainWindow::startCapture()
 	baseline_taken_ = false;
 	source_w_ = 0;
 	source_h_ = 0;
-	capture_started_ms_ = QDateTime::currentMSecsSinceEpoch();
+	capture_clock_.start();
+	canvas_changed_ms_ = 0;
 	// Until poll() takes the real baseline, the dropped counter starts from here.
 	const StatsSnapshot at_start = stage_ ? stage_->stats() : StatsSnapshot{};
 	presented_at_start_ = at_start.presented;
@@ -343,11 +352,12 @@ void MainWindow::poll()
 		source_w_ = w;
 		source_h_ = h;
 		engine_.setCanvasSize(w, h);
+		canvas_changed_ms_ = capture_clock_.elapsed();
 	}
 
 	const StatsSnapshot s = stage_->stats();
-	const qint64 since_start_ms = QDateTime::currentMSecsSinceEpoch() - capture_started_ms_;
-	if (!baseline_taken_ && since_start_ms >= 250) {
+	const qint64 since_start_ms = capture_clock_.elapsed();
+	if (!baseline_taken_ && since_start_ms >= 250 && since_start_ms - canvas_changed_ms_ >= 250) {
 		baseline_taken_ = true;
 		presented_at_start_ = s.presented;
 		dropped_at_start_ = s.dropped;
@@ -405,6 +415,8 @@ void MainWindow::showPicture(bool picture, const QString &message)
 		if (stack_->currentWidget() != video_) {
 			stack_->setCurrentWidget(video_);
 			last_announcement_.clear(); // the message is gone: the same message may come back
+			// Also the first picture after the start: it tells a screen reader user the capture works.
+			announce(tr("Picture shown"));
 		}
 		return;
 	}
