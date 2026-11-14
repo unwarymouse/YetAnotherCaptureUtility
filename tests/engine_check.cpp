@@ -29,6 +29,19 @@ static bool WaitFor(const std::function<bool()> &done, DWORD timeout_ms)
 	return done();
 }
 
+static const char *CanvasChangeText(yavcu::CanvasChange change)
+{
+	switch (change) {
+	case yavcu::CanvasChange::Unchanged:
+		return "unchanged";
+	case yavcu::CanvasChange::Changed:
+		return "made";
+	case yavcu::CanvasChange::Failed:
+		return "failed";
+	}
+	return "?";
+}
+
 // The number of sub-directories of the working directory.
 static int CountSubdirectories()
 {
@@ -216,14 +229,13 @@ int main()
 		Check(false, "the first frame after the stall is found after the serial gap of the skipped frames");
 	}
 
-	// Late GPU copies: the next five frames take the pending path. Each must be published on a
-	// later engine tick, in order, and none may be lost.
+	// Late GPU copies: the next 15 frames take the pending path. Each must be published on a later
+	// engine tick, in order, and none may be lost.
 	while (tap.pop(&message)) {
 	}
-	const uint64_t late_before = tap.late();
-	const uint64_t late_skipped_before = tap.skipped();
+	const yavcu::IFrameSource::SourceLoss late_loss_before = tap.loss();
 	const uint64_t late_handoffs_before = tap.handoffs();
-	tap.forceLateCopiesForCheck(5);
+	tap.forceLateCopiesForCheck(15);
 	uint64_t late_serial = 0;
 	bool late_ordered = true, late_contiguous = true;
 	int late_popped = 0;
@@ -237,15 +249,20 @@ int main()
 		}
 		Sleep(5);
 	}
-	const uint64_t late_count = tap.late() - late_before;
-	const uint64_t late_skipped = tap.skipped() - late_skipped_before;
+	const yavcu::IFrameSource::SourceLoss late_loss = tap.loss();
+	const uint64_t late_count = late_loss.late - late_loss_before.late;
+	const uint64_t late_skipped = late_loss.skipped - late_loss_before.skipped;
+	const uint64_t late_cancelled = late_loss.cancelled - late_loss_before.cancelled;
 	const uint64_t late_handoffs = tap.handoffs() - late_handoffs_before;
-	std::printf("with five copies forced late, in 1 second: %llu published, %llu late, %llu skipped, %d received\n",
+	std::printf("with 15 copies forced late, in 1 second: %llu published, %llu late, %llu skipped, %llu cancelled, "
+		    "%d received\n",
 		    (unsigned long long)late_handoffs, (unsigned long long)late_count, (unsigned long long)late_skipped,
-		    late_popped);
-	// A copy may also be late on its own (it missed the 2 ms wait), so the forced five are a minimum.
-	Check(late_count >= 5, "the five forced frames are counted late");
-	Check(late_skipped == 0 && late_contiguous, "no frame is skipped or lost while copies are late (no serial gap)");
+		    (unsigned long long)late_cancelled, late_popped);
+	// A copy may also be late on its own, which only adds to the count; a seam that does nothing
+	// cannot reach 12.
+	Check(late_count >= 12, "at least 12 of the 15 forced frames are counted late");
+	Check(late_skipped == 0 && late_cancelled == 0 && late_contiguous,
+	      "no frame is skipped, cancelled or lost while copies are late (no serial gap)");
 	Check(late_popped >= 25 && late_ordered, "with late copies the serials still rise strictly");
 
 	// A ring change while copies are pending: five more late copies, then the canvas goes to another
@@ -255,39 +272,96 @@ int main()
 	uint32_t generations_seen = 0;
 	uint64_t change_serial = 0;
 	bool generations_ordered = true, change_ordered = true, change_sized = true;
+	auto consume_now = [&] {
+		while (tap.pop(&message)) {
+			generations_ordered = generations_ordered && message.ring_generation >= newest_generation;
+			if (message.ring_generation > newest_generation) {
+				newest_generation = message.ring_generation;
+				++generations_seen;
+			}
+			change_ordered = change_ordered && message.serial > change_serial;
+			change_serial = message.serial;
+			change_sized = change_sized && ((message.width == 640 && message.height == 360) ||
+							(message.width == 480 && message.height == 270));
+		}
+	};
 	auto consume_for = [&](DWORD ms) {
 		const DWORD start = GetTickCount();
 		while (GetTickCount() - start < ms) {
-			while (tap.pop(&message)) {
-				generations_ordered = generations_ordered && message.ring_generation >= newest_generation;
-				if (message.ring_generation > newest_generation) {
-					newest_generation = message.ring_generation;
-					++generations_seen;
-				}
-				change_ordered = change_ordered && message.serial > change_serial;
-				change_serial = message.serial;
-				change_sized = change_sized && ((message.width == 640 && message.height == 360) ||
-								(message.width == 480 && message.height == 270));
-			}
+			consume_now();
 			Sleep(5);
 		}
 	};
-	consume_for(20);
-	const bool changed_away = engine.setCanvasSize(480, 270);
+	// The starting ring counts as seen only once one of its messages has been consumed here, so the
+	// count below does not depend on when the first change happens.
+	uint32_t starting_generation = 0;
+	tap.withRing([&](const yavcu::RingInfo &ring) { starting_generation = ring.generation; });
+	const bool starting_seen = WaitFor([&] {
+		consume_now();
+		return newest_generation == starting_generation;
+	}, 2000);
+	Check(starting_seen, "a message of the current ring is consumed before the canvas changes (within 2 seconds)");
+	const yavcu::CanvasChange changed_away = engine.setCanvasSize(480, 270);
 	consume_for(500);
-	const bool changed_back = engine.setCanvasSize(640, 360);
+	const yavcu::CanvasChange changed_back = engine.setCanvasSize(640, 360);
 	consume_for(500);
 	std::printf("canvas 480x270 and back: changes %s/%s, %u ring generations seen in the messages, newest %u\n",
-		    changed_away ? "made" : "failed", changed_back ? "made" : "failed", generations_seen,
-		    newest_generation);
-	Check(changed_away && changed_back && !engine.videoFailed(), "the canvas changes to 480x270 and back");
+		    CanvasChangeText(changed_away), CanvasChangeText(changed_back), generations_seen, newest_generation);
+	Check(changed_away == yavcu::CanvasChange::Changed && changed_back == yavcu::CanvasChange::Changed &&
+		      !engine.videoFailed(),
+	      "the canvas changes to 480x270 and back");
+	Check(engine.setCanvasSize(640, 360) == yavcu::CanvasChange::Unchanged,
+	      "setting the canvas to its current size reports Unchanged");
 	Check(generations_seen >= 3 && generations_ordered,
 	      "no message of an old ring follows a message of a newer one across two canvas changes");
 	Check(change_ordered && change_sized, "across the canvas changes serials rise and sizes match a canvas");
 
+	// Cancellation: a forced-late frame stays pending until the next frame is picked up, so while
+	// frames are forced one is always pending between engine ticks. A canvas change, and then a
+	// detach, must cancel it and count it.
+	auto wait_for_pending = [&] {
+		return WaitFor([&] {
+			while (tap.pop(&message)) {
+			}
+			return tap.pendingForCheck() > 0;
+		}, 2000);
+	};
+	tap.forceLateCopiesForCheck(15);
+	const bool pending_at_change = wait_for_pending();
+	const uint64_t cancelled_before_change = tap.loss().cancelled;
+	const yavcu::CanvasChange cancel_change = engine.setCanvasSize(480, 270);
+	const bool cancelled_by_change = WaitFor([&] {
+		while (tap.pop(&message)) {
+		}
+		return tap.loss().cancelled > cancelled_before_change;
+	}, 1000);
+	tap.forceLateCopiesForCheck(0);
+	std::printf("canvas change with a frame pending: pending seen %s, change %s, cancelled %llu -> %llu\n",
+		    pending_at_change ? "yes" : "no", CanvasChangeText(cancel_change),
+		    (unsigned long long)cancelled_before_change, (unsigned long long)tap.loss().cancelled);
+	Check(pending_at_change && cancel_change == yavcu::CanvasChange::Changed && cancelled_by_change,
+	      "a frame pending when the canvas changes size is cancelled and counted");
+	Check(engine.setCanvasSize(640, 360) == yavcu::CanvasChange::Changed, "the canvas changes back to 640x360");
+	consume_for(300);
+
+	tap.forceLateCopiesForCheck(15);
+	const bool pending_at_detach = wait_for_pending();
+	const uint64_t cancelled_before_detach = tap.loss().cancelled;
+	engine.clearCapture(); // the detach path
+	const uint64_t cancelled_after_detach = tap.loss().cancelled;
+	const uint32_t pending_after_detach = tap.pendingForCheck();
+	tap.forceLateCopiesForCheck(0);
+	std::printf("clearCapture with a frame pending: pending seen %s, cancelled %llu -> %llu, pending after %u\n",
+		    pending_at_detach ? "yes" : "no", (unsigned long long)cancelled_before_detach,
+		    (unsigned long long)cancelled_after_detach, pending_after_detach);
+	Check(pending_at_detach && cancelled_after_detach > cancelled_before_detach && pending_after_detach == 0,
+	      "a frame pending when the source is cleared is cancelled and counted before clearCapture returns");
+	while (tap.pop(&message)) {
+	}
+
 	// The sound path: a source with (silent) audio, so monitors are created, moved between devices,
-	// switched off by mute and on again, and one is still live when the engine stops. Nothing is
-	// heard: every sample is zero.
+	// switched off by mute and on again. clearCapture switches monitoring off and releases the source
+	// before the engine stops, so no monitor is live at stop. Nothing is heard: every sample is zero.
 	engine.setTestPattern(640, 360, 30, true);
 	std::printf("sound: the test pattern with silent audio is the source\n");
 	const uint64_t audio_handoffs_before = tap.handoffs();
@@ -299,8 +373,10 @@ int main()
 		}, 3000);
 	Check(audio_frames, "the test pattern with audio publishes frames");
 	bool frames_throughout = true;
-	auto sound_step = [&](const std::string &name, const std::function<void()> &step) {
+	bool monitoring_as_expected = true;
+	auto sound_step = [&](const std::string &name, bool monitored, const std::function<void()> &step) {
 		step();
+		const bool monitoring = engine.monitoring();
 		const uint64_t before_step = tap.handoffs();
 		const DWORD start = GetTickCount();
 		while (GetTickCount() - start < 300) {
@@ -309,21 +385,27 @@ int main()
 			Sleep(5);
 		}
 		const uint64_t published_after = tap.handoffs() - before_step;
-		std::printf("sound: %s: %llu frames published in the next 300 ms\n", name.c_str(),
-			    (unsigned long long)published_after);
+		std::printf("sound: %s: monitoring %s, %llu frames published in the next 300 ms\n", name.c_str(),
+			    monitoring ? "on" : "off", (unsigned long long)published_after);
 		frames_throughout = frames_throughout && published_after >= 5;
+		monitoring_as_expected = monitoring_as_expected && monitoring == monitored;
 	};
-	sound_step("setMuted(false)", [&] { engine.setMuted(false); });
-	sound_step("setVolume(40)", [&] { engine.setVolume(40); });
+	sound_step("setMuted(false)", true, [&] { engine.setMuted(false); });
+	sound_step("setVolume(40)", true, [&] { engine.setVolume(40); });
 	for (size_t i = 0; i < monitors.size() && i < 3; ++i) {
 		const yavcu::AudioDevice device = monitors[i];
-		sound_step("setMonitorDevice(\"" + device.name + "\")",
+		sound_step("setMonitorDevice(\"" + device.name + "\")", true,
 			   [&] { engine.setMonitorDevice(device.name, device.id); });
 	}
-	sound_step("setMonitorDevice(\"Default\")", [&] { engine.setMonitorDevice("Default", "default"); });
-	sound_step("setMuted(true)", [&] { engine.setMuted(true); });
-	sound_step("setMuted(false)", [&] { engine.setMuted(false); });
+	sound_step("setMonitorDevice(\"Default\")", true, [&] { engine.setMonitorDevice("Default", "default"); });
+	sound_step("setMuted(true)", false, [&] { engine.setMuted(true); });
+	sound_step("setMuted(false)", true, [&] { engine.setMuted(false); });
 	Check(frames_throughout, "frames keep being published through every sound step (at least 5 in 300 ms each)");
+	Check(monitoring_as_expected, "the source is monitored at every unmuted step and not while muted");
+
+	const uint64_t upstream_gaps = tap.loss().upstream_gaps;
+	std::printf("upstream gaps over the whole check: %llu\n", (unsigned long long)upstream_gaps);
+	Check(upstream_gaps == 0, "no upstream gap is estimated for the 30 fps test pattern over the whole check");
 
 	engine.clearCapture();
 	Check(!engine.hasSource(), "no source after clearCapture");
@@ -342,17 +424,27 @@ int main()
 	Check(generation_after_stop > generation_before_stop && handles_null,
 	      "after stop the ring generation has risen again and every handle is null");
 
-	// The engine writes the leak count to its log on stop.
+	// The engine writes the leak count to its log on stop. The sound steps must have left no failed
+	// device change and no libobs monitor warning or error ("[audio monitoring: '<source>'] ...").
 	std::string leak_line;
+	std::vector<std::string> sound_errors;
 	FILE *log = nullptr;
 	if (fopen_s(&log, log_path.c_str(), "r") == 0 && log) {
 		char text[4096];
 		while (std::fgets(text, sizeof(text), log)) {
 			if (std::strstr(text, "Number of memory leaks:"))
 				leak_line = text;
+			const bool monitor_problem = std::strstr(text, "[audio monitoring:") &&
+						     (std::strstr(text, " warning: ") || std::strstr(text, " error: "));
+			if (monitor_problem || std::strstr(text, "Could not set the sound output device"))
+				sound_errors.push_back(text);
 		}
 		std::fclose(log);
 	}
+	for (const std::string &text : sound_errors)
+		std::printf("log: %s", text.c_str());
+	Check(log != nullptr && sound_errors.empty(),
+	      "the log has no failed sound device change and no audio monitor warning or error");
 	while (!leak_line.empty() && (leak_line.back() == '\n' || leak_line.back() == '\r'))
 		leak_line.pop_back();
 	std::printf("log: %s\n", leak_line.empty() ? "(no leak count found)" : leak_line.c_str());

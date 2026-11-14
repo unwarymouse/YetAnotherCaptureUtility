@@ -39,6 +39,13 @@ struct AudioDevice {
 class FrameTap;
 class IFrameSource;
 
+// What Engine::setCanvasSize did.
+enum class CanvasChange {
+	Unchanged, // the canvas already had that size (and video works)
+	Changed,   // the canvas now has the new size
+	Failed,    // the engine is not running, the size is zero, or libobs could not change it
+};
+
 class Engine {
 public:
 	Engine();
@@ -66,15 +73,19 @@ public:
 	void clearCapture();
 	bool hasSource() const;
 	bool sourceSize(uint32_t *width, uint32_t *height) const; // false until frames arrive
-	// True when the canvas now has the new size. When libobs cannot change it, the previous size is
-	// restored; if that fails too, the source is cleared and videoFailed() becomes true.
-	bool setCanvasSize(uint32_t width, uint32_t height);
+	// When libobs cannot change the size (Failed), the previous size is restored; if that fails too,
+	// the source is cleared and videoFailed() becomes true. A call with the current size while video
+	// has failed tries that size again.
+	CanvasChange setCanvasSize(uint32_t width, uint32_t height);
 	bool videoFailed() const; // libobs has no working video; cleared by the next successful change
 
 	std::vector<AudioDevice> monitorDevices() const;
 	void setMonitorDevice(const std::string &name, const std::string &id);
 	void setVolume(int percent); // 0..100
 	void setMuted(bool muted);
+	// True when the current source has audio and libobs monitors it (plays it on the sound device):
+	// after setMuted(false), false after setMuted(true).
+	bool monitoring() const;
 	FrameTap &tap(); // valid for the lifetime of the Engine
 	// The frame tap as its interface: what the output stage and the window need (frames, ring, loss).
 	// Valid for the lifetime of the Engine.

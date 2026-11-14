@@ -7,7 +7,8 @@
 namespace yavcu {
 
 // Shared textures in the producer's ring. Up to kRingSlots - 2 of them may hold a frame whose GPU copy
-// has not finished yet; those are never written until their frame is published.
+// has not finished yet; those are never written until their frame is published or dropped. The slot
+// of the newest published message is never written either, so at least one slot is always free.
 constexpr uint32_t kRingSlots = 6;
 
 // One finished frame, published by the engine side for the output stage.
@@ -15,13 +16,13 @@ constexpr uint32_t kRingSlots = 6;
 // What a consumer may rely on:
 // - A message is usable only when its ring_generation equals the current ring's generation (read in
 //   IFrameSource::withRing) and the ring's handles are not null.
-// - When a message is published, its slot holds exactly that frame's finished picture. The producer
-//   then reuses the slot for a later frame: with a queue of 15 messages and 6 slots, only the newest
-//   queued messages still name slots that hold their own frame. A consumer that takes the newest
-//   message is safe; one that uses an older message must check that no newer message names the same
-//   slot.
+// - When a message is published, its slot holds exactly that frame's finished picture, and the
+//   producer does not write that slot again until a newer message has been published. After that
+//   the slot may be reused by any later frame, even one whose message is not published yet, so
+//   only the newest published message is sure to name a slot that still holds its own frame. A
+//   consumer takes the newest message in the queue and drops the older ones.
 // - Messages arrive in serial order (serials rise strictly). Serials have gaps where frames were
-//   picked up but skipped.
+//   picked up but skipped or cancelled (see IFrameSource::SourceLoss).
 struct FrameMessage {
 	uint32_t ring_generation = 0; // which ring the slot belongs to
 	uint32_t slot = 0;            // index into the ring
@@ -49,8 +50,13 @@ class IFrameSource {
 public:
 	// Frame loss on the producer side, counted since the producer was created.
 	struct SourceLoss {
-		uint64_t skipped = 0;       // picked up but not published (queue full, pending overflow)
-		uint64_t late = 0;          // published on a later tick (not lost)
+		// Picked up but not published: the queue was full, a newer frame displaced it while its copy
+		// was late, or its GPU copy failed or never completed.
+		uint64_t skipped = 0;
+		uint64_t late = 0;      // published on a later tick (not lost)
+		// Picked up but not published because their ring, source or device went away first (a canvas
+		// change, a detach, a device release or loss); nothing of them would have been shown.
+		uint64_t cancelled = 0;
 		uint64_t upstream_gaps = 0; // lost before the tap saw them (estimated from timestamps)
 		bool device_lost = false;   // the engine's graphics device was removed
 	};

@@ -426,7 +426,7 @@ void MainWindow::poll()
 	if (engine_.sourceSize(&w, &h) && (w != source_w_ || h != source_h_)) {
 		source_w_ = w;
 		source_h_ = h;
-		if (engine_.setCanvasSize(w, h))
+		if (engine_.setCanvasSize(w, h) == CanvasChange::Changed)
 			canvas_changed_ms_ = capture_clock_.elapsed();
 	}
 

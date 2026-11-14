@@ -147,8 +147,7 @@ int RunSelfTest(const std::string &report_path)
 
 	// 3 seconds of frames, with the calls the window makes at different moments.
 	const uint64_t handoffs_before = engine.tap().handoffs();
-	const uint64_t skipped_before = engine.tap().skipped();
-	const uint64_t late_before = engine.tap().late();
+	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
 	const StatsSnapshot before = stage.stats();
 	PumpFor(750);
 	stage.resize(320, 180);
@@ -158,18 +157,19 @@ int RunSelfTest(const std::string &report_path)
 	stage.setKeepAspect(false);
 	PumpFor(750);
 	const uint64_t handoffs = engine.tap().handoffs() - handoffs_before;
-	const uint64_t tap_skipped = engine.tap().skipped() - skipped_before;
-	const uint64_t tap_late = engine.tap().late() - late_before;
+	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const StatsSnapshot after = stage.stats(); // read before stop
 	const uint64_t presented = after.presented - before.presented;
 	const uint64_t dropped = after.dropped - before.dropped;
 
 	std::snprintf(line, sizeof(line),
 		      "3 seconds: %llu frames handed off, %llu presented, %llu dropped, %.1f fps, jitter %.2f ms, delay %.2f ms, "
-		      "frame tap: %llu skipped, %llu late",
+		      "frame tap: %llu skipped, %llu late, %llu upstream gaps",
 		      (unsigned long long)handoffs, (unsigned long long)presented, (unsigned long long)dropped,
-		      after.fps, after.jitter_ms, after.delay_ms, (unsigned long long)tap_skipped,
-		      (unsigned long long)tap_late);
+		      after.fps, after.jitter_ms, after.delay_ms,
+		      (unsigned long long)(loss_after.skipped - loss_before.skipped),
+		      (unsigned long long)(loss_after.late - loss_before.late),
+		      (unsigned long long)(loss_after.upstream_gaps - loss_before.upstream_gaps));
 	Line(line);
 	Check(handoffs >= 80 && handoffs <= 100, "about 90 frames are handed off in 3 seconds");
 	Check(presented >= 75, "at least 75 frames are presented in 3 seconds");
@@ -228,6 +228,52 @@ int RunSelfTest(const std::string &report_path)
 		      (unsigned long long)stop_ms);
 	Line(line);
 	Check(stop_ms < 2000, "stop() during a resize and a rebuild returns within 2 seconds");
+
+	// The test pattern at 60 fps for 3 seconds. A frame arrives every second engine tick, so a frame
+	// published two ticks late reaches the output together with its successor, and the output, which
+	// takes only the newest, drops it. That drop is printed but not yet required to be 0: a later plan
+	// replaces the newest-only rule.
+	if (restarted) {
+		const bool started_60 = stage.start(hwnd, &error);
+		if (!started_60)
+			Line(("output error: " + error).c_str());
+		Check(started_60, "the output starts for the 60 fps run");
+		engine.setTestPattern(640, 360, 60);
+		w = 0;
+		h = 0;
+		for (int i = 0; i < 150 && !engine.sourceSize(&w, &h); ++i)
+			PumpFor(20);
+		PumpFor(500); // settle
+		const uint64_t handoffs_60_before = engine.tap().handoffs();
+		const IFrameSource::SourceLoss loss_60_before = engine.frames().loss();
+		const StatsSnapshot before_60 = stage.stats();
+		PumpFor(3000);
+		const uint64_t handoffs_60 = engine.tap().handoffs() - handoffs_60_before;
+		const IFrameSource::SourceLoss loss_60 = engine.frames().loss();
+		const StatsSnapshot after_60 = stage.stats();
+		const uint64_t presented_60 = after_60.presented - before_60.presented;
+		const uint64_t dropped_60 = after_60.dropped - before_60.dropped;
+		const uint64_t skipped_60 = loss_60.skipped - loss_60_before.skipped;
+		std::snprintf(line, sizeof(line),
+			      "60 fps, 3 seconds: %llu frames handed off, %llu presented, %llu dropped by the output, %.1f fps, "
+			      "jitter %.2f ms, delay %.2f ms, frame tap: %llu skipped, %llu late, %llu upstream gaps",
+			      (unsigned long long)handoffs_60, (unsigned long long)presented_60,
+			      (unsigned long long)dropped_60, after_60.fps, after_60.jitter_ms, after_60.delay_ms,
+			      (unsigned long long)skipped_60, (unsigned long long)(loss_60.late - loss_60_before.late),
+			      (unsigned long long)(loss_60.upstream_gaps - loss_60_before.upstream_gaps));
+		Line(line);
+		std::snprintf(line, sizeof(line), "60 fps: the output dropped none: %s (printed, not required yet)",
+			      dropped_60 == 0 ? "yes" : "no");
+		Line(line);
+		Check(w == 640 && h == 360 && handoffs_60 >= 170 && handoffs_60 <= 190,
+		      "about 180 frames are handed off in 3 seconds at 60 fps");
+		Check(skipped_60 == 0, "the frame tap skips no frame at 60 fps");
+		const uint64_t accounted = presented_60 + dropped_60;
+		Check(accounted + 2 >= handoffs_60 && accounted <= handoffs_60 + 2,
+		      "at 60 fps, frames presented plus dropped by the output equal the frames handed off (within 2)");
+		StopWatchdog watchdog;
+		stage.stop();
+	}
 
 	engine.clearCapture();
 	engine.stop();

@@ -132,11 +132,13 @@ struct Engine::Impl {
 		obs_source_set_monitoring_enabled(source, !muted);
 	}
 
-	void setSource(obs_source_t *new_source)
+	// nominal_interval_ns: the source's frame interval when known, 0 when not (for the frame tap's
+	// upstream gap estimate).
+	void setSource(obs_source_t *new_source, uint64_t nominal_interval_ns)
 	{
 		clearSource();
 		source = new_source;
-		tap.attachTo(source);
+		tap.attachTo(source, nominal_interval_ns);
 		obs_set_output_source(0, source);
 		applyAudio();
 	}
@@ -278,8 +280,13 @@ void Engine::setCapture(const CaptureConfig &config)
 	obs_data_t *settings = DshowSettings(config);
 	obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
 	obs_data_release(settings);
+	// win-dshow uses the chosen interval only with a chosen resolution; otherwise, and for "highest"
+	// (0) or "match output" (-1), the device picks its default rate, which is not known here.
+	const uint64_t nominal_ns = !config.resolution.empty() && config.frame_interval > 0
+					    ? (uint64_t)config.frame_interval * 100ull // 100 ns units
+					    : 0;
 	if (source)
-		d->setSource(source);
+		d->setSource(source, nominal_ns);
 }
 
 void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio)
@@ -300,7 +307,7 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 	if (!source)
 		return;
 	obs_source_set_async_unbuffered(source, true);
-	d->setSource(source);
+	d->setSource(source, fps ? 1'000'000'000ull / fps : 0);
 }
 
 void Engine::clearCapture()
@@ -327,31 +334,31 @@ bool Engine::sourceSize(uint32_t *width, uint32_t *height) const
 	return true;
 }
 
-bool Engine::setCanvasSize(uint32_t width, uint32_t height)
+CanvasChange Engine::setCanvasSize(uint32_t width, uint32_t height)
 {
 	if (!d->running || !width || !height)
-		return false;
+		return CanvasChange::Failed;
 	if (width == d->canvas_w && height == d->canvas_h && !d->video_failed)
-		return false;
+		return CanvasChange::Unchanged;
 	const int result = ResetVideo(width, height);
 	if (result == OBS_VIDEO_SUCCESS) {
 		d->canvas_w = width;
 		d->canvas_h = height;
 		d->video_failed = false;
-		return true;
+		return CanvasChange::Changed;
 	}
 	blog(LOG_WARNING, "Could not change the canvas to %ux%u: %s", width, height, VideoErrorText(result));
 	const int restored = ResetVideo(d->canvas_w, d->canvas_h);
 	if (restored == OBS_VIDEO_SUCCESS) {
 		d->video_failed = false;
 		blog(LOG_WARNING, "The canvas stays at %ux%u", d->canvas_w, d->canvas_h);
-		return false;
+		return CanvasChange::Failed;
 	}
 	d->clearSource();
 	d->video_failed = true;
 	blog(LOG_ERROR, "Could not restore the canvas to %ux%u either (%s); video has stopped", d->canvas_w,
 	     d->canvas_h, VideoErrorText(restored));
-	return false;
+	return CanvasChange::Failed;
 }
 
 bool Engine::videoFailed() const
@@ -381,6 +388,12 @@ void Engine::setMonitorDevice(const std::string &name, const std::string &id)
 		obs_source_set_monitoring_enabled(d->source, false);
 		obs_source_set_monitoring_enabled(d->source, true);
 	}
+}
+
+bool Engine::monitoring() const
+{
+	return d->source && (obs_source_get_output_flags(d->source) & OBS_SOURCE_AUDIO) &&
+	       obs_source_get_monitoring_enabled(d->source);
 }
 
 void Engine::setVolume(int percent)

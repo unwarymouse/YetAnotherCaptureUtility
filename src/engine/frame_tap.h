@@ -20,8 +20,10 @@ public:
 
 	// Safe to read from any thread.
 	uint64_t handoffs() const; // frames published so far
-	// Frames picked up but not published: the queue had no room, or a newer frame displaced the
-	// oldest frame whose GPU copy was still running.
+	// Frames picked up but not published: the queue had no room, a newer frame displaced the oldest
+	// frame whose GPU copy was still running, the GPU copy failed, or the GPU copy never completed
+	// (still incomplete one second after it was issued). Frames cancelled because their ring, source
+	// or device went away are counted in loss().cancelled instead.
 	uint64_t skipped() const;
 	uint64_t late() const;         // frames whose GPU copy finished late, published on a later tick
 	uint64_t upstreamGaps() const; // frames libobs discarded before the tap saw them (estimated)
@@ -32,13 +34,18 @@ public:
 	void uninstall(); // before obs_shutdown
 	// True only when the frame event, the filter and the callbacks all exist.
 	bool installed() const;
-	void attachTo(void *source);
+	// nominal_interval_ns: the source's frame interval when known (0 = unknown, learned from the
+	// timestamps), for the upstream gap estimate.
+	void attachTo(void *source, uint64_t nominal_interval_ns = 0);
 	void detach();
 
-	// For the engine check only: the next `count` frames take the late path (their first completion
-	// poll is treated as "not complete"), so the check can prove that a late copy is published on a
-	// later tick instead of lost. Owner thread.
+	// For the engine check only: the next `count` frames take the late path. Each skips the on-time
+	// wait and counts as "not complete" until a newer frame has been picked up, so it is still
+	// pending between ticks (and a canvas change or a detach then cancels it), and otherwise is
+	// published on a later tick instead of lost. Owner thread.
 	void forceLateCopiesForCheck(uint32_t count);
+	// For the engine check only: how many frames are waiting for their GPU copy now. Any thread.
+	uint32_t pendingForCheck() const;
 
 	struct Impl; // public only so the file-local libobs callbacks in frame_tap.cpp can name it
 

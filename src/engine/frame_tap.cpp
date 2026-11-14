@@ -6,11 +6,11 @@
 #include <wrl/client.h>
 #include <array>
 #include <atomic>
-#include <cmath>
 #include <mutex>
 #include <obs.h>
 #include <graphics/graphics.h>
 #include "core/clock.h"
+#include "core/gap_estimator.h"
 #include "core/spsc_queue.h"
 
 using Microsoft::WRL::ComPtr;
@@ -20,15 +20,21 @@ namespace {
 
 using FrameQueue = SpscQueue<FrameMessage, 16>;
 
-// At most this many frames wait for their GPU copy at once, so at least two slots are always free to
-// be written.
+// At most this many frames wait for their GPU copy at once. With the slot of the newest published
+// message also protected, at least two slots are always free to be written.
 constexpr uint32_t kMaxPending = kRingSlots - 2;
-// How long a new frame's copy is waited for before the frame becomes pending: the usual completion
-// time. A later engine tick publishes it instead.
-constexpr uint64_t kOnTimeWaitNs = 2'000'000ull;
+// How long a new frame's copy is waited for before the frame becomes pending. The engine ticks every
+// 8.3 ms (120 Hz), so a copy that misses this wait is published one tick later; before pending
+// frames existed the tap spun up to 8 ms. 2 ms left up to 11 % of the frames late on this machine
+// (copies of 2 to 8 ms); 5 ms covers most of those and still leaves 3 ms of the tick for the rest of
+// libobs's work.
+constexpr uint64_t kOnTimeWaitNs = 5'000'000ull;
+// A pending copy still incomplete this long after it was issued will not complete: drop it.
+constexpr uint64_t kNeverCompletedNs = 1'000'000'000ull;
 constexpr uint64_t kLogIntervalNs = 1'000'000'000ull; // at most one line a second per kind
+constexpr uint32_t kNoSlot = kRingSlots;
 
-enum class SkipReason { QueueFull, Displaced, CopyFailed };
+enum class SkipReason { QueueFull, Displaced, CopyFailed, NeverCompleted };
 
 } // namespace
 
@@ -45,24 +51,36 @@ struct FrameTap::Impl {
 		uint64_t pickup_ns = 0;
 		uint64_t issued_ns = 0;   // when the copy was issued
 		uint64_t issued_tick = 0; // the rendered callback that issued it
+		bool forced = false;      // the engine check's seam (see forceLateCopiesForCheck)
 	};
 
-	// Graphics thread only. TapFilterVideo and OnMainRendered both run on libobs's graphics thread.
-	// The device loss callback runs there too, and uninstall touches this state only between
-	// obs_enter_graphics and obs_leave_graphics, which excludes the rendered callback (libobs calls
-	// it inside the graphics context).
+	// What happened to the frames of one source, from attach to detach (and to uninstall). Written
+	// to the log once, at the end of the source's run, so the next decision about the on-time wait
+	// has data.
+	struct Totals {
+		uint64_t taken = 0;     // copies issued
+		uint64_t on_time = 0;   // published in the tick that issued the copy
+		uint64_t late_one = 0;  // published one tick later
+		uint64_t late_more = 0; // published two or more ticks later
+		uint64_t skipped = 0;
+		uint64_t cancelled = 0;
+		uint64_t max_wait_ns = 0;            // the longest on-time wait
+		std::array<uint64_t, 5> wait_ms{};   // on-time waits: under 1 ms, 1-2, 2-3, 3-4, 4 or more
+	};
+
+	// Graphics thread only. TapFilterVideo and OnMainRendered both run on libobs's graphics thread,
+	// inside the graphics context. The device loss callback runs there too, and detach and uninstall
+	// touch this state only between obs_enter_graphics and obs_leave_graphics, which excludes both
+	// callbacks.
 	uint64_t seen_serial = 0;  // frames picked up from the source
 	uint64_t sent_serial = 0;  // the last pickup handled by the rendered callback (copied or not)
 	uint64_t capture_ts = 0;   // of the last pickup
 	uint64_t pickup_ns = 0;    // of the last pickup
 	uint32_t pickup_epoch = 0; // the source epoch the last pickup was made in
-	// Upstream gap estimate (TapFilterVideo).
-	uint32_t gap_epoch = 0;
-	bool have_prev_ts = false;
-	uint64_t prev_capture_ts = 0;
-	uint64_t frame_interval_ns = 0; // smallest positive timestamp delta since the last attach
-	uint64_t tick = 0;              // counts rendered callbacks
-	uint32_t render_epoch = 0;      // the source epoch the pending entries belong to
+	uint32_t gap_epoch = 0;    // the source epoch the gap estimate belongs to
+	GapEstimator gaps;         // upstream gap estimate (TapFilterVideo)
+	uint64_t tick = 0;         // counts rendered callbacks
+
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	std::array<ComPtr<ID3D11Query>, kRingSlots> queries; // one copy-completion query per slot
@@ -72,11 +90,14 @@ struct FrameTap::Impl {
 	uint32_t pending_first = 0;
 	uint32_t pending_count = 0;
 	std::array<bool, kRingSlots> slot_pending{}; // a pending slot is never written
+	uint32_t protected_slot = kNoSlot;           // the newest published message's slot, never written
+	Totals totals;
 	// Rate limits for the log, graphics thread only.
 	uint64_t skip_log_ns = 0; // when the last "skipped" warning was written
 	uint64_t skipped_full_unlogged = 0;
 	uint64_t skipped_displaced_unlogged = 0;
 	uint64_t skipped_failed_unlogged = 0;
+	uint64_t skipped_never_unlogged = 0;
 	uint64_t late_log_ns = 0; // when the last "late" line was written
 	uint64_t late_unlogged = 0;
 	uint64_t late_max_ns = 0; // the largest lateness since that line
@@ -87,8 +108,8 @@ struct FrameTap::Impl {
 	// Shared with the output thread (pop, frameEvent, withRing, loss).
 	std::mutex ring_mutex; // the graphics thread replaces or closes the ring only while holding it
 	RingInfo ring;         // written under ring_mutex; the graphics thread also reads it without
-	                       // the lock, which is safe because only that thread (or uninstall inside
-	                       // the graphics context) ever writes it
+	                       // the lock, which is safe because only that thread (or detach and
+	                       // uninstall inside the graphics context) ever writes it
 	FrameQueue queue;      // the graphics thread is the only producer, the output thread the consumer
 	HANDLE event = nullptr; // created before install, closed in the destructor
 	// Counters: written by the graphics thread, read from any thread. Each is an independent count,
@@ -96,17 +117,22 @@ struct FrameTap::Impl {
 	std::atomic<uint64_t> handoffs{0};
 	std::atomic<uint64_t> skipped{0};
 	std::atomic<uint64_t> late{0};
+	std::atomic<uint64_t> cancelled{0};
 	std::atomic<uint64_t> upstream_gaps{0};
+	std::atomic<uint32_t> pending_now{0}; // a copy of pending_count for pendingForCheck
 	std::atomic<bool> device_lost{false};
 
 	// Written by the owner thread, read by the graphics thread.
 	// detach increments epoch after removing the filter. TapFilterVideo stamps each pickup with the
-	// epoch it reads, and OnMainRendered cancels pending entries and discards a pickup whose epoch is
-	// not the current one. The filter of the old source cannot run after obs_source_filter_remove
+	// epoch it reads, and OnMainRendered discards a pickup whose epoch is not the current one (detach
+	// itself cancels the pending entries, inside the graphics context). The filter of the old source cannot run after obs_source_filter_remove
 	// returns, and a new source's filter is added only after the increment (same thread, and the
 	// release/acquire pair orders it), so a pickup stamped with the current epoch is always of the
 	// current source. This needs no new lock on the graphics thread's path.
 	std::atomic<uint32_t> epoch{0};
+	// The attached source's nominal frame interval, written by attachTo before the filter is added
+	// and read by the filter when it sees a new epoch.
+	std::atomic<uint64_t> nominal_interval_ns{0};
 	std::atomic<uint32_t> force_late{0}; // see forceLateCopiesForCheck
 
 	// Owner thread.
@@ -116,28 +142,47 @@ struct FrameTap::Impl {
 
 	Pending &pendingAt(uint32_t i) { return pending[(pending_first + i) % kMaxPending]; }
 
+	void appendPending(const Pending &entry)
+	{
+		pendingAt(pending_count) = entry; // behind any older pending frame
+		++pending_count;
+		slot_pending[entry.slot] = true;
+		pending_now.store(pending_count, std::memory_order_relaxed);
+	}
+
 	void dropOldestPending()
 	{
 		slot_pending[pendingAt(0).slot] = false;
 		pending_first = (pending_first + 1) % kMaxPending;
 		--pending_count;
+		pending_now.store(pending_count, std::memory_order_relaxed);
 	}
 
 	// Drops every frame still waiting for its copy, unpublished: its ring, device or source is gone.
-	// Not counted as skipped: the picture it belongs to is no longer shown anyway.
-	void cancelPending(const char *why)
+	// Counted as cancelled, not skipped: the picture it belongs to is no longer shown anyway. Returns
+	// the number dropped; the caller logs it (see logCancelled), outside the ring mutex.
+	uint32_t cancelPending()
 	{
 		const uint32_t count = pending_count;
 		while (pending_count)
 			dropOldestPending();
+		cancelled += count;
+		totals.cancelled += count;
+		return count;
+	}
+
+	static void logCancelled(uint32_t count, const char *why)
+	{
 		if (count)
-			blog(LOG_INFO, "YAVCU frame tap: %u frame(s) waiting for their GPU copy were dropped: %s", count,
+			blog(LOG_INFO, "YAVCU frame tap: %u frame(s) waiting for their GPU copy were cancelled: %s", count,
 			     why);
 	}
 
-	void closeRing() // caller holds ring_mutex, on the graphics thread or inside the graphics context
+	// The caller holds ring_mutex, on the graphics thread or inside the graphics context. Returns the
+	// number of pending frames cancelled, for the caller to log after unlocking.
+	uint32_t closeRing()
 	{
-		cancelPending("the ring was closed");
+		const uint32_t count = cancelPending();
 		bool had_textures = false;
 		for (uint32_t i = 0; i < kRingSlots; ++i) {
 			had_textures = had_textures || textures[i] != nullptr || ring.handles[i] != nullptr;
@@ -148,34 +193,42 @@ struct FrameTap::Impl {
 		}
 		ring.width = 0;
 		ring.height = 0;
+		protected_slot = kNoSlot;
 		// A queued message of the closed ring must no longer match the current generation.
 		if (had_textures)
 			++ring.generation;
+		return count;
 	}
 
 	void logSkips(uint64_t now)
 	{
 		blog(LOG_WARNING,
 		     "YAVCU frame tap: %llu frame(s) not published since the last warning: %llu because the queue had no "
-		     "room, %llu displaced by a newer frame while their GPU copy was late, %llu because the GPU copy failed",
-		     (unsigned long long)(skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged),
+		     "room, %llu displaced by a newer frame while their GPU copy was late, %llu because the GPU copy failed, "
+		     "%llu because the GPU copy never completed",
+		     (unsigned long long)(skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged +
+					  skipped_never_unlogged),
 		     (unsigned long long)skipped_full_unlogged, (unsigned long long)skipped_displaced_unlogged,
-		     (unsigned long long)skipped_failed_unlogged);
+		     (unsigned long long)skipped_failed_unlogged, (unsigned long long)skipped_never_unlogged);
 		skip_log_ns = now;
 		skipped_full_unlogged = 0;
 		skipped_displaced_unlogged = 0;
 		skipped_failed_unlogged = 0;
+		skipped_never_unlogged = 0;
 	}
 
 	bool hasUnloggedSkips() const
 	{
-		return skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged != 0;
+		return skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged +
+			       skipped_never_unlogged !=
+		       0;
 	}
 
 	// Counts a frame that was picked up but not published, and writes at most one warning a second.
 	void countSkip(SkipReason reason)
 	{
 		++skipped;
+		++totals.skipped;
 		switch (reason) {
 		case SkipReason::QueueFull:
 			++skipped_full_unlogged;
@@ -185,6 +238,9 @@ struct FrameTap::Impl {
 			break;
 		case SkipReason::CopyFailed:
 			++skipped_failed_unlogged;
+			break;
+		case SkipReason::NeverCompleted:
+			++skipped_never_unlogged;
 			break;
 		}
 		const uint64_t now = NowNs();
@@ -211,7 +267,22 @@ struct FrameTap::Impl {
 			logLate(now);
 	}
 
-	// Writes the counts the rate limits held back (uninstall, inside the graphics context).
+	void logTotals()
+	{
+		const Totals &t = totals;
+		blog(LOG_INFO,
+		     "YAVCU frame tap totals for this source: %llu frame(s) taken, %llu published on time, %llu late by one "
+		     "tick, %llu late by more, %llu skipped, %llu cancelled; longest on-time wait %.2f ms; on-time waits: "
+		     "%llu under 1 ms, %llu 1-2 ms, %llu 2-3 ms, %llu 3-4 ms, %llu 4-5 ms",
+		     (unsigned long long)t.taken, (unsigned long long)t.on_time, (unsigned long long)t.late_one,
+		     (unsigned long long)t.late_more, (unsigned long long)t.skipped, (unsigned long long)t.cancelled,
+		     (double)t.max_wait_ns / 1e6, (unsigned long long)t.wait_ms[0], (unsigned long long)t.wait_ms[1],
+		     (unsigned long long)t.wait_ms[2], (unsigned long long)t.wait_ms[3], (unsigned long long)t.wait_ms[4]);
+		totals = Totals{};
+	}
+
+	// Writes the counts the rate limits held back and the totals of the source's run. Called inside
+	// the graphics context: at detach (the end of a source's run) and at uninstall.
 	void flushLogs()
 	{
 		const uint64_t now = NowNs();
@@ -219,6 +290,8 @@ struct FrameTap::Impl {
 			logSkips(now);
 		if (late_unlogged)
 			logLate(now);
+		if (totals.taken || totals.skipped || totals.cancelled)
+			logTotals();
 	}
 
 	// Stops all copying and waiting for good: libobs rebuilds its device only from a display's
@@ -232,14 +305,22 @@ struct FrameTap::Impl {
 		blog(LOG_ERROR,
 		     "YAVCU frame tap: the graphics device was removed (reason 0x%08lX); no more frames are handed off",
 		     (unsigned long)reason);
-		std::lock_guard<std::mutex> lock(ring_mutex);
-		closeRing();
+		uint32_t count = 0;
+		{
+			std::lock_guard<std::mutex> lock(ring_mutex);
+			count = closeRing();
+		}
+		logCancelled(count, "the graphics device was removed");
 	}
 
 	void releaseDevice() // graphics context held, or libobs is shutting the device down
 	{
-		std::lock_guard<std::mutex> lock(ring_mutex);
-		closeRing();
+		uint32_t count = 0;
+		{
+			std::lock_guard<std::mutex> lock(ring_mutex);
+			count = closeRing();
+		}
+		logCancelled(count, "the graphics device was released");
 		for (ComPtr<ID3D11Query> &query : queries)
 			query.Reset();
 		context.Reset();
@@ -279,43 +360,52 @@ struct FrameTap::Impl {
 	{
 		if (textures[0] && ring.width == width && ring.height == height)
 			return true;
-		std::lock_guard<std::mutex> lock(ring_mutex);
-		closeRing();
-		D3D11_TEXTURE2D_DESC td = {};
-		td.Width = width;
-		td.Height = height;
-		td.MipLevels = 1;
-		td.ArraySize = 1;
-		td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-		td.SampleDesc.Count = 1;
-		td.Usage = D3D11_USAGE_DEFAULT;
-		td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-		td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED;
-		for (uint32_t i = 0; i < kRingSlots; ++i) {
-			ComPtr<IDXGIResource1> resource;
-			HANDLE handle = nullptr;
-			if (FAILED(device->CreateTexture2D(&td, nullptr, &textures[i])) ||
-			    FAILED(textures[i].As(&resource)) ||
-			    FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ, nullptr, &handle))) {
-				// Retried on every frame: log once per failing size.
-				if (failed_ring_width != width || failed_ring_height != height) {
-					blog(LOG_ERROR, "YAVCU frame tap: could not create shared texture %u (%ux%u)", i,
-					     width, height);
-					failed_ring_width = width;
-					failed_ring_height = height;
+		uint32_t cancelled_count = 0;
+		bool created = true;
+		{
+			std::lock_guard<std::mutex> lock(ring_mutex);
+			cancelled_count = closeRing();
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = width;
+			td.Height = height;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+			td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED;
+			for (uint32_t i = 0; i < kRingSlots && created; ++i) {
+				ComPtr<IDXGIResource1> resource;
+				HANDLE handle = nullptr;
+				if (FAILED(device->CreateTexture2D(&td, nullptr, &textures[i])) ||
+				    FAILED(textures[i].As(&resource)) ||
+				    FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ, nullptr,
+									&handle))) {
+					// Retried on every frame: log once per failing size.
+					if (failed_ring_width != width || failed_ring_height != height) {
+						blog(LOG_ERROR, "YAVCU frame tap: could not create shared texture %u (%ux%u)",
+						     i, width, height);
+						failed_ring_width = width;
+						failed_ring_height = height;
+					}
+					closeRing(); // nothing is pending any more
+					created = false;
+				} else {
+					ring.handles[i] = handle;
 				}
-				closeRing();
-				return false;
 			}
-			ring.handles[i] = handle;
+			if (created) {
+				ring.width = width;
+				ring.height = height;
+				++ring.generation;
+				next_slot = 0;
+				failed_ring_width = 0;
+				failed_ring_height = 0;
+			}
 		}
-		ring.width = width;
-		ring.height = height;
-		++ring.generation;
-		next_slot = 0;
-		failed_ring_width = 0;
-		failed_ring_height = 0;
-		return true;
+		logCancelled(cancelled_count, "the ring was replaced");
+		return created;
 	}
 
 	// Publishes a frame whose copy is complete. Room was reserved when the frame was taken.
@@ -335,24 +425,45 @@ struct FrameTap::Impl {
 			countSkip(SkipReason::QueueFull);
 			return;
 		}
+		protected_slot = entry.slot; // not written again while this is the newest published message
 		++handoffs;
 		SetEvent(event);
 		const uint64_t now = NowNs();
-		if (entry.issued_tick != tick)
+		const uint64_t ticks_late = tick - entry.issued_tick;
+		if (ticks_late == 0) {
+			const uint64_t wait = now - entry.issued_ns;
+			++totals.on_time;
+			if (wait > totals.max_wait_ns)
+				totals.max_wait_ns = wait;
+			// The wait ends at kOnTimeWaitNs; one that ends just past it is counted in the last bin.
+			const uint64_t bin = wait / 1'000'000ull;
+			++totals.wait_ms[bin < totals.wait_ms.size() ? bin : totals.wait_ms.size() - 1];
+		} else {
+			if (ticks_late == 1)
+				++totals.late_one;
+			else
+				++totals.late_more;
 			noteLate(now - entry.issued_ns, now);
+		}
 		// The tail of a stall: skips held back by the rate limit are written once frames flow again.
 		if (hasUnloggedSkips() && now - skip_log_ns >= kLogIntervalNs)
 			logSkips(now);
 	}
 
 	// Publishes the pending frames whose copies are complete, oldest first, and stops at the first
-	// one that is not. Returns false when the device was lost.
+	// one that is not. An entry issued more than one tick ago is polled with flags 0, so a driver that
+	// holds the copy back behind D3D11_ASYNC_GETDATA_DONOTFLUSH cannot keep it pending. Returns false
+	// when the device was lost.
 	bool publishReady(UINT flags)
 	{
 		while (pending_count) {
 			const Pending entry = pendingAt(0);
+			// The check's seam: a forced frame counts as incomplete until a newer frame is picked up.
+			if (entry.forced && entry.serial == seen_serial)
+				return true;
+			const UINT entry_flags = tick - entry.issued_tick > 1 ? 0 : flags;
 			BOOL done = FALSE;
-			const HRESULT hr = context->GetData(queries[entry.slot].Get(), &done, sizeof(done), flags);
+			const HRESULT hr = context->GetData(queries[entry.slot].Get(), &done, sizeof(done), entry_flags);
 			if (FAILED(hr)) {
 				if (FAILED(device->GetDeviceRemovedReason())) {
 					onDeviceLost();
@@ -362,8 +473,13 @@ struct FrameTap::Impl {
 				countSkip(SkipReason::CopyFailed);
 				continue;
 			}
-			if (hr != S_OK || !done)
-				return true;
+			if (hr != S_OK || !done) {
+				if (NowNs() - entry.issued_ns < kNeverCompletedNs)
+					return true;
+				dropOldestPending(); // the copy will not complete: stop waiting for it
+				countSkip(SkipReason::NeverCompleted);
+				continue;
+			}
 			dropOldestPending(); // the slot may be written again once its frame is published
 			publish(entry);
 		}
@@ -382,25 +498,17 @@ struct FrameTap::Impl {
 	// Estimates the frames libobs discarded before the filter saw them. An unbuffered async source
 	// keeps only its newest queued frame at each tick (the unbuffered branch of ready_async_frame in
 	// libobs/obs-source.c), so two capture frames inside one engine tick lose one without any counter
-	// moving. The estimate assumes a steady source rate: the frame interval is the smallest positive
-	// timestamp delta seen, and a delta of 1.5 intervals or more counts round(delta / interval) - 1
-	// missing frames. It is reset when the tap is attached to a source (a new epoch).
+	// moving. GapEstimator judges that from the capture timestamps; it starts over when the tap is
+	// attached to a source (a new epoch), with that source's nominal interval.
 	void countUpstreamGaps(uint64_t timestamp, uint32_t current_epoch)
 	{
 		if (current_epoch != gap_epoch) {
 			gap_epoch = current_epoch;
-			have_prev_ts = false;
-			frame_interval_ns = 0;
+			gaps.reset(nominal_interval_ns.load(std::memory_order_acquire));
 		}
-		if (have_prev_ts && timestamp > prev_capture_ts) {
-			const uint64_t delta = timestamp - prev_capture_ts;
-			if (frame_interval_ns == 0 || delta < frame_interval_ns)
-				frame_interval_ns = delta;
-			if (delta * 2 >= frame_interval_ns * 3)
-				upstream_gaps += (uint64_t)std::llround((double)delta / (double)frame_interval_ns) - 1;
-		}
-		prev_capture_ts = timestamp;
-		have_prev_ts = true;
+		const uint64_t missing = gaps.onFrame(timestamp);
+		if (missing)
+			upstream_gaps += missing;
 	}
 };
 
@@ -447,15 +555,20 @@ void OnMainRendered(void *param)
 		return;
 	}
 	const uint32_t epoch = d->epoch.load(std::memory_order_acquire);
-	if (epoch != d->render_epoch) {
-		d->render_epoch = epoch;
-		d->cancelPending("the tap was detached from its source");
-	}
 	if (d->device && FAILED(d->device->GetDeviceRemovedReason())) {
 		d->onDeviceLost();
 		d->sent_serial = d->seen_serial;
 		return;
 	}
+	gs_texture_t *main = obs_get_main_texture();
+	ID3D11Texture2D *src = main ? static_cast<ID3D11Texture2D *>(gs_texture_get_obj(main)) : nullptr;
+	D3D11_TEXTURE2D_DESC sd = {};
+	if (src)
+		src->GetDesc(&sd);
+	// The canvas changed size: the pending frames belong to a ring that is about to be replaced, so
+	// they are cancelled instead of published into it.
+	if (d->pending_count && src && (sd.Width != d->ring.width || sd.Height != d->ring.height))
+		FrameTap::Impl::logCancelled(d->cancelPending(), "the canvas changed size");
 	// Late copies of earlier ticks first, so frames leave in pickup order.
 	if (!d->publishReady(D3D11_ASYNC_GETDATA_DONOTFLUSH)) {
 		d->sent_serial = d->seen_serial;
@@ -468,14 +581,8 @@ void OnMainRendered(void *param)
 		d->sent_serial = d->seen_serial; // picked up from a source the tap has been detached from
 		return;
 	}
-	gs_texture_t *main = obs_get_main_texture();
-	if (!main)
-		return;
-	ID3D11Texture2D *src = static_cast<ID3D11Texture2D *>(gs_texture_get_obj(main));
 	if (!src || !d->ensureDevice())
 		return;
-	D3D11_TEXTURE2D_DESC sd;
-	src->GetDesc(&sd);
 	if (!d->ensureRing(sd.Width, sd.Height)) // a new ring cancels every pending frame
 		return;
 	d->sent_serial = d->seen_serial; // handled: not retried on the next tick
@@ -493,9 +600,10 @@ void OnMainRendered(void *param)
 		d->countSkip(SkipReason::Displaced);
 	}
 
-	// At most kMaxPending - 1 slots are pending here, so a free one is always found.
+	// At most kMaxPending - 1 slots are pending here and one more is protected, so at least two of
+	// the kRingSlots are free and the search ends.
 	uint32_t slot = d->next_slot;
-	while (d->slot_pending[slot])
+	while (d->slot_pending[slot] || slot == d->protected_slot)
 		slot = (slot + 1) % kRingSlots;
 	d->next_slot = (slot + 1) % kRingSlots;
 	d->context->CopyResource(d->textures[slot].Get(), src);
@@ -512,12 +620,12 @@ void OnMainRendered(void *param)
 	entry.pickup_ns = d->pickup_ns;
 	entry.issued_ns = NowNs();
 	entry.issued_tick = d->tick;
-	d->pendingAt(d->pending_count) = entry; // behind any older pending frame
-	++d->pending_count;
-	d->slot_pending[slot] = true;
+	entry.forced = d->takeForcedLate();
+	d->appendPending(entry);
+	++d->totals.taken;
 
-	if (d->takeForcedLate())
-		return; // the check's seam: the first poll counts as "not complete"
+	if (entry.forced)
+		return; // the check's seam: no on-time wait
 	// Wait briefly for the copy, so the other device reads a complete frame. Event queries on one
 	// context complete in submission order, so the older pending frames are done by then too.
 	const uint64_t deadline = entry.issued_ns + kOnTimeWaitNs;
@@ -574,6 +682,7 @@ IFrameSource::SourceLoss FrameTap::loss() const
 	SourceLoss loss;
 	loss.skipped = d->skipped.load();
 	loss.late = d->late.load();
+	loss.cancelled = d->cancelled.load();
 	loss.upstream_gaps = d->upstream_gaps.load();
 	loss.device_lost = d->device_lost.load();
 	return loss;
@@ -614,6 +723,11 @@ void FrameTap::forceLateCopiesForCheck(uint32_t count)
 	d->force_late.store(count);
 }
 
+uint32_t FrameTap::pendingForCheck() const
+{
+	return d->pending_now.load(std::memory_order_relaxed);
+}
+
 void FrameTap::install()
 {
 	if (d->installed)
@@ -623,6 +737,9 @@ void FrameTap::install()
 		blog(LOG_ERROR, "YAVCU frame tap: not installed, the frame event does not exist");
 		return; // installed() stays false
 	}
+	// No graphics thread runs the callbacks yet, so this state can be reset here.
+	d->device_lost = false;
+	d->totals = Impl::Totals{};
 	g_tap = d.get();
 
 	obs_source_info info = {};
@@ -670,11 +787,14 @@ void FrameTap::uninstall()
 	d->installed = false;
 }
 
-void FrameTap::attachTo(void *source)
+void FrameTap::attachTo(void *source, uint64_t nominal_interval_ns)
 {
 	detach(); // also starts a new epoch, which resets the upstream gap estimate
 	if (!d->filter || !source)
 		return;
+	// Read by the filter at its first frame of the new epoch. obs_source_filter_add takes the filter
+	// mutex that the tick holds while it runs the filters, which also orders this store before it.
+	d->nominal_interval_ns.store(nominal_interval_ns, std::memory_order_release);
 	d->attached = static_cast<obs_source_t *>(source);
 	obs_source_filter_add(d->attached, d->filter);
 }
@@ -686,14 +806,17 @@ void FrameTap::detach()
 	if (d->attached && d->filter)
 		obs_source_filter_remove(d->attached, d->filter);
 	d->attached = nullptr;
-	// A new epoch: the graphics thread cancels its pending frames and discards a pickup of the old
-	// source (see Impl::epoch). Entering the graphics context then waits for a rendered callback that
-	// read the old epoch before the increment, so when detach returns nothing of the old source can
-	// still be published. The graphics thread takes no new lock for this: libobs holds the graphics
-	// context around the rendered callback anyway.
+	// A new epoch: the graphics thread discards a pickup of the old source (see Impl::epoch).
+	// Entering the graphics context then waits for a rendered callback that read the old epoch before
+	// the increment; inside it the pending frames of the old source are cancelled and the source's
+	// totals written, so when detach returns nothing of the old source can still be published. The
+	// graphics thread takes no new lock for this: libobs holds the graphics context around both of
+	// the tap's callbacks anyway.
 	d->epoch.fetch_add(1, std::memory_order_release);
 	if (d->installed) {
 		obs_enter_graphics();
+		Impl::logCancelled(d->cancelPending(), "the tap was detached from its source");
+		d->flushLogs();
 		obs_leave_graphics();
 	}
 }
