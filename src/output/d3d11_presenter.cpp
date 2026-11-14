@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "output/d3d11_presenter.h"
+#include <d3dcompiler.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include "core/geometry.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace yavcu {
+namespace {
+
+// One triangle that covers the viewport; the picture is sampled with bilinear filtering.
+const char kShader[] = R"(
+struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+VSOut vs(uint id : SV_VertexID)
+{
+	VSOut o;
+	o.uv = float2((id << 1) & 2, id & 2);
+	o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+	return o;
+}
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+float4 ps(VSOut i) : SV_Target { return float4(tex.Sample(smp, i.uv).rgb, 1); }
+)";
+
+bool Fail(std::string *error, const char *what, HRESULT hr)
+{
+	if (error) {
+		char text[256];
+		snprintf(text, sizeof(text), "%s (0x%08lx)", what, (unsigned long)hr);
+		*error = text;
+	}
+	return false;
+}
+
+} // namespace
+
+void D3D11Presenter::releaseAll()
+{
+	if (context_) {
+		context_->ClearState();
+		// Destroys released objects now, so a new swap chain can be created on the same window.
+		context_->Flush();
+	}
+	target_.Reset();
+	frame_view_.Reset();
+	frame_.Reset();
+	for (auto &t : ring_)
+		t.Reset();
+	sampler_.Reset();
+	ps_.Reset();
+	vs_.Reset();
+	swap_.Reset();
+	context_.Reset();
+	device1_.Reset();
+	device_.Reset();
+	frame_w_ = frame_h_ = back_w_ = back_h_ = 0;
+	have_frame_ = false;
+	tearing_ = false;
+	swap_flags_ = 0;
+}
+
+bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
+{
+	releaseAll();
+	HWND hwnd = static_cast<HWND>(hwnd_ptr);
+
+	ComPtr<IDXGIFactory2> factory;
+	HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+	if (FAILED(hr))
+		return Fail(error, "Could not create the DXGI factory", hr);
+	// libobs renders on adapter 0; shared textures need the same adapter.
+	ComPtr<IDXGIAdapter1> adapter;
+	hr = factory->EnumAdapters1(0, &adapter);
+	if (FAILED(hr))
+		return Fail(error, "No graphics adapter was found", hr);
+
+	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+	hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
+			       2, D3D11_SDK_VERSION, &device_, nullptr, &context_);
+	if (FAILED(hr))
+		return Fail(error, "Could not create the Direct3D 11 device", hr);
+	hr = device_.As(&device1_);
+	if (FAILED(hr))
+		return Fail(error, "Direct3D 11.1 is not available", hr);
+
+	ComPtr<IDXGIFactory5> factory5;
+	BOOL allow_tearing = FALSE;
+	if (SUCCEEDED(factory.As(&factory5)) &&
+	    SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow_tearing,
+						    sizeof(allow_tearing))))
+		tearing_ = allow_tearing != FALSE;
+	swap_flags_ = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+
+	RECT rc = {};
+	GetClientRect(hwnd, &rc);
+	DXGI_SWAP_CHAIN_DESC1 sd = {};
+	sd.Width = (UINT)std::max<LONG>(rc.right - rc.left, 8);
+	sd.Height = (UINT)std::max<LONG>(rc.bottom - rc.top, 8);
+	sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	sd.SampleDesc.Count = 1;
+	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+	sd.BufferCount = 2;
+	sd.Scaling = DXGI_SCALING_STRETCH;
+	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+	sd.Flags = swap_flags_;
+	hr = factory->CreateSwapChainForHwnd(device_.Get(), hwnd, &sd, nullptr, nullptr, &swap_);
+	if (FAILED(hr))
+		return Fail(error, "Could not create the swap chain", hr);
+	factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+
+	ComPtr<ID3DBlob> vs_blob, ps_blob, messages;
+	hr = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vs_blob,
+			&messages);
+	if (FAILED(hr))
+		return Fail(error, "Could not compile the vertex shader", hr);
+	hr = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &ps_blob,
+			&messages);
+	if (FAILED(hr))
+		return Fail(error, "Could not compile the pixel shader", hr);
+	hr = device_->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), nullptr, &vs_);
+	if (FAILED(hr))
+		return Fail(error, "Could not create the vertex shader", hr);
+	hr = device_->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr, &ps_);
+	if (FAILED(hr))
+		return Fail(error, "Could not create the pixel shader", hr);
+
+	D3D11_SAMPLER_DESC smp = {};
+	smp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	smp.MaxLOD = D3D11_FLOAT32_MAX;
+	hr = device_->CreateSamplerState(&smp, &sampler_);
+	if (FAILED(hr))
+		return Fail(error, "Could not create the sampler", hr);
+
+	if (!createTarget())
+		return Fail(error, "Could not create the render target", E_FAIL);
+	return true;
+}
+
+bool D3D11Presenter::createTarget()
+{
+	ComPtr<ID3D11Texture2D> back;
+	if (FAILED(swap_->GetBuffer(0, IID_PPV_ARGS(&back))))
+		return false;
+	D3D11_TEXTURE2D_DESC desc;
+	back->GetDesc(&desc);
+	back_w_ = desc.Width;
+	back_h_ = desc.Height;
+	return SUCCEEDED(device_->CreateRenderTargetView(back.Get(), nullptr, &target_));
+}
+
+bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
+{
+	if (!device1_)
+		return false;
+	for (auto &t : ring_)
+		t.Reset();
+	for (uint32_t i = 0; i < kRingSlots; ++i) {
+		const HRESULT hr =
+			device1_->OpenSharedResource1(static_cast<HANDLE>(ring.handles[i]), IID_PPV_ARGS(&ring_[i]));
+		if (FAILED(hr)) {
+			for (auto &t : ring_)
+				t.Reset();
+			return Fail(error, "Could not open a shared frame texture", hr);
+		}
+	}
+	if (!frame_ || frame_w_ != ring.width || frame_h_ != ring.height) {
+		frame_view_.Reset();
+		frame_.Reset();
+		have_frame_ = false;
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = ring.width;
+		td.Height = ring.height;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		HRESULT hr = device_->CreateTexture2D(&td, nullptr, &frame_);
+		if (FAILED(hr))
+			return Fail(error, "Could not create the frame texture", hr);
+		hr = device_->CreateShaderResourceView(frame_.Get(), nullptr, &frame_view_);
+		if (FAILED(hr)) {
+			frame_.Reset();
+			return Fail(error, "Could not create the frame texture view", hr);
+		}
+		frame_w_ = ring.width;
+		frame_h_ = ring.height;
+	}
+	return true;
+}
+
+bool D3D11Presenter::acquire(uint32_t slot)
+{
+	if (slot >= kRingSlots || !ring_[slot] || !frame_)
+		return false;
+	context_->CopyResource(frame_.Get(), ring_[slot].Get());
+	have_frame_ = true;
+	return true;
+}
+
+bool D3D11Presenter::present(const PresentParams &params)
+{
+	if (!swap_)
+		return false;
+	if (!target_ && !createTarget())
+		return false;
+	const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+	context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
+	context_->ClearRenderTargetView(target_.Get(), black);
+	if (have_frame_) {
+		const Rect r = FitRect((int)frame_w_, (int)frame_h_, (int)back_w_, (int)back_h_, params.keep_aspect);
+		if (r.w > 0 && r.h > 0) {
+			D3D11_VIEWPORT vp = {(float)r.x, (float)r.y, (float)r.w, (float)r.h, 0.0f, 1.0f};
+			context_->RSSetViewports(1, &vp);
+			context_->IASetInputLayout(nullptr);
+			context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			context_->VSSetShader(vs_.Get(), nullptr, 0);
+			context_->PSSetShader(ps_.Get(), nullptr, 0);
+			context_->PSSetShaderResources(0, 1, frame_view_.GetAddressOf());
+			context_->PSSetSamplers(0, 1, sampler_.GetAddressOf());
+			context_->Draw(3, 0);
+		}
+	}
+	const bool tear = !params.vsync && tearing_;
+	const HRESULT hr = swap_->Present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	return SUCCEEDED(hr);
+}
+
+bool D3D11Presenter::resize(uint32_t width, uint32_t height)
+{
+	if (!swap_)
+		return false;
+	if (!width || !height)
+		return true;
+	context_->OMSetRenderTargets(0, nullptr, nullptr);
+	target_.Reset();
+	if (FAILED(swap_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, swap_flags_)))
+		return false;
+	return createTarget();
+}
+
+bool D3D11Presenter::readPixel(uint32_t x, uint32_t y, uint8_t bgra[4])
+{
+	if (!frame_ || !have_frame_ || x >= frame_w_ || y >= frame_h_)
+		return false;
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = 1;
+	td.Height = 1;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_STAGING;
+	td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	ComPtr<ID3D11Texture2D> staging;
+	if (FAILED(device_->CreateTexture2D(&td, nullptr, &staging)))
+		return false;
+	const D3D11_BOX box = {x, y, 0, x + 1, y + 1, 1};
+	context_->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, frame_.Get(), 0, &box);
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+		return false;
+	std::memcpy(bgra, mapped.pData, 4);
+	context_->Unmap(staging.Get(), 0);
+	return true;
+}
+
+} // namespace yavcu

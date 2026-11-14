@@ -17,3 +17,20 @@ add_library(yavcu_engine STATIC
   engine/frame_tap.h engine/frame_tap.cpp)
 target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 dxgi)
 yavcu_common(yavcu_engine)
+add_library(yavcu_output STATIC
+  output/presenter.h
+  output/d3d11_presenter.h output/d3d11_presenter.cpp
+  output/monitor.h output/monitor.cpp
+  output/output_stage.h output/output_stage.cpp)
+target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 dxgi d3dcompiler)
+yavcu_common(yavcu_output)
+
+add_executable(yavcu
+  app/main.cpp
+  app/selftest.h app/selftest.cpp)
+target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output)
+# A GUI program whose entry point is the ordinary main().
+target_link_options(yavcu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+yavcu_common(yavcu)
+set_target_properties(yavcu PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${YAVCU_DIST}/bin/64bit")

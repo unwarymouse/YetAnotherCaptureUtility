@@ -17,3 +17,6 @@ yavcu_common(yavcu_engine_check)
 set_target_properties(yavcu_engine_check PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${YAVCU_DIST}/bin/64bit")
 add_test(NAME engine COMMAND yavcu_engine_check WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+add_test(NAME selftest
+  COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-report.txt"
+  WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
