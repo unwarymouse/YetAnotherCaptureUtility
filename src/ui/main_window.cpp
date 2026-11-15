@@ -8,6 +8,7 @@
 #include <QContextMenuEvent>
 #include <QDataStream>
 #include <QDesktopServices>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLabel>
@@ -18,8 +19,8 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleHints>
-#include <QToolBar>
 #include <QUrl>
+#include <QVBoxLayout>
 #include <QWindow>
 #include <algorithm>
 #include <cstdlib>
@@ -28,10 +29,10 @@
 #include "core/capture_defaults.h"
 #include "core/capture_text.h"
 #include "core/clock.h"
+#include "core/crop.h"
 #include "core/display_choice.h"
 #include "core/frame_message.h"
 #include "core/geometry.h"
-#include "core/crop.h"
 #include "core/sound_device.h"
 #include "core/status_text.h"
 #include "engine/engine.h"
@@ -39,6 +40,7 @@
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
 #include "ui/device_dialog.h"
+#include "ui/flow_layout.h"
 #include "ui/sync_offset_dialog.h"
 #include "ui/theme.h"
 #include "ui/video_widget.h"
@@ -115,7 +117,14 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	if (show_without_activating)
 		setAttribute(Qt::WA_ShowWithoutActivating);
 
-	stack_ = new QStackedWidget(this);
+	// The central widget holds the picture stack and, below it, the advanced status bar (added in
+	// buildAdvancedStatusBar). It is made the central widget here, before the video widget's native
+	// window is created for the output stage, so no native window is reparented later.
+	QWidget *central = new QWidget(this);
+	QVBoxLayout *central_layout = new QVBoxLayout(central);
+	central_layout->setContentsMargins(0, 0, 0, 0);
+	central_layout->setSpacing(0);
+	stack_ = new QStackedWidget(central);
 	stack_->setObjectName(QStringLiteral("pictureStack"));
 	message_ = new QLabel(tr("Starting the capture..."), stack_);
 	message_->setObjectName(QStringLiteral("captureMessage"));
@@ -131,7 +140,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	video_->setFocusPolicy(Qt::ClickFocus);
 	stack_->addWidget(message_);
 	stack_->addWidget(video_);
-	setCentralWidget(stack_);
+	central_layout->addWidget(stack_, 1);
+	setCentralWidget(central);
 	focusCurrentPage(); // the message page is shown first
 
 	buildMenus();
@@ -458,22 +468,24 @@ void MainWindow::buildStatusBar()
 	framegen_label_->setText(QStringLiteral("Frame gen: off"));
 }
 
-// The advanced status bar: a tool bar above the status bar, one label per figure. It is not movable and
-// not floatable, and its own context menu is prevented (so the user cannot hide it from there); the window's
-// context menu lists the menus only. View > Advanced Status Bar is the one way to show and hide it.
+// The advanced status bar: a frame below the picture, one label per figure, in a layout that wraps onto
+// more rows in a narrow window, so every figure stays visible. The frame takes its height from the
+// picture area. The user cannot move it, and its own context menu is prevented; View > Advanced Status
+// Bar is the one way to show and hide it.
 void MainWindow::buildAdvancedStatusBar()
 {
-	advanced_bar_ = new QToolBar(tr("Advanced status"), this);
+	advanced_bar_ = new QFrame(centralWidget());
 	advanced_bar_->setObjectName(QStringLiteral("advancedStatusBar"));
-	advanced_bar_->setMovable(false);
-	advanced_bar_->setFloatable(false);
 	advanced_bar_->setContextMenuPolicy(Qt::PreventContextMenu);
 	advanced_bar_->setFocusPolicy(Qt::NoFocus);
-	auto make = [this](const QString &text, const QString &description) {
-		QLabel *label = new QLabel(text, this);
+	QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+	policy.setHeightForWidth(true);
+	advanced_bar_->setSizePolicy(policy);
+	FlowLayout *flow = new FlowLayout(advanced_bar_);
+	auto make = [this, flow](const QString &text, const QString &description) {
+		QLabel *label = new QLabel(text, advanced_bar_);
 		label->setAccessibleDescription(description);
-		label->setContentsMargins(6, 0, 6, 0);
-		advanced_bar_->addWidget(label);
+		flow->addWidget(label);
 		return label;
 	};
 	adv_to_screen_ = make(QStringLiteral("To screen --"), tr("Time from capture pickup to the monitor, last 2 seconds"));
@@ -487,7 +499,7 @@ void MainWindow::buildAdvancedStatusBar()
 	adv_crop_ = make(QStringLiteral("Crop off"), tr("Pixels cropped from each edge"));
 	adv_late_ = make(QStringLiteral("Late 0"), tr("Frames whose copy arrived late since the capture started"));
 	adv_unseen_ = make(QStringLiteral("Unseen 0"), tr("Presents whose time on the screen could not be measured, last 2 seconds"));
-	addToolBar(Qt::BottomToolBarArea, advanced_bar_);
+	static_cast<QVBoxLayout *>(centralWidget()->layout())->addWidget(advanced_bar_);
 	advanced_bar_->setVisible(settings_.advanced_status_bar);
 	advanced_timer_.setInterval(2000);
 	connect(&advanced_timer_, &QTimer::timeout, this, &MainWindow::readAdvancedDisplayFigures);
@@ -509,7 +521,7 @@ void MainWindow::stopAdvancedCycle()
 	// The figures of the cycle are not shown again when the bar returns before the first new one.
 	adv_to_screen_->setText(QString::fromStdString(ToScreenText(0.0, 0)));
 	adv_jitter_->setText(QString::fromStdString(ScreenJitterText(0.0, 0)));
-	adv_unseen_->setText(QString::fromStdString(UnseenText(0)));
+	adv_unseen_->setText(QString::fromStdString(UnseenText(0, 0)));
 }
 
 // Every 2 seconds: shows the display figures gathered since the last time, then turns display timing on
@@ -518,10 +530,12 @@ void MainWindow::readAdvancedDisplayFigures()
 {
 	if (!stage_ || !settings_.advanced_status_bar)
 		return;
+	// The read and the restart below are two calls, so the few frames shown between them belong to neither
+	// period. Nothing is counted twice.
 	const StatsSnapshot s = stage_->stats();
 	adv_to_screen_->setText(QString::fromStdString(ToScreenText(s.display_delay_ms, s.displayed)));
 	adv_jitter_->setText(QString::fromStdString(ScreenJitterText(s.display_jitter_ms, s.displayed)));
-	adv_unseen_->setText(QString::fromStdString(UnseenText(s.display_missed)));
+	adv_unseen_->setText(QString::fromStdString(UnseenText(s.display_missed, s.displayed)));
 	stage_->setDisplayTiming(true);
 }
 
@@ -575,7 +589,8 @@ void MainWindow::applyDefaultGeometry(QScreen *screen)
 	const int frame_w = frame.left() + frame.right();
 	const int frame_h = frame.top() + frame.bottom();
 	// Menu bar and status bar take height from the client area; the picture area gets the rest.
-	const int bars_h = menuBar()->sizeHint().height() + (settings_.show_status_bar ? statusBar()->sizeHint().height() : 0);
+	const int bars_h = menuBar()->sizeHint().height() + (settings_.show_status_bar ? statusBar()->sizeHint().height() : 0) +
+			   (settings_.advanced_status_bar ? advanced_bar_->sizeHint().height() : 0);
 	const int max_picture_w = available.width() * 9 / 10 - frame_w;
 	const int max_picture_h = available.height() * 9 / 10 - frame_h - bars_h;
 	// 1280x720, made smaller in its own aspect ratio when the screen is too small.
@@ -1134,6 +1149,10 @@ void MainWindow::setZoom(int percent)
 	const qreal ratio = devicePixelRatioF();
 	const QSize target(qRound(zoomed.w / ratio), qRound(zoomed.h / ratio));
 	QSize wanted = size() + (target - stack_->size());
+	// The advanced status bar's height depends on the width: its height at the new width comes on top of
+	// the picture, instead of what it has now.
+	if (advanced_bar_->isVisible())
+		wanted.rheight() += advanced_bar_->heightForWidth(wanted.width()) - advanced_bar_->height();
 	// The window stays within the available area of its screen: as large as it allows, and moved
 	// back onto it where the new size would reach past an edge.
 	if (const QScreen *screen = this->screen()) {

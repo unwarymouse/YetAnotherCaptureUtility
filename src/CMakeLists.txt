@@ -51,6 +51,7 @@ add_executable(yavcu
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
+  ui/flow_layout.h ui/flow_layout.cpp
   ui/main_window.h ui/main_window.cpp
   ui/device_dialog.h ui/device_dialog.cpp
   ui/sync_offset_dialog.h ui/sync_offset_dialog.cpp

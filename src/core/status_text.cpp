@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/status_text.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -7,7 +8,8 @@ namespace yavcu {
 
 namespace {
 
-// printf into a std::string.
+// printf into a std::string, for whole numbers only: the decimal texts are built by hand below, so no
+// text depends on the process locale.
 template<typename... Args> std::string Format(const char *format, Args... args)
 {
 	char buffer[96];
@@ -15,48 +17,81 @@ template<typename... Args> std::string Format(const char *format, Args... args)
 	return buffer;
 }
 
+// The largest value that is printed; a larger one is shown as this.
+constexpr double kLargest = 9999.0;
+
+// A figure that can be shown: finite and not negative.
+bool Measurable(double value)
+{
+	return std::isfinite(value) && value >= 0.0;
+}
+
+// "12" for 12.4: rounded to whole numbers, clamped.
+std::string Whole(double value)
+{
+	return std::to_string(std::llround(std::min(value, kLargest)));
+}
+
+// "12.4": rounded to tenths with integer arithmetic, so the separator is always a point.
+std::string Tenths(double value)
+{
+	const long long tenths = std::llround(std::min(value, kLargest) * 10.0);
+	return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
+}
+
+// "30.00": rounded to hundredths, the same way.
+std::string Hundredths(double value)
+{
+	const long long hundredths = std::llround(std::min(value, kLargest) * 100.0);
+	const long long fraction = hundredths % 100;
+	return std::to_string(hundredths / 100) + "." + (fraction < 10 ? "0" : "") + std::to_string(fraction);
+}
+
 } // namespace
 
 std::string ToScreenText(double display_delay_ms, uint64_t displayed)
 {
-	if (displayed == 0 || display_delay_ms <= 0.0)
+	if (displayed == 0 || !Measurable(display_delay_ms) || display_delay_ms <= 0.0)
 		return "To screen --";
-	return Format("To screen %.0f ms", display_delay_ms);
+	return "To screen " + Whole(display_delay_ms) + " ms";
 }
 
 std::string ScreenJitterText(double jitter_ms, uint64_t displayed)
 {
-	if (displayed < 3)
+	if (displayed < 3 || !Measurable(jitter_ms))
 		return "Jitter --";
-	return Format("Jitter %.1f ms", jitter_ms);
+	return "Jitter " + Tenths(jitter_ms) + " ms";
 }
 
 std::string CaptureRateText(uint64_t capture_interval_ns)
 {
 	if (capture_interval_ns == 0)
 		return "In --";
-	return Format("In %.2f fps", 1e9 / (double)capture_interval_ns);
+	return "In " + Hundredths(1e9 / (double)capture_interval_ns) + " fps";
 }
 
 std::string MonitorText(double refresh_hz)
 {
-	if (!(refresh_hz > 0.0))
+	if (!Measurable(refresh_hz) || refresh_hz <= 0.0)
 		return "Monitor --";
-	return Format("Monitor %.0f Hz", refresh_hz);
+	return "Monitor " + Whole(refresh_hz) + " Hz";
 }
 
 std::string ScaleText(int shown_width, int cropped_source_width)
 {
 	if (shown_width <= 0 || cropped_source_width <= 0)
 		return "Scale --";
-	return Format("Scale %.0f %%", 100.0 * shown_width / cropped_source_width);
+	const long long percent = (100LL * shown_width + cropped_source_width / 2) / cropped_source_width;
+	return "Scale " + std::to_string(percent) + " %";
 }
 
 std::string GeneratorText(bool generating, double generate_ms)
 {
 	if (!generating)
 		return "Gen off";
-	return Format("Gen %.1f ms", generate_ms);
+	if (!Measurable(generate_ms))
+		return "Gen --";
+	return "Gen " + Tenths(generate_ms) + " ms";
 }
 
 std::string AudioDelayText(int delay_ms)
@@ -85,8 +120,10 @@ std::string LateText(uint64_t late)
 	return Format("Late %llu", (unsigned long long)late);
 }
 
-std::string UnseenText(uint64_t display_missed)
+std::string UnseenText(uint64_t display_missed, uint64_t displayed)
 {
+	if (displayed == 0)
+		return "Unseen --";
 	return Format("Unseen %llu", (unsigned long long)display_missed);
 }
 

@@ -67,8 +67,9 @@ fail with it. Find the cause before the next plan relies on these checks.
     (generator ms per frame, or off), Audio (the delay applied to the sound, signed), VSync (on, off, or "on
     (frame gen)" when frame generation forces it), Crop, Late (late copies since the capture started) and
     Unseen (presents whose screen time could not be measured). To screen, Jitter and Unseen are figures of
-    the last 2 seconds (shown "--" until the first 2 seconds are over); the others update every poll. While
-    the bar is on it turns the display polling of the output stage on (and off again when it is hidden).
+    the last 2 seconds (shown "--" for the first 2 seconds); the others update every poll. The display
+    polling of the output stage runs while the setting is on, also in fullscreen, where the bar is not
+    shown. The bar wraps onto more lines in a narrow window and takes its height from the picture area.
     Hidden in fullscreen, like the status bar; messages "Advanced status bar on" / "off".
   - Video (Alt+D): Frame Generation (submenu), Keep Aspect Ratio, VSync, Crop... (see the next
     section).

@@ -36,13 +36,13 @@ Date: 2026-11-15. Two requests of the owner, in their words: "the app doesn't ne
 | VSync | `VSync on` / `VSync off` | the setting; `VSync on (frame gen)` when frame generation forces it while the setting is off |
 | Crop | `Crop off` / `Crop T0 B0 L256 R256` | the crop setting |
 | Late | `Late 35` | frames whose copy arrived late since the capture started |
-| Missed | `Unseen 2` | presents whose time on the screen could not be measured, last 2 seconds |
+| Missed | `Unseen 2` | presents whose time on the screen could not be measured, counted over the last 2 seconds; `Unseen --` before the first figure |
 
 - The existing six status fields do not change.
 
 ### In the code
 - Pure text building in `core/status_text.h/.cpp`: one function per field taking plain numbers, unit tested (rounding, the `--` cases, the sign of the audio delay, the crop text).
-- The bar is a `QToolBar` (not movable, not floatable, no context menu entry) in the bottom tool bar area with one `QLabel` per field, object name `advancedStatusBar`; each label has an accessible description as the status fields have.
+- The bar is a `QFrame` (no context menu) below the picture area in the central widget, with one `QLabel` per field in a wrapping `FlowLayout` (the bar takes more rows in a narrow window), object name `advancedStatusBar`; each label has an accessible description as the status fields have.
 - While the bar is on, the window turns the output stage's display timing on (`OutputStage::setDisplayTiming(true)`) and, every 2 seconds, reads the display figures and turns it on again, which starts them afresh: the figures are those of the last 2 seconds. While it is off, display timing is off and nothing is polled (as today). The checks' own use of display timing (`setDisplayTimingForCheck`) must not be disturbed: the 2-second cycle runs only while the bar is on, and the UI check turns the bar on only inside its own section.
 - `QStringList MainWindow::advancedStatusTexts() const` for the checks.
 

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "check.h"
+#include <clocale>
+#include <cmath>
+#include <limits>
+#include <string>
 #include "core/status_text.h"
 
 using namespace yavcu;
@@ -76,6 +80,58 @@ TEST(status_late_and_unseen_text)
 {
 	CHECK_EQ(LateText(35), std::string("Late 35"));
 	CHECK_EQ(LateText(0), std::string("Late 0"));
-	CHECK_EQ(UnseenText(2), std::string("Unseen 2"));
-	CHECK_EQ(UnseenText(0), std::string("Unseen 0"));
+	CHECK_EQ(UnseenText(2, 100), std::string("Unseen 2"));
+	CHECK_EQ(UnseenText(0, 100), std::string("Unseen 0"));
+	CHECK_EQ(UnseenText(2, 0), std::string("Unseen --"));
+	CHECK_EQ(UnseenText(0, 0), std::string("Unseen --"));
+}
+
+TEST(status_not_measurable_figures_print_no_figure)
+{
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const double inf = std::numeric_limits<double>::infinity();
+	CHECK_EQ(ToScreenText(nan, 100), std::string("To screen --"));
+	CHECK_EQ(ToScreenText(inf, 100), std::string("To screen --"));
+	CHECK_EQ(ToScreenText(-5.0, 100), std::string("To screen --"));
+	CHECK_EQ(ScreenJitterText(nan, 50), std::string("Jitter --"));
+	CHECK_EQ(ScreenJitterText(inf, 50), std::string("Jitter --"));
+	CHECK_EQ(ScreenJitterText(-0.5, 50), std::string("Jitter --"));
+	CHECK_EQ(MonitorText(nan), std::string("Monitor --"));
+	CHECK_EQ(MonitorText(inf), std::string("Monitor --"));
+	CHECK_EQ(MonitorText(-60.0), std::string("Monitor --"));
+	CHECK_EQ(GeneratorText(true, nan), std::string("Gen --"));
+	CHECK_EQ(GeneratorText(true, inf), std::string("Gen --"));
+	CHECK_EQ(GeneratorText(true, -1.0), std::string("Gen --"));
+	CHECK_EQ(GeneratorText(false, nan), std::string("Gen off"));
+}
+
+TEST(status_huge_figures_are_clamped)
+{
+	CHECK_EQ(ToScreenText(1e30, 100), std::string("To screen 9999 ms"));
+	CHECK_EQ(ToScreenText(10000.0, 100), std::string("To screen 9999 ms"));
+	CHECK_EQ(ScreenJitterText(1e30, 50), std::string("Jitter 9999.0 ms"));
+	CHECK_EQ(MonitorText(1e30), std::string("Monitor 9999 Hz"));
+	CHECK_EQ(GeneratorText(true, 1e30), std::string("Gen 9999.0 ms"));
+	CHECK_EQ(CaptureRateText(1), std::string("In 9999.00 fps"));
+}
+
+TEST(status_texts_do_not_depend_on_the_locale)
+{
+	const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+	if (!std::setlocale(LC_NUMERIC, "German_Germany.1252")) {
+		std::printf("    note: the German locale cannot be set here; the locale assertions are skipped\n");
+		return;
+	}
+	// The locale really has a decimal comma (so printf would have printed one).
+	char probe[16];
+	std::snprintf(probe, sizeof probe, "%.1f", 1.5);
+	CHECK_EQ(std::string(probe), std::string("1,5"));
+	CHECK_EQ(ScreenJitterText(0.26, 50), std::string("Jitter 0.3 ms"));
+	CHECK_EQ(GeneratorText(true, 1.5), std::string("Gen 1.5 ms"));
+	CHECK_EQ(CaptureRateText(33333333), std::string("In 30.00 fps"));
+	CHECK_EQ(CaptureRateText(20000000), std::string("In 50.00 fps"));
+	CHECK_EQ(ToScreenText(67.4, 100), std::string("To screen 67 ms"));
+	CHECK_EQ(MonitorText(59.94), std::string("Monitor 60 Hz"));
+	CHECK_EQ(ScaleText(1150, 1920), std::string("Scale 60 %"));
+	std::setlocale(LC_NUMERIC, before.c_str());
 }

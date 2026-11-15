@@ -14,11 +14,11 @@
 #include "core/settings.h"
 
 class QAction;
+class QFrame;
 class QLabel;
 class QMenu;
 class QScreen;
 class QStackedWidget;
-class QToolBar;
 class VideoWidget;
 
 namespace yavcu {
@@ -193,7 +193,7 @@ private:
 	QLabel *delay_label_ = nullptr;
 	QLabel *dropped_label_ = nullptr;
 
-	QToolBar *advanced_bar_ = nullptr;
+	QFrame *advanced_bar_ = nullptr;
 	QLabel *adv_to_screen_ = nullptr;
 	QLabel *adv_jitter_ = nullptr;
 	QLabel *adv_rate_ = nullptr;

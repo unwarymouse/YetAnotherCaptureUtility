@@ -194,11 +194,19 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	// A restart whose new capture delivers nothing must end on the "No picture" message, although
 	// frames of the old capture were still presented just after the restart.
 	window.clearMessagesForCheck();
+	// The picture is shown here, not the message: the program writes "Starting the capture..." only when the
+	// message page is the current one (see startCapture). The label holds a marker, so that a text the program
+	// wrote would show.
+	if (message)
+		message->setText(QStringLiteral("(before the restart)"));
+	const QString page_before_restart = current_page();
 	window.restartCaptureForCheck();
 	const QString starting_text = message ? message->text() : QString();
-	Line(QStringLiteral("message label right after the restart from the message page: \"%1\"").arg(starting_text));
-	Check(starting_text == QStringLiteral("Starting the capture..."),
-	      "a restart from the message page shows \"Starting the capture...\" at once");
+	Line(QStringLiteral("page %1 before the restart, %2 right after; message label right after the restart: \"%3\"")
+		     .arg(page_before_restart, current_page(), starting_text));
+	Check(page_before_restart == QStringLiteral("capturePicture") && current_page() == QStringLiteral("capturePicture") &&
+		      starting_text == QStringLiteral("(before the restart)"),
+	      "a restart while the picture is shown keeps the picture page and writes no starting message (that message is for the message page)");
 	RunFor(100);
 	engine.clearCapture(); // the new capture is gone: no frame can come
 	RunFor(3500);

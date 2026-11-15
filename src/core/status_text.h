@@ -5,7 +5,9 @@
 
 namespace yavcu {
 
-// The texts of the advanced status bar's eleven fields, built from plain numbers.
+// The texts of the advanced status bar's eleven fields, built from plain numbers. A figure that is not
+// finite or is negative is "no figure" and prints as "--"; one above 9999 prints as 9999. The texts do not
+// depend on the process locale (a decimal point always).
 
 // "To screen 67 ms" (rounded); "To screen --" when nothing was displayed yet or the delay is 0.
 std::string ToScreenText(double display_delay_ms, uint64_t displayed);
@@ -27,7 +29,7 @@ std::string VsyncText(bool vsync_setting, bool generating);
 std::string CropText(int top, int bottom, int left, int right);
 // "Late 35".
 std::string LateText(uint64_t late);
-// "Unseen 2".
-std::string UnseenText(uint64_t display_missed);
+// "Unseen 2" (the last 2 seconds); "Unseen --" while nothing was displayed yet.
+std::string UnseenText(uint64_t display_missed, uint64_t displayed);
 
 } // namespace yavcu
