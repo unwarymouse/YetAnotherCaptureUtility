@@ -46,7 +46,7 @@ add_executable(yavcu
   app/selftest.h app/selftest.cpp
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
-  app/ui_check_theme.cpp
+  app/ui_check_theme.cpp app/ui_check_framegen.cpp
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/main_window.h ui/main_window.cpp

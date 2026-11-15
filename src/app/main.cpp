@@ -43,7 +43,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps]\n"
+			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always]\n"
 			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
@@ -139,7 +139,7 @@ int main(int argc, char **argv)
 	const bool viewer = argc == 1;
 	const bool selftest = mode == "--selftest" && argc == 3;
 	const bool ui_check = mode == "--ui-check" && argc == 3;
-	const bool live_check = mode == "--live-check" && argc >= 4 && argc <= 6;
+	const bool live_check = mode == "--live-check" && argc >= 4 && argc <= 7;
 	const bool first_run_check = mode == "--first-run-check" && (argc == 3 || argc == 4);
 	if (!viewer && !selftest && !ui_check && !live_check && !first_run_check) {
 		PrintUsage();
@@ -157,7 +157,7 @@ int main(int argc, char **argv)
 		}
 	}
 	int fps = 0;
-	if (live_check && argc == 6) {
+	if (live_check && argc >= 6) {
 		// Digits only (no sign, no spaces), from 1 to 240. The device text before it may be empty.
 		const std::string text = argv[5];
 		const bool digits = !text.empty() && text.size() <= 3 &&
@@ -168,6 +168,12 @@ int main(int argc, char **argv)
 			PrintUsage();
 			return 2;
 		}
+	}
+	yavcu::FrameGenMode framegen = yavcu::FrameGenMode::Off;
+	if (live_check && argc == 7 && !yavcu::ParseFrameGenMode(argv[6], &framegen)) {
+		std::fprintf(stderr, "The frame generation mode %s is not off, auto or always.\n", argv[6]);
+		PrintUsage();
+		return 2;
 	}
 
 	// Resolve the report path before the working directory changes.
@@ -231,6 +237,7 @@ int main(int argc, char **argv)
 	if (live_check && argc >= 5)
 		options.device_text = QString::fromLocal8Bit(argv[4]);
 	options.fps = fps;
+	options.framegen = framegen;
 	const int result = RunUiCheck(engine, options);
 	engine.stop();
 	if (live_check) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <QString>
+#include "core/framegen.h"
 
 namespace yavcu {
 class Engine;
@@ -14,6 +15,8 @@ struct UiCheckOptions {
 	// Live only: the rate to capture at, 1 to 240 fps: the enabled rate of the chosen resolution
 	// closest to it. 0 = the first-start choice's rate.
 	int fps = 0;
+	// Live only: the frame generation mode of the window (the checks use no saved settings).
+	yavcu::FrameGenMode framegen = yavcu::FrameGenMode::Off;
 };
 
 // Opens the real main window, lets it run, and checks what it shows. Uses a

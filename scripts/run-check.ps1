@@ -3,6 +3,7 @@
 #   scripts\run-check.ps1 -Mode selftest  [-Report path]
 #   scripts\run-check.ps1 -Mode ui        [-Report path]
 #   scripts\run-check.ps1 -Mode live      [-Seconds n] [-Device text] [-Fps n] [-Report path]
+#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always]] [-Report path]
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -24,6 +25,7 @@ param(
     [int]$Seconds = 60,
     [string]$Device = '',
     [int]$Fps = 0,
+    [string]$FrameGen = '',
     [string]$Report = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -38,6 +40,19 @@ $fpsGiven = $PSBoundParameters.ContainsKey('Fps')
 if ($fpsGiven -and $Mode -ne 'live') {
     Write-Host "-Fps applies to the live mode only. The check was not started."
     exit 4
+}
+$frameGenGiven = $PSBoundParameters.ContainsKey('FrameGen')
+if ($frameGenGiven -and $Mode -ne 'live') {
+    Write-Host "-FrameGen applies to the live mode only. The check was not started."
+    exit 2
+}
+if ($frameGenGiven -and (@('off', 'auto', 'always') -notcontains $FrameGen.ToLower())) {
+    Write-Host "-FrameGen must be off, auto or always. The check was not started."
+    exit 2
+}
+if ($frameGenGiven -and -not $fpsGiven) {
+    Write-Host "-FrameGen needs -Fps as well (the program takes them in that order). The check was not started."
+    exit 2
 }
 
 if ($Mode -eq 'live' -or $Mode -eq 'first-run') {
@@ -95,6 +110,7 @@ switch ($Mode) {
         $arguments = @('--live-check', $Report, [string]$Seconds)
         if ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device
         if ($fpsGiven) { $arguments += [string]$Fps }
+        if ($frameGenGiven) { $arguments += $FrameGen.ToLower() }
         $duration = $Seconds + 90
     }
     'first-run' {

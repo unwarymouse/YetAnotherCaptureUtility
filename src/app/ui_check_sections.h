@@ -38,6 +38,11 @@ void CheckOffScreenGeometry(yavcu::Engine &engine, const yavcu::Settings &settin
 // Audio checks: the volume, mute and output device menus, and (test-pattern mode) the sound path.
 void CheckAudio(yavcu::Engine &engine, MainWindow &window, bool live);
 
+// Frame generation on the test pattern: View > Frame Generation > Always x2 makes the output present
+// in-between frames (when the AMD runtime is present; the section says "skipped" otherwise), the status
+// field follows, and Off stops it with the picture still flowing.
+void CheckFrameGeneration(MainWindow &window);
+
 // Dialog checks: the Capture Device dialog's controls, names, tab order, lists, cache and keys.
 void CheckDeviceDialog(yavcu::Engine &engine, MainWindow &window);
 

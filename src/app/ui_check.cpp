@@ -18,6 +18,7 @@
 #include "core/capture_text.h"
 #include "core/check_rules.h"
 #include "core/clock.h"
+#include "core/framegen.h"
 #include "core/settings.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -98,6 +99,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(settings.frame_interval));
 	}
 
+	settings.framegen_mode = options.live ? options.framegen : yavcu::FrameGenMode::Off;
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
 	ApplyTheme(settings.dark_mode);
 	// Never take the keyboard focus from the owner.
@@ -141,6 +143,16 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		     .arg(tap_late));
 	Line(check::LossLine(QStringLiteral(" in the %1 seconds").arg(options.seconds), handoffs, presented, stage_dropped,
 			     period_loss));
+	if (options.live) {
+		Line(QStringLiteral("frame generation: mode %1, active %2, %3 generated, added delay %4 ms, generator %5 ms per frame, "
+				    "output %6 fps")
+			     .arg(QString::fromLatin1(yavcu::FrameGenModeName(options.framegen)),
+				  window.frameGenerationActive() ? QStringLiteral("yes") : QStringLiteral("no"))
+			     .arg(after.generated - before.generated)
+			     .arg(after.added_delay_ms, 0, 'f', 2)
+			     .arg(after.generate_ms, 0, 'f', 2)
+			     .arg(after.fps, 0, 'f', 2));
+	}
 	if (!options.live)
 		Check(tap_skipped == 0, "the frame tap skipped no frame in the measuring period");
 
@@ -148,6 +160,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	// its path is exercised here. The rate is the chosen one; for the device default it is taken from
 	// the capture timestamps. Counted from the first picture, or the start of the measuring period if
 	// that is later, to the end of the measuring period.
+	double figures_hz = 0.0;
 	{
 		FrameCountFigures figures;
 		const bool chosen_rate = !window.settings().resolution.isEmpty() && window.settings().frame_interval > 0;
@@ -162,6 +175,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		figures.skipped = tap_skipped;
 		figures.upstream_gaps = upstream_gaps;
 		check::MonitorOf(window, &figures.monitor, &figures.refresh_hz);
+			figures_hz = figures.refresh_hz;
 		figures.min_share = 0.9;
 		figures.judge_loss = true;
 		figures.spec_verdict = options.live && options.seconds >= 600;
@@ -192,7 +206,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	      "the menus are File, View, Audio, Help");
 	Check(status.size() == 6 && !status.contains(QString()), "none of the six status bar fields is empty");
 	if (status.size() == 6) {
-		Check(status[2] == QStringLiteral("Frame gen: off"), "the frame generation field reads \"Frame gen: off\"");
+		if (!options.live || options.framegen == yavcu::FrameGenMode::Off)
+			Check(status[2] == QStringLiteral("Frame gen: off"), "the frame generation field reads \"Frame gen: off\"");
 		Check(status[3] == QStringLiteral("Direct3D 11"), "the renderer field reads \"Direct3D 11\"");
 	}
 
@@ -230,7 +245,31 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		Check((double)presented >= expected * 0.85, "at least 85 % of the expected frames were presented");
 	} else {
 		// The frame counts are judged by the frame-count rule above.
-		Check(after.delay_ms <= 25.0, "the mean delay from pickup to present is at most 25 ms");
+		const double monitor_hz = figures_hz;
+		const bool expect_generating = yavcu::FrameGenActive(options.framegen, rate, monitor_hz);
+		if (options.framegen == yavcu::FrameGenMode::Off) {
+			Check(after.delay_ms <= 25.0, "the mean delay from pickup to present is at most 25 ms");
+		} else {
+			const QString fg_message =
+				QStringLiteral("frame generation is %1 (mode %2, capture %3 fps, monitor %4 Hz)%5")
+					.arg(expect_generating ? QStringLiteral("active") : QStringLiteral("idle"),
+					     QString::fromLatin1(yavcu::FrameGenModeName(options.framegen)))
+					.arg(rate, 0, 'f', 2)
+					.arg(monitor_hz, 0, 'f', 2)
+					.arg(window.frameGenerationError().isEmpty() ? QString()
+										     : QStringLiteral(": ") + window.frameGenerationError());
+			Check(window.frameGenerationActive() == expect_generating, fg_message);
+			if (window.frameGenerationActive()) {
+				const quint64 generated = after.generated - before.generated;
+				Check(generated * 10 >= presented * 9, "in-between frames were presented for at least 90 % of the real frames");
+				Check(after.delay_ms <= 25.0 + 33.0, "the mean delay from pickup to present is at most 58 ms (25 ms plus 33 ms)");
+				Check(after.generate_ms <= 8.0, "the generator took at most 8 ms per frame");
+				if (monitor_hz >= rate * 2.0 * 0.97) {
+					Check(after.jitter_ms <= 2.0, "the present interval jitter is at most 2 ms standard deviation");
+					Check(std::abs(after.fps - rate * 2.0) <= rate * 2.0 * 0.05, "the output rate is within 5 % of twice the capture rate");
+				}
+			}
+		}
 	}
 
 	// The capture message: a screen reader must read the message itself, not a fixed name.
@@ -257,8 +296,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 										      : Announcements().last()));
 	Check(!Announcements().isEmpty() && Announcements().last() == status_text,
 	      "Announce Status announces the status text");
-	Check(status_text.contains(QStringLiteral("Direct3D 11")) && status_text.contains(QStringLiteral("Frame gen: off")),
-	      "the status announcement names \"Direct3D 11\" and \"Frame gen: off\"");
+	Check(status_text.contains(QStringLiteral("Direct3D 11")) && status_text.contains(status.size() == 6 ? status[2] : QString()),
+	      "the status announcement names \"Direct3D 11\" and the frame generation field");
 
 	if (!options.live)
 		uicheck::CheckWindowBehaviour(engine, window, message, rate);
@@ -270,6 +309,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	uicheck::CheckDeviceDialog(engine, window);
 
 	if (!options.live) {
+		uicheck::CheckFrameGeneration(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckStatusMessage(window, options.report_path);
 		uicheck::CheckHighContrast(window);
