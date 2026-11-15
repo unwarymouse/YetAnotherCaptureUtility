@@ -7,7 +7,9 @@ using yavcu::Crop;
 using yavcu::CroppedSize;
 using yavcu::CropUv;
 using yavcu::ClampCrop;
+using yavcu::CropUvBounds;
 using yavcu::Size;
+using yavcu::UvBounds;
 using yavcu::UvTransform;
 
 TEST(crop_none_leaves_the_picture)
@@ -75,4 +77,27 @@ TEST(crop_zero_size_gives_no_crop_and_identity_uv)
 	CHECK_NEAR(uv.scale_v, 1.0f, 1e-6f);
 	CHECK_NEAR(uv.offset_u, 0.0f, 1e-6f);
 	CHECK_NEAR(uv.offset_v, 0.0f, 1e-6f);
+}
+
+TEST(crop_bounds_keep_half_a_texel_inside_the_crop)
+{
+	const UvBounds none = CropUvBounds(Crop{}, 1920, 1080);
+	CHECK_NEAR(none.min_u, 0.5f / 1920.0f, 1e-6f);
+	CHECK_NEAR(none.min_v, 0.5f / 1080.0f, 1e-6f);
+	CHECK_NEAR(none.max_u, 1919.5f / 1920.0f, 1e-6f);
+	CHECK_NEAR(none.max_v, 1079.5f / 1080.0f, 1e-6f);
+	const UvBounds b = CropUvBounds(Crop{10, 20, 30, 40}, 1920, 1080);
+	CHECK_NEAR(b.min_u, 10.5f / 1920.0f, 1e-6f);
+	CHECK_NEAR(b.min_v, 20.5f / 1080.0f, 1e-6f);
+	CHECK_NEAR(b.max_u, 1889.5f / 1920.0f, 1e-6f);
+	CHECK_NEAR(b.max_v, 1039.5f / 1080.0f, 1e-6f);
+}
+
+TEST(crop_bounds_of_a_zero_size_are_the_whole_texture)
+{
+	const UvBounds b = CropUvBounds(Crop{4, 4, 4, 4}, 0, 0);
+	CHECK_NEAR(b.min_u, 0.0f, 1e-6f);
+	CHECK_NEAR(b.min_v, 0.0f, 1e-6f);
+	CHECK_NEAR(b.max_u, 1.0f, 1e-6f);
+	CHECK_NEAR(b.max_v, 1.0f, 1e-6f);
 }

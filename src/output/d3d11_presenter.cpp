@@ -16,8 +16,10 @@ namespace {
 
 // One triangle that covers the viewport; the picture is sampled with bilinear filtering. The crop moves
 // the sampled area: uv_scale_offset is the scale (xy) and the offset (zw) of the texture coordinate.
+// uv_min_max (minimum u and v in xy, maximum u and v in zw) keeps the sampling half a texel inside the crop,
+// so that an enlarged picture does not mix in the row or column that was cut away.
 const char kShader[] = R"(
-cbuffer Crop : register(b0) { float4 uv_scale_offset; };
+cbuffer Crop : register(b0) { float4 uv_scale_offset; float4 uv_min_max; };
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 VSOut vs(uint id : SV_VertexID)
 {
@@ -29,7 +31,7 @@ VSOut vs(uint id : SV_VertexID)
 }
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
-float4 ps(VSOut i) : SV_Target { return float4(tex.Sample(smp, i.uv).rgb, 1); }
+float4 ps(VSOut i) : SV_Target { return float4(tex.Sample(smp, clamp(i.uv, uv_min_max.xy, uv_min_max.zw)).rgb, 1); }
 )";
 
 bool Fail(std::string *error, const char *what, HRESULT hr)
@@ -164,11 +166,12 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	if (FAILED(hr))
 		return fail("Could not create the sampler", hr);
 	D3D11_BUFFER_DESC bd = {};
-	bd.ByteWidth = 16;
+	bd.ByteWidth = 32;
 	bd.Usage = D3D11_USAGE_DYNAMIC;
 	bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-	const float whole[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+	// The identity transform and the whole texture; used if a later Map fails.
+	const float whole[8] = {1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f};
 	D3D11_SUBRESOURCE_DATA initial = {whole, 0, 0};
 	hr = device_->CreateBuffer(&bd, &initial, &crop_buffer_);
 	if (FAILED(hr))
@@ -345,13 +348,18 @@ bool D3D11Presenter::present(const PresentParams &params)
 		const Rect r = FitRect(shown.w, shown.h, (int)back_w_, (int)back_h_, params.keep_aspect);
 		if (r.w > 0 && r.h > 0) {
 			const UvTransform uv = CropUv(crop, (int)frame_w_, (int)frame_h_);
+			const UvBounds bounds = CropUvBounds(crop, (int)frame_w_, (int)frame_h_);
 			D3D11_MAPPED_SUBRESOURCE mapped;
+			// A failed Map on this dynamic buffer means the device is lost: the draw goes ahead with the
+			// previous contents and the following Present reports the failure.
 			if (SUCCEEDED(context_->Map(crop_buffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-				const float values[4] = {uv.scale_u, uv.scale_v, uv.offset_u, uv.offset_v};
+				const float values[8] = {uv.scale_u,   uv.scale_v,   uv.offset_u,  uv.offset_v,
+							 bounds.min_u, bounds.min_v, bounds.max_u, bounds.max_v};
 				std::memcpy(mapped.pData, values, sizeof(values));
 				context_->Unmap(crop_buffer_.Get(), 0);
 			}
 			context_->VSSetConstantBuffers(0, 1, crop_buffer_.GetAddressOf());
+			context_->PSSetConstantBuffers(0, 1, crop_buffer_.GetAddressOf());
 			D3D11_VIEWPORT vp = {(float)r.x, (float)r.y, (float)r.w, (float)r.h, 0.0f, 1.0f};
 			context_->RSSetViewports(1, &vp);
 			context_->IASetInputLayout(nullptr);

@@ -307,6 +307,27 @@ void CheckCropAndVsync(OutputStage &stage)
 		Line("cropped picture: no 640x360 frame was captured within 2 seconds");
 	}
 
+	// The same picture: rows 0..179 are kept, the last kept row (179) lies directly above the white bar (rows 180..359),
+	// and the 180 rows are stretched over the 360 of the back buffer. Where the bar is cut by the picture's edge,
+	// the bottom row has to stay the background colour; a sampler that reaches over the edge mixes in white.
+	// The bar covers 40 pixels of a row, so the whole row is judged, not only the three printed pixels.
+	if (cropped_captured) {
+		const uint32_t last = cropped.height - 1;
+		std::snprintf(line, sizeof(line),
+			      "cropped picture, bottom row %u: pixel %s at 10 %%, %s at 50 %%, %s at 90 %% of the width; "
+			      "whole row background %s",
+			      last, PixelText(cropped, cropped.width / 10, last).c_str(),
+			      PixelText(cropped, cropped.width / 2, last).c_str(),
+			      PixelText(cropped, cropped.width * 9 / 10, last).c_str(),
+			      RowIs(cropped, last, IsBackground) ? "yes" : "no");
+		Line(line);
+	}
+	Check(cropped_captured && IsBackground(cropped.at(cropped.width / 10, cropped.height - 1)) &&
+		      IsBackground(cropped.at(cropped.width / 2, cropped.height - 1)) &&
+		      IsBackground(cropped.at(cropped.width * 9 / 10, cropped.height - 1)) &&
+		      RowIs(cropped, cropped.height - 1, IsBackground),
+	      "at a crop edge next to the white bar, the picture's last row is not mixed with the row that was cut away");
+
 	// With keep-aspect the 640x180 picture is fitted as 640x180 centred in 640x360: y 90..269.
 	stage.setKeepAspect(true);
 	PumpFor(300);
@@ -329,7 +350,32 @@ void CheckCropAndVsync(OutputStage &stage)
 	PumpFor(300);
 	Picture tiny;
 	const bool tiny_captured = CapturePicture(stage, &tiny) && tiny.width == 640 && tiny.height == 360;
-	Check(tiny_captured, "a crop larger than the picture leaves a picture and no error");
+	// With keep-aspect on, the clamped picture is a 16x360 column centred in the back buffer (x 312..327).
+	if (tiny_captured) {
+		std::snprintf(line, sizeof(line), "crop larger than the picture: centre pixel %s, pixel at the left edge %s",
+			      PixelText(tiny, 320, 180).c_str(), PixelText(tiny, 0, 180).c_str());
+		Line(line);
+	}
+	Check(tiny_captured && !IsBlack(tiny.at(320, 180)) && IsBlack(tiny.at(0, 180)),
+	      "a crop larger than the picture leaves a picture and no error");
+
+	// The upper half cropped away: the lower half, with the white bar, is stretched over the back buffer. A source
+	// row y in 180..359 lands at about (y - 180) * 2, so the bar covers the whole picture height.
+	stage.setCrop(Crop{0, 180, 0, 0});
+	stage.setKeepAspect(false);
+	PumpFor(300);
+	Picture lower;
+	const bool lower_captured = CapturePicture(stage, &lower) && lower.width == 640 && lower.height == 360;
+	const uint32_t lower_row = lower.height / 2; // source row 270
+	if (lower_captured) {
+		std::snprintf(line, sizeof(line), "upper half cropped away, keep-aspect off: row %u has %u white pixels",
+			      lower_row, WhiteInRow(lower, lower_row));
+		Line(line);
+	} else {
+		Line("upper half cropped away: no 640x360 frame was captured within 2 seconds");
+	}
+	Check(lower_captured && WhiteInRow(lower, lower_row) > 0,
+	      "with the upper half cropped away, the white bar is still in the picture");
 
 	// No crop again: the white bar is back (a frame with the bar cut by the right edge is replaced, at most three).
 	stage.setCrop(Crop{});

@@ -30,4 +30,12 @@ struct UvTransform {
 };
 UvTransform CropUv(const Crop &crop, int src_w, int src_h);
 
+// The texture coordinates the sampler may use for a cropped picture: the crop's area shrunk by half a
+// texel on each side, so that bilinear filtering never mixes in a row or column that was cut away. No crop
+// gives half a texel inside the texture's edge; a size of 0 gives 0, 0, 1, 1.
+struct UvBounds {
+	float min_u = 0.0f, min_v = 0.0f, max_u = 1.0f, max_v = 1.0f;
+};
+UvBounds CropUvBounds(const Crop &crop, int src_w, int src_h);
+
 } // namespace yavcu

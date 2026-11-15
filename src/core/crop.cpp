@@ -44,4 +44,17 @@ UvTransform CropUv(const Crop &crop, int src_w, int src_h)
 	return uv;
 }
 
+UvBounds CropUvBounds(const Crop &crop, int src_w, int src_h)
+{
+	UvBounds b;
+	if (src_w <= 0 || src_h <= 0)
+		return b;
+	const Crop c = ClampCrop(crop, src_w, src_h);
+	b.min_u = (float(c.left) + 0.5f) / float(src_w);
+	b.min_v = (float(c.top) + 0.5f) / float(src_h);
+	b.max_u = (float(src_w - c.right) - 0.5f) / float(src_w);
+	b.max_v = (float(src_h - c.bottom) - 0.5f) / float(src_h);
+	return b;
+}
+
 } // namespace yavcu
