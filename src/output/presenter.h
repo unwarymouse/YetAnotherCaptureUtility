@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "core/crop.h"
 #include "core/frame_message.h"
 
 namespace yavcu {
@@ -16,6 +17,8 @@ struct DisplayedPresent {
 struct PresentParams {
 	bool keep_aspect = true;
 	bool vsync = true;
+	// The crop as the user set it; the presenter clamps it against its frame size.
+	Crop crop;
 	// Checks only: keep a copy of the back buffer as drawn (after drawing, before Present), for
 	// readBackBuffer.
 	bool capture = false;

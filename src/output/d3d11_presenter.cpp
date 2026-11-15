@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include "core/clock.h"
+#include "core/crop.h"
 #include "core/geometry.h"
 
 using Microsoft::WRL::ComPtr;
@@ -13,14 +14,17 @@ using Microsoft::WRL::ComPtr;
 namespace yavcu {
 namespace {
 
-// One triangle that covers the viewport; the picture is sampled with bilinear filtering.
+// One triangle that covers the viewport; the picture is sampled with bilinear filtering. The crop moves
+// the sampled area: uv_scale_offset is the scale (xy) and the offset (zw) of the texture coordinate.
 const char kShader[] = R"(
+cbuffer Crop : register(b0) { float4 uv_scale_offset; };
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 VSOut vs(uint id : SV_VertexID)
 {
 	VSOut o;
-	o.uv = float2((id << 1) & 2, id & 2);
-	o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+	float2 base_uv = float2((id << 1) & 2, id & 2);
+	o.uv = base_uv * uv_scale_offset.xy + uv_scale_offset.zw;
+	o.pos = float4(base_uv * float2(2, -2) + float2(-1, 1), 0, 1);
 	return o;
 }
 Texture2D tex : register(t0);
@@ -50,6 +54,7 @@ void D3D11Presenter::releaseAll()
 	for (auto &t : ring_)
 		t.Reset();
 	sampler_.Reset();
+	crop_buffer_.Reset();
 	ps_.Reset();
 	vs_.Reset();
 	if (waitable_) {
@@ -158,6 +163,16 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	hr = device_->CreateSamplerState(&smp, &sampler_);
 	if (FAILED(hr))
 		return fail("Could not create the sampler", hr);
+	D3D11_BUFFER_DESC bd = {};
+	bd.ByteWidth = 16;
+	bd.Usage = D3D11_USAGE_DYNAMIC;
+	bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	const float whole[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+	D3D11_SUBRESOURCE_DATA initial = {whole, 0, 0};
+	hr = device_->CreateBuffer(&bd, &initial, &crop_buffer_);
+	if (FAILED(hr))
+		return fail("Could not create the crop buffer", hr);
 
 	if (!createTarget())
 		return fail("Could not create the render target", E_FAIL);
@@ -325,8 +340,18 @@ bool D3D11Presenter::present(const PresentParams &params)
 	context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
 	context_->ClearRenderTargetView(target_.Get(), black);
 	if (have_frame_) {
-		const Rect r = FitRect((int)frame_w_, (int)frame_h_, (int)back_w_, (int)back_h_, params.keep_aspect);
+		const Crop crop = ClampCrop(params.crop, (int)frame_w_, (int)frame_h_);
+		const Size shown = CroppedSize(crop, (int)frame_w_, (int)frame_h_);
+		const Rect r = FitRect(shown.w, shown.h, (int)back_w_, (int)back_h_, params.keep_aspect);
 		if (r.w > 0 && r.h > 0) {
+			const UvTransform uv = CropUv(crop, (int)frame_w_, (int)frame_h_);
+			D3D11_MAPPED_SUBRESOURCE mapped;
+			if (SUCCEEDED(context_->Map(crop_buffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+				const float values[4] = {uv.scale_u, uv.scale_v, uv.offset_u, uv.offset_v};
+				std::memcpy(mapped.pData, values, sizeof(values));
+				context_->Unmap(crop_buffer_.Get(), 0);
+			}
+			context_->VSSetConstantBuffers(0, 1, crop_buffer_.GetAddressOf());
 			D3D11_VIEWPORT vp = {(float)r.x, (float)r.y, (float)r.w, (float)r.h, 0.0f, 1.0f};
 			context_->RSSetViewports(1, &vp);
 			context_->IASetInputLayout(nullptr);

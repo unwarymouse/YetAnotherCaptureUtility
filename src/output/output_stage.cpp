@@ -127,6 +127,21 @@ void OutputStage::setKeepAspect(bool keep)
 	requestRedraw();
 }
 
+void OutputStage::setCrop(const Crop &crop)
+{
+	{
+		std::lock_guard<std::mutex> lock(crop_mutex_);
+		crop_ = crop;
+	}
+	requestRedraw();
+}
+
+void OutputStage::setVsync(bool on)
+{
+	vsync_ = on;
+	requestRedraw();
+}
+
 void OutputStage::rebuild()
 {
 	rebuild_requested_ = true;
@@ -438,7 +453,9 @@ void OutputStage::run()
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
 		for (uint32_t index = 0; index < shown && running_; ++index) {
 			const uint64_t present_start_ns = NowNs();
-			if (!presenter_->waitForPace(100)) {
+			// Frame generation needs the wait whatever the VSync choice: the pair is paced by it.
+			const bool vsync = vsync_ || shown > 1;
+			if (vsync && !presenter_->waitForPace(100)) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				stats_.onPaceTimeout();
 			}
@@ -447,6 +464,11 @@ void OutputStage::run()
 			const bool generated = index + 1 < shown;
 			PresentParams params;
 			params.keep_aspect = keep_aspect_;
+			params.vsync = vsync;
+			{
+				std::lock_guard<std::mutex> lock(crop_mutex_);
+				params.crop = crop_;
+			}
 			params.generated = generated;
 			params.capture = new_frame && !generated && capture_requested_;
 			const bool ok = presenter_->present(params);

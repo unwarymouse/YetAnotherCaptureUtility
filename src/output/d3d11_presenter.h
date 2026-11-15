@@ -60,6 +60,7 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
 	Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
 	Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
+	Microsoft::WRL::ComPtr<ID3D11Buffer> crop_buffer_; // the crop as a UV scale and offset (16 bytes)
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, kRingSlots> ring_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;

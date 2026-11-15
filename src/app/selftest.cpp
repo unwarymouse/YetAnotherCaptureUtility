@@ -11,6 +11,7 @@
 #include <vector>
 #include "app/foreground_watch.h"
 #include "core/clock.h"
+#include "core/crop.h"
 #include "core/geometry.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -267,6 +268,107 @@ void CheckPresentedPicture(OutputStage &stage)
 	}
 	Check(filled_captured && RowIs(filled, 0, IsBackground),
 	      "in a 400x300 back buffer with keep-aspect off, the top row has the background colour");
+}
+
+// Pixels of a row that are white.
+uint32_t WhiteInRow(const Picture &picture, uint32_t y)
+{
+	uint32_t white = 0;
+	for (uint32_t x = 0; x < picture.width; ++x)
+		white += IsWhite(picture.at(x, y)) ? 1 : 0;
+	return white;
+}
+
+// The crop and VSync off, on the 640x360 pattern (white bar in the lower half). Leaves the stage as it found
+// it: crop none, VSync on, the 400x300 back buffer with keep-aspect off that CheckPresentedPicture leaves.
+void CheckCropAndVsync(OutputStage &stage)
+{
+	char line[512];
+	stage.resize(640, 360);
+	stage.setKeepAspect(false);
+	PumpFor(300);
+
+	// The lower half cropped away: the picture left is the upper half, stretched over the back buffer.
+	stage.setCrop(Crop{0, 0, 0, 180});
+	PumpFor(300);
+	Picture cropped;
+	const bool cropped_captured = CapturePicture(stage, &cropped) && cropped.width == 640 && cropped.height == 360;
+	const uint32_t row = cropped.height * 3 / 4;
+	Check(cropped_captured && WhiteInRow(cropped, row) == 0 &&
+		      IsBackground(cropped.at(cropped.width / 10, row)),
+	      "with the lower half cropped away, the presented picture has no white bar");
+	if (cropped_captured) {
+		std::snprintf(line, sizeof(line),
+			      "cropped picture %ux%u, keep-aspect off: row %u has %u white pixels, pixel %s",
+			      cropped.width, cropped.height, row, WhiteInRow(cropped, row),
+			      PixelText(cropped, cropped.width / 10, row).c_str());
+		Line(line);
+	} else {
+		Line("cropped picture: no 640x360 frame was captured within 2 seconds");
+	}
+
+	// With keep-aspect the 640x180 picture is fitted as 640x180 centred in 640x360: y 90..269.
+	stage.setKeepAspect(true);
+	PumpFor(300);
+	Picture bars;
+	const bool bars_captured = CapturePicture(stage, &bars) && bars.width == 640 && bars.height == 360;
+	Check(bars_captured && RowIs(bars, 0, IsBlack) && RowIs(bars, bars.height - 1, IsBlack) &&
+		      IsBackground(bars.at(bars.width / 10, bars.height / 2)),
+	      "with the lower half cropped away and keep-aspect on, black bars are above and below");
+	if (bars_captured) {
+		std::snprintf(line, sizeof(line),
+			      "cropped picture %ux%u, keep-aspect on: top row black %s, bottom row black %s, centre %s",
+			      bars.width, bars.height, RowIs(bars, 0, IsBlack) ? "yes" : "no",
+			      RowIs(bars, bars.height - 1, IsBlack) ? "yes" : "no",
+			      PixelText(bars, bars.width / 10, bars.height / 2).c_str());
+		Line(line);
+	}
+
+	// More than the picture has: clamped to 16 pixels of width, and the output goes on.
+	stage.setCrop(Crop{600, 0, 600, 0});
+	PumpFor(300);
+	Picture tiny;
+	const bool tiny_captured = CapturePicture(stage, &tiny) && tiny.width == 640 && tiny.height == 360;
+	Check(tiny_captured, "a crop larger than the picture leaves a picture and no error");
+
+	// No crop again: the white bar is back (a frame with the bar cut by the right edge is replaced, at most three).
+	stage.setCrop(Crop{});
+	stage.setKeepAspect(false);
+	PumpFor(300);
+	uint32_t white = 0, white_row = 0;
+	bool back_captured = false;
+	for (int attempt = 0; attempt < 3; ++attempt) {
+		Picture again;
+		back_captured = CapturePicture(stage, &again);
+		if (!back_captured)
+			break;
+		white_row = again.height * 3 / 4;
+		white = WhiteInRow(again, white_row);
+		if (!IsWhite(again.at(again.width - 1, white_row)))
+			break;
+	}
+	std::snprintf(line, sizeof(line), "no crop again: row %u has %u white pixels", white_row, white);
+	Line(line);
+	Check(back_captured && white * 20 >= 640 && white * 100 <= 640 * 15,
+	      "without a crop the white bar is back");
+
+	// VSync off for 1.5 seconds on the 30 fps pattern: the frames keep flowing and none is dropped.
+	const StatsSnapshot before = stage.stats();
+	stage.setVsync(false);
+	PumpFor(1500);
+	const StatsSnapshot after = stage.stats();
+	stage.setVsync(true);
+	const uint64_t presented = after.presented - before.presented;
+	const uint64_t dropped = after.dropped - before.dropped;
+	std::snprintf(line, sizeof(line), "VSync off, 1.5 seconds: %llu frames presented, %llu dropped",
+		      (unsigned long long)presented, (unsigned long long)dropped);
+	Line(line);
+	Check(presented >= 40 && dropped == 0, "with VSync off the frames keep flowing and none is dropped");
+
+	stage.setCrop(Crop{});
+	stage.resize(400, 300);
+	stage.setKeepAspect(false);
+	PumpFor(300);
 }
 
 // Wraps the real presenter and fails on request, so the output stage's recovery can be checked.
@@ -562,6 +664,7 @@ int RunSelfTest(const std::string &report_path)
 
 	// The picture as presented, at the window's size (the rebuild took the window's 640x360) and 4:3.
 	CheckPresentedPicture(stage);
+	CheckCropAndVsync(stage);
 
 	std::snprintf(line, sizeof(line), "output log calls during the clean run: %d", log_calls.load());
 	Line(line);

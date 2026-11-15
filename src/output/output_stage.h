@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "core/crop.h"
 #include "core/frame_message.h"
 #include "core/frame_stats.h"
 #include "output/presenter.h"
@@ -33,6 +34,10 @@ public:
 	void resize(uint32_t width, uint32_t height); // new picture area in pixels
 	void requestRedraw();
 	void setKeepAspect(bool keep);
+	// The crop and the VSync choice, from any thread; the output thread applies them with the next present.
+	// With frame generation active VSync is on whatever the choice.
+	void setCrop(const Crop &crop);
+	void setVsync(bool on);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
 	// Frame generation (x2), asked for from any thread and applied by the output thread. Active only while
@@ -89,6 +94,9 @@ private:
 	std::atomic<bool> redraw_{false};
 	std::atomic<bool> rebuild_requested_{false};
 	std::atomic<bool> keep_aspect_{true};
+	std::atomic<bool> vsync_{true};
+	std::mutex crop_mutex_;
+	Crop crop_; // under crop_mutex_
 	std::atomic<bool> fg_wanted_{false};
 	std::atomic<bool> fg_on_{false};
 	std::atomic<uint32_t> fg_request_{0}; // counts setFrameGeneration calls
