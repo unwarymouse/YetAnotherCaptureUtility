@@ -16,7 +16,7 @@
 - No change to the user-visible menus or settings in this plan.
 - Build with `build.bat` (no compiler warnings allowed); verify with `ctest` entries `unit`, `selftest`, `ui`, `frc`. `engine` fails on `audio_monitor_init_wasapi 8889000A` on this machine, which is known and not part of this work.
 - Automated checks never start `run.bat`, never touch `%APPDATA%\YetAnotherVideoCaptureUtility` or `dist\bin\64bit\yavcu.ini`, and never close OBS Studio.
-- Commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+- Commits end with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
 
 ---
 
