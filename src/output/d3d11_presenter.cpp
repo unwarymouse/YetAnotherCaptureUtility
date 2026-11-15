@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/d3d11_presenter.h"
 #include <d3dcompiler.h>
+#include <d3d10.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -40,6 +41,7 @@ bool Fail(std::string *error, const char *what, HRESULT hr)
 
 void D3D11Presenter::releaseAll()
 {
+	stopGeneration(); // fg_wanted_ stays: openRing builds the generator again for the new device
 	target_.Reset();
 	captured_.Reset();
 	frame_view_.Reset();
@@ -93,6 +95,10 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	hr = device_.As(&device1_);
 	if (FAILED(hr))
 		return fail("Direct3D 11.1 is not available", hr);
+	// AMF works on this device from the output thread's calls and its own worker threads.
+	ComPtr<ID3D10Multithread> multithread;
+	if (SUCCEEDED(device_.As(&multithread)))
+		multithread->SetMultithreadProtected(TRUE);
 
 	ComPtr<IDXGIFactory5> factory5;
 	BOOL allow_tearing = FALSE;
@@ -202,6 +208,13 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 		frame_w_ = ring.width;
 		frame_h_ = ring.height;
 		have_frame_ = false;
+		if (fg_wanted_) {
+			std::string text;
+			if (!buildGeneration(&text)) {
+				fg_wanted_ = false;
+				fg_error_ = text;
+			}
+		}
 	}
 	return true;
 }
@@ -212,7 +225,82 @@ bool D3D11Presenter::acquire(uint32_t slot)
 		return false;
 	context_->CopyResource(frame_.Get(), ring_[slot].Get());
 	have_frame_ = true;
+	display_frames_ = 1;
+	between_view_.Reset();
+	if (frc_ && frc_->running()) {
+		// The converter keeps the last frames: it reads copies that are not overwritten for three frames.
+		ID3D11Texture2D *input = fg_inputs_[fg_next_++ % fg_inputs_.size()].Get();
+		context_->CopyResource(input, frame_.Get());
+		constexpr int64_t kStep = 333333; // AMF only needs rising times; the pacer sets the real display time
+		ID3D11Texture2D *between = nullptr;
+		std::string text;
+		if (frc_->process(input, fg_pts_, kStep, &between, &text)) {
+			fg_pts_ += kStep;
+			if (between && SUCCEEDED(device_->CreateShaderResourceView(between, nullptr, &between_view_)))
+				display_frames_ = 2;
+		} else {
+			fg_error_ = text;
+			fg_wanted_ = false;
+			stopGeneration();
+		}
+	}
 	return true;
+}
+
+bool D3D11Presenter::setFrameGeneration(bool on, std::string *error)
+{
+	fg_error_.clear();
+	if (!on) {
+		fg_wanted_ = false;
+		stopGeneration();
+		return true;
+	}
+	fg_wanted_ = true;
+	if (!frame_w_)
+		return true; // built when the first ring opens and the frame size is known
+	if (!buildGeneration(error)) {
+		fg_error_ = error ? *error : std::string("Frame generation could not start.");
+		fg_wanted_ = false;
+		return false;
+	}
+	return true;
+}
+
+bool D3D11Presenter::buildGeneration(std::string *error)
+{
+	stopGeneration();
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = frame_w_;
+	td.Height = frame_h_;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; // as the probe's inputs
+	for (auto &texture : fg_inputs_) {
+		const HRESULT hr = device_->CreateTexture2D(&td, nullptr, &texture);
+		if (FAILED(hr))
+			return Fail(error, "Could not create a frame generation texture", hr);
+	}
+	auto frc = std::make_unique<AmfFrc>();
+	if (!frc->init(device_.Get(), frame_w_, frame_h_, error)) {
+		fg_error_ = error ? *error : std::string();
+		return false;
+	}
+	frc_ = std::move(frc);
+	fg_next_ = 0;
+	fg_pts_ = 0;
+	return true;
+}
+
+void D3D11Presenter::stopGeneration()
+{
+	between_view_.Reset();
+	frc_.reset();
+	for (auto &texture : fg_inputs_)
+		texture.Reset();
+	display_frames_ = 1;
 }
 
 bool D3D11Presenter::present(const PresentParams &params)
@@ -233,7 +321,8 @@ bool D3D11Presenter::present(const PresentParams &params)
 			context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 			context_->VSSetShader(vs_.Get(), nullptr, 0);
 			context_->PSSetShader(ps_.Get(), nullptr, 0);
-			context_->PSSetShaderResources(0, 1, frame_view_.GetAddressOf());
+			ID3D11ShaderResourceView *view = params.generated && between_view_ ? between_view_.Get() : frame_view_.Get();
+			context_->PSSetShaderResources(0, 1, &view);
 			context_->PSSetSamplers(0, 1, sampler_.GetAddressOf());
 			context_->Draw(3, 0);
 		}

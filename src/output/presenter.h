@@ -13,6 +13,9 @@ struct PresentParams {
 	// Checks only: keep a copy of the back buffer as drawn (after drawing, before Present), for
 	// readBackBuffer.
 	bool capture = false;
+	// Frame generation: draw the in-between frame of the last acquire() (see IPresenter::displayFrames)
+	// instead of the frame itself. Ignored when there is none.
+	bool generated = false;
 };
 
 class IPresenter {
@@ -31,6 +34,23 @@ public:
 	// The flip-model back buffer is undefined after Present, so the copy is taken inside the last
 	// present() whose params had `capture` set; false when that present() made none.
 	virtual bool readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) = 0;
+	// Frame generation (x2). The presenter owns the generator.
+	// setFrameGeneration(true) asks for it: the generator may be built later, when the frame size is
+	// known; it returns false, with *error, when it cannot be built now. frameGenerationOn() is true only
+	// while the generator runs; frameGenerationError() is the reason it stopped or could not start (empty
+	// otherwise). After an acquire() with the generator running, displayFrames() is 2 (present with
+	// `generated` first, then the frame itself) or 1 (the first frame after a start, or no generator).
+	virtual bool setFrameGeneration(bool on, std::string *error)
+	{
+		(void)on;
+		if (error)
+			*error = "This renderer does not support frame generation.";
+		return false;
+	}
+	virtual bool frameGenerationOn() const { return false; }
+	virtual std::string frameGenerationError() const { return std::string(); }
+	virtual uint32_t displayFrames() const { return 1; }
+	virtual double lastGenerateMs() const { return 0.0; } // the generator's time for the last acquire()
 	virtual const char *apiName() const = 0;
 };
 

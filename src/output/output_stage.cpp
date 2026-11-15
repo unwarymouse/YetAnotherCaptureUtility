@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/output_stage.h"
 #include <windows.h>
+#include <algorithm>
 #include "core/check_rules.h"
 #include "core/clock.h"
 
@@ -124,6 +125,18 @@ void OutputStage::rebuild()
 {
 	rebuild_requested_ = true;
 	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+void OutputStage::setFrameGeneration(bool on)
+{
+	fg_wanted_ = on;
+	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+std::string OutputStage::frameGenerationError() const
+{
+	std::lock_guard<std::mutex> lock(error_mutex_);
+	return fg_error_;
 }
 
 bool OutputStage::captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms)
@@ -307,6 +320,11 @@ void OutputStage::run()
 					       std::to_string(height) + ".");
 			draw = true;
 		}
+		if (fg_wanted_ != fg_applied_ && !needs_rebuild) {
+			fg_applied_ = fg_wanted_;
+			std::string text;
+			presenter_->setFrameGeneration(fg_applied_, &text); // the error is read below
+		}
 
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
 		// frame is counted exactly once: presented, or dropped.
@@ -345,30 +363,57 @@ void OutputStage::run()
 				addDropped(1);
 		}
 
+		fg_on_ = presenter_->frameGenerationOn();
+		{
+			const std::string text = presenter_->frameGenerationError();
+			if (text != fg_error_seen_) {
+				fg_error_seen_ = text;
+				{
+					std::lock_guard<std::mutex> lock(error_mutex_);
+					fg_error_ = text;
+				}
+				if (!text.empty() && log_)
+					log_("Frame generation: " + text);
+			}
+		}
+
 		if (!draw || needs_rebuild)
 			continue;
-		PresentParams params;
-		params.keep_aspect = keep_aspect_;
-		params.capture = new_frame && capture_requested_;
-		const bool ok = presenter_->present(params);
-		if (params.capture)
-			finishCapture(ok);
-		const uint64_t now = NowNs();
-		if (new_frame) {
-			std::lock_guard<std::mutex> lock(stats_mutex_);
-			if (ok)
-				stats_.onPresent(newest.pickup_ns, now);
-			else
-				stats_.onDropped(1);
+		// With frame generation a new source frame is presented twice: the in-between frame, then the frame
+		// itself. Present(1) waits for the vertical blank, which paces the two.
+		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
+		for (uint32_t index = 0; index < shown && running_; ++index) {
+			const bool generated = index + 1 < shown;
+			PresentParams params;
+			params.keep_aspect = keep_aspect_;
+			params.generated = generated;
+			params.capture = new_frame && !generated && capture_requested_;
+			const bool ok = presenter_->present(params);
+			if (params.capture)
+				finishCapture(ok);
+			const uint64_t now = NowNs();
+			if (new_frame) {
+				std::lock_guard<std::mutex> lock(stats_mutex_);
+				if (!ok) {
+					if (!generated)
+						stats_.onDropped(1);
+				} else if (generated) {
+					stats_.onGeneratedPresent(now, presenter_->lastGenerateMs());
+				} else {
+					stats_.onPresent(newest.pickup_ns, now);
+				}
+			}
+			if (new_frame && ok && !generated && first_present_ns_ == 0)
+				first_present_ns_ = now;
+			// A failed present usually means the graphics device was reset or removed: rebuild.
+			noteResult(ok, "Could not present the picture (the graphics device may have been reset).");
+			if (ok) {
+				logged_error_.clear();
+			} else {
+				needs_rebuild = true;
+				break;
+			}
 		}
-		if (new_frame && ok && first_present_ns_ == 0)
-			first_present_ns_ = now;
-		// A failed present usually means the graphics device was reset or removed: rebuild.
-		noteResult(ok, "Could not present the picture (the graphics device may have been reset).");
-		if (ok)
-			logged_error_.clear();
-		else
-			needs_rebuild = true;
 	}
 }
 

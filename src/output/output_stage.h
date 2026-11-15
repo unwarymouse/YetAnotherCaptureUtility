@@ -35,6 +35,14 @@ public:
 	void setKeepAspect(bool keep);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
+	// Frame generation (x2), asked for from any thread and applied by the output thread. Active only while
+	// the presenter's generator runs; the error is the reason it could not start or stopped (empty
+	// otherwise). With it active each new source frame is presented twice: the in-between frame, then
+	// the frame, each for one vertical blank.
+	void setFrameGeneration(bool on);
+	bool frameGenerationActive() const { return fg_on_; }
+	std::string frameGenerationError() const;
+
 	// Checks: asks the output thread to copy the back buffer of the next new source frame it presents
 	// (not a plain redraw) and waits for it, at most timeout_ms. Like stop(), the wait lets messages
 	// sent to this thread's windows through and holds no lock the output thread needs. False when the
@@ -74,6 +82,11 @@ private:
 	std::atomic<bool> redraw_{false};
 	std::atomic<bool> rebuild_requested_{false};
 	std::atomic<bool> keep_aspect_{true};
+	std::atomic<bool> fg_wanted_{false};
+	std::atomic<bool> fg_on_{false};
+	bool fg_applied_ = false;    // output thread: what the presenter was last asked
+	std::string fg_error_seen_;  // output thread: the last presenter error passed on
+	std::string fg_error_;       // under error_mutex_
 	std::atomic<uint64_t> pending_size_{0}; // (width << 32) | height; 0 = none
 	mutable std::mutex stats_mutex_;
 	FrameStats stats_;

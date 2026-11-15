@@ -5,6 +5,8 @@
 #include <dxgi1_5.h>
 #include <wrl/client.h>
 #include <array>
+#include <memory>
+#include "output/amf_frc.h"
 #include "output/presenter.h"
 
 namespace yavcu {
@@ -18,11 +20,27 @@ public:
 	bool resize(uint32_t width, uint32_t height) override;
 	bool readPixel(uint32_t x, uint32_t y, uint8_t bgra[4]) override;
 	bool readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) override;
+	bool setFrameGeneration(bool on, std::string *error) override;
+	bool frameGenerationOn() const override { return frc_ && frc_->running(); }
+	std::string frameGenerationError() const override { return fg_error_; }
+	uint32_t displayFrames() const override { return display_frames_; }
+	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }
 	const char *apiName() const override { return "Direct3D 11"; }
 
 private:
 	void releaseAll();
 	bool createTarget();
+	bool buildGeneration(std::string *error);
+	void stopGeneration();
+
+	std::unique_ptr<AmfFrc> frc_;
+	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 3> fg_inputs_; // copies the converter reads
+	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> between_view_;   // the in-between frame of the last acquire
+	uint32_t fg_next_ = 0;
+	int64_t fg_pts_ = 0;
+	uint32_t display_frames_ = 1;
+	bool fg_wanted_ = false; // survives a rebuild of the device: the generator is built again
+	std::string fg_error_;
 
 	Microsoft::WRL::ComPtr<ID3D11Device> device_;
 	Microsoft::WRL::ComPtr<ID3D11Device1> device1_;
