@@ -10,7 +10,8 @@ add_executable(yavcu_tests
   test_sound_device.cpp
   test_settings.cpp
   test_display_choice.cpp
-  test_framegen.cpp)
+  test_framegen.cpp
+  test_crop.cpp)
 target_link_libraries(yavcu_tests PRIVATE yavcu_core)
 yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)

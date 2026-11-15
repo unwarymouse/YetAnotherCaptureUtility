@@ -34,6 +34,13 @@ struct Settings {
 	// delays the sound), -1000 to 1000.
 	FrameGenMode framegen_mode = FrameGenMode::Off;
 	int audio_sync_offset_ms = 0;
+	// Video: presenting with VSync (off: at once, may tear), and the pixels trimmed from each edge of the
+	// captured picture (core/crop.h), 0 to 8192 each.
+	bool vsync = true;
+	int crop_top = 0;
+	int crop_bottom = 0;
+	int crop_left = 0;
+	int crop_right = 0;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {

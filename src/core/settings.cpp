@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/settings.h"
+#include "core/crop.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -25,7 +26,8 @@ static QByteArray ToIni(const Settings &s)
 	QString out = QStringLiteral("; Yet Another Video Capture Utility settings.\n"
 				     "; Edit only while the program is closed: it rewrites this file.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
-				     "; [framegen] mode: off, auto or always (x2 frame generation).\n");
+				     "; [framegen] mode: off, auto or always (x2 frame generation).\n"
+					     "; [video] vsync: yes or no. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
 		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
@@ -56,6 +58,12 @@ static QByteArray ToIni(const Settings &s)
 	put("preferred", QString::number(s.preferred_display));
 	section("framegen");
 	put("mode", QString::fromLatin1(FrameGenModeName(s.framegen_mode)));
+	section("video");
+	put("vsync", yes(s.vsync));
+	put("crop_top", QString::number(s.crop_top));
+	put("crop_bottom", QString::number(s.crop_bottom));
+	put("crop_left", QString::number(s.crop_left));
+	put("crop_right", QString::number(s.crop_right));
 	return out.toUtf8();
 }
 
@@ -175,6 +183,12 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	const QString mode_text = r.text(QStringLiteral("framegen.mode"), QString::fromLatin1(FrameGenModeName(s.framegen_mode)));
 	if (!ParseFrameGenMode(mode_text.toStdString(), &s.framegen_mode))
 		warnings->append(QStringLiteral("framegen.mode=%1: expected off, auto or always; the default is used").arg(mode_text));
+
+	s.vsync = r.flag(QStringLiteral("video.vsync"), s.vsync);
+	s.crop_top = (int)r.integer(QStringLiteral("video.crop_top"), s.crop_top, 0, kCropMax);
+	s.crop_bottom = (int)r.integer(QStringLiteral("video.crop_bottom"), s.crop_bottom, 0, kCropMax);
+	s.crop_left = (int)r.integer(QStringLiteral("video.crop_left"), s.crop_left, 0, kCropMax);
+	s.crop_right = (int)r.integer(QStringLiteral("video.crop_right"), s.crop_right, 0, kCropMax);
 	return s;
 }
 

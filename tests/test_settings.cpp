@@ -335,6 +335,60 @@ TEST(settings_framegen_and_sync_offset_round_trip)
 	CHECK(warnings.isEmpty());
 }
 
+TEST(settings_video_defaults_to_vsync_on_and_no_crop)
+{
+	CHECK_EQ(Settings{}.vsync, true);
+	CHECK_EQ(Settings{}.crop_top, 0);
+	CHECK_EQ(Settings{}.crop_bottom, 0);
+	CHECK_EQ(Settings{}.crop_left, 0);
+	CHECK_EQ(Settings{}.crop_right, 0);
+}
+
+TEST(settings_video_round_trips)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.vsync = false;
+	a.crop_top = 140;
+	a.crop_bottom = 150;
+	a.crop_left = 8;
+	a.crop_right = 12;
+	CHECK(SaveSettings(path, a));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("[video]\nvsync=false\ncrop_top=140\ncrop_bottom=150\ncrop_left=8\ncrop_right=12\n"));
+	Settings b;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+	CHECK(a == b);
+	CHECK_EQ(b.vsync, false);
+	CHECK_EQ(b.crop_top, 140);
+	CHECK_EQ(b.crop_bottom, 150);
+	CHECK_EQ(b.crop_left, 8);
+	CHECK_EQ(b.crop_right, 12);
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_bad_video_values_fall_back)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[video]\ncrop_top=9000\ncrop_left=-3\nvsync=maybe\ncrop_right=5\n"));
+	Settings s;
+	s.vsync = false;
+	s.crop_top = 7;
+	s.crop_left = 7;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK_EQ(s.vsync, true);
+	CHECK_EQ(s.crop_top, 0);
+	CHECK_EQ(s.crop_left, 0);
+	CHECK_EQ(s.crop_right, 5); // the rest of the section is kept
+	CHECK_EQ(warnings.size(), 3);
+}
+
 TEST(settings_bad_framegen_mode_and_sync_offset_fall_back)
 {
 	QTemporaryDir dir;
