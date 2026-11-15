@@ -7,6 +7,12 @@
 
 namespace yavcu {
 
+// A present that has reached the screen (see IPresenter::pollDisplayed).
+struct DisplayedPresent {
+	uint32_t present_count = 0; // the swap chain's running count of that present (IPresenter::lastPresentCount)
+	uint64_t display_ns = 0;    // NowNs() clock: the vertical blank it was shown at
+};
+
 struct PresentParams {
 	bool keep_aspect = true;
 	bool vsync = true;
@@ -54,10 +60,13 @@ public:
 	// until timeout_ms has passed (a timeout is not an error). Called by the output thread before every
 	// present(); the default does not wait.
 	virtual void waitForPace(uint32_t timeout_ms) { (void)timeout_ms; }
-	// Display times of presents, for statistics: true and *display_ns (NowNs() clock) when a present that was
-	// not reported before has reached the screen since the last call. Called by the output thread after each
-	// present(); the default reports none.
-	virtual bool pollDisplayTime(uint64_t *display_ns) { (void)display_ns; return false; }
+	// Display times, for statistics. pollDisplayed is true, with *shown, when the newest present that has
+	// reached the screen is one it did not report before. Only the newest is known: a caller that wants
+	// every present asks more often than the monitor refreshes. lastPresentCount is the swap chain's
+	// running count of the last successful present() (0: unknown), the number pollDisplayed reports for
+	// that present later. Output thread only; the defaults report nothing.
+	virtual bool pollDisplayed(DisplayedPresent *shown) { (void)shown; return false; }
+	virtual uint32_t lastPresentCount() const { return 0; }
 	virtual double lastGenerateMs() const { return 0.0; } // the generator's time for the last acquire()
 	virtual const char *apiName() const = 0;
 };

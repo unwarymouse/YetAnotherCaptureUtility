@@ -80,6 +80,7 @@ bool OutputStage::start(void *hwnd, std::string *error)
 		return false;
 	}
 	opened_generation_ = 0;
+	presented_frames_ = {}; // the new swap chain counts its presents from the start
 	logged_error_.clear();
 	rebuild_requested_ = false;
 	running_ = true;
@@ -132,6 +133,30 @@ void OutputStage::setFrameGeneration(bool on)
 	fg_wanted_ = on;
 	++fg_request_;
 	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+void OutputStage::setDisplayTiming(bool on)
+{
+	if (on) {
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.restartDisplay();
+	}
+	display_timing_ = on;
+	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+void OutputStage::pollDisplayed()
+{
+	DisplayedPresent shown;
+	if (!presenter_->pollDisplayed(&shown))
+		return;
+	uint64_t pickup_ns = 0;
+	for (const PresentedFrame &frame : presented_frames_) {
+		if (frame.present_count && frame.present_count == shown.present_count)
+			pickup_ns = frame.pickup_ns;
+	}
+	std::lock_guard<std::mutex> lock(stats_mutex_);
+	stats_.onDisplayed(shown.present_count, shown.display_ns, pickup_ns);
 }
 
 std::string OutputStage::frameGenerationError() const
@@ -278,7 +303,10 @@ void OutputStage::run()
 	uint64_t next_rebuild_ns = 0;
 	bool wait_failure_logged = false;
 	while (running_) {
-		if (WaitForMultipleObjects(2, handles, FALSE, 100) == WAIT_FAILED) {
+		// With display timing on, the thread also wakes every 2 ms to ask for the newest shown present: the
+		// presenter knows only the newest, and one is shown per monitor refresh at most.
+		const bool display_timing = display_timing_;
+		if (WaitForMultipleObjects(2, handles, FALSE, display_timing ? 2 : 100) == WAIT_FAILED) {
 			if (!wait_failure_logged && log_)
 				log_("The output thread could not wait for frames (Windows error " +
 				     std::to_string(GetLastError()) + ").");
@@ -287,6 +315,8 @@ void OutputStage::run()
 		}
 		if (!running_)
 			break;
+		if (display_timing)
+			pollDisplayed();
 
 		bool draw = redraw_.exchange(false);
 		const uint64_t size = pending_size_.exchange(0);
@@ -308,6 +338,7 @@ void OutputStage::run()
 				if (ok) {
 					needs_rebuild = false;
 					opened_generation_ = 0; // the new device opens the ring again
+					presented_frames_ = {}; // and its swap chain counts its presents from the start
 					draw = true;
 				}
 			}
@@ -416,10 +447,12 @@ void OutputStage::run()
 				first_present_ns_ = now;
 			// A failed present usually means the graphics device was reset or removed: rebuild.
 			noteResult(ok, "Could not present the picture (the graphics device may have been reset).");
-			uint64_t display_ns = 0;
-			if (ok && presenter_->pollDisplayTime(&display_ns)) {
-				std::lock_guard<std::mutex> lock(stats_mutex_);
-				stats_.onDisplayed(display_ns);
+			if (ok && new_frame && !generated && display_timing) {
+				const uint32_t count = presenter_->lastPresentCount();
+				if (count) {
+					presented_frames_[presented_frames_next_] = {count, newest.pickup_ns};
+					presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
+				}
 			}
 			if (ok) {
 				logged_error_.clear();

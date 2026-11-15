@@ -121,6 +121,18 @@ void LossLine(const char *period, uint64_t handed_off, uint64_t presented, uint6
 	Line(line);
 }
 
+// One line with the display figures of a measuring period (OutputStage::setDisplayTiming).
+void DisplayLine(const char *period, const StatsSnapshot &stats)
+{
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "display (%s): %llu presents timed on the screen, %llu missed, interval %.2f ms, jitter %.2f ms, "
+		      "pickup to screen %.2f ms",
+		      period, (unsigned long long)stats.displayed, (unsigned long long)stats.display_missed,
+		      stats.display_interval_ms, stats.display_jitter_ms, stats.display_delay_ms);
+	Line(line);
+}
+
 // A presented frame, as the back buffer held it just before Present.
 struct Picture {
 	std::vector<uint8_t> bgra;
@@ -498,6 +510,7 @@ int RunSelfTest(const std::string &report_path)
 	// 3 seconds of frames, with the calls the window makes at different moments.
 	const uint64_t handoffs_before = engine.tap().handoffs();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
+	stage.setDisplayTiming(true); // the display figures cover these 3 seconds
 	const StatsSnapshot before = stage.stats();
 	PumpFor(750);
 	stage.resize(320, 180);
@@ -509,6 +522,7 @@ int RunSelfTest(const std::string &report_path)
 	const uint64_t handoffs = engine.tap().handoffs() - handoffs_before;
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const StatsSnapshot after = stage.stats(); // read before stop
+	stage.setDisplayTiming(false);
 	const uint64_t presented = after.presented - before.presented;
 	const uint64_t dropped = after.dropped - before.dropped;
 
@@ -522,6 +536,7 @@ int RunSelfTest(const std::string &report_path)
 		      (unsigned long long)(loss_after.upstream_gaps - loss_before.upstream_gaps));
 	Line(line);
 	LossLine("3 seconds at 30 fps", handoffs, presented, dropped, loss_before, loss_after);
+	DisplayLine("3 seconds at 30 fps", after);
 	Check(handoffs >= 80 && handoffs <= 100, "about 90 frames are handed off in 3 seconds");
 	Check(presented >= 75, "at least 75 frames are presented in 3 seconds");
 	Check(dropped <= 5, "at most 5 frames are dropped");
@@ -613,11 +628,13 @@ int RunSelfTest(const std::string &report_path)
 		PumpFor(500); // settle
 		const uint64_t handoffs_60_before = engine.tap().handoffs();
 		const IFrameSource::SourceLoss loss_60_before = engine.frames().loss();
+		stage.setDisplayTiming(true);
 		const StatsSnapshot before_60 = stage.stats();
 		PumpFor(3000);
 		const uint64_t handoffs_60 = engine.tap().handoffs() - handoffs_60_before;
 		const IFrameSource::SourceLoss loss_60 = engine.frames().loss();
 		const StatsSnapshot after_60 = stage.stats();
+		stage.setDisplayTiming(false);
 		const uint64_t presented_60 = after_60.presented - before_60.presented;
 		const uint64_t dropped_60 = after_60.dropped - before_60.dropped;
 		const uint64_t skipped_60 = loss_60.skipped - loss_60_before.skipped;
@@ -630,6 +647,7 @@ int RunSelfTest(const std::string &report_path)
 			      (unsigned long long)(loss_60.upstream_gaps - loss_60_before.upstream_gaps));
 		Line(line);
 		LossLine("3 seconds at 60 fps", handoffs_60, presented_60, dropped_60, loss_60_before, loss_60);
+		DisplayLine("3 seconds at 60 fps", after_60);
 		std::snprintf(line, sizeof(line), "60 fps: the output dropped none: %s (printed, not required yet)",
 			      dropped_60 == 0 ? "yes" : "no");
 		Line(line);

@@ -106,6 +106,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	MainWindow window(engine, settings, temp.filePath("yavcu.ini"), temp.path(), !options.live, true);
 	window.show();
 	RunFor(2000); // warm up
+	window.setDisplayTimingForCheck(true); // the display figures cover the period that starts here
 	const uint64_t period_start_ns = NowNs();
 	const StatsSnapshot before = window.stats();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
@@ -113,6 +114,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	RunFor(options.seconds * 1000);
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
+	window.setDisplayTimingForCheck(false);
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
@@ -132,17 +134,16 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Line(QStringLiteral("menus: %1").arg(window.menuTitles().join(", ")));
 	Line(QStringLiteral("status: %1").arg(status.join(" | ")));
 	Line(QStringLiteral("%1 seconds: %2 handed off, %3 presented, %4 dropped, jitter %5 ms, delay %6 ms, "
-			    "display jitter %7 ms, display interval %8 ms, frame tap: %9 skipped, %10 late")
+			    "frame tap: %7 skipped, %8 late")
 		     .arg(options.seconds)
 		     .arg(handoffs)
 		     .arg(presented)
 		     .arg(dropped)
 		     .arg(after.jitter_ms, 0, 'f', 2)
 		     .arg(after.delay_ms, 0, 'f', 2)
-		     .arg(after.display_jitter_ms, 0, 'f', 2)
-		     .arg(after.display_interval_ms, 0, 'f', 2)
 		     .arg(tap_skipped)
 		     .arg(tap_late));
+	Line(check::DisplayLine(after));
 	Line(check::LossLine(QStringLiteral(" in the %1 seconds").arg(options.seconds), handoffs, presented, stage_dropped,
 			     period_loss));
 	if (options.live) {

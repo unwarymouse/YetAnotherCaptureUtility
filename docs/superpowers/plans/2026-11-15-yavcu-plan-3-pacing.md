@@ -321,6 +321,21 @@ git commit -m "Report display-time jitter and interval from the swap chain's fra
 
 ---
 
+### Task 2, as built (amendment of 2026-11-15)
+
+The first cut of Task 2 (commit c26bc41, the steps above) measured wrongly: it asked for the statistics once after each present, and `GetFrameStatistics` knows only the newest shown present, so with frame generation every second present was never seen (display interval 22 ms, jitter 8 ms on the test pattern). A probe of the raw statistics showed: `PresentCount` and `SyncQPCTime` change together, once per shown present; `SyncRefreshCount` equals `PresentRefreshCount`; `SyncQPCTime` is the vertical blank that present was shown at; the count is the one `GetLastPresentCount` gave after `Present`. The timer resolution in the process is about 1 ms.
+
+What is built instead:
+
+- `IPresenter::pollDisplayed(DisplayedPresent *)` (count and display time of the newest shown present, once per present) and `IPresenter::lastPresentCount()`; `pollDisplayTime` is gone.
+- `OutputStage::setDisplayTiming(bool)`, off by default. While on, the output thread wakes every 2 ms and polls; it keeps the count and pickup time of the last 16 real frames to find a shown present's pickup time. Turning it on starts the display figures again. Off, nothing is polled and the thread wakes as before.
+- `FrameStats::onDisplayed(present_count, display_ns, pickup_ns)` and `restartDisplay()`. An interval counts only between presents whose counts follow each other; a gap adds to `display_missed`; a count that goes back starts again. The figures are running sums since the restart, not a rolling window: `display_interval_ms`, `display_jitter_ms`, `display_delay_ms` (pickup to screen, real frames), `displayed`, `display_missed`.
+- The checks turn it on for their measuring periods and print one line (`check::DisplayLine`; `DisplayLine` in the self-test); `MainWindow::setDisplayTimingForCheck`. No pass/fail rule changed.
+
+Measured on the test pattern (60 Hz monitor): Off at 30 fps: interval 33.31 ms, jitter 0.01 ms, pickup to screen 28.90 ms. Always x2: 151 presents timed in 2.5 s, 0 missed, interval 16.66 ms, jitter 0.01 ms, pickup to screen 45.72 ms (one refresh more than Off). 60 fps without generation: interval 16.66 ms, jitter 0.01 ms.
+
+---
+
 ### Task 3: Measure on the real monitor, settle the judging and the audio delay, update the docs
 
 **Files:**

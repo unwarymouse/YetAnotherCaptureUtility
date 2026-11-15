@@ -186,27 +186,32 @@ TEST(display_figures_are_zero_without_display_times)
 	const StatsSnapshot s = stats.snapshot(1'000'000'000ull);
 	CHECK_EQ(s.display_jitter_ms, 0.0);
 	CHECK_EQ(s.display_interval_ms, 0.0);
+	CHECK_EQ(s.display_delay_ms, 0.0);
+	CHECK_EQ(s.displayed, 0ull);
+	CHECK_EQ(s.display_missed, 0ull);
 }
 
 TEST(display_intervals_of_even_frames_have_no_jitter)
 {
 	FrameStats stats;
 	uint64_t t = 5'000'000'000ull;
-	for (int i = 0; i < 40; ++i) {
-		stats.onDisplayed(t);
+	for (uint32_t i = 0; i < 41; ++i) {
+		stats.onDisplayed(100 + i, t, 0);
 		t += 16'666'667ull;
 	}
 	const StatsSnapshot s = stats.snapshot(t);
 	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001);
 	CHECK_NEAR(s.display_jitter_ms, 0.0, 0.001);
+	CHECK_EQ(s.displayed, 41ull);
+	CHECK_EQ(s.display_missed, 0ull);
 }
 
 TEST(display_jitter_is_the_spread_of_uneven_display_intervals)
 {
 	FrameStats stats;
 	uint64_t t = 5'000'000'000ull;
-	for (int i = 0; i < 41; ++i) { // 40 intervals, 10 ms and 23.33 ms alternate: the mean stays 16.67
-		stats.onDisplayed(t);
+	for (uint32_t i = 0; i < 41; ++i) { // 40 intervals, 10 ms and 23.33 ms alternate: the mean stays 16.67
+		stats.onDisplayed(100 + i, t, 0);
 		t += (i % 2) ? 23'333'333ull : 10'000'000ull;
 	}
 	const StatsSnapshot s = stats.snapshot(t);
@@ -214,16 +219,119 @@ TEST(display_jitter_is_the_spread_of_uneven_display_intervals)
 	CHECK_NEAR(s.display_jitter_ms, 6.666667, 0.05);
 }
 
-TEST(display_times_that_are_not_increasing_are_ignored)
+TEST(display_a_present_whose_time_was_not_seen_is_counted_and_makes_no_interval)
 {
 	FrameStats stats;
-	stats.onDisplayed(5'000'000'000ull);
-	stats.onDisplayed(5'000'000'000ull); // same time again
-	stats.onDisplayed(4'000'000'000ull); // earlier
-	stats.onDisplayed(5'016'666'667ull);
-	stats.onDisplayed(5'033'333'334ull);
-	const StatsSnapshot s = stats.snapshot(6'000'000'000ull);
+	const uint64_t t = 5'000'000'000ull;
+	const uint64_t step = 16'666'667ull;
+	stats.onDisplayed(1, t, 0);
+	stats.onDisplayed(2, t + step, 0);
+	stats.onDisplayed(3, t + 2 * step, 0);
+	stats.onDisplayed(5, t + 4 * step, 0); // present 4 was shown, but its time was never seen
+	stats.onDisplayed(6, t + 5 * step, 0);
+	const StatsSnapshot s = stats.snapshot(t + 6 * step);
+	CHECK_EQ(s.displayed, 5ull);
+	CHECK_EQ(s.display_missed, 1ull);
+	// Three intervals count (1-2, 2-3, 5-6); the 33 ms from 3 to 5 spans two presents and is no interval.
 	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001);
+	CHECK_NEAR(s.display_jitter_ms, 0.0, 0.001);
+}
+
+TEST(display_the_same_present_again_is_ignored)
+{
+	FrameStats stats;
+	const uint64_t t = 5'000'000'000ull;
+	stats.onDisplayed(7, t, 0);
+	stats.onDisplayed(7, t, 0);
+	stats.onDisplayed(8, t + 16'666'667ull, 0);
+	stats.onDisplayed(8, t + 16'666'667ull, 0);
+	const StatsSnapshot s = stats.snapshot(t + 20'000'000ull);
+	CHECK_EQ(s.displayed, 2ull);
+	CHECK_EQ(s.display_missed, 0ull);
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001);
+}
+
+TEST(display_a_count_that_goes_back_starts_again_without_an_interval_or_a_miss)
+{
+	FrameStats stats;
+	const uint64_t t = 5'000'000'000ull;
+	const uint64_t step = 16'666'667ull;
+	stats.onDisplayed(40, t, 0);
+	stats.onDisplayed(41, t + step, 0);
+	stats.onDisplayed(1, t + 60 * step, 0); // a new swap chain counts from the start again
+	stats.onDisplayed(2, t + 61 * step, 0);
+	const StatsSnapshot s = stats.snapshot(t + 62 * step);
+	CHECK_EQ(s.displayed, 4ull);
+	CHECK_EQ(s.display_missed, 0ull);
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001); // two intervals; the second of pause is none
+	CHECK_NEAR(s.display_jitter_ms, 0.0, 0.001);
+}
+
+TEST(display_delay_is_the_mean_from_pickup_to_the_screen_for_real_frames_only)
+{
+	FrameStats stats;
+	uint64_t t = 5'000'000'000ull;
+	for (uint32_t i = 0; i < 20; ++i) {
+		// An in-between frame (no pickup time), then its real frame, picked up 40 ms before it is shown.
+		stats.onDisplayed(2 * i + 1, t, 0);
+		t += 16'666'667ull;
+		stats.onDisplayed(2 * i + 2, t, t - 40'000'000ull);
+		t += 16'666'667ull;
+	}
+	const StatsSnapshot s = stats.snapshot(t);
+	CHECK_NEAR(s.display_delay_ms, 40.0, 0.001);
+	CHECK_EQ(s.displayed, 40ull);
+}
+
+TEST(display_a_pickup_time_after_the_display_time_adds_no_delay_sample)
+{
+	FrameStats stats;
+	stats.onDisplayed(1, 5'000'000'000ull, 5'000'000'000ull - 30'000'000ull);
+	stats.onDisplayed(2, 5'033'333'333ull, 5'040'000'000ull); // impossible: ignored for the delay
+	const StatsSnapshot s = stats.snapshot(5'050'000'000ull);
+	CHECK_NEAR(s.display_delay_ms, 30.0, 0.001);
+	CHECK_EQ(s.displayed, 2ull);
+}
+
+TEST(display_figures_cover_more_than_the_rolling_window_of_presents)
+{
+	FrameStats stats;
+	uint64_t t = 5'000'000'000ull;
+	// 600 intervals of 33.33 ms, then 400 of 16.67 ms: all 1000 count, not only the last 256.
+	for (uint32_t i = 0; i < 1001; ++i) {
+		stats.onDisplayed(1 + i, t, 0);
+		t += i < 600 ? 33'333'333ull : 16'666'667ull;
+	}
+	const StatsSnapshot s = stats.snapshot(t);
+	CHECK_EQ(s.displayed, 1001ull);
+	CHECK_NEAR(s.display_interval_ms, (600 * 33.333333 + 400 * 16.666667) / 1000.0, 0.001);
+}
+
+TEST(display_restart_forgets_the_earlier_display_times)
+{
+	FrameStats stats;
+	uint64_t t = 5'000'000'000ull;
+	for (uint32_t i = 0; i < 30; ++i) {
+		stats.onDisplayed(1 + i, t, t - 50'000'000ull);
+		t += 33'333'333ull;
+	}
+	stats.onDisplayed(40, t, 0); // and some missed ones
+	stats.restartDisplay();
+	const StatsSnapshot empty = stats.snapshot(t);
+	CHECK_EQ(empty.displayed, 0ull);
+	CHECK_EQ(empty.display_missed, 0ull);
+	CHECK_EQ(empty.display_interval_ms, 0.0);
+	CHECK_EQ(empty.display_delay_ms, 0.0);
+	for (uint32_t i = 0; i < 20; ++i) {
+		t += 16'666'667ull;
+		stats.onDisplayed(41 + i, t, t - 20'000'000ull);
+	}
+	const StatsSnapshot s = stats.snapshot(t);
+	CHECK_EQ(s.displayed, 20ull);
+	CHECK_EQ(s.display_missed, 0ull); // the first present after the restart has no predecessor
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001);
+	CHECK_NEAR(s.display_jitter_ms, 0.0, 0.001);
+	CHECK_NEAR(s.display_delay_ms, 20.0, 0.001);
 }
 
 TEST(stats_a_generated_frame_far_before_the_real_one_is_not_one_group)

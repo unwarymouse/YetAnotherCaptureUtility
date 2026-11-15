@@ -43,6 +43,12 @@ public:
 	bool frameGenerationActive() const { return fg_on_; }
 	std::string frameGenerationError() const;
 
+	// Display timing (checks and measurements; off by default): while on, the output thread asks the
+	// presenter every 2 ms which present has reached the screen, and stats() has the display figures
+	// (StatsSnapshot::display_*). Off, it asks nothing and wakes only for frames and requests. Turning it
+	// on (also when it is on already) starts the display figures again from nothing.
+	void setDisplayTiming(bool on);
+
 	// Checks: asks the output thread to copy the back buffer of the next new source frame it presents
 	// (not a plain redraw) and waits for it, at most timeout_ms. Like stop(), the wait lets messages
 	// sent to this thread's windows through and holds no lock the output thread needs. False when the
@@ -72,6 +78,7 @@ private:
 	void addDropped(uint64_t count);
 	void noteResult(bool ok, const std::string &failure); // output thread
 	void finishCapture(bool presented); // output thread, after presenting a new frame
+	void pollDisplayed();               // output thread: passes a newly shown present to the statistics
 
 	IFrameSource &source_;
 	std::unique_ptr<IPresenter> presenter_;
@@ -89,6 +96,15 @@ private:
 	std::string fg_error_seen_;  // output thread: the last presenter error passed on
 	std::string fg_error_;       // under error_mutex_
 	std::atomic<uint64_t> pending_size_{0}; // (width << 32) | height; 0 = none
+	std::atomic<bool> display_timing_{false};
+	// Output thread: the presenter's count and the pickup time of the last real frames presented, to find
+	// the pickup time of a present when its display time arrives (some refreshes later).
+	struct PresentedFrame {
+		uint32_t present_count = 0; // 0: empty
+		uint64_t pickup_ns = 0;
+	};
+	std::array<PresentedFrame, 16> presented_frames_{};
+	std::size_t presented_frames_next_ = 0;
 	mutable std::mutex stats_mutex_;
 	FrameStats stats_;
 	static constexpr std::size_t kIntervals = 256;

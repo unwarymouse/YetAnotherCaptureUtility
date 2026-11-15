@@ -58,6 +58,9 @@ public:
 	bool firstStartChoiceRan() const { return first_start_choice_ran_; }
 	bool saveFailureShown() const { return save_failure_shown_; }
 	bool frameGenerationActive() const;
+	// Checks: turns the output stage's display timing on or off (OutputStage::setDisplayTiming); turning
+	// it on starts the display figures of stats() again.
+	void setDisplayTimingForCheck(bool on);
 	QString frameGenerationError() const;
 	bool savedGeometryApplied() const { return geometry_restored_; }
 	// Checks: the size of the source picture (0x0 before the first frames), and a copy of the next new

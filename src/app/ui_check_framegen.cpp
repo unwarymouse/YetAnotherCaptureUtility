@@ -23,8 +23,11 @@ void CheckFrameGeneration(MainWindow &window)
 
 	const yavcu::StatsSnapshot before = window.stats();
 	always->trigger();
-	RunFor(3000);
+	RunFor(500); // the generator starts; then the display figures cover the remaining 2.5 seconds
+	window.setDisplayTimingForCheck(true);
+	RunFor(2500);
 	const yavcu::StatsSnapshot after = window.stats();
+	window.setDisplayTimingForCheck(false);
 	const QStringList status = window.statusTexts();
 	if (!window.frameGenerationActive()) {
 		// Skipped only when the AMD runtime is not installed; any other reason is a real failure.
@@ -38,14 +41,12 @@ void CheckFrameGeneration(MainWindow &window)
 		RunFor(500);
 		return;
 	}
-	Line(QStringLiteral("frame generation: %1 generated, %2 presented in 3 s, generator %3 ms, added delay %4 ms, "
-			    "display jitter %5 ms, display interval %6 ms")
+	Line(QStringLiteral("frame generation: %1 generated, %2 presented in 3 s, generator %3 ms, added delay %4 ms")
 		     .arg(after.generated - before.generated)
 		     .arg(after.presented - before.presented)
 		     .arg(after.generate_ms, 0, 'f', 2)
-		     .arg(after.added_delay_ms, 0, 'f', 2)
-		     .arg(after.display_jitter_ms, 0, 'f', 2)
-		     .arg(after.display_interval_ms, 0, 'f', 2));
+		     .arg(after.added_delay_ms, 0, 'f', 2));
+	Line(QStringLiteral("frame generation, last 2.5 s: ") + check::DisplayLine(after));
 	Check(after.generated > before.generated + 30, "frame generation presented in-between frames (more than 30 in 3 s)");
 	Check(status.size() == 6 && status[2] == QStringLiteral("Frame gen: x2"), "the frame generation field reads \"Frame gen: x2\"");
 	Check(after.presented > before.presented + 30, "the real frames kept flowing with frame generation on");

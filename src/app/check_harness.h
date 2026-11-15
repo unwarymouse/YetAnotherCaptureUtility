@@ -7,6 +7,7 @@
 #include <vector>
 #include "core/check_rules.h"
 #include "core/frame_message.h"
+#include "core/frame_stats.h"
 
 class MainWindow;
 class ForegroundWatch;
@@ -34,6 +35,10 @@ QStringList &Announcements();
 // "loss<label>: N handed off, N presented, N dropped by the output, N skipped, N late, N upstream gaps"
 QString LossLine(const QString &label, quint64 handed_off, quint64 presented, quint64 output_dropped,
 		 const yavcu::IFrameSource::SourceLoss &loss);
+
+// "display: N presents timed on the screen, N missed, interval M ms, jitter J ms, pickup to screen D ms":
+// the display figures of a snapshot (OutputStage::setDisplayTiming).
+QString DisplayLine(const yavcu::StatsSnapshot &stats);
 
 // The line about the watch's activations and the check that there were none.
 void CheckForeground(const ForegroundWatch &watch);

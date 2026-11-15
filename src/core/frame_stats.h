@@ -19,8 +19,14 @@ struct StatsSnapshot {
 	double added_delay_ms = 0.0;   // mean wait of a real frame behind its in-between frame; 0 without one
 	double generate_ms = 0.0;      // mean time the generator took per source frame
 	uint64_t last_present_ns = 0;
-	double display_jitter_ms = 0.0;   // standard deviation of the intervals between display times (screen), not presents
-	double display_interval_ms = 0.0; // their mean
+	// Display times: when presents reached the screen (see FrameStats::onDisplayed), over everything
+	// reported since the last restartDisplay(), not a rolling window. All 0 while nobody reports them
+	// (OutputStage::setDisplayTiming).
+	double display_interval_ms = 0.0; // mean time on screen between one present and the next
+	double display_jitter_ms = 0.0;   // standard deviation of those intervals
+	double display_delay_ms = 0.0;    // mean time from engine pickup to the screen, real frames only
+	uint64_t displayed = 0;           // presents whose display time was reported
+	uint64_t display_missed = 0;      // presents in between whose display time was never seen
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -32,7 +38,13 @@ public:
 	// jitter), not in `presented` or the delay mean. generate_ms is the generator's time for its source frame.
 	void onGeneratedPresent(uint64_t present_ns, double generate_ms);
 	void onDropped(uint64_t count);
-	void onDisplayed(uint64_t display_ns); // a present reached the screen at this time (increasing times only)
+	// A present reached the screen. present_count is the swap chain's running count of that present,
+	// display_ns the time of the vertical blank it was shown at, pickup_ns the engine pickup time of a real
+	// frame (0 for an in-between frame or a redraw). An interval counts only between two presents whose
+	// counts follow each other; a gap in the counts adds to display_missed instead, and a count that goes
+	// back (a new swap chain) starts again. The same count twice is ignored.
+	void onDisplayed(uint32_t present_count, uint64_t display_ns, uint64_t pickup_ns);
+	void restartDisplay(); // forgets every display time: the display figures start again
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
 private:
@@ -61,9 +73,20 @@ private:
 	uint64_t dropped_ = 0;
 	uint64_t generated_ = 0;
 	uint64_t last_generated_ns_ = 0; // 0: none waiting for its real frame
-	std::array<uint64_t, kWindow> displayed_{};
-	std::size_t displayed_count_ = 0;
-	std::size_t displayed_next_ = 0;
+	// Display times since the last restartDisplay(): running sums, in milliseconds.
+	struct Display {
+		bool have_last = false;
+		uint32_t last_count = 0;
+		uint64_t last_ns = 0;
+		uint64_t displayed = 0;
+		uint64_t missed = 0;
+		uint64_t intervals = 0;
+		double interval_sum = 0.0;
+		double interval_sq = 0.0;
+		uint64_t delays = 0;
+		double delay_sum = 0.0;
+	};
+	Display display_;
 	Samples added_;
 	Samples generate_;
 };

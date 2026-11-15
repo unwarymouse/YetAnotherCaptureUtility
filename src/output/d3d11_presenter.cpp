@@ -58,6 +58,7 @@ void D3D11Presenter::releaseAll()
 	}
 	swap2_.Reset();
 	last_displayed_count_ = 0;
+	last_present_count_ = 0;
 	swap_.Reset();
 	if (context_) {
 		// ClearState drops the context's own references to the objects released above; Flush then
@@ -355,6 +356,8 @@ bool D3D11Presenter::present(const PresentParams &params)
 	}
 	const bool tear = !params.vsync && tearing_;
 	const HRESULT hr = swap_->Present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	UINT count = 0;
+	last_present_count_ = SUCCEEDED(hr) && SUCCEEDED(swap_->GetLastPresentCount(&count)) ? count : 0;
 	return SUCCEEDED(hr);
 }
 
@@ -414,15 +417,20 @@ void D3D11Presenter::waitForPace(uint32_t timeout_ms)
 		WaitForSingleObjectEx(waitable_, timeout_ms, FALSE);
 }
 
-bool D3D11Presenter::pollDisplayTime(uint64_t *display_ns)
+bool D3D11Presenter::pollDisplayed(DisplayedPresent *shown)
 {
+	// The statistics describe the newest present that has been shown: PresentCount is its count and
+	// SyncQPCTime the vertical blank it was shown at (measured here: they change together, once per shown
+	// present, and SyncRefreshCount equals PresentRefreshCount). A failure (statistics disjoint or not
+	// available yet) means nothing new.
 	DXGI_FRAME_STATISTICS fs = {};
-	if (!swap_ || FAILED(swap_->GetFrameStatistics(&fs)) || fs.SyncQPCTime.QuadPart == 0)
+	if (!swap_ || FAILED(swap_->GetFrameStatistics(&fs)) || fs.SyncQPCTime.QuadPart <= 0)
 		return false;
 	if (fs.PresentCount == last_displayed_count_)
 		return false;
 	last_displayed_count_ = fs.PresentCount;
-	*display_ns = QpcToNs(fs.SyncQPCTime.QuadPart);
+	shown->present_count = fs.PresentCount;
+	shown->display_ns = QpcToNs(fs.SyncQPCTime.QuadPart);
 	return true;
 }
 

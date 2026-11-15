@@ -1047,6 +1047,12 @@ uint64_t MainWindow::firstPresentNs() const
 	return stage_ok_ ? stage_->firstPresentNs() : 0;
 }
 
+void MainWindow::setDisplayTimingForCheck(bool on)
+{
+	if (stage_)
+		stage_->setDisplayTiming(on);
+}
+
 qint64 MainWindow::firstPictureMs() const
 {
 	const uint64_t first = firstPresentNs();
