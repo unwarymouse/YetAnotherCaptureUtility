@@ -438,3 +438,47 @@ TEST(stats_count_the_display_rules_skips_in_the_total_and_carry_its_figures)
 	CHECK_EQ(s.catch_up_display_limit_ns, 40'000'000ull);
 	CHECK_EQ(s.catch_up_display_off_since_ns, 123456789ull);
 }
+
+TEST(frame_stats_scaling_starts_with_bilinear_and_no_time)
+{
+	yavcu::FrameStats stats;
+	const yavcu::StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK(s.scaling_filter == yavcu::ScalingFilter::Bilinear);
+	CHECK_EQ(s.scaling_fell_back, false);
+	CHECK_EQ(s.scaling_ms, 0.0);
+	CHECK_EQ(s.scaling_timed, 0ull);
+	CHECK_EQ(s.scaling_failed, 0u);
+}
+
+TEST(frame_stats_scaling_time_is_the_mean_of_the_filter_in_use)
+{
+	yavcu::FrameStats stats;
+	stats.onScalingUsed(yavcu::ScalingFilter::Fsr1, false);
+	stats.onScalingTime(yavcu::ScalingFilter::Fsr1, 0.4);
+	stats.onScalingTime(yavcu::ScalingFilter::Fsr1, 0.4);
+	stats.onScalingTime(yavcu::ScalingFilter::Fsr1, 0.6);
+	yavcu::StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK(s.scaling_filter == yavcu::ScalingFilter::Fsr1);
+	CHECK_NEAR(s.scaling_ms, 1.4 / 3.0, 1e-9);
+	CHECK_EQ(s.scaling_timed, 3ull);
+	// A time of another filter (a present drawn before a switch) starts the mean again and is not shown for this one.
+	stats.onScalingTime(yavcu::ScalingFilter::Bilinear, 0.1);
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.scaling_ms, 0.0);
+	CHECK_EQ(s.scaling_timed, 0ull);
+	stats.onScalingUsed(yavcu::ScalingFilter::Bilinear, false);
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_NEAR(s.scaling_ms, 0.1, 1e-9);
+	CHECK_EQ(s.scaling_timed, 1ull);
+	stats.onScalingUsed(yavcu::ScalingFilter::Lanczos, true);
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).scaling_fell_back, true);
+}
+
+TEST(frame_stats_scaling_failures_are_a_mask)
+{
+	yavcu::FrameStats stats;
+	stats.onScalingFailed(yavcu::ScalingFilter::Nis);
+	stats.onScalingFailed(yavcu::ScalingFilter::Xbr);
+	stats.onScalingFailed(yavcu::ScalingFilter::Nis);
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).scaling_failed, (1u << 7) | (1u << 10));
+}

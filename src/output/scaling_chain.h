@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "core/scaling.h"
+
+namespace yavcu {
+
+// Draws the captured frame into a render target as a ScalingPlan says (core/scaling.h), on the presenter's device
+// and immediate context. A filter's shaders are compiled the first time the filter is prepared (Bilinear's, the
+// presenter's shader before plan 7, at init); the textures between passes are kept and made again when a size
+// changes. The graphics card's time of each draw is measured with timestamp queries and read back a few presents
+// later, never waited for. Output thread only, like the presenter. The definitions are in scaling_chain.cpp and,
+// per group of filters, scaling_amd.cpp, scaling_nis_sgsr.cpp, scaling_anime4k.cpp and scaling_xbr.cpp.
+class ScalingChain {
+public:
+	ScalingChain() = default;
+	~ScalingChain() { release(); }
+	ScalingChain(const ScalingChain &) = delete;
+	ScalingChain &operator=(const ScalingChain &) = delete;
+
+	// Builds what every plan needs: the bilinear shader, the samplers, the constant buffers, the vertex shader of
+	// the other passes and the timing queries. False, with *error, when the bilinear path cannot be built (the
+	// presenter's init fails then). Forgets which filters failed before.
+	bool init(ID3D11Device *device, ID3D11DeviceContext *context, std::string *error);
+	void release();
+
+	// Builds the shaders of `filter` the first time; true when it can be drawn. The first false for a filter sets
+	// *error; later calls for it return false without a text, until init().
+	bool prepare(ScalingFilter filter, std::string *error);
+	// Draws `frame` (the whole captured texture, frame_size) as `plan` says into `target`, which the caller has
+	// cleared to black; plan.used must have been prepared. False, with *error, when a texture of the plan cannot be
+	// made: nothing has been drawn then, and the filter counts as failed (prepare returns false for it).
+	bool draw(ID3D11ShaderResourceView *frame, Size frame_size, const ScalingPlan &plan, ID3D11RenderTargetView *target,
+		  std::string *error);
+	// The newest graphics-card time of a draw that has not been taken yet: its filter and its time in ms. False when
+	// no new one has come back.
+	bool takeGpuTime(ScalingFilter *filter, double *ms);
+	// Checks: `filter` (an int value of ScalingFilter; -1 none) fails the next time it is prepared, with the text
+	// "The check made this filter fail to build.", through the normal failure path.
+	void failForCheck(int filter);
+
+private:
+	// A texture between passes and its views.
+	struct Texture {
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+		Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+		Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uav;
+		Size size;
+		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+	};
+	// What one pass reads and writes.
+	struct PassIo {
+		ID3D11ShaderResourceView *input = nullptr; // the frame for the first pass, else the previous pass's texture
+		ID3D11Resource *input_resource = nullptr;  // the same as a resource (CopySource copies from it)
+		Size input_size;                           // the whole input texture's size
+		ID3D11RenderTargetView *output = nullptr;  // the pass's texture, or the target for the last pass
+		ID3D11Resource *output_resource = nullptr; // the pass's texture; null for the last pass
+		Rect viewport;                             // where the pass draws: `visible` for the last pass, else the whole texture
+	};
+	// One set of timestamp queries; a slot is used again once its result has been read.
+	struct Timing {
+		Microsoft::WRL::ComPtr<ID3D11Query> disjoint;
+		Microsoft::WRL::ComPtr<ID3D11Query> begin;
+		Microsoft::WRL::ComPtr<ID3D11Query> end;
+		ScalingFilter filter = ScalingFilter::Bilinear;
+		uint64_t serial = 0;
+		bool pending = false;
+	};
+
+	bool ensureTexture(Texture *texture, Size size, DXGI_FORMAT format, bool unordered, std::string *error);
+	bool makePixelShader(const std::string &source, const char *what, const char *entry, const D3D_SHADER_MACRO *defines,
+			     ID3DInclude *include, Microsoft::WRL::ComPtr<ID3D11PixelShader> *shader, std::string *error);
+	bool makeComputeShader(const std::string &source, const char *what, const char *entry, const D3D_SHADER_MACRO *defines,
+			       ID3DInclude *include, Microsoft::WRL::ComPtr<ID3D11ComputeShader> *shader, std::string *error);
+	// The Pass constant buffer (b0) for `pass` drawn at `viewport`, with the two pass parameters.
+	void setPassConstants(const ScalingPass &pass, const Rect &viewport, float param0, float param1);
+	// A filter's own constants (b1), at most 64 bytes.
+	void setFilterConstants(const void *data, size_t bytes);
+	// One full-viewport triangle with pass_vs_ and `shader`, the inputs at t0.., both constant buffers and both samplers.
+	void drawPass(ID3D11PixelShader *shader, ID3D11ShaderResourceView *const *inputs, UINT input_count,
+		      ID3D11RenderTargetView *output, const Rect &viewport);
+	void unbind(UINT inputs); // clears the shader resources and the render target the last pass bound
+	bool runPass(const ScalingPlan &plan, const ScalingPass &pass, const PassIo &io, std::string *error);
+	void drawBilinear(const ScalingPass &pass, const PassIo &io);
+	Timing *beginTiming(ScalingFilter filter);
+	void endTiming(Timing *timing);
+	void pollTiming();
+
+	// Built here (scaling_chain.cpp).
+	bool buildOwn(Microsoft::WRL::ComPtr<ID3D11PixelShader> *shader, const char *entry, const char *what, std::string *error);
+	bool buildLanczos(std::string *error); // Task 3
+	// Built in scaling_amd.cpp (Task 5): Bilinear + CAS, and FSR 1's EASU and RCAS.
+	bool buildCas(std::string *error);
+	bool buildFsr(std::string *error);
+	bool runCas(const ScalingPass &pass, const PassIo &io, float sharpness);
+	bool runFsrEasu(const ScalingPass &pass, const PassIo &io);
+	bool runFsrRcas(const ScalingPass &pass, const PassIo &io, float stops);
+	// Built in scaling_nis_sgsr.cpp (Task 6).
+	bool buildNis(std::string *error);
+	bool buildSgsr(std::string *error);
+	bool runNis(const ScalingPass &pass, const PassIo &io, float sharpness, std::string *error);
+	bool runSgsr(const ScalingPass &pass, const PassIo &io, float edge_sharpness);
+	// Built in scaling_anime4k.cpp (Task 7) and scaling_xbr.cpp (Task 8).
+	bool buildAnime4K(std::string *error);
+	bool runAnime4K(const ScalingPass &pass, const PassIo &io, std::string *error);
+	bool buildXbr(std::string *error);
+	bool runXbr(const ScalingPass &pass, const PassIo &io);
+
+	Microsoft::WRL::ComPtr<ID3D11Device> device_;
+	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+	// The bilinear path: the presenter's shader before plan 7, unchanged, with its 32-byte constant buffer.
+	Microsoft::WRL::ComPtr<ID3D11VertexShader> bilinear_vs_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> bilinear_ps_;
+	Microsoft::WRL::ComPtr<ID3D11Buffer> crop_buffer_;
+	Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_clamp_; // also the bilinear path's sampler
+	Microsoft::WRL::ComPtr<ID3D11SamplerState> point_clamp_;
+	// Every other pass: the shared vertex shader and the two constant buffers (b0 Pass, b1 the filter's own).
+	Microsoft::WRL::ComPtr<ID3D11VertexShader> pass_vs_;
+	Microsoft::WRL::ComPtr<ID3D11Buffer> pass_buffer_;
+	Microsoft::WRL::ComPtr<ID3D11Buffer> filter_buffer_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> nearest_ps_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> sharp_ps_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> lanczos_h_ps_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> lanczos_v_ps_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> cas_ps_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> easu_ps_;
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> rcas_ps_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> nis_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> nis_coef_scale_;
+	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> nis_coef_usm_;
+	Microsoft::WRL::ComPtr<ID3D11Buffer> nis_buffer_; // NISConfig, 256 bytes
+	uint32_t nis_block_w_ = 32;
+	uint32_t nis_block_h_ = 24;
+	Texture nis_output_; // the scaler's result (an unordered access texture), copied into the output
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> sgsr_ps_;
+	std::array<Microsoft::WRL::ComPtr<ID3D11PixelShader>, 9> anime4k_ps_;
+	std::array<Texture, 8> anime4k_textures_; // conv2d_tf, conv2d_1_tf .. conv2d_6_tf, conv2d_last_tf
+	Microsoft::WRL::ComPtr<ID3D11PixelShader> xbr_ps_;
+	std::vector<Texture> textures_; // one per pass output except the last
+	uint32_t built_ = 0;            // ScalingBit of each prepared filter
+	uint32_t failed_ = 0;           // ScalingBit of each filter that failed since init
+	int fail_for_check_ = -1;
+	std::array<Timing, 4> timing_;
+	std::size_t timing_next_ = 0;
+	uint64_t timing_serial_ = 0;     // the serial of the newest draw that was timed
+	uint64_t time_serial_ = 0;       // the serial of the newest time read back
+	uint64_t taken_serial_ = 0;      // the serial of the last time takeGpuTime returned
+	ScalingFilter time_filter_ = ScalingFilter::Bilinear;
+	double time_ms_ = 0.0;
+};
+
+} // namespace yavcu

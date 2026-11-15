@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 #include "app/foreground_watch.h"
+#include "app/selftest_common.h"
+#include "app/selftest_scaling.h"
 #include "core/clock.h"
 #include "core/crop.h"
 #include "core/geometry.h"
@@ -27,6 +29,10 @@ namespace {
 FILE *g_report = nullptr;
 int g_failures = 0;
 std::mutex g_line_mutex; // the output thread's log function writes lines too
+
+} // namespace
+
+namespace selftest {
 
 void Line(const char *text)
 {
@@ -54,14 +60,9 @@ void Check(bool ok, const char *what)
 		++g_failures;
 }
 
-int Finish()
+void Check(bool ok, const std::string &what)
 {
-	Line(g_failures ? "RESULT: FAIL" : "RESULT: PASS");
-	std::lock_guard<std::mutex> lock(g_line_mutex);
-	if (g_report)
-		std::fclose(g_report);
-	g_report = nullptr;
-	return g_failures ? 1 : 0;
+	Check(ok, what.c_str());
 }
 
 void PumpFor(DWORD ms)
@@ -80,6 +81,51 @@ void PumpFor(DWORD ms)
 bool Near(int value, int target)
 {
 	return std::abs(value - target) <= 3;
+}
+
+bool CapturePicture(OutputStage &stage, Picture *picture)
+{
+	return stage.captureFrame(&picture->bgra, &picture->width, &picture->height, 2000) && picture->width &&
+	       picture->height;
+}
+
+bool IsBackground(const uint8_t *p)
+{
+	return Near(p[0], 64) && Near(p[1], 128) && Near(p[2], 192);
+}
+
+bool IsWhite(const uint8_t *p)
+{
+	return Near(p[0], 255) && Near(p[1], 255) && Near(p[2], 255);
+}
+
+bool IsBlack(const uint8_t *p)
+{
+	return p[0] <= 3 && p[1] <= 3 && p[2] <= 3;
+}
+
+std::string PixelText(const Picture &picture, uint32_t x, uint32_t y)
+{
+	const uint8_t *p = picture.at(x, y);
+	char text[96];
+	std::snprintf(text, sizeof(text), "(%u,%u) B=%d G=%d R=%d", x, y, p[0], p[1], p[2]);
+	return text;
+}
+
+} // namespace selftest
+
+namespace {
+
+using namespace selftest;
+
+int Finish()
+{
+	Line(g_failures ? "RESULT: FAIL" : "RESULT: PASS");
+	std::lock_guard<std::mutex> lock(g_line_mutex);
+	if (g_report)
+		std::fclose(g_report);
+	g_report = nullptr;
+	return g_failures ? 1 : 0;
 }
 
 // Ends the process with a FAIL report when a stop() call has not returned in time, so a deadlock
@@ -137,49 +183,12 @@ void DisplayLine(const char *period, const StatsSnapshot &stats)
 	Line(line);
 }
 
-// A presented frame, as the back buffer held it just before Present.
-struct Picture {
-	std::vector<uint8_t> bgra;
-	uint32_t width = 0;
-	uint32_t height = 0;
-	const uint8_t *at(uint32_t x, uint32_t y) const { return bgra.data() + ((size_t)y * width + x) * 4; }
-};
-
-bool CapturePicture(OutputStage &stage, Picture *picture)
-{
-	return stage.captureFrame(&picture->bgra, &picture->width, &picture->height, 2000) && picture->width &&
-	       picture->height;
-}
-
-bool IsBackground(const uint8_t *p)
-{
-	return Near(p[0], 64) && Near(p[1], 128) && Near(p[2], 192);
-}
-
-bool IsWhite(const uint8_t *p)
-{
-	return Near(p[0], 255) && Near(p[1], 255) && Near(p[2], 255);
-}
-
-bool IsBlack(const uint8_t *p)
-{
-	return p[0] <= 3 && p[1] <= 3 && p[2] <= 3;
-}
-
 bool RowIs(const Picture &picture, uint32_t y, bool (*test)(const uint8_t *))
 {
 	for (uint32_t x = 0; x < picture.width; ++x)
 		if (!test(picture.at(x, y)))
 			return false;
 	return true;
-}
-
-std::string PixelText(const Picture &picture, uint32_t x, uint32_t y)
-{
-	const uint8_t *p = picture.at(x, y);
-	char text[96];
-	std::snprintf(text, sizeof(text), "(%u,%u) B=%d G=%d R=%d", x, y, p[0], p[1], p[2]);
-	return text;
 }
 
 // What the window shows: the presented back buffer, not the presenter's private copy.
@@ -733,6 +742,10 @@ int RunSelfTest(const std::string &report_path)
 	Line(line);
 	Check(log_calls == 0, "the output logs no failure during the clean run (resizes, redraw, keep-aspect, rebuild, "
 			      "picture captures)");
+
+	// The scaling filters (selftest_scaling.cpp). After the clean run: compiling a filter's shaders the first time
+	// can take long enough for the output to log a slow present.
+	CheckScaling(stage);
 
 	// Frame generation on the 30 fps pattern for 3 seconds, on display times. Whether the
 	// generator can run depends on the graphics driver, so only the pickup to the screen is judged here, and

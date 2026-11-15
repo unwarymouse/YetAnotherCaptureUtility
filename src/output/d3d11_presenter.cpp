@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/d3d11_presenter.h"
-#include <d3dcompiler.h>
 #include <d3d10.h>
 #include <algorithm>
 #include <cstdio>
@@ -8,31 +7,12 @@
 #include "core/clock.h"
 #include "core/crop.h"
 #include "core/geometry.h"
+#include "core/scaling.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace yavcu {
 namespace {
-
-// One triangle that covers the viewport; the picture is sampled with bilinear filtering. The crop moves
-// the sampled area: uv_scale_offset is the scale (xy) and the offset (zw) of the texture coordinate.
-// uv_min_max (minimum u and v in xy, maximum u and v in zw) keeps the sampling half a texel inside the crop,
-// so that an enlarged picture does not mix in the row or column that was cut away.
-const char kShader[] = R"(
-cbuffer Crop : register(b0) { float4 uv_scale_offset; float4 uv_min_max; };
-struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
-VSOut vs(uint id : SV_VertexID)
-{
-	VSOut o;
-	float2 base_uv = float2((id << 1) & 2, id & 2);
-	o.uv = base_uv * uv_scale_offset.xy + uv_scale_offset.zw;
-	o.pos = float4(base_uv * float2(2, -2) + float2(-1, 1), 0, 1);
-	return o;
-}
-Texture2D tex : register(t0);
-SamplerState smp : register(s0);
-float4 ps(VSOut i) : SV_Target { return float4(tex.Sample(smp, clamp(i.uv, uv_min_max.xy, uv_min_max.zw)).rgb, 1); }
-)";
 
 bool Fail(std::string *error, const char *what, HRESULT hr)
 {
@@ -55,10 +35,7 @@ void D3D11Presenter::releaseAll()
 	frame_.Reset();
 	for (auto &t : ring_)
 		t.Reset();
-	sampler_.Reset();
-	crop_buffer_.Reset();
-	ps_.Reset();
-	vs_.Reset();
+	chain_.release();
 	if (waitable_) {
 		CloseHandle(waitable_);
 		waitable_ = nullptr;
@@ -142,40 +119,13 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
 	setupPacing();
 
-	ComPtr<ID3DBlob> vs_blob, ps_blob, messages;
-	hr = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vs_blob,
-			&messages);
-	if (FAILED(hr))
-		return fail("Could not compile the vertex shader", hr);
-	hr = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &ps_blob,
-			&messages);
-	if (FAILED(hr))
-		return fail("Could not compile the pixel shader", hr);
-	hr = device_->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), nullptr, &vs_);
-	if (FAILED(hr))
-		return fail("Could not create the vertex shader", hr);
-	hr = device_->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr, &ps_);
-	if (FAILED(hr))
-		return fail("Could not create the pixel shader", hr);
-
-	D3D11_SAMPLER_DESC smp = {};
-	smp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-	smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-	smp.MaxLOD = D3D11_FLOAT32_MAX;
-	hr = device_->CreateSamplerState(&smp, &sampler_);
-	if (FAILED(hr))
-		return fail("Could not create the sampler", hr);
-	D3D11_BUFFER_DESC bd = {};
-	bd.ByteWidth = 32;
-	bd.Usage = D3D11_USAGE_DYNAMIC;
-	bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-	bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-	// The identity transform and the whole texture; used if a later Map fails.
-	const float whole[8] = {1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-	D3D11_SUBRESOURCE_DATA initial = {whole, 0, 0};
-	hr = device_->CreateBuffer(&bd, &initial, &crop_buffer_);
-	if (FAILED(hr))
-		return fail("Could not create the crop buffer", hr);
+	std::string chain_error;
+	if (!chain_.init(device_.Get(), context_.Get(), &chain_error)) {
+		releaseAll();
+		if (error)
+			*error = chain_error;
+		return false;
+	}
 
 	if (!createTarget())
 		return fail("Could not create the render target", E_FAIL);
@@ -333,6 +283,35 @@ void D3D11Presenter::stopGeneration()
 	display_frames_ = 1;
 }
 
+namespace {
+
+// The choice with Bilinear in place of its filter: what is drawn when that filter cannot be.
+ScalingChoice BilinearInstead(const ScalingChoice &choice)
+{
+	ScalingChoice c = choice;
+	c.filter = ScalingFilter::Bilinear;
+	c.sharpness = 0;
+	return c;
+}
+
+} // namespace
+
+void D3D11Presenter::noteScalingFailure(ScalingFilter filter, const std::string &text)
+{
+	if (!text.empty())
+		scaling_failures_.emplace_back(filter, text);
+}
+
+bool D3D11Presenter::takeScalingFailure(ScalingFilter *filter, std::string *text)
+{
+	if (scaling_failures_.empty())
+		return false;
+	*filter = scaling_failures_.front().first;
+	*text = scaling_failures_.front().second;
+	scaling_failures_.erase(scaling_failures_.begin());
+	return true;
+}
+
 bool D3D11Presenter::present(const PresentParams &params)
 {
 	if (!swap_)
@@ -343,34 +322,26 @@ bool D3D11Presenter::present(const PresentParams &params)
 	context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
 	context_->ClearRenderTargetView(target_.Get(), black);
 	if (have_frame_) {
-		const Crop crop = ClampCrop(params.crop, (int)frame_w_, (int)frame_h_);
-		const Size shown = CroppedSize(crop, (int)frame_w_, (int)frame_h_);
-		const Rect r = FitRect(shown.w, shown.h, (int)back_w_, (int)back_h_, params.keep_aspect);
-		if (r.w > 0 && r.h > 0) {
-			const UvTransform uv = CropUv(crop, (int)frame_w_, (int)frame_h_);
-			const UvBounds bounds = CropUvBounds(crop, (int)frame_w_, (int)frame_h_);
-			D3D11_MAPPED_SUBRESOURCE mapped;
-			// A failed Map on this dynamic buffer means the device is lost: the draw goes ahead with the
-			// previous contents and the following Present reports the failure.
-			if (SUCCEEDED(context_->Map(crop_buffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-				const float values[8] = {uv.scale_u,   uv.scale_v,   uv.offset_u,  uv.offset_v,
-							 bounds.min_u, bounds.min_v, bounds.max_u, bounds.max_v};
-				std::memcpy(mapped.pData, values, sizeof(values));
-				context_->Unmap(crop_buffer_.Get(), 0);
-			}
-			context_->VSSetConstantBuffers(0, 1, crop_buffer_.GetAddressOf());
-			context_->PSSetConstantBuffers(0, 1, crop_buffer_.GetAddressOf());
-			D3D11_VIEWPORT vp = {(float)r.x, (float)r.y, (float)r.w, (float)r.h, 0.0f, 1.0f};
-			context_->RSSetViewports(1, &vp);
-			context_->IASetInputLayout(nullptr);
-			context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-			context_->VSSetShader(vs_.Get(), nullptr, 0);
-			context_->PSSetShader(ps_.Get(), nullptr, 0);
-			ID3D11ShaderResourceView *view = params.generated && between_view_ ? between_view_.Get() : frame_view_.Get();
-			context_->PSSetShaderResources(0, 1, &view);
-			context_->PSSetSamplers(0, 1, sampler_.GetAddressOf());
-			context_->Draw(3, 0);
+		// The plan for this present (core/scaling.h); with Bilinear and the window's fit it is the draw of before
+		// plan 7: the cropped picture fitted into the back buffer by the same shader.
+		const Size frame_size{(int)frame_w_, (int)frame_h_};
+		const Size back{(int)back_w_, (int)back_h_};
+		ScalingPlan plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, params.scaling);
+		ID3D11ShaderResourceView *view = params.generated && between_view_ ? between_view_.Get() : frame_view_.Get();
+		chain_.failForCheck(params.scaling_fail_for_check);
+		std::string failure;
+		if (!chain_.prepare(plan.used, &failure)) {
+			// The filter cannot be built: Bilinear is drawn, the setting is kept, the stage logs the reason once.
+			noteScalingFailure(plan.used, failure);
+			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
 		}
+		if (!chain_.draw(view, frame_size, plan, target_.Get(), &failure) && plan.used != ScalingFilter::Bilinear) {
+			noteScalingFailure(plan.used, failure);
+			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
+			chain_.draw(view, frame_size, plan, target_.Get(), &failure);
+		}
+		scaling_used_ = plan.used;
+		scaling_fell_back_ = plan.fell_back;
 	}
 	captured_.Reset();
 	if (params.capture) {

@@ -15,6 +15,7 @@
 #include "core/frame_stats.h"
 #include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
+#include "core/scaling.h"
 #include "output/presenter.h"
 
 namespace yavcu {
@@ -40,6 +41,11 @@ public:
 	// With frame generation active VSync is on whatever the choice.
 	void setCrop(const Crop &crop);
 	void setVsync(bool on);
+	// Video > Scaling (core/scaling.h), from any thread; applied with the next present (a redraw is asked for).
+	void setScaling(const ScalingChoice &choice);
+	// Checks: the scaling filter (an int value of ScalingFilter; -1 none) fails the next time the presenter builds it,
+	// through the normal failure path; it stays failed until the output is rebuilt.
+	void failScalingFilterForCheck(int filter);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
 	// Frame generation (x2), asked for from any thread and applied by the output thread. Active only while
@@ -117,6 +123,9 @@ private:
 	std::atomic<bool> vsync_{true};
 	std::mutex crop_mutex_;
 	Crop crop_; // under crop_mutex_
+	std::mutex scaling_mutex_;
+	ScalingChoice scaling_; // under scaling_mutex_
+	std::atomic<int> scaling_fail_for_check_{-1};
 	std::atomic<bool> fg_wanted_{false};
 	std::atomic<bool> fg_on_{false};
 	std::atomic<uint32_t> fg_request_{0}; // counts setFrameGeneration calls

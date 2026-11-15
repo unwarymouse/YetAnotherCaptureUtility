@@ -34,6 +34,10 @@ endif()
 add_library(yavcu_output STATIC
   output/presenter.h
   output/d3d11_presenter.h output/d3d11_presenter.cpp
+  output/shader_compile.h output/shader_compile.cpp
+  output/scaling_hlsl.h
+  output/scaling_chain.h output/scaling_chain.cpp
+  output/scaling_amd.cpp output/scaling_nis_sgsr.cpp output/scaling_anime4k.cpp output/scaling_xbr.cpp
   output/monitor.h output/monitor.cpp
   output/output_stage.h output/output_stage.cpp
   output/amf_frc.h output/amf_frc.cpp)
@@ -49,6 +53,7 @@ add_executable(yavcu
   app/foreground_watch.h app/foreground_watch.cpp
   app/check_harness.h app/check_harness.cpp
   app/selftest.h app/selftest.cpp
+  app/selftest_common.h app/selftest_scaling.h app/selftest_scaling.cpp
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_video.cpp app/ui_check_status.cpp
@@ -59,7 +64,7 @@ add_executable(yavcu
   ui/device_dialog.h ui/device_dialog.cpp
   ui/sync_offset_dialog.h ui/sync_offset_dialog.cpp
   ui/crop_dialog.h ui/crop_dialog.cpp)
-target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid dwmapi)
+target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
 # A GUI program whose entry point is the ordinary main().
 target_link_options(yavcu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)

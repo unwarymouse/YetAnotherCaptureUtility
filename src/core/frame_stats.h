@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include "core/scaling.h"
 
 namespace yavcu {
 
@@ -35,6 +36,15 @@ struct StatsSnapshot {
 	uint64_t catch_up_display_limit_ns = 0;       // the display rule's limit for the time from a real present's end to the screen now (0: no refresh period known)
 	uint64_t generation_skips = 0;    // in-between frames left out by any rule of the catch-up (the lag rules and the display rule; a running count; not dropped frames)
 	uint64_t catch_up_display_off_since_ns = 0; // NowNs() when the display rule was last switched off (a skip did not hold), 0 if never; it stays off for PaceCatchUp::kDisplayOffNs
+	// Scaling (core/scaling.h): the filter the last present drew with and whether it was Lanczos standing in for a
+	// filter that only enlarges; the mean graphics-card time of that filter's draws per present over its last 64
+	// measured presents (0 and scaling_timed 0 before the first measurement of that filter); the filters that could
+	// not be built since the output stage was made (ScalingBit of each).
+	ScalingFilter scaling_filter = ScalingFilter::Bilinear;
+	bool scaling_fell_back = false;
+	double scaling_ms = 0.0;
+	uint64_t scaling_timed = 0;
+	uint32_t scaling_failed = 0;
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -65,6 +75,12 @@ public:
 	// The next reported present has no predecessor (a new swap chain counts from the start again): no
 	// interval and no miss is counted up to it. The figures gathered so far stay.
 	void forgetLastDisplayed();
+	// Scaling: the filter the last present drew with (and whether it was a fallback); the graphics card's time of
+	// one present's scaling draws, measured for `filter` (a time of another filter than the last one starts the mean
+	// again); a filter that could not be built (a running mask, never reset).
+	void onScalingUsed(ScalingFilter used, bool fell_back);
+	void onScalingTime(ScalingFilter filter, double gpu_ms);
+	void onScalingFailed(ScalingFilter filter);
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
 private:
@@ -117,6 +133,12 @@ private:
 	Display display_;
 	Samples added_;
 	Samples generate_;
+	ScalingFilter scaling_used_ = ScalingFilter::Bilinear;
+	bool scaling_fell_back_ = false;
+	ScalingFilter scaling_timed_filter_ = ScalingFilter::Bilinear;
+	uint64_t scaling_timed_ = 0;
+	Samples scaling_ms_;
+	uint32_t scaling_failed_ = 0;
 };
 
 } // namespace yavcu

@@ -116,6 +116,28 @@ void FrameStats::forgetLastDisplayed()
 	display_.have_last = false;
 }
 
+void FrameStats::onScalingUsed(ScalingFilter used, bool fell_back)
+{
+	scaling_used_ = used;
+	scaling_fell_back_ = fell_back;
+}
+
+void FrameStats::onScalingTime(ScalingFilter filter, double gpu_ms)
+{
+	if (filter != scaling_timed_filter_ || scaling_timed_ == 0) {
+		scaling_ms_ = Samples{};
+		scaling_timed_ = 0;
+		scaling_timed_filter_ = filter;
+	}
+	scaling_ms_.add(gpu_ms);
+	++scaling_timed_;
+}
+
+void FrameStats::onScalingFailed(ScalingFilter filter)
+{
+	scaling_failed_ |= ScalingBit(filter);
+}
+
 StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 {
 	StatsSnapshot s;
@@ -144,6 +166,12 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 			s.display_jitter_ms = variance > 0.0 ? std::sqrt(variance) : 0.0;
 		}
 	}
+	s.scaling_filter = scaling_used_;
+	s.scaling_fell_back = scaling_fell_back_;
+	const bool timed_in_use = scaling_timed_filter_ == scaling_used_;
+	s.scaling_ms = timed_in_use ? scaling_ms_.mean() : 0.0;
+	s.scaling_timed = timed_in_use ? scaling_timed_ : 0;
+	s.scaling_failed = scaling_failed_;
 	if (!count_)
 		return s;
 

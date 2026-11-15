@@ -143,6 +143,21 @@ void OutputStage::setVsync(bool on)
 	requestRedraw();
 }
 
+void OutputStage::setScaling(const ScalingChoice &choice)
+{
+	{
+		std::lock_guard<std::mutex> lock(scaling_mutex_);
+		scaling_ = choice;
+	}
+	requestRedraw();
+}
+
+void OutputStage::failScalingFilterForCheck(int filter)
+{
+	scaling_fail_for_check_ = filter;
+	requestRedraw();
+}
+
 void OutputStage::rebuild()
 {
 	rebuild_requested_ = true;
@@ -671,6 +686,11 @@ void OutputStage::run()
 				std::lock_guard<std::mutex> lock(crop_mutex_);
 				params.crop = crop_;
 			}
+			{
+				std::lock_guard<std::mutex> lock(scaling_mutex_);
+				params.scaling = scaling_;
+			}
+			params.scaling_fail_for_check = scaling_fail_for_check_;
 			params.generated = generated;
 			params.capture = new_frame && !generated && capture_requested_;
 			const bool ok = presenter_->present(params);
@@ -678,6 +698,25 @@ void OutputStage::run()
 			if (present_took_ns >= kSlowCallNs && log_)
 				log_("Presenting a frame took " + std::to_string(present_took_ns / 1'000'000ull) +
 				     " ms (the wait for the swap chain included).");
+			if (ok) {
+				// A filter that could not be built: logged, and counted for the window's one-time message box.
+				ScalingFilter failed_filter = ScalingFilter::Bilinear;
+				std::string failed_text;
+				while (presenter_->takeScalingFailure(&failed_filter, &failed_text)) {
+					if (log_)
+						log_("The scaling filter " + std::string(FilterInfo(failed_filter).name) +
+						     " could not be built; Bilinear is used instead. " + failed_text);
+					std::lock_guard<std::mutex> lock(stats_mutex_);
+					stats_.onScalingFailed(failed_filter);
+				}
+				ScalingFilter timed_filter = ScalingFilter::Bilinear;
+				double gpu_ms = 0.0;
+				const bool timed = presenter_->takeScalingTime(&timed_filter, &gpu_ms);
+				std::lock_guard<std::mutex> lock(stats_mutex_);
+				stats_.onScalingUsed(presenter_->scalingFilterUsed(), presenter_->scalingFellBack());
+				if (timed)
+					stats_.onScalingTime(timed_filter, gpu_ms);
+			}
 			// Recorded before the poll below: a frame shown in between is matched with its pickup time.
 			if (ok && new_frame && !generated && poll_display) {
 				const uint32_t count = presenter_->lastPresentCount();

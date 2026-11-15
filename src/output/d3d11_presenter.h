@@ -7,8 +7,11 @@
 #include <wrl/client.h>
 #include <array>
 #include <memory>
+#include <utility>
+#include <vector>
 #include "output/amf_frc.h"
 #include "output/presenter.h"
+#include "output/scaling_chain.h"
 
 namespace yavcu {
 
@@ -31,6 +34,10 @@ public:
 	uint32_t lastPresentCount() const override { return last_present_count_; }
 	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }
 	const char *apiName() const override { return "Direct3D 11"; }
+	ScalingFilter scalingFilterUsed() const override { return scaling_used_; }
+	bool scalingFellBack() const override { return scaling_fell_back_; }
+	bool takeScalingTime(ScalingFilter *filter, double *ms) override { return chain_.takeGpuTime(filter, ms); }
+	bool takeScalingFailure(ScalingFilter *filter, std::string *text) override;
 
 private:
 	void releaseAll();
@@ -47,6 +54,13 @@ private:
 	bool fg_wanted_ = false; // survives a rebuild of the device: the generator is built again
 	std::string fg_error_;
 
+	// Scaling: the chain owns the bilinear shader of before plan 7 and every filter. Released before the device.
+	ScalingChain chain_;
+	ScalingFilter scaling_used_ = ScalingFilter::Bilinear;
+	bool scaling_fell_back_ = false;
+	std::vector<std::pair<ScalingFilter, std::string>> scaling_failures_; // reported by present(), taken by takeScalingFailure
+	void noteScalingFailure(ScalingFilter filter, const std::string &text);
+
 	Microsoft::WRL::ComPtr<ID3D11Device> device_;
 	Microsoft::WRL::ComPtr<ID3D11Device1> device1_;
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -57,10 +71,6 @@ private:
 	HANDLE waitable_ = nullptr; // owned: closed in releaseAll
 	void setupPacing();         // latency 1 and the waitable handle; after creating or resizing the swap chain
 	Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target_;
-	Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
-	Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
-	Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
-	Microsoft::WRL::ComPtr<ID3D11Buffer> crop_buffer_; // the crop as a UV scale and offset (16 bytes)
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, kRingSlots> ring_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;

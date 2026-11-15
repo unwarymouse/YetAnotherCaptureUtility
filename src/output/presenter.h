@@ -5,6 +5,7 @@
 #include <vector>
 #include "core/crop.h"
 #include "core/frame_message.h"
+#include "core/scaling.h"
 
 namespace yavcu {
 
@@ -19,6 +20,11 @@ struct PresentParams {
 	bool vsync = true;
 	// The crop as the user set it; the presenter clamps it against its frame size.
 	Crop crop;
+	// Video > Scaling: the chosen filter, scale mode, percentage and that filter's sharpness (core/scaling.h).
+	ScalingChoice scaling;
+	// Checks only: the scaling filter (an int value of ScalingFilter) that is made to fail the next time it is
+	// built (ScalingChain::failForCheck); -1 none.
+	int scaling_fail_for_check = -1;
 	// Checks only: keep a copy of the back buffer as drawn (after drawing, before Present), for
 	// readBackBuffer.
 	bool capture = false;
@@ -72,6 +78,24 @@ public:
 	virtual bool pollDisplayed(DisplayedPresent *shown) { (void)shown; return false; }
 	virtual uint32_t lastPresentCount() const { return 0; }
 	virtual double lastGenerateMs() const { return 0.0; } // the generator's time for the last acquire()
+	// Scaling (core/scaling.h), output thread only: the filter the last present() drew with and whether that was
+	// Lanczos standing in for a filter that only enlarges; the newest graphics-card time of a present's scaling
+	// draws that was not taken yet (its filter and ms); and a filter that could not be built during a present()
+	// (Bilinear was drawn instead), one report per call, oldest first, each failure once.
+	virtual ScalingFilter scalingFilterUsed() const { return ScalingFilter::Bilinear; }
+	virtual bool scalingFellBack() const { return false; }
+	virtual bool takeScalingTime(ScalingFilter *filter, double *ms)
+	{
+		(void)filter;
+		(void)ms;
+		return false;
+	}
+	virtual bool takeScalingFailure(ScalingFilter *filter, std::string *text)
+	{
+		(void)filter;
+		(void)text;
+		return false;
+	}
 	virtual const char *apiName() const = 0;
 };
 
