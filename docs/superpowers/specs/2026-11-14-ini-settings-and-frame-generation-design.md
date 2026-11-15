@@ -79,11 +79,17 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
   nothing else changes.
 
 ### Pacer
-- With frame generation active, output is paced to the vertical blank: every real frame and every
-  in-between frame is shown for one refresh, in order, none dropped.
-- With frame generation Off, the output keeps the newest-frame-only behaviour.
-- The late GPU copy (a frame whose copy misses the 5 ms on-time wait) keeps its rule; the pacer
-  absorbs it with one queued frame and reports it.
+- Built: with frame generation active each new source frame is presented twice, the in-between frame
+  and then the real frame, each with Present(1), in order. With frame generation Off, the output keeps
+  the newest-frame-only behaviour.
+- Not built: the guarantee that each present is shown for one refresh. The swap chain is flip-model
+  with two buffers and no frame-latency waitable object, so the two presents can be queued back to
+  back (present jitter up to about 13 ms in the live runs, or a delay of about one source period more);
+  the late-copy absorption with one queued frame does not exist (a late copy is published one engine
+  tick later and reported). The fix is the first item of the HANDOFF's next plans.
+- Known limits: the converter keeps its history across a capture restart at the same size (the first
+  in-between frame after a restart can blend with the old stream); Auto reacts slowly after a capture
+  rate change (the rate is the median of 256 intervals).
 
 ### Audio sync
 - While generation is active, the audio delay is the video path's measured added delay (the one

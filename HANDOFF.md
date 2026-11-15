@@ -84,7 +84,9 @@ fail with it. Find the cause before the next plan relies on these checks.
 ## Build and run
 - First time only, the OBS engine and the runtime tree (10 to 30 minutes, about 1 GB download):
   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-obs.ps1`, then
-  `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-dist.ps1`.
+  `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-dist.ps1`, and
+  `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-amf.ps1` (the AMF headers go
+  into the git-ignored `third_party\amf`; `src/CMakeLists.txt` stops with an error without them).
   `scripts\env.ps1` picks the Visual Studio 2026 installation with the C++ ATL component.
 - `build.bat` runs `scripts\build.ps1`: configures and builds into `build\app`, then runs the four
   ctest entries (from a PowerShell prompt, `.\build.bat`). On the plan 2b branch (2026-11-15,
@@ -173,14 +175,29 @@ says where the window opened; the window did not always open on the primary.
 FAIL lines: always (both runs): "the present interval jitter is at most 2 ms standard deviation"
 (12.81 and 9.95 ms) and "no window of the check took the keyboard focus"; run 2 also "with no saved
 geometry the window's frame fits inside the available geometry of its screen". The two off runs on the
-Paperlike were invalid: their announcements show "Frame generation always x2" and "Preferred display
-1" that no check code issues (only outside input into the check window can have done it), so the
-window ran with generation on in mode off (the status field read `Frame gen: x2`). The auto run's
+Paperlike and BOTH Always runs were contaminated by the owner's menu actions: the reports show
+"Preferred display 1" and mode changes ("Frame generation always x2") that no check code issues
+(run 2's frame sat at (0,-7)); in the off runs the window ran with generation on in mode off (the
+status field read `Frame gen: x2`). Treat all 60 Hz figures as indicative, not clean. The jitter and
+delay lines of a live report cover the last 256 presents (about 4 s with generation on, about 8.5 s
+with Off) and are CPU-side Present() return times, not display times; "generator 1.5 to 2.2 ms" is
+CPU wall time around submit and query, not GPU time. Two timing states explain the runs (not two
+modes; which one a run reaches depends on the timing at its start). State A (the Always runs): the
+in-between Present(1) returns at once and the real one returns at the next vblank, so present jitter
+= 16.67 - phi ms, phi being the time from the frame's arrival to the next vblank, set by the phase
+between the capture card's clock and the monitor's; measured 12.81 and 9.95 ms (predicted 13.4 and
+10.5), reported delay small (6.5 to 9 ms). State B (Auto, and every run where the monitor cannot show
+2x): both presents block on a vblank, intervals exactly 16.67 ms, the output thread just keeps up
+(each pair takes two refreshes = one source period), every frame waits about one source period, mean
+delay about 31 + 16.7 = 47.9 ms, one frame lost in 1800. The owner's own reading on screen (Out 60
+fps, Frame gen: x2, Delay 33.0 ms, Dropped 0) is a third, intermediate state. The auto run's
 mean delay of 47.9 ms is within the 58 ms rule but far above the 3 to 6 ms of the always runs.
 Verdicts on a 60 Hz monitor: generator at most 8 ms per input: met (1.5 to 2.2 ms); output about 60
 fps (twice 30): met in both modes; no lost frames: met (0 or 1 to 2 dropped, none before the output);
-added delay at most 33 ms: met (3 to 17 ms); jitter at most 2 ms: met by Auto (0.08 ms), NOT met by
-Always (10 to 13 ms in two runs; unexplained, to settle: Always and Auto should pace the same way);
+added delay at most 33 ms: NOT demonstrated (the "added delay" figure is a CPU-side Present() timing;
+Auto's mean delay of 47.9 ms against 1.0 ms with Off means about 47 ms of picture delay, over the
+33 ms target, and the live check judged only the combined 58 ms limit); jitter at most 2 ms: met by
+Auto (0.08 ms, state B), NOT met by Always (10 to 13 ms, state A, explained below and in Known limits);
 Off target at 60 Hz: not cleanly measured (the valid Off runs were on the 42 Hz monitor). On the 42
 Hz monitor Always cannot show 60 fps (output 42 fps, about 30 % dropped at the output, delay 65 ms:
 informational), and Auto stays idle.
@@ -226,9 +243,21 @@ How frames are returned:
   of 3 ms and the measured added delay is the one refresh between the two presents. Behaviour under
   GPU load from other programs is not measured; frame quality on real video is not judged by a check.
 - Frame generation on the 60 Hz monitor: Always showed a present-interval jitter of 10 to 13 ms
-  (target 2 ms) while Auto showed 0.08 ms; the mean delay differed widely between runs (6.5 and 9.1
-  ms in Always, 47.9 ms in Auto), which fits a queue of presented frames of varying depth (the stage
-  comment about Present(1) pacing was never proven). Cause not investigated.
+  (target 2 ms) while Auto showed 0.08 ms, and the mean delay differed (6.5 and 9.1 ms in Always, 47.9
+  ms in Auto). Cause (from the review of the live data): the present loop issues the in-between
+  Present(1) and the real Present(1) back to back on a flip-model swap chain with BufferCount 2 and no
+  waitable object, so two timing states result. State A (Always): the in-between present returns at
+  once, the real one at the next vblank; jitter = 16.67 - phi ms (phi: frame arrival to the next
+  vblank, set by the phase of the card's clock against the monitor's), 12.81 / 9.95 ms measured
+  against 13.4 / 10.5 predicted; reported delay small. State B (Auto, and wherever the monitor cannot
+  show 2x): both presents block on a vblank, intervals exactly 16.67 ms, the output thread just keeps
+  up, every frame waits about one source period, mean delay about 31 + 16.7 = 47.9 ms, one frame lost
+  in 1800. Which state a run reaches depends on the timing at the start. Not fixed (next plans, 1).
+- The automatic audio delay while generating is one monitor refresh (`1000 / refresh rate`, the
+  spec's "one refresh between the two presents"), not the measured `added_delay_ms` (CPU-side
+  Present() timing); revisit after the pacing fix. The converter keeps its history across a capture
+  restart at the same size (the first in-between frame after a restart can blend with the old
+  stream); Auto reacts slowly after a capture-rate change (the rate is the median of 256 intervals).
 - The live check's window does not always open on the primary monitor; on 2026-11-15 two Off runs
   on the 60 Hz layout were contaminated by menu actions (Frame Generation Always, Preferred Display 1)
   that the check's code never issues, and a third opened on the 42 Hz secondary. Layout changes (the
@@ -361,6 +390,15 @@ In this order; each line names the keys. Have NVDA running.
     produced here, not tested).
 
 ## Next plans, in order
+0. The pacing of frame generation (before anything else). Create the swap chain with BufferCount 3
+   and `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` (kept in `swap_flags_` for
+   `ResizeBuffers`), call `IDXGISwapChain2::SetMaximumFrameLatency(1)` and wait on the waitable
+   object before each present while generating (a smaller first step:
+   `IDXGIDevice1::SetMaximumFrameLatency(1)`). Then judge jitter and delay on DISPLAY times
+   (PresentMon: MsBetweenDisplayChange, MsUntilDisplayed, PresentMode; or `GetFrameStatistics`)
+   instead of Present() returns; get a clean Off run on the 60 Hz monitor; repeat the runs with the
+   owner's hands off the keyboard. The audio delay is one monitor refresh while generating now and
+   must be revisited after that fix.
 1. Filters windows for video and audio, third-party plugin loading (`%ProgramData%\obs-studio\plugins`
    and the legacy `obs-plugins\64bit` layout), the source saved in OBS's own format. Settle first:
    how the plugins that need the OBS main window are kept out (the safe list) without losing
