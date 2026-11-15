@@ -18,23 +18,33 @@ uint64_t PaceLagNs(uint64_t pickup_ns, uint64_t wait_end_ns, uint64_t popped_ns,
 class PaceCatchUp {
 public:
 	// Reasons for the limits (monitor refresh T = 16.66 ms at 60 Hz):
-	// - 2 ms is above the jitter of the wake-up and the pickup (measured: pickup intervals within 0.1 ms),
-	//   so a lag of that size is a real wait for the screen, not noise;
+	// - 4 ms is above the 2.2 ms that a present must reach the swap chain before a vertical blank to be shown at
+	//   that blank (a later one is taken one blank later; measured), with a margin. Leaving the in-between
+	//   frame out at a lag x puts the next frame's first present x before a blank; with a smaller limit a skip at
+	//   a lag just above it would still miss the blank, the lag would stay above the limit and the rule would
+	//   fire again 4 frames later, every time wasted;
 	// - 12 ms is clearly a missed refresh at 60 Hz and above, so one such frame is enough;
-	// - 4 frames in a row reject a single late frame (a hiccup that is gone by itself).
-	static constexpr uint64_t kBehindNs = 2'000'000;
+	// - 4 frames in a row reject a single late frame (a hiccup that is gone by itself);
+	// - the 4 ms rule fires at most once a second: a skip needs a moment to show its effect, and a lag that
+	//   stays above the limit anyway (the phase between source and screen) is not made smaller by more skips.
+	static constexpr uint64_t kBehindNs = 4'000'000;
 	static constexpr uint64_t kFarBehindNs = 12'000'000;
 	static constexpr uint32_t kBehindFrames = 4;
+	static constexpr uint64_t kBehindIntervalNs = 1'000'000'000;
 
-	// Called once per source frame that has an in-between frame to show, with the frame's lag. True: leave the
-	// in-between frame out this time. After a true the remembered lags are cleared.
-	bool onFrame(uint64_t lag_ns);
-	// Forgets the remembered lags: for a frame without an in-between frame, when frame generation is
-	// switched, and after a rebuild of the output.
+	// Called once per source frame that has an in-between frame to show, with the frame's lag and the time (the
+	// NowNs() clock) the frame's first wait ended. True: leave the in-between frame out this time. After a true
+	// the remembered lags are cleared. The 12 ms rule is not limited; the 4 ms rule returns true again only
+	// kBehindIntervalNs after its last true, while the lags go on being remembered.
+	bool onFrame(uint64_t lag_ns, uint64_t now_ns);
+	// Forgets the remembered lags and the time of the last true: for a frame without an in-between frame, when
+	// frame generation is switched, and after a rebuild of the output.
 	void reset();
 
 private:
-	uint32_t behind_ = 0; // lags of kBehindNs or more in a row, up to the newest
+	uint32_t behind_ = 0;         // lags of kBehindNs or more in a row, up to the newest (stops counting at kBehindFrames)
+	bool have_true_ = false;      // the 4 ms rule has returned true since the last reset
+	uint64_t last_true_ns_ = 0;   // when (now_ns), if have_true_
 };
 
 } // namespace yavcu

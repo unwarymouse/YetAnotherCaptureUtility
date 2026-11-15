@@ -12,7 +12,7 @@ uint64_t PaceLagNs(uint64_t pickup_ns, uint64_t wait_end_ns, uint64_t popped_ns,
 	return waited > processing ? waited - processing : 0;
 }
 
-bool PaceCatchUp::onFrame(uint64_t lag_ns)
+bool PaceCatchUp::onFrame(uint64_t lag_ns, uint64_t now_ns)
 {
 	if (lag_ns >= kFarBehindNs) {
 		behind_ = 0;
@@ -22,16 +22,23 @@ bool PaceCatchUp::onFrame(uint64_t lag_ns)
 		behind_ = 0;
 		return false;
 	}
-	if (++behind_ >= kBehindFrames) {
-		behind_ = 0;
-		return true;
-	}
-	return false;
+	if (behind_ < kBehindFrames)
+		++behind_;
+	if (behind_ < kBehindFrames)
+		return false;
+	if (have_true_ && now_ns - last_true_ns_ < kBehindIntervalNs)
+		return false; // too soon after the last one: the lags stay remembered
+	behind_ = 0;
+	have_true_ = true;
+	last_true_ns_ = now_ns;
+	return true;
 }
 
 void PaceCatchUp::reset()
 {
 	behind_ = 0;
+	have_true_ = false;
+	last_true_ns_ = 0;
 }
 
 } // namespace yavcu

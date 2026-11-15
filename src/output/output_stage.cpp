@@ -568,7 +568,7 @@ void OutputStage::run()
 			// The path carries a backlog that nothing removes while every refresh is used by a pair of presents:
 			// when this source frame has waited, present only its real frame, which frees one refresh.
 			if (index == 0 && new_frame && shown == 2 &&
-			    catch_up_.onFrame(PaceLagNs(newest.pickup_ns, wait_end_ns, popped_ns, acquired_ns))) {
+			    catch_up_.onFrame(PaceLagNs(newest.pickup_ns, wait_end_ns, popped_ns, acquired_ns), wait_end_ns)) {
 				planned = 1;
 				left_out = true;
 				if (trace)
