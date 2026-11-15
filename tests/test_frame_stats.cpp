@@ -144,3 +144,47 @@ TEST(stats_add_up_dropped_frames)
 	stats.onDropped(3);
 	CHECK_EQ(stats.snapshot(0).dropped, 5ull);
 }
+
+TEST(stats_generated_presents_count_in_fps_and_jitter_but_not_in_presented_or_delay)
+{
+	FrameStats stats;
+	const uint64_t start = 5'000'000'000ull;
+	const uint64_t interval = 16'666'667ull; // 60 presents a second: generated, real, generated, real ...
+	uint64_t t = start;
+	for (int i = 0; i < 30; ++i) {
+		stats.onGeneratedPresent(t, 2.0);
+		t += interval;
+		stats.onPresent(t - 20'000'000ull, t); // the real frame waited 20 ms
+		t += interval;
+	}
+	const uint64_t last = t - interval;
+	const StatsSnapshot s = stats.snapshot(last);
+	CHECK_NEAR(s.fps, 60.0, 0.01);
+	CHECK_NEAR(s.jitter_ms, 0.0, 0.001);
+	CHECK_NEAR(s.delay_ms, 20.0, 0.001); // the generated frames are not in the mean
+	CHECK_EQ(s.presented, 30ull);
+	CHECK_EQ(s.generated, 30ull);
+	CHECK_NEAR(s.added_delay_ms, 16.666667, 0.001); // the real frame follows its in-between frame by one refresh
+	CHECK_NEAR(s.generate_ms, 2.0, 0.001);
+}
+
+TEST(stats_a_real_frame_without_a_generated_one_adds_no_delay_sample)
+{
+	FrameStats stats;
+	stats.onPresent(1'000'000'000ull, 1'005'000'000ull);
+	stats.onPresent(1'033'000'000ull, 1'038'000'000ull);
+	const StatsSnapshot s = stats.snapshot(1'038'000'000ull);
+	CHECK_EQ(s.generated, 0ull);
+	CHECK_EQ(s.added_delay_ms, 0.0);
+	CHECK_EQ(s.generate_ms, 0.0);
+	CHECK_NEAR(s.delay_ms, 5.0, 0.001);
+}
+
+TEST(stats_a_generated_frame_far_before_the_real_one_is_not_one_group)
+{
+	FrameStats stats;
+	stats.onGeneratedPresent(1'000'000'000ull, 1.0);
+	stats.onPresent(1'500'000'000ull, 1'600'000'000ull); // 600 ms later: another group, no sample
+	const StatsSnapshot s = stats.snapshot(1'600'000'000ull);
+	CHECK_EQ(s.added_delay_ms, 0.0);
+}
