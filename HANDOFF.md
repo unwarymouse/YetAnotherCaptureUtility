@@ -6,6 +6,15 @@ branch `plan-2a-ini-display`, not merged: its first-run check passed on 2026-11-
 and 2 screens connected (`build\plan2a\first-run-final2.txt`, 46 checks, 0 failed). Open: the
 owner's steps 20 and 21, and the `engine` ctest entry, which fails (see "Build and run").
 
+Plan 2b (built-in frame generation, AMD AMF x2) is built on the branch `plan-2b-frame-generation`
+(not merged). Measured on 2026-11-15 on the GC573 at 30 fps, console on, every saved picture looked at
+(reports `build\plan2b\live-*.txt`; details under "Spec targets"): on the 42 Hz layout (RTK UHD
+primary) Off passed (1800 of 1800, delay 1.0 ms) and Always/Auto ran generation (generator 1.9 to 2.1
+ms) but that monitor cannot show 60 fps; on the 60 Hz layout (Paperlike103 primary) Auto met every
+generation figure (60.03 fps, jitter 0.08 ms, generator 2.20 ms, 0 dropped) while Always showed a
+present-interval jitter of 10 to 13 ms (FAIL, a product-side finding, not fixed here). Open: that
+jitter (see "Known limits"), the 60 Hz Off run, and the owner's checks.
+
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
 activation; seen right after the merge, when the run was started from the program that had the
@@ -41,12 +50,27 @@ fail with it. Find the cause before the next plan relies on these checks.
     Display 2).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
   - Help: About.
+  - View > Frame Generation (submenu, radio group): Off, "Auto (x2 when the capture is at most half
+    the monitor rate)", Always x2; saved at once and announced ("Frame generation off / automatic /
+    always x2"). Audio > Sync Offset... (dialog, -1000 to 1000 ms in steps of 5; announces "Sync
+    offset N ms").
+- Built-in frame generation (plan 2b): AMD frame rate conversion (`FRC_x2_PRESENT`, profile high,
+  fallback off, submit twice) on the app's own Direct3D 11 device. Status bar field `Frame gen:` with
+  the values `off`, `x2`, `auto (idle)` (Auto, capture rate too high for the monitor), `starting`,
+  `failed` (AMF missing or an error: a message, mode off for the session). While active, each real
+  and in-between frame is shown for one refresh; the sound is delayed by the measured added delay
+  plus the Sync Offset (the delay changes in steps of at least 3 ms). `yavcu.ini` keys `[framegen]
+  mode` (off, auto, always) and `[audio] sync_offset_ms`. Checks: ctest entry `frc`
+  (`yavcu_frc_check`, the generator on a moving bar), the frame generation section of `--ui-check`
+  (Always, then Off, on the test pattern) and the live check's argument: `--live-check <report>
+  <seconds> [device] [fps] [off|auto|always]`, through `run-check.ps1 -Mode live -Fps 30 -FrameGen
+  off|auto|always` (-FrameGen needs -Fps).
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
   - `--selftest`: output stage on a synthetic source (frames, picture, recovery, stop).
   - `--ui-check`: the window on the test pattern (menus, status bar, announcements, restarts,
     dialog, audio, theme, high contrast, focus).
   - `--live-check`: the window on a real capture card (seconds to measure, part of the device
-    name, optionally an fps).
+    name, optionally an fps and a frame generation mode).
   - `--first-run-check`: the normal start (`RunViewer`) twice against an empty temporary folder:
     run 1 is a first start, run 2 must restore what run 1 saved; runs 3 to 5 check the preferred
     display (from the file, and from the menu action) and a read-only `yavcu.ini`.
@@ -63,15 +87,23 @@ fail with it. Find the cause before the next plan relies on these checks.
   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-dist.ps1`.
   `scripts\env.ps1` picks the Visual Studio 2026 installation with the C++ ATL component.
 - `build.bat` runs `scripts\build.ps1`: configures and builds into `build\app`, then runs the four
-  ctest entries (from a PowerShell prompt, `.\build.bat`). On the plan 2a branch (2026-11-14,
-  `build\plan2a\build-final2.txt`): no compiler warnings at /W4, 3 of 4 entries pass:
-  - `unit`: 100 tests, 0 failures;
+  ctest entries (from a PowerShell prompt, `.\build.bat`). On the plan 2b branch (2026-11-15,
+  `build\plan2b\build-final.txt`): no compiler warnings at /W4; 5 entries (`unit`, `engine`,
+  `selftest`, `ui`, `frc`), 3 passed and 2 failed in that run: `engine` (known) and `ui` on one line
+  that is environmental (see below); `ui` passed on an immediate rerun
+  (`build\plan2b\ui-final-rerun.txt`). Plan 2a's figures, before plan 2b:
+  - `unit`: 100 tests, 0 failures (plan 2b added tests; the runner prints no count, ctest: passed);
   - `engine`: FAILS on "the log has no failed sound device change and no audio monitor warning or
     error" (`audio_monitor_init_wasapi: Failed to initialize: 8889000A`; a VB-Audio CABLE device is
     present). Not caused by plan 2a: it also failed on `master` before this work. Cause not yet
     investigated;
-  - `selftest`: 36 checks passed, `build\app\selftest-report.txt` (15.98 s);
-  - `ui`: 163 checks passed, `build\app\ui-check-report.txt` (81.02 s).
+  - `selftest`: 36 checks passed, `build\app\selftest-report.txt` (15.98 s; plan 2b: 36, 16.05 s);
+  - `ui`: 163 checks passed (81.02 s); plan 2b rerun: 171 passed, 0 failed, with the frame generation
+    section (`frame generation: 89 generated, 90 presented in 3 s, generator 1.33 ms`);
+  - `frc`: passes (plan 2b). In the plan 2b build run, `ui` failed once on "a saved geometry entirely
+    off screen gives a window inside its screen at the default size" (the section ran on the 960x720
+    RTK screen while the Paperlike103, 731x585 available, is primary: the multi-screen layout) and on
+    "no window of the check took the keyboard focus" in several live runs (the known flake).
   The first-run check (`scripts\run-check.ps1 -Mode first-run -Report
   build\plan2a\first-run-final2.txt`): PASS, 46 checks, 2 screens connected (RTK UHD primary,
   Paperlike103 at x=-1280, 731x585 available). Run 3 (preferred=1 from the file, then Display 2
@@ -82,7 +114,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   unwritable folder is reported then.
 - `run.bat` starts the viewer (`dist\bin\64bit\yavcu.exe`); arguments are passed on.
 - `scripts\run-check.ps1 -Mode <selftest|ui|live|first-run> [-Seconds n] [-Device text] [-Fps n]
-  [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
+  [-FrameGen off|auto|always] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
   otherwise), prints the report and returns its exit code (0 passed, 1 failed, 2 wrong arguments,
   3 a stop() watchdog fired, 4 refused, 5 time limit). It refuses the card modes while OBS Studio
   runs and keeps the report's companion files (`.png`, `.log`, `.run1.*`, `.run2.*`,
@@ -118,16 +150,45 @@ From the reports of 2026-11-14 in `build\final-runs\` (ignored build output; fig
 - `%APPDATA%\YetAnotherVideoCaptureUtility` was not created by any check;
   `C:\ProgramData\obs-studio-hook` and `C:\ProgramData\obs-studio\shader-cache` were unchanged.
 
-## Spec targets (section 7, frame generation Off)
+## Spec targets (section 7)
+Generation Off (plan 1):
 | Target | Measured | Verdict |
 |---|---|---|
-| Added delay, pickup to present, at most 25 ms on the 60 Hz monitor | 1.15 ms mean (10 minutes, 30 fps) on the 42 Hz primary monitor; 33.19 ms at 60 fps on the 42 Hz monitor | met at 30 fps on the 42 Hz monitor; not measured on the 60 Hz monitor |
+| Added delay, pickup to present, at most 25 ms | 1.15 ms mean (10 minutes, 30 fps) on the 42 Hz primary monitor; 33.19 ms at 60 fps on the 42 Hz monitor; 2026-11-15 30 fps 60 s: 1.0 ms (42 Hz monitor) | met; the 60 Hz monitor: only the contaminated run below (3.7 ms, generation was on) |
 | No dropped capture frames in a 10 minute run | 0 of 18000 lost (`live-600-final.txt`) | met |
+
+Built-in frame generation (plan 2b), live runs 2026-11-15, GC573 1080p 30 fps, 60 s, console on (every
+saved picture is the game's picture, none is "No Signal"). Machine layout A: RTK UHD 42 Hz primary
+(Off: `live-off.txt`; Always and Auto were run on it too, but those reports are gone or partly overwritten, so only the older Always report is quoted); layout B: Paperlike103 1872x1404 60 Hz
+primary (reports `live-60hz-*.txt`), RTK UHD 42 Hz secondary. A report's `window on monitor:` line
+says where the window opened; the window did not always open on the primary.
+| Run | Monitor (Hz) | RESULT | presented / generated | output fps | jitter | mean delay | added delay | generator |
+|---|---|---|---|---|---|---|---|---|
+| off, 42 Hz layout (`live-off.txt`) | RTK UHD, primary, 42 | PASS | 1800 / 0 | 30.00 | 0.18 ms | 1.02 ms | 0 | none |
+| always, 42 Hz layout (older, `live-always-task7.txt`) | RTK UHD 42 | FAIL, informational | 419 / 420 (20 s) | 41.97 | not judged | 65.5 ms | 23.8 ms | 1.97 ms |
+| off, 60 Hz layout, 3rd attempt (`live-60hz-off.txt`) | RTK UHD, secondary, 42 (window opened there) | FAIL on the focus flake only | 1800 / 0 | 29.99 | 0.18 ms | 0.98 ms | 0 | none |
+| off, 60 Hz layout, attempts 1 and 2 (`live-60hz-off-run1/2.txt`) | Paperlike103 60 (run 2) | FAIL, invalid | 1800 / 1626 | 61.05 | 15.21 ms | 3.7 ms | 0.88 ms | 1.52 ms |
+| always, 60 Hz layout (`live-60hz-always.txt`; run 1 in `-run1`) | Paperlike103 (primary), 60 | FAIL | 1801 / 1801 | 60.73 (60.88) | 9.95 ms (12.81) | 9.10 ms (6.49) | 6.13 ms (3.23) | 1.50 ms (1.83) |
+| auto, 60 Hz layout (`live-60hz-auto.txt`) | Paperlike103 (primary), 60 | FAIL on the focus flake only | 1799 / 1800 | 60.03 | 0.08 ms | 47.92 ms | 16.65 ms | 2.20 ms |
+FAIL lines: always (both runs): "the present interval jitter is at most 2 ms standard deviation"
+(12.81 and 9.95 ms) and "no window of the check took the keyboard focus"; run 2 also "with no saved
+geometry the window's frame fits inside the available geometry of its screen". The two off runs on the
+Paperlike were invalid: their announcements show "Frame generation always x2" and "Preferred display
+1" that no check code issues (only outside input into the check window can have done it), so the
+window ran with generation on in mode off (the status field read `Frame gen: x2`). The auto run's
+mean delay of 47.9 ms is within the 58 ms rule but far above the 3 to 6 ms of the always runs.
+Verdicts on a 60 Hz monitor: generator at most 8 ms per input: met (1.5 to 2.2 ms); output about 60
+fps (twice 30): met in both modes; no lost frames: met (0 or 1 to 2 dropped, none before the output);
+added delay at most 33 ms: met (3 to 17 ms); jitter at most 2 ms: met by Auto (0.08 ms), NOT met by
+Always (10 to 13 ms in two runs; unexplained, to settle: Always and Auto should pace the same way);
+Off target at 60 Hz: not cleanly measured (the valid Off runs were on the 42 Hz monitor). On the 42
+Hz monitor Always cannot show 60 fps (output 42 fps, about 30 % dropped at the output, delay 65 ms:
+informational), and Auto stays idle.
 
 The delay counter runs from the engine picking a frame up to the present call returning: it
 excludes the card's own delay and the wait of up to 8.3 ms for the engine's next tick, includes a
 present that waits for the monitor, and is a mean, not a maximum. The jitter target applies to
-Built-in frame generation only (not built yet).
+Built-in frame generation only (figures above).
 
 ## AMD frame rate conversion
 From `docs/notes/frc-probe-results.md` (AMF runtime 1.5.2.0, RX 7900 XTX, synthetic 1920x1080 bar,
@@ -160,10 +221,20 @@ How frames are returned:
 - Preferred display: Display 2 is the first screen in Qt's screen order that is not the primary one;
   with three or more monitors which one that is was not checked. A window saved maximized and moved
   by the preference was not checked (owner's step 21).
-- Not measured: the delay target on the 60 Hz monitor; every card run's window opened on the 42 Hz
-  primary monitor and was not moved.
-- A 60 fps capture on a monitor slower than 60 Hz drops frames at the output by design (30 % on the
-  42 Hz monitor); the output takes only the newest frame until the pacing work of the next plan.
+- Frame generation: Direct3D 11 only; AMD only (no AMF runtime: a status message and mode off for the
+  session); the in-between frame uses `FRC_x2_PRESENT`, profile high. The audio delay moves in steps
+  of 3 ms and the measured added delay is the one refresh between the two presents. Behaviour under
+  GPU load from other programs is not measured; frame quality on real video is not judged by a check.
+- Frame generation on the 60 Hz monitor: Always showed a present-interval jitter of 10 to 13 ms
+  (target 2 ms) while Auto showed 0.08 ms; the mean delay differed widely between runs (6.5 and 9.1
+  ms in Always, 47.9 ms in Auto), which fits a queue of presented frames of varying depth (the stage
+  comment about Present(1) pacing was never proven). Cause not investigated.
+- The live check's window does not always open on the primary monitor; on 2026-11-15 two Off runs
+  on the 60 Hz layout were contaminated by menu actions (Frame Generation Always, Preferred Display 1)
+  that the check's code never issues, and a third opened on the 42 Hz secondary. Layout changes (the
+  primary swapped from RTK UHD to Paperlike103) were made while checks were running.
+- A 60 fps capture on a monitor slower than 60 Hz still drops frames at the output with generation
+  off (30 % on the 42 Hz monitor): the output takes only the newest frame.
 - Late GPU copies: a frame whose copy misses the 5 ms on-time wait is published one engine tick
   later (about 8 ms, at most 16.1 ms seen), not lost: 17 in the final 10 minute run on a quiet
   machine, 203 in 7.5 minutes while the owner was playing. They become frequent under GPU load from
@@ -216,7 +287,7 @@ How frames are returned:
   1 narrowly). The active window's title bar after a theme switch is checked only by the owner's
   sight.
 - Not exercised on the real card: sound (the checks stay muted and never switch the sound device),
-  signal loss and recovery, fullscreen, zoom, always on top, the 60 Hz monitor, the theme switch,
+  signal loss and recovery, fullscreen, zoom, always on top, the theme switch,
   motion (the console's game was paused during the final runs), and the screen reader actually
   speaking (the checks record the announcements). `yavcu.exe` was never started without arguments
   (the owner's first start), and the Capture Device dialog's OK was never pressed on the card by a
@@ -277,22 +348,27 @@ In this order; each line names the keys. Have NVDA running.
     rate before relying on "Display 1 = 60 Hz"). Choose Automatic: it opens where it was closed. With one monitor connected, Display 2 opens on the primary.
 21. A window saved maximized, with Display 2 chosen: say whether it opens maximized on Display 2
     (not proven by any check).
+22. View > Frame Generation > Always x2 with the console picture moving (at 30 fps, on the 60 Hz
+    monitor): smoother, with no doubled or smeared edges (by eye). Say whether the motion looks even
+    (the live check measured a 10 to 13 ms interval jitter in Always).
+23. Auto on the 60 Hz monitor at 30 fps shows `Frame gen: x2`; on a monitor too slow for it (the 42 Hz
+    one) `Frame gen: auto (idle)`.
+24. Audio > Sync Offset...: change the value while the sound plays: the lip sync follows; close and
+    start again: the value is kept.
+25. Compare sound and picture with generation on and off: the sound should not run ahead of the
+    picture.
+26. With AMD's driver absent, or if the generator fails: a message and `Frame gen: failed` (cannot be
+    produced here, not tested).
 
 ## Next plans, in order
 1. Filters windows for video and audio, third-party plugin loading (`%ProgramData%\obs-studio\plugins`
    and the legacy `obs-plugins\64bit` layout), the source saved in OBS's own format. Settle first:
    how the plugins that need the OBS main window are kept out (the safe list) without losing
    third-party ones.
-2. Built-in frame generation on Direct3D 11 (AMF FRC), the pacer, audio delay, Sync Offset. Settle
-   first: the pacing of the output (it now takes only the newest frame, so a 60 fps capture on a
-   slower monitor drops frames by design); the late GPU copies (one tick later) under GPU load from
-   other programs; repeat the 48 px own-device timing on an idle machine with a few hundred inputs
-   before setting a frame budget, and compare "query only" with "submit twice" by eye on real
-   video; the delay target on the 60 Hz monitor.
-3. Direct3D 12 and Direct3D 10 presenters, the Renderer menu, FRC on Direct3D 12. Settle first:
+2. Direct3D 12 and Direct3D 10 presenters, the Renderer menu, FRC on Direct3D 12. Settle first:
    probe a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's
    on-time wait).
-4. Driver-assisted fullscreen mode, Options dialog (VSync, fullscreen type), NVIDIA NvOFFRUC.
+3. Driver-assisted fullscreen mode, Options dialog (VSync, fullscreen type), NVIDIA NvOFFRUC.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

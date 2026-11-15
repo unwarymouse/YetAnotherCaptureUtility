@@ -60,11 +60,14 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
 
 ### Modes
 - Setting `framegen.mode` = `off` (default), `auto` or `always`; View menu item "Frame Generation"
-  (Off, Auto, Always x2), saved at once, announced.
+  (Off, "Auto (x2 when the capture is at most half the monitor rate)", Always x2), saved at once,
+  announced ("Frame generation off", "... automatic", "... always x2"). Status bar field `Frame gen:`
+  `off`, `x2`, `auto (idle)`, `starting` or `failed`.
 - `auto`: x2 only when the capture rate is at most half the monitor's refresh rate (30 fps on 60 Hz
   gives 60 fps). At a higher capture rate it does nothing (60 fps capture on 60 Hz shows as in Off).
 - `always`: always x2, even when the result exceeds the monitor rate (the output then drops frames at
-  the output, by design, and the status bar says so).
+  the output, by design; the status bar shows `Frame gen: x2` and the output rate, and the live check
+  reports its output figures as information).
 - The monitor rate is that of the display the window is on, re-read when the window moves.
 
 ### Generator
@@ -83,14 +86,18 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
   absorbs it with one queued frame and reports it.
 
 ### Audio sync
-- When the mode changes, the audio delay is set to the video path's measured added delay.
-- Audio > Sync Offset... opens a dialog (accessible, both themes) for a manual correction in
-  milliseconds, on top of the automatic delay; saved as `audio.sync_offset_ms`.
+- While generation is active, the audio delay is the video path's measured added delay (the one
+  refresh between the two presents) plus the Sync Offset; it is updated in steps of at least 3 ms and
+  at once when generation starts or stops.
+- Audio > Sync Offset... opens a dialog (accessible, both themes; -1000 to 1000 ms in steps of 5) for
+  a manual correction in milliseconds, on top of the automatic delay; saved as `audio.sync_offset_ms`.
 
 ### Measures and checks
 - Output fps, present-interval jitter, capture-to-present delay, dropped and duplicated frames,
   generated frames, shown in the status bar fields and read by View > Announce Status.
-- Live check on the GC573 at 30 fps on the 60 Hz monitor: delay against the 25 ms Off target and
+- Live check (`--live-check <report> <seconds> [device] [fps] [off|auto|always]`, through
+  `run-check.ps1 -Mode live -Fps 30 -FrameGen ...`) on the GC573 at 30 fps on the 60 Hz monitor; on a
+  monitor that cannot show twice the capture rate the output rules are information, not judged: delay against the 25 ms Off target and
   the section 7 Built-in figure (at most 33 ms on top, generator at most 8 ms per input), present
   interval jitter at most 2 ms standard deviation, no lost frames.
 - Settle by running, before fixing numbers: the 48 px own-device timing repeated on an idle machine
