@@ -35,6 +35,7 @@
 #include "engine/engine.h"
 #include "output/d3d11_presenter.h"
 #include "output/output_stage.h"
+#include "ui/crop_dialog.h"
 #include "ui/device_dialog.h"
 #include "ui/sync_offset_dialog.h"
 #include "ui/theme.h"
@@ -162,6 +163,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	stage_ok_ = stage_->start(reinterpret_cast<void *>(video_->winId()), &error);
 	stage_error_ = QString::fromStdString(error);
 	stage_->setKeepAspect(settings_.keep_aspect);
+	stage_->setVsync(settings_.vsync);
+	stage_->setCrop(crop());
 	connect(video_, &VideoWidget::pixelSizeChanged, this,
 		[this](int w, int h) { stage_->resize((uint32_t)w, (uint32_t)h); });
 	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });
@@ -245,15 +248,6 @@ void MainWindow::buildMenus()
 	}
 
 	view->addSeparator();
-	aspect_action_ = view->addAction(tr("&Keep Aspect Ratio"));
-	aspect_action_->setCheckable(true);
-	aspect_action_->setChecked(settings_.keep_aspect);
-	connect(aspect_action_, &QAction::toggled, this, [this](bool on) {
-		settings_.keep_aspect = on;
-		stage_->setKeepAspect(on);
-		scheduleSave();
-	});
-
 	status_action_ = view->addAction(tr("Show &Status Bar"));
 	status_action_->setCheckable(true);
 	status_action_->setChecked(settings_.show_status_bar);
@@ -299,7 +293,15 @@ void MainWindow::buildMenus()
 		});
 	}
 
-	QMenu *framegen_menu = view->addMenu(tr("Frame &Generation"));
+	// F10 is taken from the menu bar on purpose; Alt still reaches the menu bar.
+	QAction *announce_status = view->addAction(tr("&Announce Status"));
+	announce_status->setObjectName(QStringLiteral("announceStatus"));
+	announce_status->setShortcut(QKeySequence(Qt::Key_F10));
+	connect(announce_status, &QAction::triggered, this, [this] { announceAlways(statusAnnouncement()); });
+
+	QMenu *video = menuBar()->addMenu(tr("Vi&deo"));
+	video->setObjectName(QStringLiteral("videoMenu"));
+	QMenu *framegen_menu = video->addMenu(tr("Frame &Generation"));
 	framegen_menu->setObjectName(QStringLiteral("frameGen"));
 	QActionGroup *framegen_group = new QActionGroup(framegen_menu);
 	framegen_group->setExclusive(true);
@@ -324,11 +326,36 @@ void MainWindow::buildMenus()
 		});
 	}
 
-	// F10 is taken from the menu bar on purpose; Alt still reaches the menu bar.
-	QAction *announce_status = view->addAction(tr("&Announce Status"));
-	announce_status->setObjectName(QStringLiteral("announceStatus"));
-	announce_status->setShortcut(QKeySequence(Qt::Key_F10));
-	connect(announce_status, &QAction::triggered, this, [this] { announceAlways(statusAnnouncement()); });
+	aspect_action_ = video->addAction(tr("&Keep Aspect Ratio"));
+	aspect_action_->setObjectName(QStringLiteral("keepAspect"));
+	aspect_action_->setCheckable(true);
+	aspect_action_->setChecked(settings_.keep_aspect);
+	connect(aspect_action_, &QAction::toggled, this, [this](bool on) {
+		settings_.keep_aspect = on;
+		stage_->setKeepAspect(on);
+		scheduleSave();
+	});
+
+	QAction *vsync = video->addAction(tr("&VSync"));
+	vsync->setObjectName(QStringLiteral("vsync"));
+	vsync->setCheckable(true);
+	vsync->setChecked(settings_.vsync);
+	vsync->setStatusTip(tr("Present with the monitor's refresh. Frame generation always uses it."));
+	connect(vsync, &QAction::toggled, this, [this](bool on) {
+		settings_.vsync = on;
+		stage_->setVsync(on);
+		feedback(on ? tr("VSync on") : tr("VSync off"));
+		scheduleSave();
+	});
+
+	QAction *crop_action = video->addAction(tr("&Crop..."));
+	crop_action->setObjectName(QStringLiteral("crop"));
+	connect(crop_action, &QAction::triggered, this, [this] {
+		CropDialog dialog(crop(), sourceSize(), this);
+		if (dialog.exec() != QDialog::Accepted || dialog.crop() == crop())
+			return;
+		applyCrop(dialog.crop());
+	});
 
 	QMenu *audio = menuBar()->addMenu(tr("&Audio"));
 	QMenu *devices = audio->addMenu(tr("&Output Device"));
@@ -382,7 +409,7 @@ void MainWindow::buildMenus()
 	connect(log_folder, &QAction::triggered, this,
 		[this] { QDesktopServices::openUrl(QUrl::fromLocalFile(data_folder_)); });
 
-	menus_ = {file, view, audio, help};
+	menus_ = {file, view, video, audio, help};
 	// The menu bar is hidden in fullscreen; adding the actions to the window keeps their shortcuts alive.
 	for (QMenu *menu : menus_)
 		addActions(menu->actions());
@@ -958,6 +985,32 @@ void MainWindow::setAlwaysOnTop(bool on)
 		     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
+Crop MainWindow::crop() const
+{
+	Crop crop; // by member name: the settings list top, bottom, left, right
+	crop.top = settings_.crop_top;
+	crop.bottom = settings_.crop_bottom;
+	crop.left = settings_.crop_left;
+	crop.right = settings_.crop_right;
+	return crop;
+}
+
+void MainWindow::applyCrop(const Crop &crop)
+{
+	settings_.crop_top = crop.top;
+	settings_.crop_bottom = crop.bottom;
+	settings_.crop_left = crop.left;
+	settings_.crop_right = crop.right;
+	stage_->setCrop(crop);
+	feedback(crop.none() ? tr("Crop off")
+			     : tr("Crop top %1, bottom %2, left %3, right %4")
+				       .arg(crop.top)
+				       .arg(crop.bottom)
+				       .arg(crop.left)
+				       .arg(crop.right));
+	scheduleSave();
+}
+
 void MainWindow::setZoom(int percent)
 {
 	if (isFullScreen()) {
@@ -972,7 +1025,8 @@ void MainWindow::setZoom(int percent)
 		announceAlways(tr("Zoom needs a picture first"));
 		return;
 	}
-	const Size zoomed = ZoomedSize((int)source_w_, (int)source_h_, percent);
+	const Size cropped = CroppedSize(crop(), (int)source_w_, (int)source_h_);
+	const Size zoomed = ZoomedSize(cropped.w, cropped.h, percent);
 	const qreal ratio = devicePixelRatioF();
 	const QSize target(qRound(zoomed.w / ratio), qRound(zoomed.h / ratio));
 	QSize wanted = size() + (target - stack_->size());

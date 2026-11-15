@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include "core/crop.h"
 #include "core/frame_stats.h"
 #include "core/framegen.h"
 #include "core/settings.h"
@@ -66,6 +67,9 @@ public:
 	// Checks: the size of the source picture (0x0 before the first frames), and a copy of the next new
 	// frame as presented (see OutputStage::captureFrame). False when the output did not start.
 	QSize sourceSize() const { return QSize((int)source_w_, (int)source_h_); }
+	// The crop from the settings, and what Video > Crop does on OK: settings, output stage, announcement, save.
+	yavcu::Crop crop() const;
+	void applyCropForCheck(const yavcu::Crop &crop) { applyCrop(crop); }
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
 	// Checks, for the frame-count rule: the milliseconds from the window's first capture start to the
 	// first presented frame (-1 before it), that frame's NowNs() (0 before it), NowNs() when the window
@@ -113,6 +117,7 @@ private:
 	void toggleFullscreen();
 	void setAlwaysOnTop(bool on);
 	void setZoom(int percent);
+	void applyCrop(const yavcu::Crop &crop);
 	void showPicture(bool picture, const QString &message = QString());
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
 	// reads it also without the announcement.
