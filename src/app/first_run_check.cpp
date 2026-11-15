@@ -249,7 +249,11 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	Check(LoadSettings(settings_path, &edited) == LoadResult::Loaded, "run 3: the saved settings load");
 	edited.preferred_display = 1;
 	Check(SaveSettings(settings_path, edited), "run 3: preferred=1 is written to yavcu.ini");
+	// The window must start on the primary screen (Display 1) and, once Display 2 is chosen, follow at once:
+	// on another screen when there is one, else it stays on the primary one.
+	bool third_started_on_primary = false;
 	options.before_close = [&](MainWindow &window) {
+		third_started_on_primary = window.screen() == QGuiApplication::primaryScreen();
 		QAction *choice = window.findChild<QAction *>(QStringLiteral("preferredDisplay2"));
 		Check(choice != nullptr, "run 3: the View menu has the Display 2 choice");
 		if (choice)
@@ -258,7 +262,8 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	ViewerReport third;
 	const int third_code = RunViewer(app, options, &third);
 	Check(third_code == 0 && third.engine_error.isEmpty(), "run 3: the viewer ends with exit code 0");
-	check_screen(QStringLiteral("run 3 (Display 1)"), third, true);
+	Check(third_started_on_primary, "run 3: preferred=1 from the file: the window started on the primary screen");
+	check_screen(QStringLiteral("run 3 (Display 2 chosen in the menu)"), third, screen_count < 2);
 	Check(third.geometry_restored, "run 3: the saved geometry was restored, then moved onto the preferred display");
 	Check(third.settings_at_close.preferred_display == 2, "run 3: choosing Display 2 in the menu changed the setting");
 	Settings after_menu;

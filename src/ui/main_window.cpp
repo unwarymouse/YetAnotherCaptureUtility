@@ -285,7 +285,10 @@ void MainWindow::buildMenus()
 		choice->setChecked(settings_.preferred_display == i);
 		connect(choice, &QAction::triggered, this, [this, i] {
 			settings_.preferred_display = i;
+			// The window follows the choice at once; Automatic leaves it where it is.
+			const bool there = i != 0 && showOnPreferredDisplay();
 			feedback(i == 0 ? tr("Preferred display automatic")
+				: there ? tr("Preferred display %1").arg(i)
 					: tr("Preferred display %1, used at the next start").arg(i));
 			scheduleSave();
 		});
@@ -407,6 +410,20 @@ void MainWindow::moveToScreen(QScreen *target, const QRect &saved_frame)
 	const QMargins frame = windowHandle() ? windowHandle()->frameMargins() : QMargins();
 	resize(placed.w - frame.left() - frame.right(), placed.h - frame.top() - frame.bottom());
 	move(placed.x, placed.y);
+}
+
+// The running window follows a changed preference: moved onto the preferred display the way the start
+// does it (moveToScreen, from where the window is now). True when the window is on that display
+// afterwards; false when there is no preference or the window is fullscreen or maximized, which stay
+// where they are until the next start.
+bool MainWindow::showOnPreferredDisplay()
+{
+	QScreen *target = PreferredScreen(settings_.preferred_display);
+	if (!target || isFullScreen() || isMaximized())
+		return false;
+	if (target != screen())
+		moveToScreen(target, frameGeometry());
+	return true;
 }
 
 void MainWindow::startCapture()

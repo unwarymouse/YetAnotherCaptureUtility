@@ -84,6 +84,7 @@ private:
 	// 1280x720, at most 90 % of the screen's available area, centred on that screen.
 	void applyDefaultGeometry(QScreen *screen);
 	void moveToScreen(QScreen *target, const QRect &saved_frame);
+	bool showOnPreferredDisplay();
 	void startCapture();
 	void createCapture(); // the source for the current settings; the first-start choice when none
 	void updateCaptureField(bool flowing);
