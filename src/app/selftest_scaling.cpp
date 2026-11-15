@@ -576,6 +576,70 @@ void CheckSharpness(Bench &bench, ScalingFilter filter)
 	PrintTime(bench, (name + " 1280x720").c_str());
 }
 
+// The same still frame, cropped (left 60, top 20, right 80, bottom 40) and at Custom `percent`, drawn twice: into a
+// picture area that holds the whole target, and into one of 640x360, smaller than the target, so that all four
+// edges are cut off. The second picture must equal the matching part of the first (the part is taken from the two
+// plans) within `tolerance`: a filter that reads its neighbours must not see the cut edge of the picture as the
+// edge of the source, and must place the cut part exactly. Prints the largest difference of any channel of any
+// pixel and where it was found. A check that is not `judged` only prints.
+void CheckCutOffEqualsWhole(Bench &bench, ScalingFilter filter, int percent, int tolerance, bool judged = true)
+{
+	const std::string name = FilterInfo(filter).name;
+	const Crop crop{60, 20, 80, 40};
+	const Size whole_area{500 * percent / 100 + 100, 300 * percent / 100 + 100}; // holds the target
+	const Size cut_area{640, 360};
+	Picture whole, cut;
+	ScalingPlan whole_plan, cut_plan;
+	std::string error;
+	const bool drawn = bench.draw(Choice(filter, ScaleMode::Custom, percent, 100), whole_area, &whole, &whole_plan, &error, crop) &&
+			   bench.draw(Choice(filter, ScaleMode::Custom, percent, 100), cut_area, &cut, &cut_plan, &error, crop);
+	if (!drawn)
+		Line("bench " + name + " cut-off edges: " + error);
+	// The cut picture's pixel (x, y) is at target-relative position (x - cut.target.x, y - cut.target.y), which is
+	// the whole picture's (whole.target.x + that, ...).
+	const int dx = whole_plan.target.x - cut_plan.target.x;
+	const int dy = whole_plan.target.y - cut_plan.target.y;
+	const Rect &v = cut_plan.visible;
+	const bool placed = drawn && cut_plan.visible == Rect{0, 0, cut_area.w, cut_area.h} &&
+			    whole_plan.target.w == 500 * percent / 100 && whole_plan.target.h == 300 * percent / 100 &&
+			    whole_plan.target.w == cut_plan.target.w && whole_plan.target.h == cut_plan.target.h &&
+			    whole_plan.visible == whole_plan.target && v.x + dx >= 0 && v.y + dy >= 0 &&
+			    v.x + v.w + dx <= (int)whole.width && v.y + v.h + dy <= (int)whole.height;
+	int largest = 0, at_x = 0, at_y = 0, at_channel = 0;
+	if (placed)
+		for (int y = v.y; y < v.y + v.h; ++y)
+			for (int x = v.x; x < v.x + v.w; ++x) {
+				const uint8_t *a = cut.at((uint32_t)x, (uint32_t)y);
+				const uint8_t *b = whole.at((uint32_t)(x + dx), (uint32_t)(y + dy));
+				for (int c = 0; c < 4; ++c) {
+					const int d = std::abs((int)a[c] - (int)b[c]);
+					if (d > largest) {
+						largest = d;
+						at_x = x;
+						at_y = y;
+						at_channel = c;
+					}
+				}
+			}
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "bench: %s with cut-off edges equals the same part of the whole picture (largest difference %d of 255)", name.c_str(),
+		      largest);
+	Line(line);
+	std::snprintf(line, sizeof(line),
+		      "bench %s cut-off edges at %d %%: target %dx%d at (%d,%d) cut to %dx%d, whole picture %ux%u with the target at (%d,%d); largest difference at cut pixel (%d,%d), channel %s%s",
+		      name.c_str(), percent, cut_plan.target.w, cut_plan.target.h, cut_plan.target.x, cut_plan.target.y,
+		      cut_plan.visible.w, cut_plan.visible.h, whole.width, whole.height, whole_plan.target.x, whole_plan.target.y, at_x, at_y,
+		      at_channel == 0 ? "B" : at_channel == 1 ? "G" : at_channel == 2 ? "R" : "A", judged ? "" : " (not judged)");
+	Line(line);
+	if (!judged)
+		return;
+	Check(placed, name + " with cut-off edges: the target is the cropped frame at the factor, whole in the large area, cut on all sides in the small one");
+	std::snprintf(line, sizeof(line), "%s with cut-off edges at %d %% equals the same part of the whole picture (largest difference %d of 255, at most %d)",
+		      name.c_str(), percent, largest, tolerance);
+	Check(placed && largest <= tolerance, line);
+}
+
 void CheckBench(Bench &bench)
 {
 	Picture now, old;
@@ -721,6 +785,13 @@ void CheckBench(Bench &bench)
 	CheckSharpness(bench, ScalingFilter::BilinearCas);
 	CheckSharpness(bench, ScalingFilter::Fsr1);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Fsr1);
+	// 400 % has a scale of 1/4: positions and offsets are exact in single precision, so any difference is a fault
+	// of the offset, the margin or the clamping. At 300 % (a scale of 1/3) EASU's result at the bar's corner
+	// differs by float rounding of the positions alone (printed, not judged); Bilinear + CAS is exact at both.
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Fsr1, 400, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::BilinearCas, 400, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::BilinearCas, 300, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Fsr1, 300, 1, false);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and

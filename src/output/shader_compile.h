@@ -14,7 +14,9 @@ namespace yavcu {
 bool CompileShader(const std::string &source, const char *entry, const char *target, const D3D_SHADER_MACRO *defines,
 		   ID3DInclude *include, const char *what, Microsoft::WRL::ComPtr<ID3DBlob> *blob, std::string *error);
 
-// The text of an RCDATA resource of yavcu.exe (src/app/scaling_shaders.rc.in); false when it is missing.
+// The text of an RCDATA resource of yavcu.exe (src/app/scaling_shaders.rc.in); false when it is missing. The
+// resources are in yavcu.exe only: another program that links the output library (the frc check, for example) gets
+// this clean failure, and not a crash, if it ever selects a filter whose shaders include such a file.
 bool LoadShaderResource(const wchar_t *name, std::string *text);
 
 // Serves #include "name" of HLSL from RCDATA resources of yavcu.exe, so third-party headers are compiled from the

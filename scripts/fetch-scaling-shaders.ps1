@@ -3,9 +3,10 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-scaling-shaders.ps1 -Set fsr
 #
-# The fetched files are committed with the program; run this only to add a set or to check one again. A file whose
-# hash or licence text is not as expected is deleted and the script stops with exit code 1: the file must not be
-# used, and the owner must be told. Exit code 2: an unknown set.
+# The fetched files are committed with the program; run this only to add a set or to check one again. A file is
+# downloaded under a temporary name and moved into place only when its hash and licence text are as expected;
+# otherwise the download is deleted, a file already in place is left untouched, and the script stops with exit
+# code 1: the file must not be used, and the owner must be told. Exit code 2: an unknown set.
 param(
     [Parameter(Mandatory = $true)]
     [string]$Set
@@ -48,20 +49,22 @@ $lines = @()
 foreach ($f in $s.Files) {
     $url = "https://raw.githubusercontent.com/$($s.Repository)/$($s.Commit)/$($f.Path)"
     $target = Join-Path $dir $f.Name
+    $temporary = "$target.download"
     Write-Host "Fetching $url"
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $target
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLower()
-    $text = [IO.File]::ReadAllText($target)
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temporary
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $temporary).Hash.ToLower()
+    $text = [IO.File]::ReadAllText($temporary)
     $problems = @()
     if ($hash -ne $f.Sha256) { $problems += "its SHA-256 is $hash, expected $($f.Sha256)" }
     foreach ($m in $f.Markers) {
         if (-not $text.Contains($m)) { $problems += "the licence text '$m' is missing" }
     }
     if ($problems.Count) {
-        Remove-Item -LiteralPath $target -Force
-        Write-Host "STOP: $($f.Path): $($problems -join '; '). The file was deleted and must not be used. Report this to the owner."
+        Remove-Item -LiteralPath $temporary -Force
+        Write-Host "STOP: $($f.Path): $($problems -join '; '). The download was deleted and must not be used; a file already in place was left as it is. Report this to the owner."
         exit 1
     }
+    Move-Item -LiteralPath $temporary -Destination $target -Force
     $lines += "  $($f.Path) -> $($f.Name)  sha256 $hash"
 }
 $note = @(
