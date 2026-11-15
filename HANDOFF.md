@@ -298,6 +298,13 @@ How frames are returned:
     26.3 ms. The jitter is single frames shown one refresh late and the next one early (about 20
     times a minute): an unsynchronised 30 fps source on a 60 Hz monitor, nothing is paced in Off.
     With generation the wait before each present evens this out.
+  - On a real moving picture (2026-11-15, after plan 4's build; a MiSTer FPGA game, 4:3 inside
+    1920 x 1080, captured at 30 fps; reports and pictures in `build\plan4\live-mister-*`): Off:
+    interval 33.33 ms, jitter 4.51 ms on the screen, pickup to screen 26.7 ms, 0 dropped, 38 late
+    copies. Always: 3601 presents timed, 0 missed, 16.66 ms, jitter 0.28 ms, pickup to screen 67.9
+    ms, generator 1.5 ms. Auto: 3595 timed, 0 missed, 16.68 ms, jitter 0.62 ms, pickup to screen
+    89.3 ms, 1 frame dropped. So the pacing holds on moving video and the delay does not: 41 and 63
+    ms added. How the in-between frames look was not judged (the saved pictures are real frames).
   - Delay, NOT at the spec's target: pickup to screen for real frames was 58.6, 67.6, 68.6 and 81.5
     ms with generation, 26.3 ms without: 32 to 55 ms added (target: at most 33). The state differs
     from run to run and stays: twice the capture rate equals the monitor's rate, so a slot lost once
@@ -445,11 +452,15 @@ In this order; each line names the keys. Have NVDA running.
 27. Plan 4: press Alt+D: the Video menu opens and you hear its four entries (Frame Generation,
     Keep Aspect Ratio, VSync, Crop...). Alt+V still opens View, which no longer has Frame Generation
     or Keep Aspect Ratio.
-28. Video > VSync: turn it off ("VSync off") and on ("VSync on"); with it off the picture still
-    flows; say whether tearing is seen on the console picture (not provable by a check).
-29. Video > Crop...: set Bottom to a value that removes a visible bar and press OK: you hear "Crop
-    top 0, bottom N, left 0, right 0" and the bar is gone. Close the viewer and start it again: the
-    crop is kept. Open Crop... again, choose Reset (Alt+S) and OK: you hear "Crop off".
+28. VSync: press Alt+D, then V: you hear "VSync off"; the same keys again: "VSync on". With it off
+    the picture still flows; say whether tearing is seen on the console picture (not provable by a
+    check).
+29. Crop: press Alt+D, then C: the Crop dialog opens and the screen reader reads the picture's
+    size. Press Alt+L and type a value, Alt+R and type a value, then Enter: you hear "Crop top 0,
+    bottom 0, left N, right N" and the bars are gone. (A 4:3 game in a 1920 x 1080 picture, as the
+    MiSTer gives it, has black bars of 240 pixels left and right: 240 and 240 removes them.) Close
+    the viewer and start it again: the crop is kept. Alt+D, C again, then Alt+S (Reset) and Enter:
+    you hear "Crop off".
 30. In the Crop dialog: Tab goes Top, Bottom, Left, Right, Reset, OK, Cancel; the access keys Alt+T,
     Alt+B, Alt+L, Alt+R, Alt+S work; the screen reader reads each field's name ("Crop top in pixels"
     and so on) and the picture size when the dialog opens; Esc cancels. Both themes.
@@ -457,9 +468,10 @@ In this order; each line names the keys. Have NVDA running.
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
-0. The delay of frame generation (before anything else; needs the console on). Pacing is done
-   (plan 3): on the screen the frames are one refresh apart. What is left is the delay: a real frame
-   reaches the screen 32 to 55 ms later than without generation, the target is 33. Ideas, to be
+0. The delay of frame generation (before anything else). Pacing is done (plan 3): on the screen
+   the frames are one refresh apart, also on a real moving picture (2026-11-15, see Known limits).
+   What is left is the delay: a real frame reaches the screen 32 to 63 ms later than without
+   generation, the target is 33. Ideas, to be
    tried with `setDisplayTiming` and the live check's `display:` line: (a) when the wait before the
    in-between frame blocks (the path is a slot behind), present only the real frame once, at most
    once a second, to win the slot back; (b) find out where the half refresh more than without
