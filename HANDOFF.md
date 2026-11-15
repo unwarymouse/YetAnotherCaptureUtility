@@ -64,7 +64,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   `scripts\env.ps1` picks the Visual Studio 2026 installation with the C++ ATL component.
 - `build.bat` runs `scripts\build.ps1`: configures and builds into `build\app`, then runs the four
   ctest entries (from a PowerShell prompt, `.\build.bat`). On the plan 2a branch (2026-11-14,
-  `build\plan2abuild-final2.txt`): no compiler warnings at /W4, 3 of 4 entries pass:
+  `build\plan2auild-final2.txt`): no compiler warnings at /W4, 3 of 4 entries pass:
   - `unit`: 100 tests, 0 failures;
   - `engine`: FAILS on "the log has no failed sound device change and no audio monitor warning or
     error" (`audio_monitor_init_wasapi: Failed to initialize: 8889000A`; a VB-Audio CABLE device is
