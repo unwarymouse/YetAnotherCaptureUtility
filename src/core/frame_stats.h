@@ -45,6 +45,9 @@ public:
 	// back (a new swap chain) starts again. The same count twice is ignored.
 	void onDisplayed(uint32_t present_count, uint64_t display_ns, uint64_t pickup_ns);
 	void restartDisplay(); // forgets every display time: the display figures start again
+	// The next reported present has no predecessor (a new swap chain counts from the start again): no
+	// interval and no miss is counted up to it. The figures gathered so far stay.
+	void forgetLastDisplayed();
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
 private:

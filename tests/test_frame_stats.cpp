@@ -267,6 +267,40 @@ TEST(display_a_count_that_goes_back_starts_again_without_an_interval_or_a_miss)
 	CHECK_NEAR(s.display_jitter_ms, 0.0, 0.001);
 }
 
+TEST(display_a_time_that_does_not_increase_makes_no_interval)
+{
+	FrameStats stats;
+	const uint64_t t = 5'000'000'000ull;
+	stats.onDisplayed(1, t, 0);
+	stats.onDisplayed(2, t, 0); // the next present, reported with the same time
+	stats.onDisplayed(3, t + 16'666'667ull, 0);
+	const StatsSnapshot s = stats.snapshot(t + 20'000'000ull);
+	CHECK_EQ(s.displayed, 3ull);
+	CHECK_EQ(s.display_missed, 0ull);
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001); // one interval, from 2 to 3
+	CHECK_EQ(s.display_jitter_ms, 0.0);                  // a single interval has no spread
+}
+
+TEST(display_after_forgetting_the_last_present_the_next_one_has_no_predecessor)
+{
+	FrameStats stats;
+	const uint64_t t = 5'000'000'000ull;
+	const uint64_t step = 16'666'667ull;
+	stats.onDisplayed(1, t, 0);
+	stats.onDisplayed(2, t + step, 0);
+	stats.forgetLastDisplayed(); // a new swap chain: its counts may by chance follow or exceed the old ones
+	stats.onDisplayed(3, t + 120 * step, 0); // would be an interval of 2 seconds
+	stats.onDisplayed(4, t + 121 * step, 0);
+	stats.forgetLastDisplayed();
+	stats.onDisplayed(9, t + 300 * step, 0); // would be 4 missed presents
+	stats.onDisplayed(10, t + 301 * step, 0);
+	const StatsSnapshot s = stats.snapshot(t + 302 * step);
+	CHECK_EQ(s.displayed, 6ull); // the figures gathered before stay
+	CHECK_EQ(s.display_missed, 0ull);
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001); // three intervals of one step
+	CHECK_NEAR(s.display_jitter_ms, 0.0, 0.001);
+}
+
 TEST(display_delay_is_the_mean_from_pickup_to_the_screen_for_real_frames_only)
 {
 	FrameStats stats;

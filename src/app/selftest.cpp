@@ -564,6 +564,32 @@ int RunSelfTest(const std::string &report_path)
 	Check(log_calls == 0, "the output logs no failure during the clean run (resizes, redraw, keep-aspect, rebuild, "
 			      "picture captures)");
 
+	// Frame generation on the 30 fps pattern for 3 seconds, on display times. Printed only: whether the
+	// generator can run depends on the graphics driver, and the UI and live checks judge it.
+	{
+		const StatsSnapshot fg_before = stage.stats();
+		stage.setFrameGeneration(true);
+		PumpFor(700); // the generator starts with the next frames
+		if (stage.frameGenerationActive()) {
+			stage.setDisplayTiming(true);
+			PumpFor(3000);
+			const StatsSnapshot fg_after = stage.stats();
+			stage.setDisplayTiming(false);
+			std::snprintf(line, sizeof(line),
+				      "frame generation, 3.7 seconds: %llu generated, %llu presented, generator %.2f ms, added delay "
+				      "%.2f ms (between the two Present calls), present jitter %.2f ms",
+				      (unsigned long long)(fg_after.generated - fg_before.generated),
+				      (unsigned long long)(fg_after.presented - fg_before.presented), fg_after.generate_ms,
+				      fg_after.added_delay_ms, fg_after.jitter_ms);
+			Line(line);
+			DisplayLine("the last 3 seconds with frame generation", fg_after);
+		} else {
+			Line(("frame generation did not start (not judged here): " + stage.frameGenerationError()).c_str());
+		}
+		stage.setFrameGeneration(false);
+		PumpFor(300);
+	}
+
 	{
 		StopWatchdog watchdog;
 		stage.stop();

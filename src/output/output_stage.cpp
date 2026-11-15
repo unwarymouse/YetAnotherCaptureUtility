@@ -81,6 +81,10 @@ bool OutputStage::start(void *hwnd, std::string *error)
 	}
 	opened_generation_ = 0;
 	presented_frames_ = {}; // the new swap chain counts its presents from the start
+	{
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.forgetLastDisplayed();
+	}
 	logged_error_.clear();
 	rebuild_requested_ = false;
 	running_ = true;
@@ -304,7 +308,9 @@ void OutputStage::run()
 	bool wait_failure_logged = false;
 	while (running_) {
 		// With display timing on, the thread also wakes every 2 ms to ask for the newest shown present: the
-		// presenter knows only the newest, and one is shown per monitor refresh at most.
+		// presenter knows only the newest, and one is shown per monitor refresh at most. The present loop below
+		// asks as well, after each wait and each present, because those can block for a refresh. A present
+		// whose time is still not seen is counted in display_missed.
 		const bool display_timing = display_timing_;
 		if (WaitForMultipleObjects(2, handles, FALSE, display_timing ? 2 : 100) == WAIT_FAILED) {
 			if (!wait_failure_logged && log_)
@@ -339,6 +345,10 @@ void OutputStage::run()
 					needs_rebuild = false;
 					opened_generation_ = 0; // the new device opens the ring again
 					presented_frames_ = {}; // and its swap chain counts its presents from the start
+					{
+						std::lock_guard<std::mutex> lock(stats_mutex_);
+						stats_.forgetLastDisplayed();
+					}
 					draw = true;
 				}
 			}
@@ -424,12 +434,16 @@ void OutputStage::run()
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
 		for (uint32_t index = 0; index < shown && running_; ++index) {
 			presenter_->waitForPace(100);
+			if (display_timing)
+				pollDisplayed(); // the wait may have taken a refresh: ask before and after the present too
 			const bool generated = index + 1 < shown;
 			PresentParams params;
 			params.keep_aspect = keep_aspect_;
 			params.generated = generated;
 			params.capture = new_frame && !generated && capture_requested_;
 			const bool ok = presenter_->present(params);
+			if (display_timing)
+				pollDisplayed();
 			if (params.capture)
 				finishCapture(ok);
 			const uint64_t now = NowNs();

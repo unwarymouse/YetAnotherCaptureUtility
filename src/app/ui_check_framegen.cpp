@@ -41,7 +41,7 @@ void CheckFrameGeneration(MainWindow &window)
 		RunFor(500);
 		return;
 	}
-	Line(QStringLiteral("frame generation: %1 generated, %2 presented in 3 s, generator %3 ms, added delay %4 ms")
+	Line(QStringLiteral("frame generation, whole 3 s: %1 generated, %2 presented, generator %3 ms, added delay %4 ms")
 		     .arg(after.generated - before.generated)
 		     .arg(after.presented - before.presented)
 		     .arg(after.generate_ms, 0, 'f', 2)

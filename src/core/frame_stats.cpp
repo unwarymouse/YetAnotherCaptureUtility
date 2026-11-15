@@ -86,6 +86,11 @@ void FrameStats::restartDisplay()
 	display_ = Display();
 }
 
+void FrameStats::forgetLastDisplayed()
+{
+	display_.have_last = false;
+}
+
 StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 {
 	StatsSnapshot s;
