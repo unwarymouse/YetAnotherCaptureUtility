@@ -37,6 +37,13 @@ QAction *Entry(MainWindow &window, ScalingFilter filter)
 	return window.findChild<QAction *>(QStringLiteral("scaling%1").arg((int)filter));
 }
 
+// Whether the filter's entry exists and is ticked (a missing entry fails the check that asks, it does not crash it).
+bool Ticked(MainWindow &window, ScalingFilter filter)
+{
+	const QAction *entry = Entry(window, filter);
+	return entry && entry->isChecked();
+}
+
 bool Matches(const QString &text, const QString &pattern)
 {
 	return QRegularExpression(QStringLiteral("^(?:%1)$").arg(pattern)).match(text).hasMatch();
@@ -100,10 +107,14 @@ void CheckScaling(MainWindow &window)
 	if (!scaling)
 		return;
 	Check(scaling->menuAction()->text() == QStringLiteral("&Scaling"), "the submenu's title is \"&Scaling\" (access key S)");
-	QStringList expected;
-	for (int i = 0; i < kScalingFilterCount; ++i)
-		expected << QString::fromLatin1(FilterInfo(FilterAt(i)).menu_text);
-	expected << QStringLiteral("S&harpness...") << QStringLiteral("Scale Fac&tor...");
+	// The design's titles, written out here (not taken from the table the menu is built from).
+	const QStringList expected = {QStringLiteral("&Bilinear"),       QStringLiteral("&Nearest"),
+				      QStringLiteral("&Integer"),        QStringLiteral("&Sharp Bilinear"),
+				      QStringLiteral("&Lanczos"),        QStringLiteral("Bilinear + &CAS"),
+				      QStringLiteral("AMD &FSR 1"),      QStringLiteral("N&VIDIA Image Scaling"),
+				      QStringLiteral("S&GSR"),           QStringLiteral("&Anime4K"),
+				      QStringLiteral("&xBR"),            QStringLiteral("S&harpness..."),
+				      QStringLiteral("Scale Fac&tor...")};
 	const QStringList entries = EntryTexts(*scaling);
 	Line(QStringLiteral("Scaling entries: %1").arg(WithoutAmpersand(entries).join(QStringLiteral(" | "))));
 	Check(entries == expected, "Scaling holds the eleven filters in the design's order, then Sharpness... and Scale Factor..., "
@@ -125,7 +136,7 @@ void CheckScaling(MainWindow &window)
 		ticked += a && a->isChecked() ? 1 : 0;
 	}
 	Check(checkable && group && group->isExclusive(), "the eleven filters are tick entries of one exclusive group");
-	Check(ticked == 1 && Entry(window, ScalingFilter::Bilinear)->isChecked() && window.settings().scaling == ScalingFilter::Bilinear,
+	Check(ticked == 1 && Ticked(window, ScalingFilter::Bilinear) && window.settings().scaling == ScalingFilter::Bilinear,
 	      "exactly one filter is ticked at the start: Bilinear, the default");
 	QAction *sharpness = window.findChild<QAction *>(QStringLiteral("sharpness"));
 	QAction *scale_factor = window.findChild<QAction *>(QStringLiteral("scaleFactor"));
@@ -146,7 +157,7 @@ void CheckScaling(MainWindow &window)
 		const QString message = QString::fromStdString(ScalingMessage(f));
 		messages_ok = messages_ok && window.messagesForCheck() == QStringList({message});
 		settings_ok = settings_ok && window.settings().scaling == f;
-		ticks_ok = ticks_ok && Entry(window, f)->isChecked();
+		ticks_ok = ticks_ok && Ticked(window, f);
 		const bool has = FilterInfo(f).has_sharpness;
 		const QString tip = has ? QStringLiteral("Set the sharpness of the chosen filter.")
 					: QStringLiteral("The chosen filter has no sharpness setting.");
@@ -176,11 +187,13 @@ void CheckScaling(MainWindow &window)
 	Check(Matches(FilterFigure(window), QStringLiteral("Filter Nearest \\d+\\.\\d ms")),
 	      "with Nearest the Filter figure reads \"Filter Nearest <time> ms\"");
 	const QString readout = window.statusBarReadout();
-	Check(readout.endsWith(FilterFigure(window)), "the Filter figure is the last part of the status bar's accessible name");
+	Check(!FilterFigure(window).isEmpty() && readout.endsWith(FilterFigure(window)),
+	      "the Filter figure is not empty and is the last part of the status bar's accessible name");
 
 	// A filter that cannot be built (made to fail by the check, through the normal path): Bilinear is drawn, a
 	// message box names the filter once per run, the setting is kept.
 	const int before_failure = (int)window.noticesForCheck().size();
+	window.clearMessagesForCheck();
 	window.failScalingFilterForCheck((int)ScalingFilter::SharpBilinear);
 	Choose(window, ScalingFilter::SharpBilinear, 800);
 	const int failure_notices = NoticesWith(window, before_failure, QStringLiteral("Sharp Bilinear could not be started"));
@@ -195,6 +208,12 @@ void CheckScaling(MainWindow &window)
 	Choose(window, ScalingFilter::SharpBilinear, 600);
 	Check(NoticesWith(window, before_failure, QStringLiteral("Sharp Bilinear could not be started")) == 1,
 	      "the message box of a filter that cannot be built comes once per run");
+	// A notice never makes the poll announce a lost signal: the frames kept flowing through all of it.
+	const QStringList failure_messages = window.messagesForCheck();
+	Line(QStringLiteral("status bar messages since the failure was set: %1").arg(failure_messages.join(QStringLiteral(" | "))));
+	Check(!failure_messages.contains(QStringLiteral("Capture signal lost")) &&
+		      !failure_messages.contains(QStringLiteral("Picture restored")),
+	      "while a notice about a scaling filter is recorded and frames flow, no \"Capture signal lost\" or \"Picture restored\" is shown");
 	window.failScalingFilterForCheck(-1);
 
 	// The fallback: Integer at 50 % is shrunk, so Lanczos is used; the notice is recorded once, also for another
@@ -206,7 +225,7 @@ void CheckScaling(MainWindow &window)
 	Line(QStringLiteral("Integer at 50 %: Filter figure \"%1\", fallback notices %2")
 		     .arg(FilterFigure(window))
 		     .arg(NoticesWith(window, before_fallback, kFallbackText)));
-	Check(FilterFigure(window).startsWith(QStringLiteral("Filter Lanczos")) && Entry(window, ScalingFilter::Integer)->isChecked(),
+	Check(FilterFigure(window).startsWith(QStringLiteral("Filter Lanczos")) && Ticked(window, ScalingFilter::Integer),
 	      "Integer shrunk uses Lanczos: the Filter figure shows Lanczos, the menu keeps Integer ticked");
 	Check(NoticesWith(window, before_fallback, kFallbackText) == 1 && window.settings().scaling_fallback_notice_shown,
 	      "the first fallback records the notice \"This filter only enlarges the picture. ...\" and sets its flag");
@@ -280,8 +299,10 @@ void CheckScaling(MainWindow &window)
 				if (l->buddy() == percent)
 					label = l;
 			Check(fit->text() == QStringLiteral("&Fit the window") && custom->text() == QStringLiteral("&Custom") && label &&
-				      label->text() == QStringLiteral("&Percentage:") && !percent->accessibleName().isEmpty(),
-			      "Fit the window, Custom and Percentage have their texts with access keys; the field has an accessible name");
+				      label->text() == QStringLiteral("&Percentage:") && !percent->accessibleName().isEmpty() &&
+				      percent->accessibleDescription() == QStringLiteral("Enabled when Custom is chosen."),
+			      "Fit the window, Custom and Percentage have their texts with access keys; the field has an accessible name "
+			      "and the description \"Enabled when Custom is chosen.\"");
 			QStringList dialog_keys;
 			Check(label && UniqueKeys({fit->text(), custom->text(), label->text()}, &dialog_keys),
 			      "the Scale Factor dialog's access keys are unique");

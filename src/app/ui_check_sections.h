@@ -67,7 +67,9 @@ void CheckVideoMenu(MainWindow &window);
 // message, setting and Sharpness... state; the Filter figure; a filter that cannot be built (made to fail by the
 // check) and the fallback notice, each recorded once; the Sharpness and Scale Factor dialogs' controls, names,
 // ranges and tab order; custom factors applied (cut-off edges, black around); the settings' round trip. Leaves
-// Bilinear, fit, the default sharpness values and the advanced bar off.
+// Bilinear, fit, the default sharpness values and the advanced bar off. Leaves behind: the fallback notice's flag set in
+// the window's settings, the recorded notices (the failure notice of Sharp Bilinear and of each filter not built yet, the
+// fallback notice) and the failure hook cleared.
 void CheckScaling(MainWindow &window);
 // Test-pattern mode, after the check's window closed: a window started with scaling settings ticks the saved
 // filter and keeps the factor and the sharpness.

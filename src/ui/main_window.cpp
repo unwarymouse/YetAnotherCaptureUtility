@@ -1003,14 +1003,21 @@ void MainWindow::poll()
 	}
 
 	const StatsSnapshot s = stage_->stats();
-	// Scaling: a filter that could not be built, and the first fallback to Lanczos (both from the output's last presents).
-	for (int i = 0; i < kScalingFilterCount; ++i) {
-		const uint32_t bit = ScalingBit(FilterAt(i));
-		if ((s.scaling_failed & bit) && !(scaling_failures_shown_ & bit))
-			showScalingFailureNotice(FilterAt(i));
+	// Scaling: a filter that could not be built, and the first fallback to Lanczos (both from the output's last
+	// presents). A message box runs its own event loop, so it never opens from inside this poll: it is queued and
+	// opens after the poll has returned (this poll goes on with a snapshot and a clock that would be stale after it).
+	// A check's window records the text at once.
+	if (scalingNoticeDue(s)) {
+		if (checks_only_) {
+			showDueScalingNotices(s);
+		} else if (!scaling_notice_queued_) {
+			scaling_notice_queued_ = true;
+			QTimer::singleShot(0, this, [this] {
+				showDueScalingNotices(stage_->stats());
+				scaling_notice_queued_ = false;
+			});
+		}
 	}
-	if (s.scaling_fell_back)
-		showScalingFallbackNoticeOnce();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;
 	if (loss.device_lost || engine_.videoFailed())
@@ -1324,14 +1331,40 @@ void MainWindow::failScalingFilterForCheck(int filter)
 		stage_->failScalingFilterForCheck(filter);
 }
 
-void MainWindow::showScalingFallbackNoticeOnce()
+bool MainWindow::scalingNoticeDue(const StatsSnapshot &s) const
 {
-	if (settings_.scaling_fallback_notice_shown)
-		return;
-	// A box or dialog of the program is open: this one waits for it, so that boxes never stack (the next poll
-	// comes here again).
-	if (!checks_only_ && QApplication::activeModalWidget())
-		return;
+	for (int i = 0; i < kScalingFilterCount; ++i) {
+		const uint32_t bit = ScalingBit(FilterAt(i));
+		if ((s.scaling_failed & bit) && !(scaling_failures_shown_ & bit))
+			return true;
+	}
+	return s.scaling_fell_back && !settings_.scaling_fallback_notice_shown;
+}
+
+void MainWindow::showDueScalingNotices(const StatsSnapshot &s)
+{
+	// One box at a time: the next one comes with a later poll.
+	for (int i = 0; i < kScalingFilterCount; ++i) {
+		const uint32_t bit = ScalingBit(FilterAt(i));
+		if ((s.scaling_failed & bit) && !(scaling_failures_shown_ & bit) && showScalingFailureNotice(FilterAt(i)) &&
+		    !checks_only_)
+			return;
+	}
+	if (s.scaling_fell_back)
+		showScalingFallbackNoticeOnce();
+}
+
+// A box of the program is open (a dialog, another notice) or the menu is in use: a box that took the activation
+// would close the menu under the user. The notice waits and the next poll tries again.
+bool MainWindow::scalingNoticeMustWait() const
+{
+	return !checks_only_ && (QApplication::activeModalWidget() || menuInUse());
+}
+
+bool MainWindow::showScalingFallbackNoticeOnce()
+{
+	if (settings_.scaling_fallback_notice_shown || scalingNoticeMustWait())
+		return false;
 	settings_.scaling_fallback_notice_shown = true;
 	scheduleSave();
 	const QString title = tr("Scaling filter");
@@ -1341,12 +1374,13 @@ void MainWindow::showScalingFallbackNoticeOnce()
 		notices_for_check_ << text;
 	else
 		QMessageBox::information(this, title, text);
+	return true;
 }
 
-void MainWindow::showScalingFailureNotice(ScalingFilter filter)
+bool MainWindow::showScalingFailureNotice(ScalingFilter filter)
 {
-	if (!checks_only_ && QApplication::activeModalWidget())
-		return; // as above: the next poll tries again
+	if (scalingNoticeMustWait())
+		return false;
 	scaling_failures_shown_ |= ScalingBit(filter);
 	const QString title = tr("Scaling filter not available");
 	const QString text = tr("The scaling filter %1 could not be started, so the picture is drawn with Bilinear instead. "
@@ -1356,6 +1390,7 @@ void MainWindow::showScalingFailureNotice(ScalingFilter filter)
 		notices_for_check_ << text;
 	else
 		QMessageBox::warning(this, title, text);
+	return true;
 }
 
 void MainWindow::setZoom(int percent)

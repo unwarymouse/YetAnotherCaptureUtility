@@ -156,12 +156,21 @@ private:
 	void applyScaleFactor(yavcu::ScaleMode mode, int percent);
 	// Sharpness... is enabled only for a filter with sharpness; its status tip says why when it is not.
 	void updateSharpnessAction();
+	// A notice of the scaling filters is due: a filter failed that has not been announced, or the fallback to
+	// Lanczos happened and its notice was never shown.
+	bool scalingNoticeDue(const yavcu::StatsSnapshot &s) const;
+	// Shows (or, in a check's window, records) the due notices; outside a check one box per call. Never called from
+	// inside poll() except in a check's window: poll() queues it.
+	void showDueScalingNotices(const yavcu::StatsSnapshot &s);
+	// True while a notice must not open: another box or dialog is open, or the menu is in use.
+	bool scalingNoticeMustWait() const;
 	// The first time a filter that only enlarges is replaced by Lanczos: a message box once ever
-	// (Settings::scaling_fallback_notice_shown). In a check's window the text is recorded instead.
-	void showScalingFallbackNoticeOnce();
+	// (Settings::scaling_fallback_notice_shown). In a check's window the text is recorded instead. False when it
+	// must wait (nothing was shown), true when shown or recorded.
+	bool showScalingFallbackNoticeOnce();
 	// A filter that could not be built: a message box once per run and filter, naming it and saying that Bilinear
-	// is used. In a check's window the text is recorded instead.
-	void showScalingFailureNotice(yavcu::ScalingFilter filter);
+	// is used. In a check's window the text is recorded instead. False when it must wait, true when shown or recorded.
+	bool showScalingFailureNotice(yavcu::ScalingFilter filter);
 	void showPicture(bool picture, const QString &message = QString());
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
 	// reads it.
@@ -214,6 +223,7 @@ private:
 	QAction *advanced_action_ = nullptr;
 	QAction *dark_action_ = nullptr;
 	QAction *sharpness_action_ = nullptr;
+	bool scaling_notice_queued_ = false;  // a call of showDueScalingNotices is queued behind the poll
 	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)
 
 	QLabel *capture_label_ = nullptr;

@@ -27,6 +27,8 @@ ScaleFactorDialog::ScaleFactorDialog(yavcu::ScaleMode mode, int percent, QWidget
 	percent_->setSuffix(tr(" %"));
 	percent_->setValue(percent);
 	percent_->setAccessibleName(tr("Custom scale factor in percent of the captured size"));
+	// It is out of the Tab order while disabled; a screen reader reads why.
+	percent_->setAccessibleDescription(tr("Enabled when Custom is chosen."));
 	QLabel *label = new QLabel(tr("&Percentage:"), this);
 	label->setBuddy(percent_);
 	form->addRow(label, percent_);
