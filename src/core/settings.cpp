@@ -78,6 +78,10 @@ static QByteArray ToIni(const Settings &s)
 	put("sharpness_nis", QString::number(s.sharpness_nis));
 	put("sharpness_sgsr", QString::number(s.sharpness_sgsr));
 	put("fallback_notice_shown", yes(s.scaling_fallback_notice_shown));
+	section("keys");
+	put("screenshot_raw", s.key_screenshot_raw);
+	put("screenshot_processed", s.key_screenshot_processed);
+	put("screenshot_both", s.key_screenshot_both);
 	return out.toUtf8();
 }
 
@@ -266,6 +270,10 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.sharpness_nis = (int)r.integer(QStringLiteral("scaling.sharpness_nis"), s.sharpness_nis, 0, 100);
 	s.sharpness_sgsr = (int)r.integer(QStringLiteral("scaling.sharpness_sgsr"), s.sharpness_sgsr, 0, 100);
 	s.scaling_fallback_notice_shown = r.flag(QStringLiteral("scaling.fallback_notice_shown"), s.scaling_fallback_notice_shown);
+	// The text is kept as written, an empty one included (no key); the window judges whether it is a key.
+	s.key_screenshot_raw = r.text(QStringLiteral("keys.screenshot_raw"), s.key_screenshot_raw);
+	s.key_screenshot_processed = r.text(QStringLiteral("keys.screenshot_processed"), s.key_screenshot_processed);
+	s.key_screenshot_both = r.text(QStringLiteral("keys.screenshot_both"), s.key_screenshot_both);
 	return s;
 }
 

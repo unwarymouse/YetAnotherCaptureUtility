@@ -13,6 +13,7 @@ add_library(yavcu_core STATIC
   core/framegen.h core/framegen.cpp
   core/crop.h core/crop.cpp
   core/scaling.h core/scaling.cpp
+  core/screenshot.h core/screenshot.cpp
   core/status_text.h core/status_text.cpp
   core/pace_trace.h core/pace_trace.cpp
   core/pace_catch_up.h core/pace_catch_up.cpp
@@ -73,7 +74,7 @@ add_executable(yavcu
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_video.cpp app/ui_check_status.cpp
-  app/ui_check_scaling.cpp
+  app/ui_check_scaling.cpp app/ui_check_screenshots.cpp
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/flow_layout.h ui/flow_layout.cpp
@@ -82,6 +83,7 @@ add_executable(yavcu
   ui/sync_offset_dialog.h ui/sync_offset_dialog.cpp
   ui/crop_dialog.h ui/crop_dialog.cpp
   ui/sharpness_dialog.h ui/sharpness_dialog.cpp ui/scale_factor_dialog.h ui/scale_factor_dialog.cpp
+  ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
 target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QString>
@@ -13,7 +14,9 @@
 #include "core/framegen.h"
 #include "core/pace_trace.h"
 #include "core/scaling.h"
+#include "core/screenshot.h"
 #include "core/settings.h"
+#include "ui/settings_dialog.h"
 
 class QAction;
 class QFrame;
@@ -95,6 +98,19 @@ public:
 	// it, through the normal failure path (OutputStage::failScalingFilterForCheck).
 	void failScalingFilterForCheck(int filter);
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
+	// Screenshots (View > Take Screenshot ...) go to a folder beside the program, made on first use. A check's window never
+	// writes there: it saves into the folder it was given here, and without one it refuses to save (the failure is
+	// recorded like the other notices).
+	void setScreenshotFolderForCheck(const QString &folder) { screenshot_folder_ = folder; }
+	// Checks: the time the file names are made from, instead of the clock (an invalid time: the clock).
+	void setScreenshotTimeForCheck(const QDateTime &time) { screenshot_time_for_check_ = time; }
+	// The keys of the three screenshot actions, in Qt's portable key text; empty = no key. File > Settings... applies them
+	// on OK: the actions' shortcuts, the settings, a status bar message for each changed key, save.
+	ScreenshotKeys screenshotKeys() const;
+	void applyScreenshotKeysForCheck(const ScreenshotKeys &keys) { applyScreenshotKeys(keys); }
+	// The keys the window's other entries have, besides the three screenshot actions: every action's shortcuts and the
+	// Alt+letter of each menu's title, with the entry's plain title. File > Settings... uses it to refuse a key that is taken.
+	std::vector<yavcu::KeyUse> shortcutUses() const;
 	// Checks, for the frame-count rule: the milliseconds from the window's first capture start to the
 	// first presented frame (-1 before it), that frame's NowNs() (0 before it), NowNs() when the window
 	// closed and stopped its output (0 before), and the source's frame interval from the capture
@@ -163,7 +179,7 @@ private:
 	// inside poll() except in a check's window: poll() queues it.
 	void showDueScalingNotices(const yavcu::StatsSnapshot &s);
 	// True while a notice must not open: another box or dialog is open, or the menu is in use.
-	bool scalingNoticeMustWait() const;
+	bool noticeMustWait() const;
 	// The first time a filter that only enlarges is replaced by Lanczos: a message box once ever
 	// (Settings::scaling_fallback_notice_shown). In a check's window the text is recorded instead. False when it
 	// must wait (nothing was shown), true when shown or recorded.
@@ -171,6 +187,16 @@ private:
 	// A filter that could not be built: a message box once per run and filter, naming it and saying that Bilinear
 	// is used. In a check's window the text is recorded instead. False when it must wait, true when shown or recorded.
 	bool showScalingFailureNotice(yavcu::ScalingFilter filter);
+	// A screenshot of the picture: the raw frame, the processed one, or both of one source frame, saved as JPEG in the
+	// screenshots folder. Says what it did with feedback(), or with a message box when a file could not be written (in a
+	// check's window the text is recorded instead).
+	void takeScreenshot(bool raw, bool processed);
+	// The failure text of a screenshot: queued, and shown in a message box when no other box is open and no menu is in use;
+	// posted, never opened from inside poll(). In a check's window it is recorded and no box opens.
+	void reportScreenshotFailure(const QString &text);
+	void queueScreenshotFailures();
+	void showScreenshotFailure();
+	void applyScreenshotKeys(const ScreenshotKeys &keys);
 	void showPicture(bool picture, const QString &message = QString());
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
 	// reads it.
@@ -223,6 +249,11 @@ private:
 	QAction *advanced_action_ = nullptr;
 	QAction *dark_action_ = nullptr;
 	QAction *sharpness_action_ = nullptr;
+	QAction *screenshot_actions_[3] = {}; // raw, processed, both
+	QString screenshot_folder_;           // checks only: where a check's window saves; empty = beside the program
+	QDateTime screenshot_time_for_check_;
+	QStringList screenshot_failures_;     // failure texts waiting for a message box
+	bool screenshot_failure_queued_ = false;
 	bool scaling_notice_queued_ = false;  // a call of showDueScalingNotices is queued behind the poll
 	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)
 

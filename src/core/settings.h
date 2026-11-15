@@ -5,6 +5,7 @@
 #include <QStringList>
 #include "core/framegen.h"
 #include "core/scaling.h"
+#include "core/screenshot.h"
 
 namespace yavcu {
 
@@ -55,6 +56,10 @@ struct Settings {
 	int sharpness_nis = kDefaultSharpnessNis;
 	int sharpness_sgsr = kDefaultSharpnessSgsr;
 	bool scaling_fallback_notice_shown = false;
+	// File > Settings: the keys of the three screenshot actions (core/screenshot.h), in Qt's portable key text; empty = no key.
+	QString key_screenshot_raw = QString::fromLatin1(kDefaultKeyRaw);
+	QString key_screenshot_processed = QString::fromLatin1(kDefaultKeyProcessed);
+	QString key_screenshot_both = QString::fromLatin1(kDefaultKeyBoth);
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {

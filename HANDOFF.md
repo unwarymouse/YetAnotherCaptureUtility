@@ -70,16 +70,43 @@ fail with it. Find the cause before the next plan relies on these checks.
     colours, leaves the title bar to Windows, disables View > Dark Mode (the saved setting is kept)
     and shows "Windows high contrast is on" / "off" on the status bar on a change;
   - one instance at a time (a second start shows an "already running" box);
-  - settings in `yavcu.ini` beside `yavcu.exe` (sections [capture], [audio], [view], [display], [framegen], [video]; a bad
+  - settings in `yavcu.ini` beside `yavcu.exe` (sections [capture], [audio], [view], [display], [framegen], [video], [keys]; a bad
     line takes its default and the log names it; an old
     `%APPDATA%\YetAnotherVideoCaptureUtility\settings.json` is read once when there is no
     `yavcu.ini`); `yavcu.log` (the previous one kept as `yavcu.previous.log`) stays in
     `%APPDATA%\YetAnotherVideoCaptureUtility`.
 - Menus and shortcuts:
-  - File: Capture Device (Ctrl+D), Exit (Ctrl+Q).
-  - View: Fullscreen (F11, Alt+Enter; also double-click on the picture, Escape leaves), Always on
+  - File: Capture Device (Ctrl+D), Settings... (Alt+F, T), Exit (Ctrl+Q).
+  - View: Fullscreen (Alt+Enter; also double-click on the picture, Escape leaves; it had F11 too until
+    the screenshots took that key), Always on
     Top, Zoom 50 % / 100 % / 200 % (Alt+1 / Alt+2 / Alt+3), Show Status Bar, Advanced Status Bar, Dark Mode
-    (Ctrl+Shift+D), Preferred Display (Automatic, Display 1, Display 2).
+    (Ctrl+Shift+D), Preferred Display (Automatic, Display 1, Display 2), and after a separator the three
+    screenshots: Take Screenshot (Raw) (F11, Alt+V, R), Take Screenshot (Processed) (F12, Alt+V, P) and Take
+    Screenshot (Both) (F10, Alt+V, B).
+  - Screenshots (asked for by the owner on 2026-11-15; design `docs/superpowers/specs/2026-11-15-screenshots-design.md`):
+    each saves JPEG files (quality 95, written by Qt's own JPEG plugin) into the folder `screenshots` beside `yavcu.exe`, made
+    the first time one is taken. Raw is the frame as the capture source delivered it, at the capture's full size, before the
+    crop, the scaling and frame generation; Processed is the picture as drawn in the picture area (after the crop and the scaling
+    filter, at the size shown, with the black around it if there is any); Both gives the two of one source frame. A screenshot
+    always waits for a real frame (never an in-between one), at most 2 seconds. File names are the local date and time and the
+    kind, `2026-11-15_14-30-05_raw.jpg` and `2026-11-15_14-30-05_processed.jpg`; a name that exists gets `_2`, `_3`, ... before
+    `.jpg`. The status bar says "Screenshot saved: <name>" ("Screenshots saved: <raw> and <processed>"), or "There is no picture
+    to take a screenshot of." with no picture. A file that cannot be written (the folder, the encoder or the disk) is said in a
+    message box titled "Screenshot", every time (in fullscreen the status bar is hidden); the box waits while another box or a
+    menu is open. The keys work in fullscreen and do not repeat while held. The folder is the one exception to the rule that a
+    run of the program writes nothing into its own folder (the settings file apart); a check's window never writes there.
+  - File > Settings... (Alt+F, T): the dialog "Settings" with the group "Screenshot keys": for each of the three actions its
+    name, the key it has now (a read-only field, "Key for <action>"), and a Change... button; below, Reset to Defaults, OK and
+    Cancel. Change... opens a small box, "Press the new key for <action>. Esc cancels."; the next key press, with its Ctrl,
+    Shift and Alt, becomes the key. Esc, Tab, Enter and Space alone (and Ctrl, Shift, Alt alone) are ignored by the box (Esc
+    closes it); a key that another entry of the window has (a shortcut, a menu's Alt+letter, another row) is refused with "<key>
+    is already used by <entry>." and the box stays open. OK applies and saves at once, with the status bar message "Key for
+    <action>: <key>"; Cancel changes nothing. The keys are in `yavcu.ini` under `[keys]` (`screenshot_raw`,
+    `screenshot_processed`, `screenshot_both`; Qt's key text such as `F11` or `Ctrl+Shift+F5`; empty means no key; a value that
+    is not one usable key reads as the default and the log says so).
+  - F10: the program used it for an action before plan 5, and it is Take Screenshot (Both) now. The UI check shows through Qt's
+    events that pressing it triggers the action once and leaves no menu active; what Windows itself does with a real F10 press
+    (it activates the menu bar of a window that has a native one) is for the owner to say (step 34).
   - Advanced status bar (View > Advanced Status Bar, Alt+V, A; setting `[view] advanced_status_bar`, off by
     default): a second bar above the status bar with eleven figures: To screen (mean ms from pickup to the
     monitor), Jitter (spread of the time between frames on the monitor), In (the source's rate from the
@@ -495,8 +522,8 @@ How frames are returned:
   check (the restart path it uses was).
 - Proven by reading only: the popup branch of the menu focus rule.
 - The hint "Fullscreen on. Escape leaves fullscreen." is shown on the status bar, which is hidden in
-  fullscreen, so nobody sees it any more (it used to be spoken). Escape and F11 still leave
-  fullscreen; an on-picture display is a later piece.
+  fullscreen, so nobody sees it any more (it used to be spoken). Escape and Alt+Enter still leave
+  fullscreen (F11 is Take Screenshot (Raw) now); an on-picture display is a later piece.
 - AMD frame rate conversion: the motion limit and the frame quality on real video are not
   determined (synthetic bar only); which adapter AMF picked for its own devices is not determined.
 
@@ -512,10 +539,9 @@ spoken; in fullscreen the status bar is hidden.
    card sends, shown like any picture; the status bar's "no signal" appears only when the card stops
    delivering frames.
 3. (removed: the program no longer speaks.)
-4. View has no Announce Status. Press F10 and say what it does: the program gives F10 no meaning
-   of its own any more, and whether Windows or Qt highlights the File menu was not tried. In
-   fullscreen, where the menu bar is hidden, nothing visible should happen.
-5. F11, Escape; Alt+Enter, Alt+Enter; double-click the picture, Escape.
+4. View has no Announce Status. F10 is Take Screenshot (Both) now (see step 34 for what it does).
+5. Alt+Enter, Escape; Alt+Enter, Alt+Enter; double-click the picture, Escape. F11 does not go fullscreen
+   any more: it takes a raw screenshot (step 34).
 6. Alt+1, Alt+2, Alt+3: the window size follows and stays on the screen.
 7. Ctrl+D on the real card: both devices listed, change resolution and rate on the GC573, "Device
    default", Cancel changes nothing, OK applies and the status bar shows the result ("Capture device changed to ...").
@@ -524,7 +550,7 @@ spoken; in fullscreen the status bar is hidden.
    bar for 3 seconds, then the capture field returns.
 9. Ctrl+Shift+D twice with the picture focused: the status bar shows "Dark mode off", then "Dark mode
    on", focus unchanged, Ctrl+M still works. Alt+V, arrow to Dark Mode, Enter. Open the View menu
-   and press Ctrl+Shift+D while it is open. F11, then Ctrl+Shift+D. Ctrl+D, then Ctrl+Shift+D inside
+   and press Ctrl+Shift+D while it is open. Alt+Enter, then Ctrl+Shift+D. Ctrl+D, then Ctrl+Shift+D inside
    the dialog (expected to do nothing); Tab through the dialog and open a list with Alt+Down, in
    both themes. Alt+Tab away and back after a switch.
 10. Needs sight or a magnifier: the active window's title bar after a theme switch, the Capture
@@ -534,8 +560,8 @@ spoken; in fullscreen the status bar is hidden.
 12. Ctrl+Q; start again: window place, device, volume, mute and theme restored.
 13. Move the window to the second monitor (Windows+Shift+Left): the picture stays sharp; close
     there and start again: it opens there.
-14. Maximize, F11, F11: the window is maximized again.
-15. F11, Ctrl+Q, start again: say whether it opens in a window at the place it had before
+14. Maximize, Alt+Enter, Alt+Enter: the window is maximized again.
+15. Alt+Enter, Ctrl+Q, start again: say whether it opens in a window at the place it had before
     fullscreen (not proven by any check).
 16. Start again right after closing: no "already running" box. Start a second copy while one runs:
     the "already running" box after about 3 seconds.
@@ -588,7 +614,7 @@ spoken; in fullscreen the status bar is hidden.
     with eleven figures appears above the status bar; after 2 seconds To screen and Jitter have numbers.
     Compare To screen with Video > Frame Generation Off and Always x2 (earlier measurements gave a real
     frame 32 to 63 ms later on the screen with generation than without; see Known limits). Crop and
-    VSync change in the bar when you change them. F11 hides both bars, leaving fullscreen brings them
+    VSync change in the bar when you change them. Alt+Enter hides both bars, leaving fullscreen brings them
     back. Alt+V, A again hides it; the choice is kept after a restart.
     With a screen reader: use its "read status bar" command (NVDA+End in NVDA). It should read the
     current message if there is one, then the eleven figures in the bar's order, then the six fields.
@@ -601,6 +627,22 @@ spoken; in fullscreen the status bar is hidden.
     advanced status bar on, To screen should read about 38 to 55 ms with generation and about 17
     to 33 ms without, moving slowly; say if it stays higher. Say also whether you notice a short
     stutter now and then (an in-between frame left out).
+34. Screenshots (asked for on 2026-11-15), with the picture shown: press F11, then F12, then F10, each once. The status
+    bar shows "Screenshot saved: ..._raw.jpg", "Screenshot saved: ..._processed.jpg" and "Screenshots saved: ... and ...". Open the
+    folder `screenshots` beside `yavcu.exe`: four files named with the date, the time and `raw` or `processed` (the F10 pair has
+    the same date and time); the raw ones are the capture's full size, the processed ones the picture area's; open one of each.
+    Press F11 twice within a second: the second file ends `_raw_2.jpg`. Switch Video > Crop on and take both with F10: the raw
+    one is uncropped, the processed one cropped. Say what F10 does besides taking the two files: whether any menu is
+    highlighted or opened (with a screen reader running, whether it says anything about the menu bar). Then File > Settings...
+    (Alt+F, T): the dialog reads "Settings", the group "Screenshot keys", and the first field has the focus; Tab goes
+    through each row's field and Change... button, then Reset to Defaults, OK, Cancel. Change... on the first row, press
+    Tab, Enter and Space (nothing happens), then F6; OK; F6 now takes the raw screenshot and the status bar said "Key for
+    Take Screenshot (Raw): F6". Open the dialog again, Change... and press Ctrl+D: the box says "Ctrl+D is already used by
+    Capture Device." and stays; Esc closes it; Reset to Defaults, OK: F11 is the raw key again. Restart the program: the
+    keys are kept. Try a screenshot in fullscreen (Alt+Enter, F12, Alt+Enter): the file is there; nothing is said, the
+    status bar is hidden. Make the folder fail (make a file named `screenshots` beside `yavcu.exe`) and press F11: a box
+    titled "Screenshot" says which file could not be saved and why; press Enter; press F11 again: the box comes again.
+    With a screen reader, say whether the box and the Settings dialog read sensibly.
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is

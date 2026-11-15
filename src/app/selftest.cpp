@@ -494,6 +494,10 @@ public:
 	{
 		return inner_->readBackBuffer(bgra, width, height);
 	}
+	bool readRawFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) override
+	{
+		return inner_->readRawFrame(bgra, width, height);
+	}
 	bool waitForPace(uint32_t timeout_ms) override { return inner_->waitForPace(timeout_ms); }
 	bool pollDisplayed(DisplayedPresent *shown) override { return inner_->pollDisplayed(shown); }
 	uint32_t lastPresentCount() const override { return inner_->lastPresentCount(); }

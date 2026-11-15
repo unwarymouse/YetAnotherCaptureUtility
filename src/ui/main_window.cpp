@@ -8,10 +8,15 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
 #include <QDataStream>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
 #include <QFrame>
 #include <QGuiApplication>
+#include <QImage>
+#include <QImageWriter>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
@@ -35,6 +40,7 @@
 #include "core/display_choice.h"
 #include "core/frame_message.h"
 #include "core/geometry.h"
+#include "core/screenshot.h"
 #include "core/sound_device.h"
 #include "core/status_text.h"
 #include "engine/engine.h"
@@ -43,7 +49,9 @@
 #include "ui/crop_dialog.h"
 #include "ui/device_dialog.h"
 #include "ui/flow_layout.h"
+#include "ui/key_capture_dialog.h"
 #include "ui/scale_factor_dialog.h"
+#include "ui/settings_dialog.h"
 #include "ui/sharpness_dialog.h"
 #include "ui/sync_offset_dialog.h"
 #include "ui/theme.h"
@@ -94,6 +102,21 @@ static bool MostlyOffScreen(const QRect &rect)
 static yavcu::Rect ToRect(const QRect &rect)
 {
 	return {rect.x(), rect.y(), rect.width(), rect.height()};
+}
+
+// A key text from the settings: the same key in Qt's portable text when it is one key that may be an action's key, else
+// empty with *readable false. An empty text is no key and reads fine.
+static QString ReadKeyText(const QString &text, bool *readable)
+{
+	*readable = true;
+	if (text.trimmed().isEmpty())
+		return QString();
+	const QKeySequence sequence = QKeySequence::fromString(text, QKeySequence::PortableText);
+	if (sequence.count() != 1 || !KeyCaptureDialog::Accepts(sequence[0])) {
+		*readable = false;
+		return QString();
+	}
+	return sequence.toString(QKeySequence::PortableText);
 }
 
 // The screen the preference names; null when the preference is automatic. A missing Display 2 is the
@@ -149,6 +172,27 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	  checks_only_(show_without_activating)
 {
 	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
+	// A screenshot key that is not one key (a hand-edited file) reads as its default, and the log says so.
+	{
+		struct Key {
+			QString *text;
+			const char *name;
+			const char *fallback;
+		};
+		for (const Key &key : {Key{&settings_.key_screenshot_raw, "screenshot_raw", yavcu::kDefaultKeyRaw},
+				       Key{&settings_.key_screenshot_processed, "screenshot_processed", yavcu::kDefaultKeyProcessed},
+				       Key{&settings_.key_screenshot_both, "screenshot_both", yavcu::kDefaultKeyBoth}}) {
+			bool readable = false;
+			const QString text = ReadKeyText(*key.text, &readable);
+			if (!readable) {
+				engine_.log(std::string("The key \"") + key.text->toStdString() + "\" for " + key.name +
+					    " in the settings is not a key that can be used; the default " + key.fallback + " is used.");
+				*key.text = QString::fromLatin1(key.fallback);
+			} else {
+				*key.text = text;
+			}
+		}
+	}
 	// Before the status bar exists, so no accessible interface of it was made the usual way (installing
 	// the same factory again does nothing).
 	QAccessible::installFactory(&StatusBarFactory);
@@ -275,6 +319,14 @@ void MainWindow::buildMenus()
 	device_action->setObjectName(QStringLiteral("captureDevice"));
 	device_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
 	connect(device_action, &QAction::triggered, this, &MainWindow::chooseCaptureDevice);
+	QAction *settings_action = file->addAction(tr("Se&ttings..."));
+	settings_action->setObjectName(QStringLiteral("settings"));
+	connect(settings_action, &QAction::triggered, this, [this] {
+		SettingsDialog dialog(screenshotKeys(), shortcutUses(), this);
+		if (dialog.exec() != QDialog::Accepted)
+			return;
+		applyScreenshotKeys(dialog.keys());
+	});
 	file->addSeparator();
 	QAction *exit_action = file->addAction(tr("E&xit"));
 	exit_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
@@ -284,7 +336,7 @@ void MainWindow::buildMenus()
 	fullscreen_action_ = view->addAction(tr("&Fullscreen"));
 	fullscreen_action_->setObjectName(QStringLiteral("fullscreen"));
 	fullscreen_action_->setCheckable(true);
-	fullscreen_action_->setShortcuts({QKeySequence(Qt::Key_F11), QKeySequence(Qt::ALT | Qt::Key_Return)});
+	fullscreen_action_->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Return)); // F11 is Take Screenshot (Raw)
 	fullscreen_action_->setAutoRepeat(false); // holding the key must not flip it back and forth
 	connect(fullscreen_action_, &QAction::triggered, this, &MainWindow::toggleFullscreen);
 
@@ -370,6 +422,27 @@ void MainWindow::buildMenus()
 					: tr("Preferred display %1, used at the next start").arg(i));
 			scheduleSave();
 		});
+	}
+
+	// The screenshots: their keys come from the settings and work in fullscreen (the actions are added to the window
+	// below, with the others).
+	view->addSeparator();
+	const QString shot_titles[3] = {tr("Take Screenshot (&Raw)"), tr("Take Screenshot (&Processed)"),
+					tr("Take Screenshot (&Both)")};
+	const char *shot_objects[3] = {"screenshotRaw", "screenshotProcessed", "screenshotBoth"};
+	const QString shot_keys[3] = {settings_.key_screenshot_raw, settings_.key_screenshot_processed,
+				      settings_.key_screenshot_both};
+	const bool shot_raw[3] = {true, false, true};
+	const bool shot_processed[3] = {false, true, true};
+	for (int i = 0; i < 3; ++i) {
+		QAction *shot = view->addAction(shot_titles[i]);
+		shot->setObjectName(QString::fromLatin1(shot_objects[i]));
+		if (!shot_keys[i].isEmpty())
+			shot->setShortcut(QKeySequence::fromString(shot_keys[i], QKeySequence::PortableText));
+		shot->setAutoRepeat(false); // holding the key must not take one screenshot after another
+		screenshot_actions_[i] = shot;
+		const bool raw = shot_raw[i], processed = shot_processed[i];
+		connect(shot, &QAction::triggered, this, [this, raw, processed] { takeScreenshot(raw, processed); });
 	}
 
 	QMenu *video = menuBar()->addMenu(tr("Vi&deo"));
@@ -1018,6 +1091,9 @@ void MainWindow::poll()
 			});
 		}
 	}
+	// A screenshot that could not be saved waits here for a moment when no box may open; the box is posted, not opened here.
+	if (!screenshot_failures_.isEmpty())
+		queueScreenshotFailures();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;
 	if (loss.device_lost || engine_.videoFailed())
@@ -1356,14 +1432,14 @@ void MainWindow::showDueScalingNotices(const StatsSnapshot &s)
 
 // A box of the program is open (a dialog, another notice) or the menu is in use: a box that took the activation
 // would close the menu under the user. The notice waits and the next poll tries again.
-bool MainWindow::scalingNoticeMustWait() const
+bool MainWindow::noticeMustWait() const
 {
 	return !checks_only_ && (QApplication::activeModalWidget() || menuInUse());
 }
 
 bool MainWindow::showScalingFallbackNoticeOnce()
 {
-	if (settings_.scaling_fallback_notice_shown || scalingNoticeMustWait())
+	if (settings_.scaling_fallback_notice_shown || noticeMustWait())
 		return false;
 	settings_.scaling_fallback_notice_shown = true;
 	scheduleSave();
@@ -1379,7 +1455,7 @@ bool MainWindow::showScalingFallbackNoticeOnce()
 
 bool MainWindow::showScalingFailureNotice(ScalingFilter filter)
 {
-	if (scalingNoticeMustWait())
+	if (noticeMustWait())
 		return false;
 	scaling_failures_shown_ |= ScalingBit(filter);
 	const QString title = tr("Scaling filter not available");
@@ -1473,6 +1549,171 @@ bool MainWindow::captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *widt
 				      uint32_t timeout_ms)
 {
 	return stage_ok_ && stage_->captureFrame(bgra, width, height, timeout_ms);
+}
+
+ScreenshotKeys MainWindow::screenshotKeys() const
+{
+	return {settings_.key_screenshot_raw, settings_.key_screenshot_processed, settings_.key_screenshot_both};
+}
+
+void MainWindow::applyScreenshotKeys(const ScreenshotKeys &keys)
+{
+	const ScreenshotKeys before = screenshotKeys();
+	if (keys == before)
+		return;
+	settings_.key_screenshot_raw = keys.raw;
+	settings_.key_screenshot_processed = keys.processed;
+	settings_.key_screenshot_both = keys.both;
+	const QString now[3] = {keys.raw, keys.processed, keys.both};
+	const QString was[3] = {before.raw, before.processed, before.both};
+	for (int i = 0; i < 3; ++i) {
+		screenshot_actions_[i]->setShortcut(now[i].isEmpty() ? QKeySequence()
+								     : QKeySequence::fromString(now[i], QKeySequence::PortableText));
+		if (now[i] != was[i])
+			feedback(QString::fromStdString(yavcu::KeyChangedText(SettingsDialog::ActionName(i).toStdString(),
+									     KeyCaptureDialog::ReadableKey(now[i]).toStdString())));
+	}
+	scheduleSave();
+}
+
+std::vector<yavcu::KeyUse> MainWindow::shortcutUses() const
+{
+	std::vector<yavcu::KeyUse> uses;
+	for (const QAction *action : findChildren<QAction *>()) {
+		if (action->isSeparator() || action == screenshot_actions_[0] || action == screenshot_actions_[1] ||
+		    action == screenshot_actions_[2])
+			continue;
+		const std::string title = yavcu::PlainEntryTitle(action->text().toStdString());
+		for (const QKeySequence &shortcut : action->shortcuts())
+			uses.push_back({shortcut.toString(QKeySequence::PortableText).toStdString(), title});
+	}
+	// A menu opens with Alt and the letter of its title.
+	for (const QMenu *menu : menus_) {
+		const QString text = menu->title();
+		const qsizetype at = text.indexOf(QLatin1Char('&'));
+		if (at >= 0 && at + 1 < text.size() && text.at(at + 1) != QLatin1Char('&'))
+			uses.push_back({(QStringLiteral("Alt+") + text.at(at + 1).toUpper()).toStdString(),
+					yavcu::PlainEntryTitle(text.toStdString())});
+	}
+	return uses;
+}
+
+// What a screenshot is as a file: the picture's bytes (B, G, R, A) as a JPEG, quality 95. Empty text when it was written,
+// else the reason it was not.
+static QString WriteJpeg(const std::vector<uint8_t> &bgra, uint32_t width, uint32_t height, const QString &path)
+{
+	// Qt's JPEG writer is a plugin that sits beside the program; the program says so when it is missing.
+	if (!QImageWriter::supportedImageFormats().contains("jpg"))
+		return QObject::tr("this installation of the program cannot write JPEG files");
+	// RGB32 ignores the alpha byte: the file is opaque whatever the source's alpha.
+	const QImage image(bgra.data(), (int)width, (int)height, (qsizetype)width * 4, QImage::Format_RGB32);
+	QImageWriter writer(path, "jpg");
+	writer.setQuality(95);
+	if (writer.write(image))
+		return QString();
+	const QString reason = writer.errorString();
+	QFile::remove(path); // no half file stays behind
+	return reason.isEmpty() ? QObject::tr("the file could not be written") : reason;
+}
+
+void MainWindow::takeScreenshot(bool raw, bool processed)
+{
+	const QDateTime when = screenshot_time_for_check_.isValid() ? screenshot_time_for_check_ : QDateTime::currentDateTime();
+	// With no picture yet (the message page is shown) there is nothing to take; a source that delivers no new frame within
+	// 2 seconds counts as no picture too.
+	OutputStage::FrameCapture capture;
+	capture.want_raw = raw;
+	capture.want_processed = processed;
+	if (!stage_ok_ || stack_->currentWidget() != video_ || !stage_->captureFrames(&capture, 2000)) {
+		feedback(QString::fromStdString(yavcu::NoScreenshotPictureText()));
+		return;
+	}
+
+	struct Shot {
+		yavcu::ScreenshotKind kind;
+		const std::vector<uint8_t> *bgra;
+		uint32_t width, height;
+	};
+	std::vector<Shot> shots;
+	if (raw)
+		shots.push_back({yavcu::ScreenshotKind::Raw, &capture.raw, capture.raw_width, capture.raw_height});
+	if (processed)
+		shots.push_back({yavcu::ScreenshotKind::Processed, &capture.processed, capture.processed_width, capture.processed_height});
+	auto name_of = [&when](yavcu::ScreenshotKind kind, int serial) {
+		const QDate day = when.date();
+		const QTime time = when.time();
+		return QString::fromStdString(yavcu::ScreenshotFileName(day.year(), day.month(), day.day(), time.hour(), time.minute(),
+									time.second(), kind, serial));
+	};
+	auto failed = [this](const QString &name, const QString &reason) {
+		reportScreenshotFailure(QString::fromStdString(yavcu::ScreenshotFailureText(name.toStdString(), reason.toStdString())));
+	};
+
+	// A check's window saves only into the folder its check gave it.
+	QString folder = screenshot_folder_;
+	if (folder.isEmpty() && !checks_only_)
+		folder = QCoreApplication::applicationDirPath() + QStringLiteral("/screenshots");
+	if (folder.isEmpty()) {
+		failed(name_of(shots[0].kind, 1), tr("this check's window was given no folder to save into"));
+		return;
+	}
+	if (!QDir().mkpath(folder)) {
+		failed(name_of(shots[0].kind, 1), tr("the folder %1 could not be made").arg(QDir::toNativeSeparators(folder)));
+		return;
+	}
+	const QDir dir(folder);
+	QStringList saved;
+	for (const Shot &shot : shots) {
+		// The first name that is free: _2, _3, ... when two are taken in one second.
+		int serial = 1;
+		QString name = name_of(shot.kind, serial);
+		while (dir.exists(name) && serial < 9999)
+			name = name_of(shot.kind, ++serial);
+		if (dir.exists(name)) {
+			failed(name, tr("there is no free file name"));
+			continue;
+		}
+		const QString reason = WriteJpeg(*shot.bgra, shot.width, shot.height, dir.filePath(name));
+		if (reason.isEmpty())
+			saved << name;
+		else
+			failed(name, reason);
+	}
+	if (saved.size() == 2)
+		feedback(QString::fromStdString(yavcu::ScreenshotsSavedText(saved[0].toStdString(), saved[1].toStdString())));
+	else if (saved.size() == 1)
+		feedback(QString::fromStdString(yavcu::ScreenshotSavedText(saved[0].toStdString())));
+}
+
+void MainWindow::reportScreenshotFailure(const QString &text)
+{
+	if (checks_only_) {
+		notices_for_check_ << text;
+		return;
+	}
+	screenshot_failures_ << text;
+	queueScreenshotFailures();
+}
+
+void MainWindow::queueScreenshotFailures()
+{
+	if (screenshot_failure_queued_ || screenshot_failures_.isEmpty())
+		return;
+	screenshot_failure_queued_ = true;
+	QTimer::singleShot(0, this, [this] {
+		screenshot_failure_queued_ = false;
+		showScreenshotFailure();
+	});
+}
+
+void MainWindow::showScreenshotFailure()
+{
+	// Another box or dialog is open, or the menu is in use: the text waits and the next poll queues this again.
+	if (screenshot_failures_.isEmpty() || noticeMustWait())
+		return;
+	const QString text = screenshot_failures_.takeFirst();
+	QMessageBox::warning(this, tr("Screenshot"), text);
+	queueScreenshotFailures(); // the next text, if any, in a box of its own
 }
 
 StatsSnapshot MainWindow::stats() const

@@ -28,6 +28,9 @@ struct PresentParams {
 	// Checks only: keep a copy of the back buffer as drawn (after drawing, before Present), for
 	// readBackBuffer.
 	bool capture = false;
+	// Screenshots: keep a copy of the frame the presenter draws from (the newest real frame, as captured: before the crop and
+	// any pass), for readRawFrame.
+	bool capture_raw = false;
 	// Frame generation: draw the in-between frame of the last acquire() (see IPresenter::displayFrames)
 	// instead of the frame itself. Ignored when there is none.
 	bool generated = false;
@@ -49,6 +52,16 @@ public:
 	// The flip-model back buffer is undefined after Present, so the copy is taken inside the last
 	// present() whose params had `capture` set; false when that present() made none.
 	virtual bool readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) = 0;
+	// The frame the presenter draws from, as the capture source delivered it (before the crop, the scaling and frame
+	// generation), at its full size: 8-bit B, G, R, A, row by row, the alpha set to opaque. Like readBackBuffer, called on
+	// the output thread after the present() whose params had `capture_raw` set; false when that present() made no copy.
+	virtual bool readRawFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height)
+	{
+		(void)bgra;
+		(void)width;
+		(void)height;
+		return false;
+	}
 	// Frame generation (x2). The presenter owns the generator.
 	// setFrameGeneration(true) asks for it: the generator may be built later, when the frame size is
 	// known; it returns false, with *error, when it cannot be built now. frameGenerationOn() is true only

@@ -68,6 +68,27 @@ public:
 	// stage is not running, no such frame was presented in time, or the copy failed.
 	bool captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
 
+	// Screenshots: what one capture request asks for and gives back. The processed picture is the back buffer of
+	// captureFrame (as drawn in the picture area: cropped, scaled, with the black around it); the raw picture is the
+	// frame the output draws from, as the capture source delivered it, at its full size, before the crop, the scaling
+	// and frame generation (8-bit B, G, R, A, the alpha opaque). Both are taken at the same present, so they show the
+	// same source frame.
+	struct FrameCapture {
+		bool want_processed = false;
+		bool want_raw = false;
+		std::vector<uint8_t> processed; // set when want_processed and the capture succeeded
+		uint32_t processed_width = 0;
+		uint32_t processed_height = 0;
+		std::vector<uint8_t> raw; // set when want_raw and the capture succeeded
+		uint32_t raw_width = 0;
+		uint32_t raw_height = 0;
+	};
+	// Like captureFrame, for the pictures `capture` asks for; the same rules: served only on a new source frame that is
+	// really presented (never an in-between frame), a timeout withdraws the request, the wait holds no lock the output
+	// thread needs. False when nothing was asked for, the stage is not running, no such frame was presented in time, or a
+	// copy failed.
+	bool captureFrames(FrameCapture *capture, uint32_t timeout_ms);
+
 	// The most recent failure text of init, openRing, resize or present; empty when the last of
 	// these operations succeeded.
 	std::string lastError() const;
@@ -97,7 +118,11 @@ private:
 	void openCurrentRing();
 	void addDropped(uint64_t count);
 	void noteResult(bool ok, const std::string &failure); // output thread
-	void finishCapture(bool presented); // output thread, after presenting a new frame
+	// Output thread, after presenting a new frame: `taken` is what that present was asked to copy (kCaptureProcessed,
+	// kCaptureRaw).
+	void finishCapture(bool presented, uint8_t taken);
+	static constexpr uint8_t kCaptureProcessed = 1;
+	static constexpr uint8_t kCaptureRaw = 2;
 	// Output thread: asks for the newest shown present. A real present that was recorded gives the display
 	// rule of the catch-up its leg (present end to screen); `statistics` (display timing on) also passes the
 	// present to the statistics and the trace.
@@ -178,6 +203,7 @@ private:
 	// only changed under the mutex and is true exactly while a request is open (capture_wanted_ != 0).
 	void *capture_done_event_ = nullptr; // auto-reset
 	std::atomic<bool> capture_requested_{false};
+	std::atomic<uint8_t> capture_what_{0}; // the open request's pictures (kCapture...); set before capture_requested_
 	std::mutex capture_mutex_;
 	uint64_t capture_serial_ = 0;   // under capture_mutex_: the last request made
 	uint64_t capture_wanted_ = 0;   // under capture_mutex_: the open request, 0 = none
@@ -186,6 +212,9 @@ private:
 	std::vector<uint8_t> capture_pixels_; // under capture_mutex_
 	uint32_t capture_width_ = 0;    // under capture_mutex_
 	uint32_t capture_height_ = 0;   // under capture_mutex_
+	std::vector<uint8_t> capture_raw_pixels_; // under capture_mutex_
+	uint32_t capture_raw_width_ = 0;  // under capture_mutex_
+	uint32_t capture_raw_height_ = 0; // under capture_mutex_
 };
 
 } // namespace yavcu

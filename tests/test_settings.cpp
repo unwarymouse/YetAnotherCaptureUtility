@@ -536,3 +536,54 @@ TEST(settings_set_sharpness_clamps_and_ignores_filters_without_it)
 	s.scaling = yavcu::ScalingFilter::Sgsr;
 	CHECK_EQ(yavcu::ScalingChoiceOf(s).sharpness, 35);
 }
+
+TEST(settings_screenshot_keys_default_to_f11_f12_and_f10)
+{
+	const Settings s;
+	CHECK(s.key_screenshot_raw == "F11");
+	CHECK(s.key_screenshot_processed == "F12");
+	CHECK(s.key_screenshot_both == "F10");
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("[keys]\nscreenshot_raw=F11\nscreenshot_processed=F12\nscreenshot_both=F10\n"));
+	// A file without the section gives the defaults.
+	CHECK(WriteBytes(path, "[audio]\nvolume_percent=40\n"));
+	Settings b;
+	b.key_screenshot_raw = "Ctrl+9";
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+	CHECK(b.key_screenshot_raw == "F11" && b.key_screenshot_processed == "F12" && b.key_screenshot_both == "F10");
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_screenshot_keys_round_trip_and_an_empty_key_means_no_key)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.key_screenshot_raw = "Ctrl+Shift+F5";
+	a.key_screenshot_processed = QString(); // no key
+	a.key_screenshot_both = "Alt+P";
+	CHECK(SaveSettings(path, a));
+	CHECK(ReadBytes(path).contains("screenshot_raw=Ctrl+Shift+F5\nscreenshot_processed=\nscreenshot_both=Alt+P\n"));
+	Settings b;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+	CHECK(b.key_screenshot_processed.isEmpty()); // not the default F12
+	CHECK(a == b);
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_screenshot_keys_are_read_without_case_in_the_name_and_with_spaces)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[Keys]\r\nScreenshot_Raw = F5 \r\nscreenshot_both=F6\r\n"));
+	Settings s;
+	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
+	CHECK(s.key_screenshot_raw == "F5" && s.key_screenshot_both == "F6" && s.key_screenshot_processed == "F12");
+}

@@ -391,14 +391,15 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Check(window.messagesForCheck().contains(QStringLiteral("Picture shown")),
 	      "the first picture shows the message \"Picture shown\"");
 
-	// The program has no View > Announce Status and no F10 shortcut any more.
-	bool f10_taken = false;
+	// The program has no View > Announce Status; F10 is the key of Take Screenshot (Both) and of no other action.
+	QStringList f10_owners;
 	for (const QAction *action : window.findChildren<QAction *>())
 		for (const QKeySequence &shortcut : action->shortcuts())
 			if (shortcut == QKeySequence(Qt::Key_F10))
-				f10_taken = true;
+				f10_owners << action->objectName();
 	Check(!window.findChild<QAction *>(QStringLiteral("announceStatus")), "View has no action \"announceStatus\"");
-	Check(!f10_taken, "no action of the window has F10 as a shortcut");
+	Check(f10_owners == QStringList({QStringLiteral("screenshotBoth")}),
+	      "F10 is the key of Take Screenshot (Both) and of no other action");
 
 	if (!options.live)
 		uicheck::CheckWindowBehaviour(engine, window, message, rate);
@@ -413,6 +414,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckFrameGeneration(window);
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckScaling(window);
+		uicheck::CheckScreenshots(engine, window);
 		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckStatusMessage(window, options.report_path);
@@ -443,6 +445,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckOffScreenGeometry(engine, settings, temp.path(), default_frame);
 		uicheck::CheckAdvancedBarDefaultSize(engine, settings, temp.path());
 		uicheck::CheckScalingRestored(engine, settings, temp.path());
+		uicheck::CheckScreenshotKeysRestored(engine, settings, temp.path());
 	}
 
 	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")

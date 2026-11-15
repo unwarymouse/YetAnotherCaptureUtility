@@ -152,4 +152,34 @@ std::string ScaleFactorMessage(ScaleMode mode, int percent)
 	return Format("Scale factor %d %%", percent);
 }
 
+std::string ScreenshotSavedText(const std::string &name)
+{
+	return "Screenshot saved: " + name;
+}
+
+std::string ScreenshotsSavedText(const std::string &raw, const std::string &processed)
+{
+	return "Screenshots saved: " + raw + " and " + processed;
+}
+
+std::string NoScreenshotPictureText()
+{
+	return "There is no picture to take a screenshot of.";
+}
+
+std::string ScreenshotFailureText(const std::string &name, const std::string &reason)
+{
+	return "The screenshot " + name + " could not be saved: " + reason;
+}
+
+std::string KeyChangedText(const std::string &action, const std::string &key)
+{
+	return "Key for " + action + ": " + (key.empty() ? std::string("None") : key);
+}
+
+std::string KeyInUseText(const std::string &key, const std::string &entry)
+{
+	return key + " is already used by " + entry + ".";
+}
+
 } // namespace yavcu

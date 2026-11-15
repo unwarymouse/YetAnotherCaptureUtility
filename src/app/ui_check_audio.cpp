@@ -56,9 +56,9 @@ void CheckAudio(Engine &engine, MainWindow &window, bool live)
 			Check(!mute->autoRepeat(), "holding Ctrl+M does not repeat Mute");
 			QAction *fullscreen = nullptr;
 			for (QAction *a : window.actions())
-				if (a->shortcuts().contains(QKeySequence(Qt::Key_F11)))
+				if (a->shortcuts().contains(QKeySequence(Qt::ALT | Qt::Key_Return)))
 					fullscreen = a;
-			Check(fullscreen && !fullscreen->autoRepeat(), "holding F11 does not repeat Fullscreen");
+			Check(fullscreen && !fullscreen->autoRepeat(), "holding Alt+Enter does not repeat Fullscreen");
 			const int start = window.settings().volume_percent; // 100 in the check's settings
 			window.clearMessagesForCheck();
 			down->trigger();

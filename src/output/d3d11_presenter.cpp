@@ -31,6 +31,7 @@ void D3D11Presenter::releaseAll()
 	stopGeneration(); // fg_wanted_ stays: openRing builds the generator again for the new device
 	target_.Reset();
 	captured_.Reset();
+	captured_raw_.Reset();
 	frame_view_.Reset();
 	frame_.Reset();
 	for (auto &t : ring_)
@@ -359,6 +360,18 @@ bool D3D11Presenter::present(const PresentParams &params)
 				context_->CopyResource(captured_.Get(), back.Get());
 		}
 	}
+	captured_raw_.Reset();
+	if (params.capture_raw && have_frame_ && frame_) {
+		// The frame as the capture source delivered it: the copy this presenter draws from, before anything is drawn.
+		D3D11_TEXTURE2D_DESC desc;
+		frame_->GetDesc(&desc);
+		desc.BindFlags = 0;
+		desc.MiscFlags = 0;
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &captured_raw_)))
+			context_->CopyResource(captured_raw_.Get(), frame_.Get());
+	}
 	const bool tear = !params.vsync && tearing_;
 	const HRESULT hr = swap_->Present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
 	UINT count = 0;
@@ -384,6 +397,32 @@ bool D3D11Presenter::readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width,
 			    row);
 	context_->Unmap(captured_.Get(), 0);
 	captured_.Reset();
+	*width = desc.Width;
+	*height = desc.Height;
+	return true;
+}
+
+bool D3D11Presenter::readRawFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height)
+{
+	if (!captured_raw_)
+		return false;
+	D3D11_TEXTURE2D_DESC desc;
+	captured_raw_->GetDesc(&desc);
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(context_->Map(captured_raw_.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+		captured_raw_.Reset();
+		return false;
+	}
+	const size_t row = (size_t)desc.Width * 4;
+	bgra->resize(row * desc.Height);
+	for (UINT y = 0; y < desc.Height; ++y) {
+		uint8_t *to = bgra->data() + row * y;
+		std::memcpy(to, static_cast<const uint8_t *>(mapped.pData) + (size_t)mapped.RowPitch * y, row);
+		for (size_t x = 3; x < row; x += 4)
+			to[x] = 0xFF; // opaque: the capture source's alpha is not a picture
+	}
+	context_->Unmap(captured_raw_.Get(), 0);
+	captured_raw_.Reset();
 	*width = desc.Width;
 	*height = desc.Height;
 	return true;

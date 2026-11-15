@@ -25,6 +25,7 @@ public:
 	bool resize(uint32_t width, uint32_t height) override;
 	bool readPixel(uint32_t x, uint32_t y, uint8_t bgra[4]) override;
 	bool readBackBuffer(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) override;
+	bool readRawFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) override;
 	bool setFrameGeneration(bool on, std::string *error) override;
 	bool frameGenerationOn() const override { return frc_ && frc_->running(); }
 	std::string frameGenerationError() const override { return fg_error_; }
@@ -74,7 +75,8 @@ private:
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, kRingSlots> ring_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;
-	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_; // staging copy of the back buffer (checks)
+	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_; // staging copy of the back buffer (checks, screenshots)
+	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_raw_; // staging copy of frame_ (screenshots)
 	uint32_t frame_w_ = 0;
 	uint32_t frame_h_ = 0;
 	uint32_t back_w_ = 0;

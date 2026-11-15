@@ -171,3 +171,20 @@ TEST(status_text_scaling_messages)
 	CHECK(yavcu::ScaleFactorMessage(yavcu::ScaleMode::Fit, 300) == "Scale factor: fit the window");
 	CHECK(yavcu::ScaleFactorMessage(yavcu::ScaleMode::Custom, 150) == "Scale factor 150 %");
 }
+
+TEST(status_text_screenshot_messages)
+{
+	CHECK(yavcu::ScreenshotSavedText("2026-11-15_14-30-05_raw.jpg") == "Screenshot saved: 2026-11-15_14-30-05_raw.jpg");
+	CHECK(yavcu::ScreenshotsSavedText("2026-11-15_14-30-05_raw.jpg", "2026-11-15_14-30-05_processed.jpg") ==
+	      "Screenshots saved: 2026-11-15_14-30-05_raw.jpg and 2026-11-15_14-30-05_processed.jpg");
+	CHECK(yavcu::NoScreenshotPictureText() == "There is no picture to take a screenshot of.");
+	CHECK(yavcu::ScreenshotFailureText("2026-11-15_14-30-05_raw.jpg", "the folder could not be made") ==
+	      "The screenshot 2026-11-15_14-30-05_raw.jpg could not be saved: the folder could not be made");
+}
+
+TEST(status_text_key_messages)
+{
+	CHECK(yavcu::KeyChangedText("Take Screenshot (Raw)", "F5") == "Key for Take Screenshot (Raw): F5");
+	CHECK(yavcu::KeyChangedText("Take Screenshot (Raw)", "") == "Key for Take Screenshot (Raw): None");
+	CHECK(yavcu::KeyInUseText("Ctrl+D", "Capture Device") == "Ctrl+D is already used by Capture Device.");
+}

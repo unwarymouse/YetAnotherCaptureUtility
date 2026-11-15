@@ -41,4 +41,12 @@ std::string ScalingMessage(ScalingFilter chosen);                  // "Scaling: 
 std::string SharpnessMessage(int sharpness, ScalingFilter filter); // "Sharpness 90 for AMD FSR 1"
 std::string ScaleFactorMessage(ScaleMode mode, int percent);       // "Scale factor: fit the window", "Scale factor 150 %"
 
+// Status bar messages and the failure text of the screenshots (View > Take Screenshot ...) and of the keys.
+std::string ScreenshotSavedText(const std::string &name);  // "Screenshot saved: <file name>"
+std::string ScreenshotsSavedText(const std::string &raw, const std::string &processed); // "Screenshots saved: <raw name> and <processed name>"
+std::string NoScreenshotPictureText();                      // "There is no picture to take a screenshot of."
+std::string ScreenshotFailureText(const std::string &name, const std::string &reason); // "The screenshot <name> could not be saved: <reason>"
+std::string KeyChangedText(const std::string &action, const std::string &key);         // "Key for <action>: <key>"; "None" for no key
+std::string KeyInUseText(const std::string &key, const std::string &entry);            // "<key> is already used by <entry>."
+
 } // namespace yavcu

@@ -335,13 +335,26 @@ std::string OutputStage::frameGenerationError() const
 
 bool OutputStage::captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms)
 {
-	if (!running_ || !capture_done_event_)
+	FrameCapture capture;
+	capture.want_processed = true;
+	if (!captureFrames(&capture, timeout_ms))
+		return false;
+	*bgra = std::move(capture.processed);
+	*width = capture.processed_width;
+	*height = capture.processed_height;
+	return true;
+}
+
+bool OutputStage::captureFrames(FrameCapture *capture, uint32_t timeout_ms)
+{
+	if (!running_ || !capture_done_event_ || (!capture->want_processed && !capture->want_raw))
 		return false;
 	uint64_t serial = 0;
 	{
 		std::lock_guard<std::mutex> lock(capture_mutex_);
 		serial = ++capture_serial_;
 		capture_wanted_ = serial;
+		capture_what_ = (uint8_t)((capture->want_processed ? kCaptureProcessed : 0) | (capture->want_raw ? kCaptureRaw : 0));
 		capture_requested_ = true;
 	}
 	const ULONGLONG start = GetTickCount64();
@@ -352,11 +365,15 @@ bool OutputStage::captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint
 		std::lock_guard<std::mutex> lock(capture_mutex_);
 		if (capture_answered_ == serial) {
 			if (capture_ok_) {
-				*bgra = std::move(capture_pixels_);
-				*width = capture_width_;
-				*height = capture_height_;
+				capture->processed = std::move(capture_pixels_);
+				capture->processed_width = capture_width_;
+				capture->processed_height = capture_height_;
+				capture->raw = std::move(capture_raw_pixels_);
+				capture->raw_width = capture_raw_width_;
+				capture->raw_height = capture_raw_height_;
 			}
 			capture_pixels_.clear();
+			capture_raw_pixels_.clear();
 			capture_requested_ = capture_wanted_ != 0;
 			return capture_ok_;
 		}
@@ -371,24 +388,34 @@ bool OutputStage::captureFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint
 	}
 }
 
-void OutputStage::finishCapture(bool presented)
+void OutputStage::finishCapture(bool presented, uint8_t taken)
 {
-	std::vector<uint8_t> pixels;
-	uint32_t width = 0, height = 0;
-	const bool ok = presented && presenter_->readBackBuffer(&pixels, &width, &height);
+	std::vector<uint8_t> pixels, raw_pixels;
+	uint32_t width = 0, height = 0, raw_width = 0, raw_height = 0;
+	bool processed_ok = false, raw_ok = false;
+	if (presented && (taken & kCaptureProcessed))
+		processed_ok = presenter_->readBackBuffer(&pixels, &width, &height);
+	if (presented && (taken & kCaptureRaw))
+		raw_ok = presenter_->readRawFrame(&raw_pixels, &raw_width, &raw_height);
 	{
 		std::lock_guard<std::mutex> lock(capture_mutex_);
 		if (!capture_wanted_) {
 			capture_requested_ = false;
 			return; // withdrawn meanwhile
 		}
+		const uint8_t wanted = capture_what_;
+		if (wanted & ~taken)
+			return; // a newer request asks for a picture this present did not copy: the next present answers it
 		capture_answered_ = capture_wanted_;
 		capture_wanted_ = 0;
 		capture_requested_ = false;
-		capture_ok_ = ok;
+		capture_ok_ = (!(wanted & kCaptureProcessed) || processed_ok) && (!(wanted & kCaptureRaw) || raw_ok);
 		capture_pixels_ = std::move(pixels);
 		capture_width_ = width;
 		capture_height_ = height;
+		capture_raw_pixels_ = std::move(raw_pixels);
+		capture_raw_width_ = raw_width;
+		capture_raw_height_ = raw_height;
 	}
 	SetEvent(static_cast<HANDLE>(capture_done_event_));
 }
@@ -692,7 +719,9 @@ void OutputStage::run()
 			}
 			params.scaling_fail_for_check = scaling_fail_for_check_;
 			params.generated = generated;
-			params.capture = new_frame && !generated && capture_requested_;
+			const uint8_t capture_taken = new_frame && !generated && capture_requested_ ? capture_what_.load() : (uint8_t)0;
+			params.capture = (capture_taken & kCaptureProcessed) != 0;
+			params.capture_raw = (capture_taken & kCaptureRaw) != 0;
 			const bool ok = presenter_->present(params);
 			const uint64_t present_took_ns = NowNs() - present_start_ns;
 			if (present_took_ns >= kSlowCallNs && log_)
@@ -737,8 +766,8 @@ void OutputStage::run()
 			}
 			if (poll_display)
 				pollDisplayed(display_timing);
-			if (params.capture)
-				finishCapture(ok);
+			if (capture_taken)
+				finishCapture(ok, capture_taken);
 			const uint64_t now = NowNs();
 			if (new_frame) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);

@@ -75,6 +75,17 @@ void CheckScaling(MainWindow &window);
 // filter and keeps the factor and the sharpness.
 void CheckScalingRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
 
+// View > Take Screenshot (Raw, Processed, Both) and File > Settings... on the test pattern: the entries, their keys and
+// access keys; the Settings dialog's controls, names, tab order, the Change... box (keys not accepted, refused keys, Esc),
+// Reset to Defaults and OK (the action's key, the settings, a save and a load); each kind of screenshot into a temporary
+// folder (JPEG files, their sizes, the same date and time for Both, _2 and _3 in one second, with a crop, in fullscreen); the
+// failure texts of a folder that cannot be made and of a window without a folder; no picture; F10 (one trigger, no menu
+// active); Fullscreen's Alt+Enter. Leaves the window as it found it; the recorded notices grow by the failure texts.
+void CheckScreenshots(yavcu::Engine &engine, MainWindow &window);
+// Test-pattern mode, after the check's window closed: a window started with screenshot keys that are not keys reads the
+// defaults.
+void CheckScreenshotKeysRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+
 // View > Advanced Status Bar on the test pattern: the entry's place and access key, the bar's properties,
 // the message, the setting, the twelve texts after 3 seconds, fullscreen, and off again. Leaves the bar and
 // the display timing off.
