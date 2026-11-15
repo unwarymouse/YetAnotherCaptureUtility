@@ -20,13 +20,22 @@ using check::RunFor;
 
 namespace uicheck {
 
+// The Audio entry of the menu bar, found by its title, not by its place.
+static QAction *AudioMenuAction(MainWindow &window)
+{
+	for (QAction *a : window.menuBar()->actions())
+		if (a->text().remove(QLatin1Char('&')) == QStringLiteral("Audio"))
+			return a;
+	return nullptr;
+}
+
 void CheckAudio(Engine &engine, MainWindow &window, bool live)
 {
 	// Audio > Volume Up, Volume Down and Mute. The test pattern has no sound: this proves the menu,
 	// the settings and the announcements, not what is heard. With a real capture card an unmute
 	// would play its sound and a device switch would move it, so live mode only looks at the menu.
 	if (live) {
-		QAction *audio_menu = window.menuBar()->actions().value(2);
+		QAction *audio_menu = AudioMenuAction(window);
 		QAction *up = window.findChild<QAction *>("volumeUp");
 		QAction *down = window.findChild<QAction *>("volumeDown");
 		QAction *mute = window.findChild<QAction *>("mute");
@@ -107,7 +116,7 @@ void CheckAudio(Engine &engine, MainWindow &window, bool live)
 	// Audio > Output Device. Test-pattern mode only: choosing a device moves the sound.
 	if (!live) {
 		QMenu *devices = window.findChild<QMenu *>(QStringLiteral("outputDevice"));
-		QAction *audio_menu = window.menuBar()->actions().value(2);
+		QAction *audio_menu = AudioMenuAction(window);
 		Check(devices && audio_menu && audio_menu->menu() && !audio_menu->menu()->actions().isEmpty() &&
 			      audio_menu->menu()->actions().first() == devices->menuAction(),
 		      "Output Device is the first Audio entry, a submenu");

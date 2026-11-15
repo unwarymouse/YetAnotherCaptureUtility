@@ -59,7 +59,7 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
 ## Piece B: Built-in frame generation on Direct3D 11 (plan 2)
 
 ### Modes
-- Setting `framegen.mode` = `off` (default), `auto` or `always`; View menu item "Frame Generation"
+- Setting `framegen.mode` = `off` (default), `auto` or `always`; Video menu item "Frame Generation" (under View until plan 4)
   (Off, "Auto (x2 when the capture is at most half the monitor rate)", Always x2), saved at once,
   announced ("Frame generation off", "... automatic", "... always x2"). Status bar field `Frame gen:`
   `off`, `x2`, `auto (idle)`, `starting` or `failed`.

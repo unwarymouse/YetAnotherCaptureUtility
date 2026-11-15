@@ -17,7 +17,7 @@ void CheckFrameGeneration(MainWindow &window)
 {
 	QAction *off = window.findChild<QAction *>(QStringLiteral("frameGen0"));
 	QAction *always = window.findChild<QAction *>(QStringLiteral("frameGen2"));
-	Check(off && always, "View > Frame Generation has the Off and Always x2 choices");
+	Check(off && always, "Video > Frame Generation has the Off and Always x2 choices");
 	if (!off || !always)
 		return;
 

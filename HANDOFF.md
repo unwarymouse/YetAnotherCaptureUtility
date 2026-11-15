@@ -16,6 +16,11 @@ display timing) is built on the branch `plan-3-pacing`: on the screen the frames
 apart. What is open is the added delay (32 to 55 ms against a target of 33), see "Known limits" and
 "Next plans" 0, and the owner's checks.
 
+Plan 4 (Video menu, crop, VSync) is built on the branch `plan-4-video-menu`, not merged: a top-level
+Video menu with Frame Generation and Keep Aspect Ratio (moved from View), VSync and Crop.... The
+unit, selftest, ui and frc checks pass on the test pattern; nothing of it was run on the real card or
+heard through a screen reader (owner's steps 27 to 30).
+
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
 activation; seen right after the merge, when the run was started from the program that had the
@@ -28,7 +33,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   `obs-filters`, `obs-vst` and `nv-filters`), with:
   - Direct3D 11 output, its back buffer sized from the picture's native window;
   - sound through OBS monitoring (Audio > Output Device, Volume Up and Down, Mute);
-  - File / View / Audio / Help menus, a status bar of six fields, the Capture Device dialog;
+  - File / View / Video / Audio / Help menus, a status bar of six fields, the Capture Device dialog;
   - screen reader announcements (UIA notifications) and View > Announce Status (F10);
   - a dark theme, on by default, for the whole program (main window, menus, status bar, message
     page, Capture Device dialog, message boxes, tooltips, title bars): Qt's Fusion style through a
@@ -38,7 +43,7 @@ fail with it. Find the cause before the next plan relies on these checks.
     colours, leaves the title bar to Windows, disables View > Dark Mode (the saved setting is kept)
     and announces "Windows high contrast is on" / "off" on a change;
   - one instance at a time (a second start shows an "already running" box);
-  - settings in `yavcu.ini` beside `yavcu.exe` (sections [capture], [audio], [view], [display]; a bad
+  - settings in `yavcu.ini` beside `yavcu.exe` (sections [capture], [audio], [view], [display], [framegen], [video]; a bad
     line takes its default and the log names it; an old
     `%APPDATA%\YetAnotherVideoCaptureUtility\settings.json` is read once when there is no
     `yavcu.ini`); `yavcu.log` (the previous one kept as `yavcu.previous.log`) stays in
@@ -46,15 +51,39 @@ fail with it. Find the cause before the next plan relies on these checks.
 - Menus and shortcuts:
   - File: Capture Device (Ctrl+D), Exit (Ctrl+Q).
   - View: Fullscreen (F11, Alt+Enter; also double-click on the picture, Escape leaves), Always on
-    Top, Zoom 50 % / 100 % / 200 % (Alt+1 / Alt+2 / Alt+3), Keep Aspect Ratio, Show Status Bar,
-    Dark Mode (Ctrl+Shift+D), Announce Status (F10), Preferred Display (Automatic, Display 1,
-    Display 2).
+    Top, Zoom 50 % / 100 % / 200 % (Alt+1 / Alt+2 / Alt+3), Show Status Bar, Dark Mode
+    (Ctrl+Shift+D), Announce Status (F10), Preferred Display (Automatic, Display 1, Display 2).
+  - Video (Alt+D): Frame Generation (submenu), Keep Aspect Ratio, VSync, Crop... (see the next
+    section).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
   - Help: About.
-  - View > Frame Generation (submenu, radio group): Off, "Auto (x2 when the capture is at most half
+  - Video > Frame Generation (submenu, radio group; it was under View before plan 4): Off, "Auto (x2 when the capture is at most half
     the monitor rate)", Always x2; saved at once and announced ("Frame generation off / automatic /
     always x2"). Audio > Sync Offset... (dialog, -1000 to 1000 ms in steps of 5; announces "Sync
     offset N ms").
+- Video menu, crop and VSync (plan 4): the menu bar reads File, View, Video, Audio, Help; the Video
+  menu's title is `Vi&deo` (Alt+D; Alt+V stays View) and holds, in order, Frame &Generation (submenu,
+  `frameGen`), &Keep Aspect Ratio (`keepAspect`), &VSync (`vsync`, ticked by default) and &Crop...
+  (`crop`); the menu is `videoMenu`. Keys in `yavcu.ini` section `[video]`: `vsync` (yes/no, default
+  yes) and `crop_top`, `crop_bottom`, `crop_left`, `crop_right` (0 to 8192, default 0);
+  `view.keep_aspect` and `framegen.mode` keep their keys. Announcements: "VSync on", "VSync off",
+  "Crop top N, bottom N, left N, right N" and "Crop off" (all four 0). Crop is applied at
+  presentation: the presenter draws the sub-rectangle of the frame (and of the in-between frame),
+  the fit into the window and View > Zoom use the cropped size, and the frame generator still sees the
+  whole picture. The values are kept as entered; when applied at least 16 x 16 pixels remain (each
+  value at most size - 16, and for two opposite values that leave less, bottom or right is reduced),
+  so a saved crop survives a change of resolution. The Crop dialog (Top, Bottom, Left, Right in
+  steps of 2 with " px", Reset (access key S), OK, Cancel; the hint names the captured size and is
+  the dialog's description) is built like the Capture Device dialog. VSync off presents at once
+  (`Present(0)`, with the tearing flag when the system allows it) and may tear; frame generation always
+  uses VSync, whatever the entry says (the entry keeps its state; its status tip says so). Checks:
+  unit tests for the crop arithmetic and the settings keys; the self-test's crop and VSync section
+  (crop of the lower half leaves no white bar in the presented picture, VSync off keeps frames
+  flowing with none dropped); the Video section of `--ui-check` (menu order and entries, unique
+  access keys of Video, the menu bar and the Crop dialog, VSync off and on, the dialog's controls,
+  names, tab order and Reset, a crop applied through the window and the picture's size at Zoom
+  100 %). The UI check does not run `exec()` on the dialog, so OK, Cancel and Enter in it are not
+  covered by it, and tearing with VSync off cannot be seen by any check here.
 - Built-in frame generation (plan 2b): AMD frame rate conversion (`FRC_x2_PRESENT`, profile high,
   fallback off, submit twice) on the app's own Direct3D 11 device. Status bar field `Frame gen:` with
   the values `off`, `x2`, `auto (idle)` (Auto, capture rate too high for the monitor), `starting`,
@@ -81,7 +110,7 @@ fail with it. Find the cause before the next plan relies on these checks.
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
   - `--selftest`: output stage on a synthetic source (frames, picture, recovery, stop).
   - `--ui-check`: the window on the test pattern (menus, status bar, announcements, restarts,
-    dialog, audio, theme, high contrast, focus).
+    dialog, audio, frame generation, the Video menu, theme, high contrast, focus).
   - `--live-check`: the window on a real capture card (seconds to measure, part of the device
     name, optionally an fps and a frame generation mode).
   - `--first-run-check`: the normal start (`RunViewer`) twice against an empty temporary folder:
@@ -401,7 +430,7 @@ In this order; each line names the keys. Have NVDA running.
     rate before relying on "Display 1 = 60 Hz"). Choose Automatic: it opens where it was closed. With one monitor connected, Display 2 opens on the primary.
 21. A window saved maximized, with Display 2 chosen: say whether it opens maximized on Display 2
     (not proven by any check).
-22. View > Frame Generation > Always x2 with the console picture moving (at 30 fps, on the 60 Hz
+22. Video > Frame Generation > Always x2 with the console picture moving (at 30 fps, on the 60 Hz
     monitor): smoother, with no doubled or smeared edges (by eye). Say whether the motion looks even
     (the live check measured the frames one refresh apart on the screen (jitter under 0.5 ms) in Always and Auto).
 23. Auto on the 60 Hz monitor at 30 fps shows `Frame gen: x2`; on a monitor too slow for it (the 42 Hz
@@ -413,7 +442,21 @@ In this order; each line names the keys. Have NVDA running.
 26. With AMD's driver absent, or if the generator fails: a message and `Frame gen: failed` (cannot be
     produced here, not tested).
 
+27. Plan 4: press Alt+D: the Video menu opens and you hear its four entries (Frame Generation,
+    Keep Aspect Ratio, VSync, Crop...). Alt+V still opens View, which no longer has Frame Generation
+    or Keep Aspect Ratio.
+28. Video > VSync: turn it off ("VSync off") and on ("VSync on"); with it off the picture still
+    flows; say whether tearing is seen on the console picture (not provable by a check).
+29. Video > Crop...: set Bottom to a value that removes a visible bar and press OK: you hear "Crop
+    top 0, bottom N, left 0, right 0" and the bar is gone. Close the viewer and start it again: the
+    crop is kept. Open Crop... again, choose Reset (Alt+S) and OK: you hear "Crop off".
+30. In the Crop dialog: Tab goes Top, Bottom, Left, Right, Reset, OK, Cancel; the access keys Alt+T,
+    Alt+B, Alt+L, Alt+R, Alt+S work; the screen reader reads each field's name ("Crop top in pixels"
+    and so on) and the picture size when the dialog opens; Esc cancels. Both themes.
+
 ## Next plans, in order
+Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
+`<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
 0. The delay of frame generation (before anything else; needs the console on). Pacing is done
    (plan 3): on the screen the frames are one refresh apart. What is left is the delay: a real frame
    reaches the screen 32 to 55 ms later than without generation, the target is 33. Ideas, to be
@@ -425,6 +468,9 @@ In this order; each line names the keys. Have NVDA running.
    flow scale and performance mode). Then set the automatic audio delay to the result and have the
    owner judge the lip sync. Also: one unexplained self-test failure in the rebuild section during
    plan 3 (0 frames in 1.5 s after a rebuild, a stop of 7.8 s), not seen again in 39 runs.
+0b. The next pieces towards the Lossless Scaling list: the scaling filter chain (Nearest, Integer and
+   Sharp Bilinear first, then FSR and others), adaptive and target frame generation and multipliers
+   above 2, HDR, the preferred GPU.
 1. Filters windows for video and audio, third-party plugin loading (`%ProgramData%\obs-studio\plugins`
    and the legacy `obs-plugins\64bit` layout), the source saved in OBS's own format. Settle first:
    how the plugins that need the OBS main window are kept out (the safe list) without losing
@@ -432,7 +478,7 @@ In this order; each line names the keys. Have NVDA running.
 2. Direct3D 12 and Direct3D 10 presenters, the Renderer menu, FRC on Direct3D 12. Settle first:
    probe a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's
    on-time wait).
-3. Driver-assisted fullscreen mode, Options dialog (VSync, fullscreen type), NVIDIA NvOFFRUC.
+3. Driver-assisted fullscreen mode, Options dialog (fullscreen type; VSync is in the Video menu now), NVIDIA NvOFFRUC.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

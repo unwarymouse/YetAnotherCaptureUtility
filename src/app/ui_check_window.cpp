@@ -144,16 +144,13 @@ void CheckMenuKeyboardFocus(Engine &engine, MainWindow &window)
 	Check(escape_ok, "after Alt, a page switch to the picture and Escape, the picture widget has the keyboard focus "
 			 "and the menu bar has no active action");
 
-	// A menu item chosen while the menu bar is in keyboard mode: View > Keep Aspect Ratio, twice, so the
-	// setting ends unchanged. Opening the View menu by keyboard (Right, Down) cannot be part of the
+	// A menu item chosen while the menu bar is in keyboard mode: Video > Keep Aspect Ratio, twice, so the
+	// setting ends unchanged. Opening the menu by keyboard (Right, Down) cannot be part of the
 	// check: a Qt popup menu takes the foreground (tried: the foreground watch caught the popup, and
 	// GetForegroundWindow() was the popup's window 100 ms after Down). So the item's action is
 	// triggered as the chosen item triggers it, the menu is still in use afterwards (the focus move
 	// stays held), and the menu is then left with Escape.
-	QAction *aspect = nullptr;
-	for (QAction *a : window.findChildren<QAction *>())
-		if (a->text() == QStringLiteral("&Keep Aspect Ratio"))
-			aspect = a;
+	QAction *aspect = window.findChild<QAction *>(QStringLiteral("keepAspect"));
 	const bool keep_before = window.settings().keep_aspect;
 	bool toggled = false, held_after_item = false;
 	QString focus_after_item, active_after_item;
@@ -170,13 +167,13 @@ void CheckMenuKeyboardFocus(Engine &engine, MainWindow &window)
 		SendKey(window, Qt::Key_Escape);
 	};
 	bool item_ok = false;
-	const QString item_line = MenuThenPicture(engine, window, QStringLiteral("View > Keep Aspect Ratio twice and Escape"),
+	const QString item_line = MenuThenPicture(engine, window, QStringLiteral("Video > Keep Aspect Ratio twice and Escape"),
 						  choose_then_leave, &item_ok);
 	const bool restored = window.settings().keep_aspect == keep_before;
 	Line(item_line + QStringLiteral("; after the item: focus %1, active action %2, setting changed by the first %3, "
 					"unchanged after the second %4")
 				 .arg(focus_after_item, active_after_item, check::YesNo(toggled), check::YesNo(restored)));
-	Check(aspect && toggled && restored, "View > Keep Aspect Ratio chosen twice from the menu leaves the setting unchanged");
+	Check(aspect && toggled && restored, "Video > Keep Aspect Ratio chosen twice from the menu leaves the setting unchanged");
 	Check(held_after_item, "while the menu bar is still in keyboard mode after a menu item, the focus move stays held");
 	Check(item_ok, "after Alt, a page switch to the picture, a menu item and Escape, the picture widget has the keyboard "
 		       "focus and the menu bar has no active action");

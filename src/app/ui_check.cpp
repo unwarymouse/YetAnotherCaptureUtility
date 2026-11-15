@@ -211,8 +211,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	Check(window.windowTitle() == QStringLiteral("Yet Another Video Capture Utility"), "the window title is correct");
-	Check(window.menuTitles() == QStringList({"File", "View", "Audio", "Help"}),
-	      "the menus are File, View, Audio, Help");
+	Check(window.menuTitles() == QStringList({"File", "View", "Video", "Audio", "Help"}),
+	      "the menus are File, View, Video, Audio, Help");
 	Check(status.size() == 6 && !status.contains(QString()), "none of the six status bar fields is empty");
 	if (status.size() == 6) {
 		if (!options.live || options.framegen == yavcu::FrameGenMode::Off)
@@ -352,6 +352,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 
 	if (!options.live) {
 		uicheck::CheckFrameGeneration(window);
+		uicheck::CheckVideoMenu(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckStatusMessage(window, options.report_path);
 		uicheck::CheckHighContrast(window);
