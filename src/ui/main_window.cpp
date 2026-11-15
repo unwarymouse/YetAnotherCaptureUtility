@@ -357,7 +357,7 @@ void MainWindow::buildMenus()
 	});
 
 	audio->addSeparator();
-	QAction *sync_offset = audio->addAction(tr("Sync &Offset..."));
+	QAction *sync_offset = audio->addAction(tr("&Sync Offset..."));
 	sync_offset->setObjectName(QStringLiteral("syncOffset"));
 	connect(sync_offset, &QAction::triggered, this, [this] {
 		SyncOffsetDialog dialog(settings_.audio_sync_offset_ms, this);
@@ -521,13 +521,19 @@ void MainWindow::updateFrameGeneration()
 	applyAudioDelay(false);
 }
 
-// The sound's delay: the delay frame generation adds to the picture (measured: how long a real frame waits
-// behind its in-between frame), plus the owner's Sync Offset. Changed in steps of at least 3 ms, so the
-// sound is not touched for jitter; `force` applies any change (a mode or offset change).
+// The sound's delay: while generating, one monitor refresh (the spec's "one refresh between the two
+// presents"), plus the owner's Sync Offset. The measured added_delay_ms is a CPU-side Present() timing that
+// moves with the phase between the capture and monitor clocks and misses the picture backlog, so it is used
+// only when the monitor's rate is unknown. Revisit after the pacing fix. Changed in steps of at least 3 ms,
+// so the sound is not touched for jitter; `force` applies any change (a mode or offset change).
 void MainWindow::applyAudioDelay(bool force)
 {
 	const bool generating = frame_gen_wanted_ && stage_ && stage_->frameGenerationActive();
-	const int automatic = generating ? qRound(stage_->stats().added_delay_ms) : 0;
+	int automatic = 0;
+	if (generating) {
+		const double hz = screen() ? screen()->refreshRate() : 0.0;
+		automatic = hz > 0.0 ? qRound(1000.0 / hz) : qRound(stage_->stats().added_delay_ms);
+	}
 	const int total = std::clamp(automatic + settings_.audio_sync_offset_ms, -1000, 1000);
 	// Apply when generation just started or stopped, when forced (a changed Sync Offset), or when the
 	// value moved by 3 ms or more.

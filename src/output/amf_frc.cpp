@@ -181,7 +181,12 @@ bool AmfFrc::process(ID3D11Texture2D *frame, int64_t pts, int64_t duration, ID3D
 		// AMF returns AMF_REPEAT with a surface while more are waiting; a null surface ends the list.
 		for (int call = 0; call < 4; ++call) {
 			amf::AMFDataPtr data;
-			d_->component->QueryOutput(&data);
+			const AMF_RESULT query = d_->component->QueryOutput(&data);
+			if (query != AMF_OK && query != AMF_REPEAT && query != AMF_EOF && query != AMF_NEED_MORE_INPUT) {
+				Fail(error, "AMF could not return a frame", query);
+				shutdown();
+				return false;
+			}
 			if (data == nullptr)
 				break;
 			if (pass == 1 && call == 0 && d_->frames >= 1)

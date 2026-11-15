@@ -175,12 +175,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		figures.skipped = tap_skipped;
 		figures.upstream_gaps = upstream_gaps;
 		check::MonitorOf(window, &figures.monitor, &figures.refresh_hz);
-			figures_hz = figures.refresh_hz;
-			// Frame generation forced on a monitor that cannot show twice the capture rate: its output
-			// drops are not judged.
-			figures.output_drops_expected = options.live && window.frameGenerationActive() && figures.chosen_fps > 0.0 &&
+		figures_hz = figures.refresh_hz;
+		// Frame generation forced on a monitor that cannot show twice the capture rate: its output
+		// drops are not judged.
+		figures.output_drops_expected = options.live && window.frameGenerationActive() && figures.chosen_fps > 0.0 &&
 							figures.refresh_hz < figures.chosen_fps * 2.0 * 0.97;
-			figures.min_share = 0.9;
+		figures.min_share = 0.9;
 		figures.judge_loss = true;
 		figures.spec_verdict = options.live && options.seconds >= 600;
 		check::Report(JudgeFrameCounts(figures, std::string()));

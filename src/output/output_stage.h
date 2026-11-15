@@ -38,7 +38,8 @@ public:
 	// Frame generation (x2), asked for from any thread and applied by the output thread. Active only while
 	// the presenter's generator runs; the error is the reason it could not start or stopped (empty
 	// otherwise). With it active each new source frame is presented twice: the in-between frame, then
-	// the frame, each for one vertical blank.
+	// the frame, with Present(1) each. That does not pace them to one vertical blank each: the flip-model
+	// swap chain has two buffers and no waitable object, so the presents can queue back to back (known limit).
 	void setFrameGeneration(bool on);
 	bool frameGenerationActive() const { return fg_on_; }
 	std::string frameGenerationError() const;

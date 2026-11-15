@@ -16,7 +16,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check, or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a wrong -Fps or -FrameGen), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -44,15 +44,15 @@ if ($fpsGiven -and $Mode -ne 'live') {
 $frameGenGiven = $PSBoundParameters.ContainsKey('FrameGen')
 if ($frameGenGiven -and $Mode -ne 'live') {
     Write-Host "-FrameGen applies to the live mode only. The check was not started."
-    exit 2
+    exit 4
 }
 if ($frameGenGiven -and (@('off', 'auto', 'always') -notcontains $FrameGen.ToLower())) {
     Write-Host "-FrameGen must be off, auto or always. The check was not started."
-    exit 2
+    exit 4
 }
 if ($frameGenGiven -and -not $fpsGiven) {
     Write-Host "-FrameGen needs -Fps as well (the program takes them in that order). The check was not started."
-    exit 2
+    exit 4
 }
 
 if ($Mode -eq 'live' -or $Mode -eq 'first-run') {

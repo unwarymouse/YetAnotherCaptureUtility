@@ -387,7 +387,10 @@ void OutputStage::run()
 		if (!draw || needs_rebuild)
 			continue;
 		// With frame generation a new source frame is presented twice: the in-between frame, then the frame
-		// itself. Present(1) waits for the vertical blank, which paces the two.
+		// itself. Present(1) does not guarantee the pacing: the swap chain is flip-model with two buffers and
+		// no frame-latency waitable object, so Present returns at once while a buffer is free and the two
+		// presents can be queued back to back; they block only when the queue is full. The pacing is a known
+		// limit (see HANDOFF, next plans).
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
 		for (uint32_t index = 0; index < shown && running_; ++index) {
 			const bool generated = index + 1 < shown;
