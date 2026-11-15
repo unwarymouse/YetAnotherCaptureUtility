@@ -13,8 +13,15 @@ primary) Off passed (1800 of 1800, delay 1.0 ms) and Always/Auto ran generation 
 ms) but that monitor cannot show 60 fps; on the 60 Hz layout (Paperlike103 primary) Auto met every
 generation figure (60.03 fps, jitter 0.08 ms, generator 2.20 ms, 0 dropped). Plan 3 (pacing and
 display timing) is built on the branch `plan-3-pacing`: on the screen the frames are one refresh
-apart. What is open is the added delay (32 to 55 ms against a target of 33), see "Known limits" and
-"Next plans" 0, and the owner's checks.
+apart. The added delay it left open (32 to 55 ms against a target of 33) is the subject of plan 6.
+
+Plan 6 (the delay of frame generation) is built on the branch `plan-6-frame-generation-delay`. The
+cause was a standing backlog in the output thread that only the drift between the card's and the
+monitor's clocks removed; the output now leaves an in-between frame out when a source frame is
+behind. Measured on 2026-11-15 on the GC573 at 1080p30 on the 60 Hz monitor, console off (the card's
+"No Signal" picture; reports and traces in `build\plan6\`): pickup to screen 46.3 ms with generation
+(Always and Auto), 26.2 ms without: 20.1 ms added, target 33. Before the fix the same run measured
+86.5 ms. Open: a run with the console on, and the owner's judgement of the lip sync (step 33).
 
 Plan 4 (Video menu, crop, VSync) is built on the branch `plan-4-video-menu`, not merged: a top-level
 Video menu with Frame Generation and Keep Aspect Ratio (moved from View), VSync and Crop.... The
@@ -126,7 +133,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   the values `off`, `x2`, `auto (idle)` (Auto, capture rate too high for the monitor), `starting`,
   `failed` (AMF missing or an error: a message, mode off for the session). While active, each real
   and in-between frame is shown for one refresh (plan 3, measured on the screen); the sound is delayed
-  by 2.5 monitor refreshes plus the Sync Offset (the delay changes in steps of at least 3 ms). `yavcu.ini` keys `[framegen]
+  by one monitor refresh plus 3 ms (20 ms at 60 Hz; plan 6) plus the Sync Offset (the delay changes in steps of at least 3 ms). `yavcu.ini` keys `[framegen]
   mode` (off, auto, always) and `[audio] sync_offset_ms`. Checks: ctest entry `frc`
   (`yavcu_frc_check`, the generator on a moving bar), the frame generation section of `--ui-check`
   (Always, then Off, on the test pattern) and the live check's argument: `--live-check <report>
@@ -142,8 +149,23 @@ fail with it. Find the cause before the next plan relies on these checks.
   pickup to the screen for real frames. The checks print it as the `display:` line, which ends
   with the number of waits that timed out; the self-test has a frame generation section that prints
   it too. A rebuild of the output or a present that takes a second or more is written to the log.
-  The live check judges the display jitter on a monitor at twice the capture rate, and prints the
-  pickup-to-screen delay against the 58 ms target without judging it yet.
+  The live check judges the display jitter on a monitor at twice the capture rate.
+- Catching up (plan 6): two presents per source frame use every refresh of a monitor at twice the
+  capture rate, so a frame that starts late keeps every later frame late. The output thread
+  measures each source frame's lag (how long it waited before its first present, apart from its own
+  processing) and leaves that frame's in-between frame out when the lag is 12 ms or more, or 4 ms
+  or more four frames in a row (this second rule at most once a second): each time wins one refresh
+  back (`PaceCatchUp` in `src/core`). 4 ms because a present less than about 2.2 ms before a
+  vertical blank is taken one blank later (measured). Without a backlog a real frame is on the
+  screen 2 to 3 refreshes after pickup plus the generator's 2 ms, moving through that range as the
+  two clocks drift (a cycle of about 30 s on the GC573 and Paperlike103); without generation it is
+  1 to 2 refreshes. `StatsSnapshot::generation_skips` counts the frames left out; the live check and
+  the self-test print it as the `catch-up:` line and judge the mean pickup to screen (at most 3
+  refreshes plus 5 ms; the live check also at most 58 ms).
+- Pacing trace (plan 6): while display timing is on, the output thread keeps a record per source
+  frame (pickup, popped, acquired, and for each present the wait, its end, its count and its screen
+  time). The live check writes it as `<report>.pace.csv` and prints `pace:` summary lines; the
+  self-test prints the summary.
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
   - `--selftest`: output stage on a synthetic source (frames, picture, recovery, stop).
   - `--ui-check`: the window on the test pattern (menus, status bar messages, restarts,
@@ -343,16 +365,25 @@ How frames are returned:
     89.3 ms, 1 frame dropped. After plan 4's final fixes, Always again: 3597 timed, 2 missed, 16.67
     ms, jitter 0.39 ms, pickup to screen 80.7 ms. So the pacing holds on moving video and the delay
     does not: 41 to 63 ms added. How the in-between frames look was not judged (the saved pictures are real frames).
-  - Delay, NOT at the spec's target: pickup to screen for real frames was 58.6, 67.6, 68.6 and 81.5
+  - Delay, fixed in plan 6 (2026-11-15, console off, `build\plan6\`): 60 s Always: pickup to screen
+    46.3 ms, 0 in-between frames left out in the 60 s (3 at the start), jitter 0.39 ms on the
+    screen, 0 dropped; 60 s Auto: 46.4 ms, 1 left out; Off: 26.2 ms. 20.1 ms added (target: at most
+    33). Not yet measured with the console on, on another monitor or capture card, or under GPU
+    load from other programs. Where the source is faster than half the monitor's rate, an in-between
+    frame has to be left out regularly (not seen here: this card is slower by 0.57 ms per second).
+    The history before the fix follows.
+  - Delay before plan 6, NOT at the spec's target: pickup to screen for real frames was 58.6, 67.6, 68.6 and 81.5
     ms with generation, 26.3 ms without: 32 to 55 ms added (target: at most 33). The state differs
     from run to run and stays: twice the capture rate equals the monitor's rate, so a slot lost once
     (a late frame) is never won back (an explanation that fits the figures, not verified in the code; the display line now counts the waits that timed out, which is the first thing to look at). Seen as the pickup-to-present delay: 17 ms (not behind), 30 ms,
     49 ms. An experiment with a maximum latency of 2 and no wait between the two presents was worse
     (75 and 101 ms) and is not built. See next plans, 0.
-- The automatic audio delay while generating is 2.5 monitor refreshes (`2500 / refresh rate`, 42
-  ms at 60 Hz): the mean of the added delay measured on the screen (32, 41, 42 and 55 ms in the four
-  live runs). No fixed value is exact while the delay state differs from run to run; revisit with
-  the latency plan. Not judged by ear yet (owner's steps). The converter keeps its history across a capture
+- The automatic audio delay while generating is one monitor refresh plus 3 ms (20 ms at 60 Hz;
+  `AutomaticAudioDelayMs`): the 20.1 ms measured in plan 6, a difference of two 60 s means. The
+  picture's own delay moves by one refresh with the phase between the capture and the monitor, with
+  and without generation, and the sound does not follow that. Measured at 60 Hz only; for other monitors the one refresh
+  follows from how the pair is presented and the 3 ms is the remainder measured at 60 Hz. Not judged
+  by ear yet (owner's step 33). The converter keeps its history across a capture
   restart at the same size (the first in-between frame after a restart can blend with the old
   stream); Auto reacts slowly after a capture-rate change (the rate is the median of 256 intervals).
 - The live check's window does not always open on the primary monitor unless `-Display 1` is given
@@ -522,21 +553,24 @@ spoken; in fullscreen the status bar is hidden.
     This was not tried with a screen reader here: the checks only show that the status bar's accessible
     name holds the figures. Please report whether the figures are read, in what order, and whether
     anything is read twice or missing.
+33. Frame generation delay and lip sync (plan 6), with the console on: Video > Frame Generation >
+    Always x2, sound playing. Judge whether speech and picture fit; if not, Audio > Sync Offset...
+    and say which value fits (the automatic part is now 20 ms at 60 Hz, it was 42). With the
+    advanced status bar on, To screen should read about 38 to 55 ms with generation and about 17
+    to 33 ms without, moving slowly; say if it stays higher. Say also whether you notice a short
+    stutter now and then (an in-between frame left out).
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
-0. The delay of frame generation. Pacing is done (plan 3): on the screen
-   the frames are one refresh apart, also on a real moving picture (2026-11-15, see Known limits).
-   What is left is the delay: a real frame reaches the screen 32 to 63 ms later than without
-   generation, the target is 33. Ideas, to be
-   tried with `setDisplayTiming` and the live check's `display:` line: (a) when the wait before the
-   in-between frame blocks (the path is a slot behind), present only the real frame once, at most
-   once a second, to win the slot back; (b) find out where the half refresh more than without
-   generation goes between Present and the screen (the generator's GPU time at 1080p, or the
-   compositor's deadline); (c) a faster generator setting as an option (compare Lossless Scaling's
-   flow scale and performance mode). Then set the automatic audio delay to the result and have the
-   owner judge the lip sync. Also: one unexplained self-test failure in the rebuild section during
+0. The delay of frame generation: done in plan 6 as far as it can be measured with the console off
+   (20.1 ms added, target 33; see Known limits). Left: a live run with the console on (look at the
+   saved picture), the owner's step 33, and the same on another monitor. What would lower it
+   further: the real frame waits one refresh behind its in-between frame by design, and the
+   compositor adds one refresh to every present of a window; a fullscreen mode the driver can flip
+   directly (plan 3 below) would take that one off with and without generation. A faster generator
+   setting (compare Lossless Scaling's flow scale and performance mode) would win at most the
+   generator's 2 ms. Also: one unexplained self-test failure in the rebuild section during
    plan 3 (0 frames in 1.5 s after a rebuild, a stop of 7.8 s), not seen again in 39 runs.
 0b. The next pieces towards the Lossless Scaling list: the scaling filter chain (Nearest, Integer and
    Sharp Bilinear first, then FSR and others), adaptive and target frame generation and multipliers
