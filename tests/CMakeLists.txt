@@ -12,6 +12,7 @@ add_executable(yavcu_tests
   test_display_choice.cpp
   test_framegen.cpp
   test_crop.cpp
+  test_scaling.cpp
   test_status_text.cpp
   test_pace_trace.cpp
   test_pace_catch_up.cpp)

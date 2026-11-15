@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 #include "core/framegen.h"
+#include "core/scaling.h"
 
 namespace yavcu {
 
@@ -43,6 +44,17 @@ struct Settings {
 	int crop_bottom = 0;
 	int crop_left = 0;
 	int crop_right = 0;
+	// Video > Scaling (core/scaling.h): the chosen filter, the scale mode, the custom percentage (kept while the
+	// mode is fit), the sharpness of each filter that has one (0 to 100), and the one-time notice that a filter
+	// which only enlarges was replaced by Lanczos.
+	ScalingFilter scaling = ScalingFilter::Bilinear;
+	ScaleMode scale_mode = ScaleMode::Fit;
+	int scale_percent = kScalePercentDefault;
+	int sharpness_bilinear_cas = kDefaultSharpnessCas;
+	int sharpness_fsr1 = kDefaultSharpnessFsr1;
+	int sharpness_nis = kDefaultSharpnessNis;
+	int sharpness_sgsr = kDefaultSharpnessSgsr;
+	bool scaling_fallback_notice_shown = false;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {
@@ -65,5 +77,13 @@ bool LoadLegacyJsonSettings(const QString &json_path, Settings *out);
 // Copies the file at `path` to `path + ".bad"` (an older .bad is replaced). False when the copy fails.
 // Never changes `path`.
 bool KeepCopyOfSettingsFile(const QString &path);
+
+// The sharpness kept for a filter, 0 to 100; -1 for a filter without sharpness.
+int SharpnessOf(const Settings &s, ScalingFilter filter);
+// Stores it (clamped to 0..100); does nothing for a filter without sharpness.
+void SetSharpness(Settings *s, ScalingFilter filter, int value);
+// What the output stage is given: the chosen filter, the scale mode and percentage, and that filter's
+// sharpness (0 for a filter without it).
+ScalingChoice ScalingChoiceOf(const Settings &s);
 
 } // namespace yavcu

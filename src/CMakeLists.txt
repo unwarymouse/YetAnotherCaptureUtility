@@ -12,6 +12,7 @@ add_library(yavcu_core STATIC
   core/display_choice.h core/display_choice.cpp
   core/framegen.h core/framegen.cpp
   core/crop.h core/crop.cpp
+  core/scaling.h core/scaling.cpp
   core/status_text.h core/status_text.cpp
   core/pace_trace.h core/pace_trace.cpp
   core/pace_catch_up.h core/pace_catch_up.cpp

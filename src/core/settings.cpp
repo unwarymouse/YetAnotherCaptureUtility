@@ -27,7 +27,10 @@ static QByteArray ToIni(const Settings &s)
 				     "; Edit only while the program is closed: it rewrites this file.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
 				     "; [framegen] mode: off, auto or always (x2 frame generation).\n"
-				     "; [video] vsync: true or false. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n");
+				     "; [video] vsync: true or false. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
+				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
+				     "scale_mode: fit or custom. scale_percent: 25 to 800.\n"
+				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
 		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
@@ -66,6 +69,15 @@ static QByteArray ToIni(const Settings &s)
 	put("crop_bottom", QString::number(s.crop_bottom));
 	put("crop_left", QString::number(s.crop_left));
 	put("crop_right", QString::number(s.crop_right));
+	put("scaling", QString::fromLatin1(FilterInfo(s.scaling).ini_value));
+	put("scale_mode", QString::fromLatin1(ScaleModeName(s.scale_mode)));
+	put("scale_percent", QString::number(s.scale_percent));
+	section("scaling");
+	put("sharpness_bilinear_cas", QString::number(s.sharpness_bilinear_cas));
+	put("sharpness_fsr1", QString::number(s.sharpness_fsr1));
+	put("sharpness_nis", QString::number(s.sharpness_nis));
+	put("sharpness_sgsr", QString::number(s.sharpness_sgsr));
+	put("fallback_notice_shown", yes(s.scaling_fallback_notice_shown));
 	return out.toUtf8();
 }
 
@@ -74,6 +86,53 @@ bool KeepCopyOfSettingsFile(const QString &path)
 	const QString copy = path + QStringLiteral(".bad");
 	QFile::remove(copy);
 	return QFile::copy(path, copy);
+}
+
+int SharpnessOf(const Settings &s, ScalingFilter filter)
+{
+	switch (filter) {
+	case ScalingFilter::BilinearCas:
+		return s.sharpness_bilinear_cas;
+	case ScalingFilter::Fsr1:
+		return s.sharpness_fsr1;
+	case ScalingFilter::Nis:
+		return s.sharpness_nis;
+	case ScalingFilter::Sgsr:
+		return s.sharpness_sgsr;
+	default:
+		return -1;
+	}
+}
+
+void SetSharpness(Settings *s, ScalingFilter filter, int value)
+{
+	value = std::clamp(value, 0, 100);
+	switch (filter) {
+	case ScalingFilter::BilinearCas:
+		s->sharpness_bilinear_cas = value;
+		break;
+	case ScalingFilter::Fsr1:
+		s->sharpness_fsr1 = value;
+		break;
+	case ScalingFilter::Nis:
+		s->sharpness_nis = value;
+		break;
+	case ScalingFilter::Sgsr:
+		s->sharpness_sgsr = value;
+		break;
+	default:
+		break;
+	}
+}
+
+ScalingChoice ScalingChoiceOf(const Settings &s)
+{
+	ScalingChoice c;
+	c.filter = s.scaling;
+	c.mode = s.scale_mode;
+	c.percent = s.scale_percent;
+	c.sharpness = std::max(0, SharpnessOf(s, s.scaling));
+	return c;
 }
 
 // "section.key" (both lower case) to the text after the first '='. A line that is not a comment, a
@@ -193,6 +252,20 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.crop_bottom = (int)r.integer(QStringLiteral("video.crop_bottom"), s.crop_bottom, 0, kCropMax);
 	s.crop_left = (int)r.integer(QStringLiteral("video.crop_left"), s.crop_left, 0, kCropMax);
 	s.crop_right = (int)r.integer(QStringLiteral("video.crop_right"), s.crop_right, 0, kCropMax);
+	const QString scaling_text = r.text(QStringLiteral("video.scaling"), QString::fromLatin1(FilterInfo(s.scaling).ini_value));
+	if (!ParseScalingFilter(scaling_text.toStdString(), &s.scaling))
+		warnings->append(QStringLiteral("video.scaling=%1: expected bilinear, nearest, integer, sharp_bilinear, lanczos, "
+						"bilinear_cas, fsr1, nis, sgsr, anime4k or xbr; the default is used")
+					 .arg(scaling_text));
+	const QString scale_mode_text = r.text(QStringLiteral("video.scale_mode"), QString::fromLatin1(ScaleModeName(s.scale_mode)));
+	if (!ParseScaleMode(scale_mode_text.toStdString(), &s.scale_mode))
+		warnings->append(QStringLiteral("video.scale_mode=%1: expected fit or custom; the default is used").arg(scale_mode_text));
+	s.scale_percent = (int)r.integer(QStringLiteral("video.scale_percent"), s.scale_percent, kScalePercentMin, kScalePercentMax);
+	s.sharpness_bilinear_cas = (int)r.integer(QStringLiteral("scaling.sharpness_bilinear_cas"), s.sharpness_bilinear_cas, 0, 100);
+	s.sharpness_fsr1 = (int)r.integer(QStringLiteral("scaling.sharpness_fsr1"), s.sharpness_fsr1, 0, 100);
+	s.sharpness_nis = (int)r.integer(QStringLiteral("scaling.sharpness_nis"), s.sharpness_nis, 0, 100);
+	s.sharpness_sgsr = (int)r.integer(QStringLiteral("scaling.sharpness_sgsr"), s.sharpness_sgsr, 0, 100);
+	s.scaling_fallback_notice_shown = r.flag(QStringLiteral("scaling.fallback_notice_shown"), s.scaling_fallback_notice_shown);
 	return s;
 }
 

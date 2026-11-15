@@ -422,3 +422,117 @@ TEST(settings_advanced_status_bar_defaults_to_off_and_round_trips)
 	CHECK_EQ(b.advanced_status_bar, true);
 	CHECK(a == b);
 }
+
+TEST(settings_scaling_defaults)
+{
+	const Settings s;
+	CHECK(s.scaling == yavcu::ScalingFilter::Bilinear);
+	CHECK(s.scale_mode == yavcu::ScaleMode::Fit);
+	CHECK_EQ(s.scale_percent, 100);
+	CHECK_EQ(s.sharpness_bilinear_cas, 50);
+	CHECK_EQ(s.sharpness_fsr1, 90);
+	CHECK_EQ(s.sharpness_nis, 50);
+	CHECK_EQ(s.sharpness_sgsr, 100);
+	CHECK_EQ(s.scaling_fallback_notice_shown, false);
+	CHECK_EQ(yavcu::SharpnessOf(s, yavcu::ScalingFilter::Fsr1), 90);
+	CHECK_EQ(yavcu::SharpnessOf(s, yavcu::ScalingFilter::Nearest), -1);
+	const yavcu::ScalingChoice c = yavcu::ScalingChoiceOf(s);
+	CHECK(c.filter == yavcu::ScalingFilter::Bilinear && c.mode == yavcu::ScaleMode::Fit && c.percent == 100 && c.sharpness == 0);
+}
+
+TEST(settings_scaling_round_trips)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.scaling = yavcu::ScalingFilter::Fsr1;
+	a.scale_mode = yavcu::ScaleMode::Custom;
+	a.scale_percent = 150;
+	a.sharpness_bilinear_cas = 10;
+	a.sharpness_fsr1 = 20;
+	a.sharpness_nis = 30;
+	a.sharpness_sgsr = 40;
+	a.scaling_fallback_notice_shown = true;
+	CHECK(SaveSettings(path, a));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("crop_right=0\nscaling=fsr1\nscale_mode=custom\nscale_percent=150\n"));
+	CHECK(text.contains("[scaling]\nsharpness_bilinear_cas=10\nsharpness_fsr1=20\nsharpness_nis=30\nsharpness_sgsr=40\n"
+			    "fallback_notice_shown=true\n"));
+	Settings b;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+	CHECK(a == b);
+	CHECK(warnings.isEmpty());
+	const yavcu::ScalingChoice c = yavcu::ScalingChoiceOf(b);
+	CHECK(c.filter == yavcu::ScalingFilter::Fsr1 && c.mode == yavcu::ScaleMode::Custom && c.percent == 150 && c.sharpness == 20);
+}
+
+TEST(settings_every_scaling_filter_round_trips)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	for (int i = 0; i < yavcu::kScalingFilterCount; ++i) {
+		Settings a;
+		a.scaling = yavcu::FilterAt(i);
+		CHECK(SaveSettings(path, a));
+		Settings b;
+		CHECK(LoadSettings(path, &b) == LoadResult::Loaded);
+		CHECK(b.scaling == yavcu::FilterAt(i));
+	}
+}
+
+TEST(settings_bad_scaling_values_fall_back)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[video]\nscaling=lanczos3\nscale_mode=zoom\nscale_percent=20\n"
+			       "[scaling]\nsharpness_fsr1=101\nsharpness_nis=-1\nfallback_notice_shown=perhaps\nsharpness_sgsr=70\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.scaling == yavcu::ScalingFilter::Bilinear); // an unknown value reads as bilinear
+	CHECK(s.scale_mode == yavcu::ScaleMode::Fit);
+	CHECK_EQ(s.scale_percent, 100);
+	CHECK_EQ(s.sharpness_fsr1, 90);
+	CHECK_EQ(s.sharpness_nis, 50);
+	CHECK_EQ(s.scaling_fallback_notice_shown, false);
+	CHECK_EQ(s.sharpness_sgsr, 70); // the rest of the section is kept
+	CHECK_EQ(warnings.size(), 6);
+}
+
+TEST(settings_scaling_values_are_read_without_case_and_any_whole_percent)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[video]\nscaling=FSR1\nscale_mode=CUSTOM\nscale_percent=103\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.scaling == yavcu::ScalingFilter::Fsr1);
+	CHECK(s.scale_mode == yavcu::ScaleMode::Custom);
+	CHECK_EQ(s.scale_percent, 103);
+	CHECK(warnings.isEmpty());
+	CHECK(WriteBytes(path, "[video]\nscale_percent=805\n"));
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK_EQ(s.scale_percent, 100);
+}
+
+TEST(settings_set_sharpness_clamps_and_ignores_filters_without_it)
+{
+	Settings s;
+	yavcu::SetSharpness(&s, yavcu::ScalingFilter::Nis, 150);
+	CHECK_EQ(s.sharpness_nis, 100);
+	yavcu::SetSharpness(&s, yavcu::ScalingFilter::BilinearCas, -4);
+	CHECK_EQ(s.sharpness_bilinear_cas, 0);
+	yavcu::SetSharpness(&s, yavcu::ScalingFilter::Sgsr, 35);
+	CHECK_EQ(s.sharpness_sgsr, 35);
+	const Settings before = s;
+	yavcu::SetSharpness(&s, yavcu::ScalingFilter::Lanczos, 10);
+	CHECK(s == before);
+	s.scaling = yavcu::ScalingFilter::Sgsr;
+	CHECK_EQ(yavcu::ScalingChoiceOf(s).sharpness, 35);
+}
