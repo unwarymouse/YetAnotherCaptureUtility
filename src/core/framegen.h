@@ -17,4 +17,8 @@ bool ParseFrameGenMode(const std::string &text, FrameGenMode *mode);
 // false while either rate is not known (0).
 bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz);
 
+// The sound's automatic delay in ms while frames are generated: one monitor refresh plus 3 ms, rounded to the
+// nearest ms (1000 / hz + 3). 20 ms (the value at 60 Hz) when the rate is 0, negative or not finite.
+int AutomaticAudioDelayMs(double monitor_hz);
+
 } // namespace yavcu

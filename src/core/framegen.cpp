@@ -2,6 +2,7 @@
 #include "core/framegen.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 namespace yavcu {
 
@@ -42,6 +43,15 @@ bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz)
 		return capture_fps > 0.0 && monitor_hz > 0.0 && capture_fps * 2.0 <= monitor_hz * 1.03;
 	}
 	return false;
+}
+
+int AutomaticAudioDelayMs(double monitor_hz)
+{
+	if (!std::isfinite(monitor_hz) || monitor_hz <= 0.0)
+		return 20;
+	// A tiny rate would give an absurd delay: the caller adds the owner's offset and limits the sum, this only
+	// keeps the conversion defined.
+	return (int)std::lround(std::min(1000.0 / monitor_hz, 1000.0) + 3.0);
 }
 
 } // namespace yavcu

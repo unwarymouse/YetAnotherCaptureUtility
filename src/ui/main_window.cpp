@@ -767,21 +767,21 @@ void MainWindow::updateFrameGeneration()
 	applyAudioDelay(false);
 }
 
-// The sound's delay: while generating, two and a half monitor refreshes, plus the owner's Sync Offset.
-// Measured on display times (plan 3, four live runs at 1080p30 on a 60 Hz monitor): a real frame reaches the
-// screen 32 to 55 ms later with generation than without, 42.5 ms in the mean, 2.5 refreshes at 60 Hz.
-// Measured only where twice the capture rate equals the monitor's rate; for other monitors the 2.5
-// refreshes are an assumption. The figure moves with the phase between the capture and the monitor and
-// with the picture backlog, so no fixed value is exact. The Present()-based added_delay_ms does not describe the screen and is not used.
-// Without a known monitor rate: the 42 ms of a 60 Hz monitor. Changed in steps of at least 3 ms, so the
-// sound is not touched for jitter; `force` applies any change (a mode or offset change).
+// The sound's delay: while generating, one monitor refresh plus 3 ms (AutomaticAudioDelayMs), plus the owner's
+// Sync Offset. Measured on 2026-11-15 at 1080p30 on a 60 Hz monitor: a real frame reaches the screen 46.3 ms
+// after its pickup with generation and 26.2 ms without, 20.1 ms more. For other monitors the one refresh
+// follows from how the pair is presented (the in-between frame takes a refresh before the real frame) and the
+// 3 ms is the remainder measured at 60 Hz. The figure still moves by up to one refresh with the phase between
+// the capture and the monitor, so no fixed value is exact. The Present()-based added_delay_ms does not describe
+// the screen and is not used. Without a known monitor rate: the 20 ms of a 60 Hz monitor. Changed in steps of
+// at least 3 ms, so the sound is not touched for jitter; `force` applies any change (a mode or offset change).
 void MainWindow::applyAudioDelay(bool force)
 {
 	const bool generating = frame_gen_wanted_ && stage_ && stage_->frameGenerationActive();
 	int automatic = 0;
 	if (generating) {
 		const double hz = screen() ? screen()->refreshRate() : 0.0;
-		automatic = hz > 0.0 ? qRound(2500.0 / hz) : 42;
+		automatic = AutomaticAudioDelayMs(hz);
 	}
 	const int total = std::clamp(automatic + settings_.audio_sync_offset_ms, -1000, 1000);
 	// Apply when generation just started or stopped, when forced (a changed Sync Offset), or when the

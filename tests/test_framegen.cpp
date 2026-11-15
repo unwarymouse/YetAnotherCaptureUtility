@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "check.h"
+#include <limits>
 #include "core/framegen.h"
 
+using yavcu::AutomaticAudioDelayMs;
 using yavcu::FrameGenActive;
 using yavcu::FrameGenMode;
 using yavcu::FrameGenModeName;
@@ -55,4 +57,22 @@ TEST(framegen_auto_is_off_while_a_rate_is_unknown)
 {
 	CHECK(!FrameGenActive(FrameGenMode::Auto, 0.0, 60.0));
 	CHECK(!FrameGenActive(FrameGenMode::Auto, 30.0, 0.0));
+}
+
+TEST(framegen_automatic_audio_delay_is_one_refresh_plus_3_ms)
+{
+	CHECK_EQ(AutomaticAudioDelayMs(60.0), 20);   // 16.67 + 3 = 19.67
+	CHECK_EQ(AutomaticAudioDelayMs(120.0), 11);  // 8.33 + 3 = 11.33
+	CHECK_EQ(AutomaticAudioDelayMs(42.0), 27);   // 23.81 + 3 = 26.81
+	CHECK_EQ(AutomaticAudioDelayMs(59.94), 20);
+	CHECK_EQ(AutomaticAudioDelayMs(144.0), 10);  // 6.94 + 3 = 9.94
+}
+
+TEST(framegen_automatic_audio_delay_without_a_usable_rate_is_20_ms)
+{
+	CHECK_EQ(AutomaticAudioDelayMs(0.0), 20);
+	CHECK_EQ(AutomaticAudioDelayMs(-60.0), 20);
+	CHECK_EQ(AutomaticAudioDelayMs(std::numeric_limits<double>::quiet_NaN()), 20);
+	CHECK_EQ(AutomaticAudioDelayMs(std::numeric_limits<double>::infinity()), 20);
+	CHECK_EQ(AutomaticAudioDelayMs(-std::numeric_limits<double>::infinity()), 20);
 }
