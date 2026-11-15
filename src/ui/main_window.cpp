@@ -152,8 +152,6 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	if (preferred_screen) {
 		engine_.log("preferred display " + std::to_string(settings_.preferred_display) + ": " +
 			    preferred_screen->name().toStdString());
-		if (geometry_restored_)
-			moveToScreen(preferred_screen, saved_frame);
 	}
 
 	stage_ = std::make_unique<OutputStage>(engine_.frames(), std::make_unique<D3D11Presenter>());
@@ -171,6 +169,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	// picture's window handle, so the native window exists.
 	if (!geometry_restored_)
 		applyDefaultGeometry(preferred_screen); // null: the window's own screen, as before
+	else if (preferred_screen)
+		moveToScreen(preferred_screen, saved_frame);
 
 	applySoundDevice();
 	engine_.setVolume(settings_.volume_percent);
@@ -392,8 +392,10 @@ void MainWindow::applyDefaultGeometry(QScreen *screen)
 }
 
 // Moves a window whose saved geometry was just restored onto the target screen: its saved size and its
-// offset inside the screen it was saved on are kept and clamped (core/display_choice.h). A window saved
-// maximized keeps its state; its normal geometry is the one that moves.
+// offset inside the screen it was saved on are kept and clamped (core/display_choice.h). The result is a
+// frame rectangle, placed absolutely once the native window exists (its frame margins are known); a
+// window's position is that of its frame. A window saved maximized keeps its state; its normal geometry
+// is the one that moves.
 void MainWindow::moveToScreen(QScreen *target, const QRect &saved_frame)
 {
 	std::vector<yavcu::Rect> screens;
@@ -402,8 +404,9 @@ void MainWindow::moveToScreen(QScreen *target, const QRect &saved_frame)
 	const int from_index = yavcu::ScreenHolding(ToRect(saved_frame), screens);
 	const yavcu::Rect from = from_index >= 0 ? screens[from_index] : yavcu::Rect{};
 	const yavcu::Rect placed = yavcu::PlaceOnDisplay(ToRect(saved_frame), from, ToRect(target->availableGeometry()));
-	move(pos() + QPoint(placed.x - saved_frame.x(), placed.y - saved_frame.y()));
-	resize(width() - (saved_frame.width() - placed.w), height() - (saved_frame.height() - placed.h));
+	const QMargins frame = windowHandle() ? windowHandle()->frameMargins() : QMargins();
+	resize(placed.w - frame.left() - frame.right(), placed.h - frame.top() - frame.bottom());
+	move(placed.x, placed.y);
 }
 
 void MainWindow::startCapture()
