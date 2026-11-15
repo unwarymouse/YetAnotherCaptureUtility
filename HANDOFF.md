@@ -21,8 +21,8 @@ monitor's clocks removed; the output now leaves an in-between frame out when a s
 behind. Measured on 2026-11-15 on the GC573 at 1080p30 on the 60 Hz monitor (reports and traces in
 `build\plan6\`), with the console on (a MiSTer game's title screen; two saved pictures were looked at, the others
 have the same mean brightness): pickup to screen
-46.0 to 47.4 ms with generation in seven runs (Always and Auto, 45 to 240 s), 26.5 ms without:
-about 20 ms added, target 33. Before the fix a console-off run measured 86.5 ms. Not settled: in
+45.8 to 47.4 ms with generation in nine runs (Always and Auto, 45 to 240 s; the last two on the
+final build b564da0), 26.1 to 26.5 ms without: about 20 ms added, target 33. Before the fix a console-off run measured 86.5 ms. Not settled: in
 the first two console-on runs (before the display rule was built) the compositor held one frame
 more (60.5 and 63.2 ms, both runs FAIL); the display rule made for that state has not fired in any
 run since, because the state has not come back, so that rule is tested by unit tests only. Open
@@ -164,7 +164,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   up to 3.55 ms) before the in-between frame cost nothing, and leaving a frame out at lags of 2.1
   to 3.0 ms did not hold. So the second rule checks its own effect: if the 4 lags after it fired
   are still at or above the limit, the limit rises by 2 ms (up to the 12 ms of the first rule) until
-  generation is switched or the output is rebuilt. Without a backlog a real frame is on the screen
+  generation is switched, the output is rebuilt, or a frame comes without an in-between frame. Without a backlog a real frame is on the screen
   2 refreshes plus 4 ms to 3 refreshes plus 5 ms after pickup (37 to 55 ms at 60 Hz), moving through
   that range as the two clocks drift (a cycle of about 30 s on the GC573 and Paperlike103); without
   generation it is 1 to 2 refreshes plus 1 ms.
@@ -172,17 +172,24 @@ fail with it. Find the cause before the next plan relies on these checks.
   to the screen is 2 refreshes (33.0 ms at 60 Hz in every run without a backlog). In two console-on
   runs it became 3 refreshes and stayed (the compositor held one frame more; nothing differed on the
   program's side, and why the compositor fell behind is not known). When 4 such times in a row are at
-  or above 2.5 refreshes, one in-between frame is left out, at most once a second; if the next 4 are
-  still as high, the limit rises by one refresh (3 times at most). For this the output thread asks
-  for the shown present around every wait and present whenever frames are generated (the refresh
-  rate comes from `MonitorRefreshHz`, read once a second). NOT confirmed on the real state: it has
-  not come back since the rule was built (7 console-on runs, also with three self-tests running
-  beside the live check), so whether one refresh without a present drains the compositor is unknown.
+  or above 2.5 refreshes, one in-between frame is left out, at most once a second. Only real presents
+  that followed their own in-between frame are counted (a real present in the in-between frame's
+  place always reads lower). If the next 4 are still as high, the skip did not hold and the display
+  rule switches itself off for 5 minutes (a generation switch does not switch it back on), so a
+  state it cannot mend costs one left-out frame per 5 minutes. For this the output thread asks for
+  the shown present around every wait and present whenever frames are generated (the refresh rate
+  comes from `MonitorRefreshHz`, read once a second after the presents). NOT confirmed on the real
+  state: it has not come back since the rule was built (9 console-on runs, one with three self-tests
+  running beside the live check), so whether one refresh without a present drains the compositor is
+  unknown; the traces cannot tell a backlog from a pipeline that is one frame longer for another
+  reason.
 - `StatsSnapshot::generation_skips` counts the frames left out (with counts per rule and of skips
   that did not hold); the live check and the self-test print them as the `catch-up:` line. Judged:
   the live check's mean pickup to screen (at most 58 ms, and at most 3 refreshes plus 5 ms over at
   least one drift cycle), the self-test's median lag (below the catch-up limit), and in both the
-  median time from a real present's end to the screen (below 2.5 refreshes).
+  median time from a real present's end to the screen (below 2.5 refreshes). That last line can
+  fail from the compositor's side with no defect in the program (the state above, if a skip does
+  not mend it); the delay is then really too high.
 - Pacing trace (plan 6): while display timing is on, the output thread keeps a record per source
   frame (pickup, popped, acquired, and for each present the wait, its end, its count and its screen
   time). The live check writes it as `<report>.pace.csv` and prints `pace:` summary lines; the
@@ -390,8 +397,9 @@ How frames are returned:
     screen 46.3 ms, 0 in-between frames left out in the 60 s (3 at the start), jitter 0.39 ms on
     the screen, 0 dropped; 60 s Auto: 46.4 ms, 1 left out; 30 s Off: 26.2 ms. Console on, a MiSTer
     game (`mister-*`, final rules): Always 60 s 46.0 ms, 240 s 45.98 ms, 150 s with three self-tests
-    running beside it 46.09 ms, 45 s 46.7 and 47.0 ms; Auto 60 s 46.08 ms, 45 s 47.4 ms; all PASS,
-    0 dropped, 0 or 1 frames left out in the measured time; Off 60 s 26.47 ms. About 20 ms added
+    running beside it 46.09 ms, 45 s 46.7 and 47.0 ms; Auto 60 s 46.08 ms, 45 s 47.4 ms; on the final
+    build (`final-*`) Always 60 s 45.83 ms, Auto 60 s 45.85 ms, Off 60 s 26.13 ms; all PASS,
+    0 dropped, 0 or 1 frames left out in the measured time; Off 60 s 26.47 ms before. About 20 ms added
     (target: at most 33). The two console-on runs before the display rule (`mister-always-1`,
     `mister-auto-1`): 60.5 and 63.2 ms, FAIL: the compositor held one frame more (see the display
     rule above; not seen again, the rule not confirmed). `mister-always-1` also failed "the
@@ -400,8 +408,10 @@ How frames are returned:
     below twice the capture rate (the 12 ms rule will leave out most in-between frames there), GPU
     load from other programs beyond the self-tests. Where the source is faster than half the
     monitor's rate, an in-between frame has to be left out regularly (not seen here: this card is
-    slower by 0.57 ms per second). With the console on, capture intervals of 25.0 and 41.7 ms come
-    in pairs now and then; they caused no frame to be left out. The history before the fix follows.
+    slower by 0.57 ms per second). With the console on, the engine picks single frames up 8.3 ms
+    off its rhythm now and then (pickup intervals of 25.0 and 41.7 ms in pairs; the card's own
+    timestamps stay 33.3 ms apart); in `mister-always-1` one such pair was followed by waits of 9.6 to 9.9 ms and one frame
+    left out, which brought the delay back. The history before the fix follows.
   - Delay before plan 6, NOT at the spec's target: pickup to screen for real frames was 58.6, 67.6, 68.6 and 81.5
     ms with generation, 26.3 ms without: 32 to 55 ms added (target: at most 33). The state differs
     from run to run and stays: twice the capture rate equals the monitor's rate, so a slot lost once
