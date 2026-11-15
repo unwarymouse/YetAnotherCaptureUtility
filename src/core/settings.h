@@ -33,6 +33,7 @@ struct Settings {
 	// Frame generation (core/framegen.h) and the manual audio sync correction in milliseconds (positive
 	// delays the sound), -1000 to 1000.
 	FrameGenMode framegen_mode = FrameGenMode::Off;
+	bool framegen_vsync_notice_shown = false; // the one-time notice that frame generation always uses VSync
 	int audio_sync_offset_ms = 0;
 	// Video: presenting with VSync (off: at once, may tear), and the pixels trimmed from each edge of the
 	// captured picture (core/crop.h), 0 to 8192 each.

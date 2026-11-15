@@ -214,6 +214,39 @@ void CheckVideoMenu(MainWindow &window)
 		RunFor(300);
 		Check(Announcements() == QStringList({QStringLiteral("VSync on")}) && window.settings().vsync && vsync->isChecked(),
 		      "VSync on again is announced \"VSync on\" and ticks the entry and the setting");
+
+		// The one-time notice that frame generation always uses VSync. The frame generation section ran before
+		// this one and turned frame generation on, so the notice has been recorded once; the window made for a
+		// check records it instead of opening a message box.
+		const QStringList notices = window.noticesForCheck();
+		Line(QStringLiteral("notices recorded so far: %1; notice flag %2")
+			     .arg(notices.size())
+			     .arg(check::YesNo(window.settings().framegen_vsync_notice_shown)));
+		Check(notices.size() == 1 && notices.first().contains(QStringLiteral("Frame generation always presents with VSync")) &&
+			      window.settings().framegen_vsync_notice_shown,
+		      "the notice that frame generation uses VSync was recorded once and its flag is set");
+		QAction *always = window.findChild<QAction *>(QStringLiteral("frameGen2"));
+		QAction *gen_off = window.findChild<QAction *>(QStringLiteral("frameGen0"));
+		Check(always && gen_off, "the Frame Generation entries frameGen2 and frameGen0 exist");
+		if (always && gen_off) {
+			always->trigger();
+			Announcements().clear();
+			vsync->trigger();
+			RunFor(300);
+			Line(QStringLiteral("VSync off with frame generation Always x2: announced \"%1\", notices %2")
+				     .arg(Announcements().join(QStringLiteral(" | ")))
+				     .arg(window.noticesForCheck().size()));
+			Check(Announcements() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync,
+			      "VSync off with frame generation on is announced \"VSync off\"");
+			Check(window.noticesForCheck().size() == 1, "the notice is shown once only");
+			Announcements().clear();
+			vsync->trigger();
+			RunFor(300);
+			Check(Announcements() == QStringList({QStringLiteral("VSync on")}) && window.settings().vsync,
+			      "VSync on again with frame generation on is announced \"VSync on\"");
+			gen_off->trigger();
+			RunFor(300);
+		}
 	}
 
 	// The Crop dialog, built as the window builds it and inspected without exec() or activation.
@@ -345,6 +378,24 @@ void CheckVideoMenu(MainWindow &window)
 		const int white_cropped = WhiteInLowerQuarter(window);
 		Line(QStringLiteral("white pixels in the lower quarter of the cropped picture: %1").arg(white_cropped));
 		Check(white_cropped == 0, "with the lower half cropped away no white pixel is in the presented picture's lower quarter");
+
+		// Four different values: each lands in its own member through the window.
+		Crop four;
+		four.left = 2;
+		four.top = 4;
+		four.right = 6;
+		four.bottom = 8;
+		Announcements().clear();
+		window.applyCropForCheck(four);
+		RunFor(300);
+		Line(QStringLiteral("Crop left 2, top 4, right 6, bottom 8: announced \"%1\"").arg(Announcements().join(QStringLiteral(" | "))));
+		Check(window.settings().crop_left == 2 && window.settings().crop_top == 4 && window.settings().crop_right == 6 &&
+			      window.settings().crop_bottom == 8,
+		      "the settings hold four different crop values, each in its own member");
+		Check(window.crop().left == 2 && window.crop().top == 4 && window.crop().right == 6 && window.crop().bottom == 8,
+		      "the window's crop holds the same four values by member");
+		Check(Announcements() == QStringList({QStringLiteral("Crop top 4, bottom 8, left 2, right 6")}),
+		      "the four values are announced \"Crop top 4, bottom 8, left 2, right 6\"");
 
 		Announcements().clear();
 		window.applyCropForCheck(Crop{});

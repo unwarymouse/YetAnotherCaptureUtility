@@ -453,9 +453,13 @@ void OutputStage::run()
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
 		for (uint32_t index = 0; index < shown && running_; ++index) {
 			const uint64_t present_start_ns = NowNs();
-			// Frame generation needs the wait whatever the VSync choice: the pair is paced by it.
+			// The wait is never skipped, whatever the VSync choice. The frame-latency object is a semaphore:
+			// every completed present releases one signal and every wait consumes one. A present without a
+			// wait leaves a signal behind, and from then on every wait returns at once, so the two presents
+			// of a generated pair would be queued back to back. With VSync off the wait costs nothing, as it
+			// returns at once whenever the previous frame has been taken.
 			const bool vsync = vsync_ || shown > 1;
-			if (vsync && !presenter_->waitForPace(100)) {
+			if (!presenter_->waitForPace(100)) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				stats_.onPaceTimeout();
 			}

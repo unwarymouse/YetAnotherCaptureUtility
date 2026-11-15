@@ -360,22 +360,36 @@ void CheckCropAndVsync(OutputStage &stage)
 	      "a crop larger than the picture leaves a picture and no error");
 
 	// The upper half cropped away: the lower half, with the white bar, is stretched over the back buffer. A source
-	// row y in 180..359 lands at about (y - 180) * 2, so the bar covers the whole picture height.
+	// row y in 180..359 lands at about (y - 180) * 2, so the bar covers the whole picture height. Source row 180,
+	// the bar's first row, lands in row 0; with the crop ignored row 0 would show the background only, and row 180
+	// holds the bar either way. A frame in which the moving bar is cut by the picture's edge is replaced, at most
+	// three captures.
 	stage.setCrop(Crop{0, 180, 0, 0});
 	stage.setKeepAspect(false);
 	PumpFor(300);
-	Picture lower;
-	const bool lower_captured = CapturePicture(stage, &lower) && lower.width == 640 && lower.height == 360;
-	const uint32_t lower_row = lower.height / 2; // source row 270
+	bool lower_captured = false;
+	uint32_t lower_row = 0, lower_white_top = 0, lower_white_mid = 0;
+	for (int attempt = 0; attempt < 3; ++attempt) {
+		Picture lower;
+		lower_captured = CapturePicture(stage, &lower) && lower.width == 640 && lower.height == 360;
+		if (!lower_captured)
+			break;
+		lower_row = lower.height / 2; // source row 270
+		lower_white_top = WhiteInRow(lower, 0);
+		lower_white_mid = WhiteInRow(lower, lower_row);
+		if (lower_white_top > 0 && lower_white_mid > 0)
+			break;
+	}
 	if (lower_captured) {
-		std::snprintf(line, sizeof(line), "upper half cropped away, keep-aspect off: row %u has %u white pixels",
-			      lower_row, WhiteInRow(lower, lower_row));
+		std::snprintf(line, sizeof(line),
+			      "upper half cropped away, keep-aspect off: row 0 has %u white pixels, row %u has %u",
+			      lower_white_top, lower_row, lower_white_mid);
 		Line(line);
 	} else {
 		Line("upper half cropped away: no 640x360 frame was captured within 2 seconds");
 	}
-	Check(lower_captured && WhiteInRow(lower, lower_row) > 0,
-	      "with the upper half cropped away, the white bar is still in the picture");
+	Check(lower_captured && lower_white_top > 0 && lower_white_mid > 0,
+	      "with the upper half cropped away, the white bar is still in the picture, from its first row at the top");
 
 	// No crop again: the white bar is back (a frame with the bar cut by the right edge is replaced, at most three).
 	stage.setCrop(Crop{});
@@ -734,6 +748,12 @@ int RunSelfTest(const std::string &report_path)
 				      (unsigned long long)(fg_after.generated - fg_before.generated),
 				      (unsigned long long)(fg_after.presented - fg_before.presented), fg_after.generate_ms,
 				      fg_after.added_delay_ms, fg_after.jitter_ms);
+			Line(line);
+			std::snprintf(line, sizeof(line),
+				      "the two presents of a pair are %.2f ms apart in the mean; under 1 ms would mean the wait "
+				      "before the second one returns at once (a frame-latency signal left over, for example by a "
+				      "present without a wait)",
+				      fg_after.added_delay_ms);
 			Line(line);
 			DisplayLine("the last 3 seconds with frame generation", fg_after);
 		} else {

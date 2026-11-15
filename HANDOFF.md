@@ -18,8 +18,9 @@ apart. What is open is the added delay (32 to 55 ms against a target of 33), see
 
 Plan 4 (Video menu, crop, VSync) is built on the branch `plan-4-video-menu`, not merged: a top-level
 Video menu with Frame Generation and Keep Aspect Ratio (moved from View), VSync and Crop.... The
-unit, selftest, ui and frc checks pass on the test pattern; nothing of it was run on the real card or
-heard through a screen reader (owner's steps 27 to 30).
+unit, selftest, ui and frc checks pass on the test pattern. The live check was run on the real card
+with plan 4's build (frame generation off, always and auto, on a MiSTer picture), but the crop and VSync
+off were not tried on the card and nothing was tried with a screen reader (owner's steps 27 to 30).
 
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
@@ -64,8 +65,8 @@ fail with it. Find the cause before the next plan relies on these checks.
 - Video menu, crop and VSync (plan 4): the menu bar reads File, View, Video, Audio, Help; the Video
   menu's title is `Vi&deo` (Alt+D; Alt+V stays View) and holds, in order, Frame &Generation (submenu,
   `frameGen`), &Keep Aspect Ratio (`keepAspect`), &VSync (`vsync`, ticked by default) and &Crop...
-  (`crop`); the menu is `videoMenu`. Keys in `yavcu.ini` section `[video]`: `vsync` (yes/no, default
-  yes) and `crop_top`, `crop_bottom`, `crop_left`, `crop_right` (0 to 8192, default 0);
+  (`crop`); the menu is `videoMenu`. Keys in `yavcu.ini` section `[video]`: `vsync` (true or false,
+  default true; the reader also takes yes and no) and `crop_top`, `crop_bottom`, `crop_left`, `crop_right` (0 to 8192, default 0);
   `view.keep_aspect` and `framegen.mode` keep their keys. Announcements: "VSync on", "VSync off",
   "Crop top N, bottom N, left N, right N" and "Crop off" (all four 0). Crop is applied at
   presentation: the presenter draws the sub-rectangle of the frame (and of the in-between frame),
@@ -75,8 +76,13 @@ fail with it. Find the cause before the next plan relies on these checks.
   so a saved crop survives a change of resolution. The Crop dialog (Top, Bottom, Left, Right in
   steps of 2 with " px", Reset (access key S), OK, Cancel; the hint names the captured size and is
   the dialog's description) is built like the Capture Device dialog. VSync off presents at once
-  (`Present(0)`, with the tearing flag when the system allows it) and may tear; frame generation always
-  uses VSync, whatever the entry says (the entry keeps its state; its status tip says so). Checks:
+  (`Present(0)`, with the tearing flag when the system allows it) and may tear; the wait on the
+  frame-latency object before each present stays (it returns at once when the previous frame was
+  taken), because skipping it leaves signals behind and every later wait then returns at once; frame generation always
+  uses VSync, whatever the entry says (the entry keeps its state; its status tip says so). The first time frame generation is
+  turned on in the menu (or VSync is turned off while it is on) a message box titled "Frame generation and
+  VSync" says so once; `[framegen] vsync_notice_shown` (true or false) remembers it, and the window made
+  for a check records the text (`noticesForCheck()`) instead of opening the box. Checks:
   unit tests for the crop arithmetic and the settings keys; the self-test's crop and VSync section
   (crop of the lower half leaves no white bar in the presented picture, VSync off keeps frames
   flowing with none dropped); the Video section of `--ui-check` (menu order and entries, unique
@@ -449,14 +455,15 @@ In this order; each line names the keys. Have NVDA running.
 26. With AMD's driver absent, or if the generator fails: a message and `Frame gen: failed` (cannot be
     produced here, not tested).
 
-27. Plan 4: press Alt+D: the Video menu opens and you hear its four entries (Frame Generation,
-    Keep Aspect Ratio, VSync, Crop...). Alt+V still opens View, which no longer has Frame Generation
+27. Plan 4: press Alt+D: the Video menu opens on Frame Generation; arrow down through its four
+    entries (Frame Generation, Keep Aspect Ratio, VSync, Crop...). Alt+V still opens View, which no longer has Frame Generation
     or Keep Aspect Ratio.
-28. VSync: press Alt+D, then V: you hear "VSync off"; the same keys again: "VSync on". With it off
+28. VSync: first Alt+D, G, O (Frame Generation Off). Then Alt+D, V: you hear "VSync off"; the same
+    keys again: "VSync on". With it off
     the picture still flows; say whether tearing is seen on the console picture (not provable by a
     check).
 29. Crop: press Alt+D, then C: the Crop dialog opens and the screen reader reads the picture's
-    size. Press Alt+L and type a value, Alt+R and type a value, then Enter: you hear "Crop top 0,
+    size (the dialog's description; say whether your screen reader reads it). Press Alt+L and type a value, Alt+R and type a value, then Enter: you hear "Crop top 0,
     bottom 0, left N, right N" and the bars are gone. (The MiSTer game captured on 2026-11-15 had black bars of about 255 pixels left
     and right in its 1920 x 1080 picture, measured in the live check's saved picture: 256 and 256
     should remove them; an exact 4:3 picture would have 240.) Close
@@ -465,6 +472,9 @@ In this order; each line names the keys. Have NVDA running.
 30. In the Crop dialog: Tab goes Top, Bottom, Left, Right, Reset, OK, Cancel; the access keys Alt+T,
     Alt+B, Alt+L, Alt+R, Alt+S work; the screen reader reads each field's name ("Crop top in pixels"
     and so on) and the picture size when the dialog opens; Esc cancels. Both themes.
+31. Choosing Video > Frame Generation > Auto or Always x2 for the first time opens a message box titled
+    "Frame generation and VSync" once; press Enter to close it; it does not come back (if your
+    yavcu.ini already has frame generation on, it appears the first time you turn VSync off instead).
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is

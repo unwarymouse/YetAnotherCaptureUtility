@@ -313,6 +313,7 @@ TEST(settings_legacy_json_that_is_missing_or_invalid_gives_false_and_defaults)
 TEST(settings_framegen_and_sync_offset_default_to_off_and_zero)
 {
 	CHECK(Settings{}.framegen_mode == yavcu::FrameGenMode::Off);
+	CHECK_EQ(Settings{}.framegen_vsync_notice_shown, false);
 	CHECK_EQ(Settings{}.audio_sync_offset_ms, 0);
 }
 
@@ -323,10 +324,11 @@ TEST(settings_framegen_and_sync_offset_round_trip)
 	const QString path = dir.filePath("yavcu.ini");
 	Settings a;
 	a.framegen_mode = yavcu::FrameGenMode::Auto;
+	a.framegen_vsync_notice_shown = true;
 	a.audio_sync_offset_ms = -35;
 	CHECK(SaveSettings(path, a));
 	const QByteArray text = ReadBytes(path);
-	CHECK(text.contains("[framegen]\nmode=auto\n"));
+	CHECK(text.contains("[framegen]\nmode=auto\nvsync_notice_shown=true\n"));
 	CHECK(text.contains("sync_offset_ms=-35\n"));
 	Settings b;
 	QStringList warnings;

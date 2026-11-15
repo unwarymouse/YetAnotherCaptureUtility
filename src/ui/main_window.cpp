@@ -104,7 +104,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	  settings_(settings),
 	  settings_path_(settings_path),
 	  data_folder_(data_folder),
-	  test_pattern_(test_pattern)
+	  test_pattern_(test_pattern),
+	  checks_only_(show_without_activating)
 {
 	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
 	// Qt reads this when it creates the native window, which happens below (the output stage needs the
@@ -323,6 +324,8 @@ void MainWindow::buildMenus()
 				 : mode == FrameGenMode::Auto  ? tr("Frame generation automatic")
 							       : tr("Frame generation always x2"));
 			scheduleSave();
+			if (mode != FrameGenMode::Off)
+				showFrameGenVsyncNoticeOnce();
 		});
 	}
 
@@ -346,6 +349,8 @@ void MainWindow::buildMenus()
 		stage_->setVsync(on);
 		feedback(on ? tr("VSync on") : tr("VSync off"));
 		scheduleSave();
+		if (!on && settings_.framegen_mode != FrameGenMode::Off)
+			showFrameGenVsyncNoticeOnce();
 	});
 
 	QAction *crop_action = video->addAction(tr("&Crop..."));
@@ -1121,6 +1126,22 @@ qint64 MainWindow::firstPictureMs() const
 uint64_t MainWindow::captureIntervalNs() const
 {
 	return stage_ok_ ? stage_->captureIntervalNs() : 0;
+}
+
+void MainWindow::showFrameGenVsyncNoticeOnce()
+{
+	if (settings_.framegen_vsync_notice_shown)
+		return;
+	settings_.framegen_vsync_notice_shown = true;
+	scheduleSave();
+	const QString title = tr("Frame generation and VSync");
+	const QString text = tr("Frame generation always presents with VSync, so that its frames are evenly spaced. "
+				"While frame generation is on, turning VSync off in the Video menu does not change the picture.\n\n"
+				"This message is shown once.");
+	if (checks_only_)
+		notices_for_check_ << text;
+	else
+		QMessageBox::information(this, title, text);
 }
 
 void MainWindow::scheduleSave()

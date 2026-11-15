@@ -7,7 +7,7 @@ Date: 2026-11-15. Asked for by the owner: "put in a video menu with related vide
 - Video holds, in this order:
   1. **Frame Generation** submenu (Off, Auto, Always x2), moved from View unchanged.
   2. **Keep Aspect Ratio**, moved from View unchanged.
-  3. **VSync** (new, ticked by default). Unticked, the picture is presented at once and may tear; the delay to the screen is shorter. While frame generation is active VSync is always used (the two frames of a pair must be one refresh apart); the menu item keeps its state and says so in its status tip.
+  3. **VSync** (new, ticked by default). Unticked, the picture is presented at once and may tear; the delay to the screen is shorter. While frame generation is active VSync is always used (the two frames of a pair must be one refresh apart); the menu item keeps its state. The first time frame generation is turned on (or VSync is turned off while it is on) a message box says once that frame generation always uses VSync (`[framegen] vsync_notice_shown` remembers it); the status tip of the item says so too.
   4. **Crop...** (new): a dialog with four number fields, Top, Bottom, Left, Right, in pixels of the captured picture, and Reset, OK and Cancel. It trims the edges before the picture is fitted into the window, for black bars or a border in the console's picture.
 - View keeps the window's own things: Fullscreen, Always on Top, the three Zoom entries, Show Status Bar, Dark Mode, Preferred Display, Announce Status.
 - Every new entry has an access key that is unique in its menu, is announced when changed ("VSync on", "VSync off", "Crop top 0, bottom 140, left 0, right 0", "Crop off"), and is saved in `yavcu.ini`.
@@ -31,8 +31,8 @@ Date: 2026-11-15. Asked for by the owner: "put in a video menu with related vide
 - The dialog follows the existing dialogs: labels with mnemonics, accessible names, tab order in visual order, the first field focused, Enter accepts, Esc cancels, both themes. Field range 0 to 8192, step 2.
 
 ## VSync
-- Setting: `[video] vsync`, yes or no, default yes.
-- Off: `Present(0)` with `DXGI_PRESENT_ALLOW_TEARING` when the system supports tearing (the swap chain already has the flag), and no wait on the frame-latency object. On, or frame generation active: as today.
+- Setting: `[video] vsync`, true or false (yes and no are read too), default true.
+- Off: `Present(0)` with `DXGI_PRESENT_ALLOW_TEARING` when the system supports tearing (the swap chain already has the flag). The wait on the frame-latency object before each present stays (it returns at once when the previous frame was taken), because skipping it unbalances the frame-latency object: every present that skips the wait leaves a signal behind and every later wait then returns at once. On, or frame generation active: as today.
 
 ## Not in this piece
 Scaling filters, HDR, preferred GPU, adaptive frame generation, multipliers above 2, max frame latency, VSync divisors. The delay of frame generation (HANDOFF, next plans 0) is its own plan and needs the console on.

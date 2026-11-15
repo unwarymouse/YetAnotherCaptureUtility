@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <vector>
 #include "app/foreground_watch.h"
+#include "core/crop.h"
 #include "core/geometry.h"
 #include "ui/main_window.h"
 
@@ -196,11 +197,14 @@ void CheckPresentedPicture(MainWindow &window, const QString &png_path, const QS
 	const QImage image(bgra.data(), (int)width, (int)height, (int)width * 4, QImage::Format_RGB32);
 	const bool saved = image.save(png_path, "PNG");
 
-	// The picture area: where the source picture is drawn inside the back buffer (without the bars).
+	// The picture area: where the source picture is drawn inside the back buffer (without the bars). It is the
+	// cropped size that is fitted, so a check run with a crop judges the picture and not the bars.
 	const QSize source = window.sourceSize();
 	yavcu::Rect area = {0, 0, (int)width, (int)height};
-	if (source.width() > 0 && source.height() > 0)
-		area = yavcu::FitRect(source.width(), source.height(), (int)width, (int)height, window.settings().keep_aspect);
+	if (source.width() > 0 && source.height() > 0) {
+		const yavcu::Size shown = yavcu::CroppedSize(window.crop(), source.width(), source.height());
+		area = yavcu::FitRect(shown.w, shown.h, (int)width, (int)height, window.settings().keep_aspect);
+	}
 	double sum = 0.0;
 	quint64 count = 0;
 	bool one_colour = true;

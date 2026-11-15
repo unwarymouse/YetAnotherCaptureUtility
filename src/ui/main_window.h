@@ -42,6 +42,9 @@ public:
 	yavcu::StatsSnapshot stats() const;
 	const yavcu::Settings &settings() const { return settings_; }
 	QString statusAnnouncement() const; // what View > Announce Status says
+	// The texts of the notices that a window made for a check would have shown in a message box; in that
+	// mode no box is opened (it would block the check and take the keyboard focus).
+	QStringList noticesForCheck() const { return notices_for_check_; }
 	// Restarts the current capture as a plain restart: nothing is announced as a device change, and
 	// the result is "Picture shown" or the "No picture" message, as after the first start.
 	void restartCaptureForCheck();
@@ -130,6 +133,8 @@ private:
 	// entry).
 	bool menuInUse() const;
 	void scheduleSave();
+	// Tells the owner once that frame generation always presents with VSync. Called from menu choices only.
+	void showFrameGenVsyncNoticeOnce();
 	void saveNow();
 	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
 	void announceAlways(const QString &text); // asked for by the user: spoken even when it repeats
@@ -148,6 +153,8 @@ private:
 	QString settings_path_;
 	QString data_folder_;
 	bool test_pattern_ = false;
+	bool checks_only_ = false; // the constructor's show_without_activating: no message boxes
+	QStringList notices_for_check_;
 
 	std::unique_ptr<yavcu::OutputStage> stage_;
 	bool stage_ok_ = false;
