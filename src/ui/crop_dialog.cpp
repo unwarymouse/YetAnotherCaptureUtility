@@ -41,9 +41,13 @@ CropDialog::CropDialog(const yavcu::Crop &current, QSize source, QWidget *parent
 	hint->setObjectName(QStringLiteral("cropHint"));
 	hint->setWordWrap(true);
 	layout->addWidget(hint);
+	// The hint is no control and gets no focus: as the dialog's description a screen reader reads it when
+	// the dialog opens.
+	setAccessibleDescription(hint->text());
 
 	QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-	QPushButton *reset = buttons->addButton(tr("&Reset"), QDialogButtonBox::ResetRole);
+	// "Re&set": R is the Right field's key.
+	QPushButton *reset = buttons->addButton(tr("Re&set"), QDialogButtonBox::ResetRole);
 	reset->setObjectName(QStringLiteral("cropReset"));
 	reset->setAccessibleName(tr("Reset all four crop values to 0"));
 	connect(reset, &QPushButton::clicked, this, [this] {
