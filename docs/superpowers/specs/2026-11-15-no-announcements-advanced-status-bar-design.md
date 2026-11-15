@@ -7,7 +7,7 @@ Date: 2026-11-15. Two requests of the owner, in their words: "the app doesn't ne
 ### What changes for the owner
 - The program no longer sends anything to a screen reader to be spoken. Nothing is said when a picture appears, a setting changes, the capture device changes, the signal is lost, the zoom changes, or Windows high contrast changes.
 - View > Announce Status and its F10 shortcut are gone. F10 has no meaning of its own in the program any more.
-- What told the owner about a change by voice now tells it on the status bar, as text, for 3 seconds: every message that was announced and was not already visible somewhere becomes a status bar message. Messages that are already on the screen as the capture message page ("Starting the capture...", "No picture ...", "Capture signal lost") are simply no longer spoken.
+- What told the owner about a change by voice now tells it on the status bar, as text, for 3 seconds: every message that was announced and was not already visible somewhere becomes a status bar message. Messages that are already on the screen as the capture message page ("Starting the capture...", "No picture ...") are simply no longer spoken. "Capture signal lost" is not one of them: when the signal is lost the last picture stays and only the capture field of the status bar reads "no signal", so "Capture signal lost" is a status bar message now (as built).
 - In fullscreen the status bar is hidden, so these messages are not visible there (before, they were spoken). This is a known limit; an on-picture display is a later piece.
 - Unchanged: keyboard access, access keys, the names and descriptions on controls, the one-time message box about frame generation and VSync, the dialog texts.
 

@@ -195,18 +195,28 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	// frames of the old capture were still presented just after the restart.
 	window.clearMessagesForCheck();
 	window.restartCaptureForCheck();
+	const QString starting_text = message ? message->text() : QString();
+	Line(QStringLiteral("message label right after the restart from the message page: \"%1\"").arg(starting_text));
+	Check(starting_text == QStringLiteral("Starting the capture..."),
+	      "a restart from the message page shows \"Starting the capture...\" at once");
 	RunFor(100);
 	engine.clearCapture(); // the new capture is gone: no frame can come
 	RunFor(3500);
 	const QString dead_page = current_page();
 	const QString dead_text = message ? message->text() : QString();
-	const bool dead_shown = message && message->isVisible() && message->text() == dead_text;
-	Line(QStringLiteral("restart without frames: current page %1, message \"%2\", label visible %3")
+	// The text the program builds for the device the check runs on (the test pattern).
+	const QString expected_dead_text =
+		QStringLiteral("No picture from YAVCU test pattern.\n"
+			       "The device may be missing, in use by another program (such as OBS), "
+			       "or have no signal.\nChoose File > Capture Device to try again.");
+	const bool dead_shown = message && message->isVisible() && message->text() == expected_dead_text;
+	Line(QStringLiteral("restart without frames: current page %1, message \"%2\", label visible with the expected text %3")
 		     .arg(dead_page, QString(dead_text).replace(QLatin1Char('\n'), QLatin1Char(' ')),
 			  dead_shown ? QStringLiteral("yes") : QStringLiteral("no")));
 	Check(dead_page == QStringLiteral("captureMessage") && dead_text.startsWith(QStringLiteral("No picture from")),
 	      "a restart that delivers no frame shows \"No picture from ...\"");
-	Check(dead_shown, "the \"No picture from ...\" message is the visible text of the message label");
+	Check(dead_shown, "the message label is visible and shows \"No picture from YAVCU test pattern.\" with the "
+			  "usual explanation");
 	Line(QStringLiteral("focus on the message page: %1").arg(FocusName(window)));
 	Check(message && window.focusWidget() == message,
 	      "the message label has the keyboard focus while the message page is shown");
@@ -227,7 +237,11 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	{
 		window.menuBar()->setFocus();
 		const bool menu_focused = window.focusWidget() == window.menuBar() && !window.menuBar()->activeAction();
-		window.restartCaptureForCheck(); // the message page shows "Starting the capture..."
+		window.restartCaptureForCheck();
+		const QString menu_start_text = message ? message->text() : QString();
+		Line(QStringLiteral("message label right after the restart with the menu bar focused: \"%1\"").arg(menu_start_text));
+		Check(menu_start_text == QStringLiteral("Starting the capture..."),
+		      "a restart with the menu bar focused shows \"Starting the capture...\" at once");
 		RunFor(100);
 		engine.clearCapture();
 		RunFor(300);
@@ -248,6 +262,10 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	// result again, and it must be shown again. No device change may be shown on the status bar.
 	window.clearMessagesForCheck();
 	window.restartAsDeviceChangeForCheck();
+	const QString retry_start_text = message ? message->text() : QString();
+	Line(QStringLiteral("message label right after the retry of the dead device: \"%1\"").arg(retry_start_text));
+	Check(retry_start_text == QStringLiteral("Starting the capture..."),
+	      "a retry of the dead device shows \"Starting the capture...\" at once");
 	RunFor(100);
 	engine.clearCapture();
 	RunFor(3500);
@@ -264,6 +282,10 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	window.clearMessagesForCheck();
 	const quint64 presented_before_restart = window.stats().presented;
 	window.restartCaptureForCheck();
+	const QString second_start_text = message ? message->text() : QString();
+	Line(QStringLiteral("message label right after the restart that brings the picture back: \"%1\"").arg(second_start_text));
+	Check(second_start_text == QStringLiteral("Starting the capture..."),
+	      "a restart from the message page that brings the picture back shows \"Starting the capture...\" at once");
 	RunFor(2000);
 	const quint64 after_restart = window.stats().presented - presented_before_restart;
 	const QString live_page = current_page();
@@ -302,6 +324,10 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	RunFor(3500);
 	window.clearMessagesForCheck();
 	window.restartAsDeviceChangeForCheck();
+	const QString change_start_text = message ? message->text() : QString();
+	Line(QStringLiteral("message label right after the device change from the message: \"%1\"").arg(change_start_text));
+	Check(change_start_text == QStringLiteral("Starting the capture..."),
+	      "a device change from the message page shows \"Starting the capture...\" at once");
 	RunFor(2000);
 	Line(QStringLiteral("device change from the message: current page %1, status bar messages: %2")
 		     .arg(current_page(), window.messagesForCheck().join(" | ")));

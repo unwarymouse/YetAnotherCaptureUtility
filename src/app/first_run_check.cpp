@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/first_run_check.h"
+#include <QAccessible>
 #include <QAction>
 #include <QApplication>
 #include <QDir>
@@ -294,7 +295,9 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	PrintLoss(QStringLiteral("run 5"), fifth);
 
 	Keep(settings_path, report_path + QStringLiteral(".settings.ini"));
-	Line(QStringLiteral("announcement events during the check: %1").arg(check::AnnouncementEvents()));
+	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")
+		     .arg(check::AnnouncementEvents())
+		     .arg(check::YesNo(QAccessible::isActive())));
 	Check(check::AnnouncementEvents() == 0, "the program sent no announcement to a screen reader");
 	check::RunFor(100); // deliver the last foreground events
 	check::CheckForeground(foreground_watch);

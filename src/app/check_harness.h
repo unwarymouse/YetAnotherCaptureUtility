@@ -28,8 +28,9 @@ void RunFor(int ms); // runs the event loop for ms
 QString RectText(const QRect &r); // "WxH at (x,y)"
 QString YesNo(bool value);
 
-// The number of QAccessible::Announcement events seen since Open. The program sends none; the counter
-// holds any that slips through back from the platform. Started by Open, stopped by Finish.
+// The number of QAccessible::Announcement events seen since Open. Between Open and Finish every
+// accessibility announcement event is counted and not passed on to the platform, so one that slipped
+// through is counted, not spoken; other events are passed on unchanged.
 int AnnouncementEvents();
 
 // "loss<label>: N handed off, N presented, N dropped by the output, N skipped, N late, N upstream gaps"

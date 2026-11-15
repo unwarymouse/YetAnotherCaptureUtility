@@ -375,7 +375,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live)
 		uicheck::CheckOffScreenGeometry(engine, settings, temp.path(), default_frame);
 
-	Line(QStringLiteral("announcement events during the check: %1").arg(check::AnnouncementEvents()));
+	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")
+		     .arg(check::AnnouncementEvents())
+		     .arg(check::YesNo(QAccessible::isActive())));
 	Check(check::AnnouncementEvents() == 0, "the program sent no announcement to a screen reader");
 
 	RunFor(100); // deliver the last foreground events

@@ -383,7 +383,8 @@ How frames are returned:
   `C:\ProgramData\obs-studio-hook`) and `rtmp-services` (it contacts obsproject.com); no third-party
   plugins. The hook folder was restored on 2026-11-14 and is hash-identical to the installed OBS's.
 - Theme: under Windows high contrast NVDA reads "Dark Mode, unavailable" without the reason (Qt 6.11
-  menu items expose no description); the reason is shown only in the status bar message of the change. The
+  menu items expose no description); the reason is shown in the status bar message of the change and as the tooltip of the disabled
+  View > Dark Mode entry. The
   light theme's disabled rate list in the Capture Device dialog is 4.32 to 1 (disabled controls are
   exempt; printed only). The dark push button's focus outline on its body is 3.29 to 1 (passes 3 to
   1 narrowly). The active window's title bar after a theme switch is checked only by the owner's
@@ -395,6 +396,9 @@ How frames are returned:
   (the owner's first start), and the Capture Device dialog's OK was never pressed on the card by a
   check (the restart path it uses was).
 - Proven by reading only: the popup branch of the menu focus rule.
+- The hint "Fullscreen on. Escape leaves fullscreen." is shown on the status bar, which is hidden in
+  fullscreen, so nobody sees it any more (it used to be spoken). Escape and F11 still leave
+  fullscreen; an on-picture display is a later piece.
 - AMD frame rate conversion: the motion limit and the frame quality on real video are not
   determined (synthetic bar only); which adapter AMF picked for its own devices is not determined.
 
@@ -409,10 +413,10 @@ spoken; in fullscreen the status bar is hidden.
 2. With the console off or asleep the picture is the card's own "No Signal" screen: a picture the
    card sends, shown like any picture; the status bar's "no signal" appears only when the card stops
    delivering frames.
-3. Nothing is spoken by the program; the capture message page still takes the keyboard focus (its
-   label is the accessible name), so a screen reader that follows the focus reads it by itself.
-4. View has no Announce Status and F10 has no function of the program any more; say what F10 does
-   (it may open the menu bar) in a window and in fullscreen.
+3. (removed: the program no longer speaks.)
+4. View has no Announce Status. Press F10: the menu bar's first menu (File) is highlighted, as in
+   other Windows programs; the program gives F10 no meaning of its own any more. In fullscreen, where
+   the menu bar is hidden, nothing visible happens.
 5. F11, Escape; Alt+Enter, Alt+Enter; double-click the picture, Escape.
 6. Alt+1, Alt+2, Alt+3: the window size follows and stays on the screen.
 7. Ctrl+D on the real card: both devices listed, change resolution and rate on the GC573, "Device
@@ -478,8 +482,7 @@ spoken; in fullscreen the status bar is hidden.
     the viewer and start it again: the crop is kept. Alt+D, C again, then Alt+S (Reset) and Enter:
     the status bar shows "Crop off".
 30. In the Crop dialog: Tab goes Top, Bottom, Left, Right, Reset, OK, Cancel; the access keys Alt+T,
-    Alt+B, Alt+L, Alt+R, Alt+S work; each field has its accessible name ("Crop top in pixels"
-    and so on) and the dialog shows the picture size; Esc cancels. Both themes.
+    Alt+B, Alt+L, Alt+R, Alt+S work; the dialog shows the picture size; Esc cancels. Both themes.
 31. Choosing Video > Frame Generation > Auto or Always x2 for the first time opens a message box titled
     "Frame generation and VSync" once; press Enter to close it; it does not come back (if your
     yavcu.ini already has frame generation on, it appears the first time you turn VSync off instead).
