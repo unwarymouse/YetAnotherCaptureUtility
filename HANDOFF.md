@@ -1,8 +1,10 @@
 # YAVCU handoff
 
-State at the end of plan 1: merged into `master` on 2026-11-14 (the branch
-`plan-1-foundations-viewer` is deleted), program at c7d7f90, real-card runs of 2026-11-14 recorded
-in `docs/notes/live-check.md`.
+State: plan 1 is merged into `master` (2026-11-14, program at c7d7f90, real-card runs recorded in
+`docs/notes/live-check.md`). Plan 2a (settings in `yavcu.ini`, preferred display) is built on the
+branch `plan-2a-ini-display`, not merged: its first-run check passed on 2026-11-14 with runs 1 to 5
+and 2 screens connected (`build\plan2a\first-run-final.txt`, 46 checks, 0 failed). Open: the
+owner's steps 20 and 21, and the `engine` ctest entry, which fails (see "Build and run").
 
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
@@ -26,13 +28,17 @@ fail with it. Find the cause before the next plan relies on these checks.
     colours, leaves the title bar to Windows, disables View > Dark Mode (the saved setting is kept)
     and announces "Windows high contrast is on" / "off" on a change;
   - one instance at a time (a second start shows an "already running" box);
-  - settings in `%APPDATA%\YetAnotherVideoCaptureUtility` (`settings.json` with the theme as
-    `view.dark_mode`, default `true`; `yavcu.log`, the previous one kept as `yavcu.previous.log`).
+  - settings in `yavcu.ini` beside `yavcu.exe` (sections [capture], [audio], [view], [display]; a bad
+    line takes its default and the log names it; an old
+    `%APPDATA%\YetAnotherVideoCaptureUtility\settings.json` is read once when there is no
+    `yavcu.ini`); `yavcu.log` (the previous one kept as `yavcu.previous.log`) stays in
+    `%APPDATA%\YetAnotherVideoCaptureUtility`.
 - Menus and shortcuts:
   - File: Capture Device (Ctrl+D), Exit (Ctrl+Q).
   - View: Fullscreen (F11, Alt+Enter; also double-click on the picture, Escape leaves), Always on
     Top, Zoom 50 % / 100 % / 200 % (Alt+1 / Alt+2 / Alt+3), Keep Aspect Ratio, Show Status Bar,
-    Dark Mode (Ctrl+Shift+D), Announce Status (F10).
+    Dark Mode (Ctrl+Shift+D), Announce Status (F10), Preferred Display (Automatic, Display 1,
+    Display 2).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
   - Help: About.
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
@@ -42,7 +48,8 @@ fail with it. Find the cause before the next plan relies on these checks.
   - `--live-check`: the window on a real capture card (seconds to measure, part of the device
     name, optionally an fps).
   - `--first-run-check`: the normal start (`RunViewer`) twice against an empty temporary folder:
-    run 1 is a first start, run 2 must restore what run 1 saved.
+    run 1 is a first start, run 2 must restore what run 1 saved; runs 3 to 5 check the preferred
+    display (from the file, and from the menu action) and a read-only `yavcu.ini`.
   The check modes use temporary settings folders, stay muted and must not take the keyboard focus.
 - Spec: `docs/superpowers/specs/2026-11-14-yavcu-design.md`. Plan 1:
   `docs/superpowers/plans/2026-11-14-yavcu-plan-1-foundations-viewer.md`.
@@ -56,12 +63,23 @@ fail with it. Find the cause before the next plan relies on these checks.
   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-dist.ps1`.
   `scripts\env.ps1` picks the Visual Studio 2026 installation with the C++ ATL component.
 - `build.bat` runs `scripts\build.ps1`: configures and builds into `build\app`, then runs the four
-  ctest entries. On c7d7f90 (2026-11-14, `build\final-runs\build-output-final.txt`): no compiler
-  warnings at /W4, and
-  - `unit`: 87 tests, 0 failures (0.08 s);
-  - `engine`: engine check on the test pattern, PASS (10.21 s);
-  - `selftest`: 36 checks passed, `build\app\selftest-report.txt` (16.25 s);
-  - `ui`: 163 checks passed, `build\app\ui-check-report.txt` (78.71 s).
+  ctest entries (from a PowerShell prompt, `.\build.bat`). On the plan 2a branch (2026-11-14,
+  `build\plan2a\build-final.txt`): no compiler warnings at /W4, 3 of 4 entries pass:
+  - `unit`: 99 tests, 0 failures;
+  - `engine`: FAILS on "the log has no failed sound device change and no audio monitor warning or
+    error" (`audio_monitor_init_wasapi: Failed to initialize: 8889000A`; a VB-Audio CABLE device is
+    present). Not caused by plan 2a: it also failed on `master` before this work. Cause not yet
+    investigated;
+  - `selftest`: 36 checks passed, `build\app\selftest-report.txt` (16.08 s);
+  - `ui`: 163 checks passed, `build\app\ui-check-report.txt` (82.10 s).
+  The first-run check (`scripts\run-check.ps1 -Mode first-run -Report
+  build\plan2a\first-run-final.txt`): PASS, 46 checks, 2 screens connected (RTK UHD primary,
+  Paperlike103 at x=-1280, 731x585 available). Run 3 (preferred=1 from the file, then Display 2
+  chosen through the menu action) opened on the primary; run 4 (preferred=2 from the file) opened on
+  Paperlike103 with the frame inside it; run 5 (read-only `yavcu.ini`) said the settings could not
+  be saved and left the file unchanged. The check cannot exercise Display 2 on a one-screen machine.
+  The settings file is read at the start; the first save comes about 500 ms later, so an
+  unwritable folder is reported then.
 - `run.bat` starts the viewer (`dist\bin\64bit\yavcu.exe`); arguments are passed on.
 - `scripts\run-check.ps1 -Mode <selftest|ui|live|first-run> [-Seconds n] [-Device text] [-Fps n]
   [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
@@ -135,6 +153,9 @@ How frames are returned:
   2.82 ms submit twice.
 
 ## Known limits
+- Preferred display: Display 2 is the first screen in Qt's screen order that is not the primary one;
+  with three or more monitors which one that is was not checked. A window saved maximized and moved
+  by the preference was not checked (owner's step 21).
 - Not measured: the delay target on the 60 Hz monitor; every card run's window opened on the 42 Hz
   primary monitor and was not moved.
 - A 60 fps capture on a monitor slower than 60 Hz drops frames at the output by design (30 % on the
@@ -243,6 +264,14 @@ In this order; each line names the keys. Have NVDA running.
     are announced; the card's own "No Signal" screen may be shown meanwhile.
 19. If they can be produced: "No sound output device" (all output devices disabled) and "No capture
     device" (card disabled in Device Manager).
+20. First start after this version: run.bat creates yavcu.ini beside yavcu.exe and carries the old
+    settings over (device, volume, theme, window place); settings.json in %APPDATA% stays untouched.
+    Alt+V, arrow to Preferred Display: Display 2, Enter ("Preferred display 2, used at the next
+    start" is announced); close and start again: the window opens on the second monitor, at the
+    place it had. Choose Display 1: it opens on the first monitor (the 60 Hz one). Choose Automatic:
+    it opens where it was closed. With one monitor connected, Display 2 opens on the primary.
+21. A window saved maximized, with Display 2 chosen: say whether it opens maximized on Display 2
+    (not proven by any check).
 
 ## Next plans, in order
 1. Filters windows for video and audio, third-party plugin loading (`%ProgramData%\obs-studio\plugins`

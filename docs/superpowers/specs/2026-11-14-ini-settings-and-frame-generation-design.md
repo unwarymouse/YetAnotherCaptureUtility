@@ -15,25 +15,36 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
   JSON once and written to the `.ini`. The JSON file is left in place and never read again once the
   `.ini` exists.
 - Failure handling:
-  - exe folder not writable: the program runs on defaults, shows one message (status message and
-    announcement) that settings cannot be saved, and keeps running;
+  - exe folder or file not writable: the program runs on what it read (or the defaults) and keeps
+    running. The first save happens about 500 ms after the start (the debounced save at the end of the
+    window's constructor), and a failed save shows one message then ("The settings could not be
+    saved.", status message and announcement), not at the very first instant;
   - an unreadable or invalid line: that setting takes its default, the rest are kept; the log names
     the line;
   - the file is written to a temporary file and renamed, so a crash cannot leave half a file.
-- Format: plain `key=value` lines in sections (`[view]`, `[window]`, `[capture]`, `[audio]`,
-  `[display]`, `[framegen]`), readable and editable by hand.
+- Format: plain `key=value` lines in sections, readable and editable by hand. The file begins with
+  three `;` comment lines (what it is, edit only while the program is closed, what
+  `[display] preferred` means). Piece A writes `[capture]`, `[audio]`, `[view]` (the window geometry is
+  the key `window_geometry` in `[view]`, there is no `[window]` section) and `[display]`;
+  `[framegen]` comes with piece B.
 - Check modes keep using temporary settings folders (the `.ini` goes in the check's temporary folder,
   never beside the exe), so a check never touches the owner's file.
 
 ### Preferred display
-- Setting `display.preferred` = `auto` (default), `1` or `2`. Also a View menu item, "Preferred
-  Display" with Auto, Display 1, Display 2 (radio items), saved at once.
-- Display 1 is the primary monitor; Display 2 is the next monitor in Windows order. Display 3 and up
-  are not offered.
-- Rule at start: a set preference always wins over the remembered window place. The window keeps its
-  saved size and the saved offset inside that display, clamped onto it; with no saved offset it is
-  centred. If the chosen display is not connected, the primary monitor is used and the log says so.
-  `auto` keeps today's behaviour (the remembered place).
+- Setting `[display] preferred` = `0` (automatic, default), `1` or `2`. Also a View menu item,
+  "Preferred Display" with Automatic, Display 1, Display 2 (radio items), saved by the normal save
+  about 500 ms after the choice. The choice announces "Preferred display 2, used at the next start"
+  (or "Preferred display automatic"); it does not move the open window.
+- Display 1 is the primary monitor; Display 2 is the first screen in Qt's screen order that is not the
+  primary. Display 3 and up are not offered.
+- Rule at start, applied before the window is shown: a set preference always wins over the remembered
+  window place. A saved window geometry is restored, then the window is moved onto the preferred
+  display once its native window exists (`MainWindow::moveToScreen`): the frame is placed
+  absolutely, its size clamped to that display's available area, its offset kept inside the display
+  it was saved on and clamped onto the target. With no saved geometry the default size is centred on
+  that display. If Display 2 is not connected, the primary monitor is used. `0` keeps today's
+  behaviour (the remembered place). A window saved maximized keeps its state; the move acts on its
+  normal geometry.
 
 ### Tests
 - Unit: ini read/write round trip, bad lines, migration from `settings.json`, atomic write, display
