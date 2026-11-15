@@ -1314,6 +1314,11 @@ void MainWindow::setDisplayTimingForCheck(bool on)
 		stage_->setDisplayTiming(on);
 }
 
+std::vector<PaceRecord> MainWindow::paceTrace() const
+{
+	return stage_ ? stage_->paceTrace() : std::vector<PaceRecord>();
+}
+
 qint64 MainWindow::firstPictureMs() const
 {
 	const uint64_t first = firstPresentNs();

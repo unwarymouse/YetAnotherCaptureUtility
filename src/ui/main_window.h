@@ -11,6 +11,7 @@
 #include "core/crop.h"
 #include "core/frame_stats.h"
 #include "core/framegen.h"
+#include "core/pace_trace.h"
 #include "core/settings.h"
 
 class QAction;
@@ -74,6 +75,9 @@ public:
 	// Checks: turns the output stage's display timing on or off (OutputStage::setDisplayTiming); turning
 	// it on starts the display figures of stats() again.
 	void setDisplayTimingForCheck(bool on);
+	// Checks: the output stage's pacing trace of the period since display timing was last turned on
+	// (OutputStage::paceTrace).
+	std::vector<yavcu::PaceRecord> paceTrace() const;
 	QString frameGenerationError() const;
 	bool savedGeometryApplied() const { return geometry_restored_; }
 	// Checks: the size of the source picture (0x0 before the first frames), and a copy of the next new

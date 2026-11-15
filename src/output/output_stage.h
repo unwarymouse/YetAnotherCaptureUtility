@@ -13,6 +13,7 @@
 #include "core/crop.h"
 #include "core/frame_message.h"
 #include "core/frame_stats.h"
+#include "core/pace_trace.h"
 #include "output/presenter.h"
 
 namespace yavcu {
@@ -74,6 +75,10 @@ public:
 	// from the source (presented or dropped); 0 before two frames. The source's own frame rate,
 	// unaffected by frames lost on the way.
 	uint64_t captureIntervalNs() const;
+	// Checks and diagnostics: the pacing trace, one record per source frame presented while display timing
+	// was on (newest kPaceRecords at most), oldest first; setDisplayTiming(true) clears it. A record's screen
+	// times are filled in as the presenter reports them, so the newest records may not have them yet.
+	std::vector<PaceRecord> paceTrace() const;
 	const char *apiName() const { return presenter_->apiName(); }
 	IPresenter &presenter() { return *presenter_; } // direct calls only after stop()
 
@@ -84,6 +89,12 @@ private:
 	void noteResult(bool ok, const std::string &failure); // output thread
 	void finishCapture(bool presented); // output thread, after presenting a new frame
 	void pollDisplayed();               // output thread: passes a newly shown present to the statistics
+	// Output thread, only while display timing is on: the pacing trace (see paceTrace). The newest record is
+	// the one of the source frame being presented.
+	void tracePush(const PaceRecord &record);
+	void tracePresent(uint32_t index, const PacePresent &present); // sets the newest record's present
+	void traceDiscardNewest();                                    // the frame was not presented after all
+	void traceDisplayed(uint32_t present_count, uint64_t display_ns);
 
 	IFrameSource &source_;
 	std::unique_ptr<IPresenter> presenter_;
@@ -113,6 +124,11 @@ private:
 	};
 	std::array<PresentedFrame, 16> presented_frames_{};
 	std::size_t presented_frames_next_ = 0;
+	static constexpr std::size_t kPaceRecords = 8192;
+	mutable std::mutex pace_mutex_;
+	std::vector<PaceRecord> pace_ring_; // under pace_mutex_: kPaceRecords entries once the first record is pushed
+	std::size_t pace_next_ = 0;         // under pace_mutex_: where the next record goes
+	std::size_t pace_count_ = 0;        // under pace_mutex_: records held, at most kPaceRecords
 	mutable std::mutex stats_mutex_;
 	FrameStats stats_;
 	static constexpr std::size_t kIntervals = 256;

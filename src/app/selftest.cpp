@@ -13,6 +13,7 @@
 #include "core/clock.h"
 #include "core/crop.h"
 #include "core/geometry.h"
+#include "core/pace_trace.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/d3d11_presenter.h"
@@ -756,6 +757,9 @@ int RunSelfTest(const std::string &report_path)
 				      fg_after.added_delay_ms);
 			Line(line);
 			DisplayLine("the last 3 seconds with frame generation", fg_after);
+			// The pacing trace of the same 3 seconds: information only.
+			for (const std::string &pace_line : PaceSummaryLines(SummarizePace(stage.paceTrace())))
+				Line(pace_line);
 		} else {
 			Line(("frame generation did not start (not judged here): " + stage.frameGenerationError()).c_str());
 		}

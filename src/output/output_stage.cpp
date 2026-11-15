@@ -158,8 +158,13 @@ void OutputStage::setFrameGeneration(bool on)
 void OutputStage::setDisplayTiming(bool on)
 {
 	if (on) {
-		std::lock_guard<std::mutex> lock(stats_mutex_);
-		stats_.restartDisplay();
+		{
+			std::lock_guard<std::mutex> lock(stats_mutex_);
+			stats_.restartDisplay();
+		}
+		std::lock_guard<std::mutex> lock(pace_mutex_);
+		pace_next_ = 0;
+		pace_count_ = 0;
 	}
 	display_timing_ = on;
 	SetEvent(static_cast<HANDLE>(wake_));
@@ -175,8 +180,69 @@ void OutputStage::pollDisplayed()
 		if (frame.present_count && frame.present_count == shown.present_count)
 			pickup_ns = frame.pickup_ns;
 	}
+	traceDisplayed(shown.present_count, shown.display_ns);
 	std::lock_guard<std::mutex> lock(stats_mutex_);
 	stats_.onDisplayed(shown.present_count, shown.display_ns, pickup_ns);
+}
+
+std::vector<PaceRecord> OutputStage::paceTrace() const
+{
+	std::lock_guard<std::mutex> lock(pace_mutex_);
+	std::vector<PaceRecord> records;
+	records.reserve(pace_count_);
+	const std::size_t first = (pace_next_ + kPaceRecords - pace_count_) % kPaceRecords;
+	for (std::size_t i = 0; i < pace_count_; ++i)
+		records.push_back(pace_ring_[(first + i) % kPaceRecords]);
+	return records;
+}
+
+void OutputStage::tracePush(const PaceRecord &record)
+{
+	std::lock_guard<std::mutex> lock(pace_mutex_);
+	if (pace_ring_.empty())
+		pace_ring_.resize(kPaceRecords);
+	pace_ring_[pace_next_] = record;
+	pace_next_ = (pace_next_ + 1) % kPaceRecords;
+	pace_count_ = std::min(pace_count_ + 1, kPaceRecords);
+}
+
+void OutputStage::tracePresent(uint32_t index, const PacePresent &present)
+{
+	std::lock_guard<std::mutex> lock(pace_mutex_);
+	if (!pace_count_ || index > 1)
+		return; // the trace was cleared meanwhile
+	PaceRecord &newest = pace_ring_[(pace_next_ + kPaceRecords - 1) % kPaceRecords];
+	const uint64_t display_ns = newest.presents[index].display_ns; // a screen time seen already is kept
+	newest.presents[index] = present;
+	newest.presents[index].display_ns = display_ns;
+}
+
+void OutputStage::traceDiscardNewest()
+{
+	std::lock_guard<std::mutex> lock(pace_mutex_);
+	if (!pace_count_)
+		return;
+	pace_next_ = (pace_next_ + kPaceRecords - 1) % kPaceRecords;
+	--pace_count_;
+}
+
+// A present with this count reached the screen: sets the screen time of the newest record that has a present
+// with that count and none yet. Only the newest few are looked at (the presenter reports within a few refreshes).
+void OutputStage::traceDisplayed(uint32_t present_count, uint64_t display_ns)
+{
+	if (!present_count)
+		return;
+	std::lock_guard<std::mutex> lock(pace_mutex_);
+	const std::size_t look = std::min<std::size_t>(pace_count_, 16);
+	for (std::size_t back = 1; back <= look; ++back) {
+		PaceRecord &record = pace_ring_[(pace_next_ + kPaceRecords - back) % kPaceRecords];
+		for (uint32_t i = 0; i < record.frames && i < 2; ++i) {
+			if (record.presents[i].present_count == present_count && record.presents[i].display_ns == 0) {
+				record.presents[i].display_ns = display_ns;
+				return;
+			}
+		}
+	}
 }
 
 std::string OutputStage::frameGenerationError() const
@@ -415,7 +481,11 @@ void OutputStage::run()
 			}
 		}
 		bool new_frame = false;
+		uint64_t popped_ns = 0;   // the pacing trace (only while display timing is on)
+		uint64_t acquired_ns = 0; // the pacing trace
 		if (popped) {
+			if (display_timing)
+				popped_ns = NowNs();
 			if (popped > 1)
 				addDropped(popped - 1);
 			if (!needs_rebuild) {
@@ -424,6 +494,8 @@ void OutputStage::run()
 				new_frame = newest.ring_generation == opened_generation_ &&
 					    presenter_->acquire(newest.slot);
 			}
+			if (display_timing)
+				acquired_ns = NowNs();
 			if (new_frame)
 				draw = true;
 			else
@@ -451,6 +523,19 @@ void OutputStage::run()
 		// before each present until the previous one has been taken, so the two presents reach the screen
 		// one vertical blank apart instead of queueing back to back.
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
+		// The pacing trace: one record per new source frame, pushed now and completed present by present.
+		const bool trace = new_frame && display_timing;
+		if (trace) {
+			PaceRecord record;
+			record.pickup_ns = newest.pickup_ns;
+			record.capture_ts_ns = newest.capture_ts_ns;
+			record.popped_ns = popped_ns;
+			record.acquired_ns = acquired_ns;
+			record.frames = std::min<uint32_t>(shown, 2);
+			record.dropped_before = (uint32_t)(popped - 1);
+			tracePush(record);
+		}
+		uint32_t presents_done = 0;
 		for (uint32_t index = 0; index < shown && running_; ++index) {
 			const uint64_t present_start_ns = NowNs();
 			// The wait is never skipped, whatever the VSync choice. The frame-latency object is a semaphore:
@@ -459,7 +544,9 @@ void OutputStage::run()
 			// of a generated pair would be queued back to back. With VSync off the wait costs nothing, as it
 			// returns at once whenever the previous frame has been taken.
 			const bool vsync = vsync_ || shown > 1;
-			if (!presenter_->waitForPace(100)) {
+			const bool paced = presenter_->waitForPace(100);
+			const uint64_t wait_end_ns = trace ? NowNs() : 0;
+			if (!paced) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				stats_.onPaceTimeout();
 			}
@@ -488,6 +575,16 @@ void OutputStage::run()
 					presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
 				}
 			}
+			if (trace && index < 2) {
+				PacePresent traced;
+				traced.wait_start_ns = present_start_ns;
+				traced.wait_end_ns = wait_end_ns;
+				traced.wait_timed_out = !paced;
+				traced.present_end_ns = present_start_ns + present_took_ns;
+				traced.present_count = ok ? presenter_->lastPresentCount() : 0;
+				traced.generated = generated;
+				tracePresent(index, traced); // before the poll below, which may report this very present
+			}
 			if (display_timing)
 				pollDisplayed();
 			if (params.capture)
@@ -513,7 +610,10 @@ void OutputStage::run()
 				needs_rebuild = true;
 				break;
 			}
+			++presents_done;
 		}
+		if (trace && presents_done < shown)
+			traceDiscardNewest(); // a present failed or the stage is stopping: not a whole source frame
 	}
 	fg_on_ = false;
 }

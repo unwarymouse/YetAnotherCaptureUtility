@@ -12,7 +12,8 @@ add_executable(yavcu_tests
   test_display_choice.cpp
   test_framegen.cpp
   test_crop.cpp
-  test_status_text.cpp)
+  test_status_text.cpp
+  test_pace_trace.cpp)
 target_link_libraries(yavcu_tests PRIVATE yavcu_core)
 yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)

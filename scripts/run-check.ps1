@@ -87,7 +87,7 @@ if (-not (Test-Path -LiteralPath $reportFolder)) {
 }
 Write-Host "Report path: $Report"
 
-$companions = @('.png', '.log', '.run1.log', '.run2.log', '.run1.png', '.run2.png', '.settings.json', '.settings.ini') |
+$companions = @('.png', '.log', '.run1.log', '.run2.log', '.run1.png', '.run2.png', '.settings.json', '.settings.ini', '.pace.csv') |
     ForEach-Object { $Report + $_ }
 foreach ($old in @($Report) + $companions) {
     if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }

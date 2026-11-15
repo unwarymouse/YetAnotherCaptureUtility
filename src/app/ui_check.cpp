@@ -3,6 +3,7 @@
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
+#include <QFile>
 #include <QLabel>
 #include <QScreen>
 #include <QTemporaryDir>
@@ -19,6 +20,7 @@
 #include "core/check_rules.h"
 #include "core/clock.h"
 #include "core/framegen.h"
+#include "core/pace_trace.h"
 #include "core/settings.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -63,6 +65,23 @@ void ChooseRate(Engine &engine, int fps, Settings *settings)
 				    "the check carries on at %1 fps")
 			     .arg(got)
 			     .arg(fps));
+}
+
+// Live check: the pacing trace of the measuring period, as a companion file of the report and as "pace:"
+// information lines (not checks).
+void ReportPaceTrace(const std::vector<PaceRecord> &trace, const QString &report_path)
+{
+	for (const std::string &line : PaceSummaryLines(SummarizePace(trace)))
+		Line(QString::fromStdString(line));
+	const QString path = report_path + QStringLiteral(".pace.csv");
+	const std::string csv = PaceCsv(trace);
+	QFile file(path);
+	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+	    file.write(csv.data(), (qint64)csv.size()) == (qint64)csv.size()) {
+		Line(QStringLiteral("pace: %1 records written to %2").arg(trace.size()).arg(path));
+	} else {
+		Line(QStringLiteral("pace: the trace could not be written to %1").arg(path));
+	}
 }
 
 } // namespace
@@ -116,6 +135,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
 	window.setDisplayTimingForCheck(false);
+	// The pacing trace of the period (a later section may turn display timing on again, which clears it).
+	const std::vector<PaceRecord> pace_trace = options.live ? window.paceTrace() : std::vector<PaceRecord>();
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
@@ -145,6 +166,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		     .arg(tap_skipped)
 		     .arg(tap_late));
 	Line(check::DisplayLine(after));
+	if (options.live)
+		ReportPaceTrace(pace_trace, options.report_path);
 	Line(check::LossLine(QStringLiteral(" in the %1 seconds").arg(options.seconds), handoffs, presented, stage_dropped,
 			     period_loss));
 	if (options.live) {
