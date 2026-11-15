@@ -55,6 +55,58 @@ float4 ps_sharp(float4 svpos : SV_Position) : SV_Target
 	src.GetDimensions(size.x, size.y);
 	return float4(src.SampleLevel(linear_clamp, pos / size, 0).rgb, 1);
 }
+
+static const float kPi = 3.14159265358979;
+
+// sinc(x) sinc(x / 3) for |x| < 3, else 0 (core/scaling.cpp's LanczosWeight in single precision).
+float LanczosWeight(float x)
+{
+	x = abs(x);
+	if (x < 1e-5)
+		return 1.0;
+	if (x >= 3.0)
+		return 0.0;
+	float px = kPi * x;
+	return 3.0 * sin(px) * sin(px / 3.0) / (px * px);
+}
+
+// Horizontal Lanczos, 3 lobes, the kernel widened params.x times; the output keeps the input's rows. The taps are
+// every input pixel whose centre is less than 3 widened lobes away; positions outside the readable part repeat
+// its edge; the weights are normalised.
+float4 ps_lanczos_h(float4 svpos : SV_Position) : SV_Target
+{
+	float2 p = InputPos(svpos.xy);
+	float k = params.x;
+	int y = clamp(int(floor(p.y)), int(readable.y), int(readable.w) - 1);
+	int x0 = int(floor(p.x - 3.0 * k - 0.5));
+	int x1 = int(ceil(p.x + 3.0 * k - 0.5));
+	float3 sum = 0;
+	float weights = 0;
+	[loop] for (int x = x0; x <= x1; ++x) {
+		float w = LanczosWeight((x + 0.5 - p.x) / k);
+		sum += w * src.Load(int3(clamp(x, int(readable.x), int(readable.z) - 1), y, 0)).rgb;
+		weights += w;
+	}
+	return float4(sum / weights, 1);
+}
+
+// The same, vertical.
+float4 ps_lanczos_v(float4 svpos : SV_Position) : SV_Target
+{
+	float2 p = InputPos(svpos.xy);
+	float k = params.x;
+	int x = clamp(int(floor(p.x)), int(readable.x), int(readable.z) - 1);
+	int y0 = int(floor(p.y - 3.0 * k - 0.5));
+	int y1 = int(ceil(p.y + 3.0 * k - 0.5));
+	float3 sum = 0;
+	float weights = 0;
+	[loop] for (int y = y0; y <= y1; ++y) {
+		float w = LanczosWeight((y + 0.5 - p.y) / k);
+		sum += w * src.Load(int3(x, clamp(y, int(readable.y), int(readable.w) - 1), 0)).rgb;
+		weights += w;
+	}
+	return float4(sum / weights, 1);
+}
 )";
 
 bool Fail(std::string *error, const char *what, HRESULT hr)
@@ -331,10 +383,8 @@ bool ScalingChain::buildOwn(ComPtr<ID3D11PixelShader> *shader, const char *entry
 
 bool ScalingChain::buildLanczos(std::string *error)
 {
-	// Task 3 builds the two Lanczos shaders here.
-	if (error)
-		*error = "Lanczos is not part of this build yet.";
-	return false;
+	return buildOwn(&lanczos_h_ps_, "ps_lanczos_h", "Could not compile the horizontal Lanczos shader", error) &&
+	       buildOwn(&lanczos_v_ps_, "ps_lanczos_v", "Could not compile the vertical Lanczos shader", error);
 }
 
 bool ScalingChain::makePixelShader(const std::string &source, const char *what, const char *entry,
@@ -574,10 +624,12 @@ bool ScalingChain::draw(ID3D11ShaderResourceView *frame, Size frame_size, const 
 ScalingChain::Timing *ScalingChain::beginTiming(ScalingFilter filter)
 {
 	pollTiming();
+	// A slot whose queries could not be made is skipped; timing stops only when no slot has queries.
+	for (size_t i = 0; i < timing_.size() && !timing_[timing_next_ % timing_.size()].disjoint; ++i)
+		++timing_next_;
 	Timing &t = timing_[timing_next_ % timing_.size()];
 	if (!t.disjoint || t.pending)
 		return nullptr; // the slot's result has not come back yet: this draw is not timed
-	++timing_next_;
 	t.filter = filter;
 	t.serial = ++timing_serial_;
 	context_->Begin(t.disjoint.Get());

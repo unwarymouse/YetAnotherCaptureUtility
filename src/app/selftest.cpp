@@ -497,6 +497,13 @@ public:
 	bool waitForPace(uint32_t timeout_ms) override { return inner_->waitForPace(timeout_ms); }
 	bool pollDisplayed(DisplayedPresent *shown) override { return inner_->pollDisplayed(shown); }
 	uint32_t lastPresentCount() const override { return inner_->lastPresentCount(); }
+	ScalingFilter scalingFilterUsed() const override { return inner_->scalingFilterUsed(); }
+	bool scalingFellBack() const override { return inner_->scalingFellBack(); }
+	bool takeScalingTime(ScalingFilter *filter, double *ms) override { return inner_->takeScalingTime(filter, ms); }
+	bool takeScalingFailure(ScalingFilter *filter, std::string *text) override
+	{
+		return inner_->takeScalingFailure(filter, text);
+	}
 	const char *apiName() const override { return inner_->apiName(); }
 
 private:

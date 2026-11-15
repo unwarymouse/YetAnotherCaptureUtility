@@ -32,10 +32,11 @@ constexpr int kBarX = 200; // the bench picture's white bar: x 200 to 239, rows 
 constexpr int kBarW = 40;
 
 // The filters run on the output stage, enlarging (1280x720) and shrinking (320x180). A filter is added to a list in
-// the task that builds it; Integer shrinks through Lanczos, built in Task 3.
+// the task that builds it; Integer shrinks through Lanczos.
 const std::vector<ScalingFilter> kEnlarge = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
-					     ScalingFilter::SharpBilinear};
-const std::vector<ScalingFilter> kShrink = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::SharpBilinear};
+					     ScalingFilter::SharpBilinear, ScalingFilter::Lanczos};
+const std::vector<ScalingFilter> kShrink = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
+					    ScalingFilter::SharpBilinear, ScalingFilter::Lanczos};
 
 ScalingChoice Choice(ScalingFilter filter, ScaleMode mode = ScaleMode::Fit, int percent = 100, int sharpness = 0)
 {
@@ -125,8 +126,8 @@ public:
 	}
 
 	// The reference for "Bilinear is unchanged": the shader and the draw of d3d11_presenter.cpp's present() at commit
-	// 587cd62 (before plan 7), copied unchanged, for the uncropped pattern with keep-aspect on.
-	bool drawOldBilinear(Size area, Picture *out, std::string *error)
+	// 587cd62 (before plan 7), copied unchanged, for the pattern with `crop` (none by default) and keep-aspect on.
+	bool drawOldBilinear(Size area, Picture *out, std::string *error, const Crop &crop_setting = Crop{})
 	{
 		static const char kOldShader[] = R"(
 cbuffer Crop : register(b0) { float4 uv_scale_offset; float4 uv_min_max; };
@@ -177,7 +178,7 @@ float4 ps(VSOut i) : SV_Target { return float4(tex.Sample(smp, clamp(i.uv, uv_mi
 		const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 		context_->OMSetRenderTargets(1, target_view_.GetAddressOf(), nullptr);
 		context_->ClearRenderTargetView(target_view_.Get(), black);
-		const Crop crop = ClampCrop(Crop{}, kPatternW, kPatternH);
+		const Crop crop = ClampCrop(crop_setting, kPatternW, kPatternH);
 		const Size shown = CroppedSize(crop, kPatternW, kPatternH);
 		const Rect r = FitRect(shown.w, shown.h, area.w, area.h, true);
 		const UvTransform uv = CropUv(crop, kPatternW, kPatternH);
@@ -338,6 +339,142 @@ void PrintTime(Bench &bench, const char *label)
 	Line(line);
 }
 
+// The Lanczos picture of a plan (LanczosH from the frame, then LanczosV), computed on the processor in double
+// precision with the same taps, weights and clamping as the shaders: 8-bit B, G, R, A of the visible rectangle.
+std::vector<uint8_t> LanczosReference(const std::vector<uint8_t> &pattern, int frame_w, const ScalingPlan &plan)
+{
+	const ScalingPass &h = plan.passes[0];
+	const ScalingPass &v = plan.passes[1];
+	std::vector<double> mid((size_t)h.output.w * h.output.h * 3);
+	for (int oy = 0; oy < h.output.h; ++oy)
+		for (int ox = 0; ox < h.output.w; ++ox) {
+			const double px = h.input.x + (ox + 0.5) * h.input.w / h.output.w;
+			const double py = h.input.y + (oy + 0.5) * h.input.h / h.output.h;
+			const int y = std::clamp((int)std::floor(py), h.readable.y, h.readable.y + h.readable.h - 1);
+			const double k = h.kernel_scale;
+			const int x0 = (int)std::floor(px - kLanczosLobes * k - 0.5);
+			const int x1 = (int)std::ceil(px + kLanczosLobes * k - 0.5);
+			double sum[3] = {0.0, 0.0, 0.0};
+			double weights = 0.0;
+			for (int x = x0; x <= x1; ++x) {
+				const double w = LanczosWeight((x + 0.5 - px) / k);
+				const int xc = std::clamp(x, h.readable.x, h.readable.x + h.readable.w - 1);
+				const uint8_t *p = &pattern[((size_t)y * frame_w + xc) * 4];
+				for (int c = 0; c < 3; ++c)
+					sum[c] += w * p[c] / 255.0;
+				weights += w;
+			}
+			for (int c = 0; c < 3; ++c)
+				mid[((size_t)oy * h.output.w + ox) * 3 + c] = sum[c] / weights;
+		}
+	std::vector<uint8_t> out((size_t)v.output.w * v.output.h * 4);
+	for (int oy = 0; oy < v.output.h; ++oy)
+		for (int ox = 0; ox < v.output.w; ++ox) {
+			const double px = v.input.x + (ox + 0.5) * v.input.w / v.output.w;
+			const double py = v.input.y + (oy + 0.5) * v.input.h / v.output.h;
+			const int x = std::clamp((int)std::floor(px), v.readable.x, v.readable.x + v.readable.w - 1);
+			const double k = v.kernel_scale;
+			const int y0 = (int)std::floor(py - kLanczosLobes * k - 0.5);
+			const int y1 = (int)std::ceil(py + kLanczosLobes * k - 0.5);
+			double sum[3] = {0.0, 0.0, 0.0};
+			double weights = 0.0;
+			for (int y = y0; y <= y1; ++y) {
+				const double w = LanczosWeight((y + 0.5 - py) / k);
+				const int yc = std::clamp(y, v.readable.y, v.readable.y + v.readable.h - 1);
+				for (int c = 0; c < 3; ++c)
+					sum[c] += w * mid[((size_t)yc * h.output.w + x) * 3 + c];
+				weights += w;
+			}
+			uint8_t *o = &out[((size_t)oy * v.output.w + ox) * 4];
+			for (int c = 0; c < 3; ++c)
+				o[c] = (uint8_t)std::lround(std::clamp(sum[c] / weights, 0.0, 1.0) * 255.0);
+			o[3] = 255;
+		}
+	return out;
+}
+
+// The largest difference of one channel between the visible rectangle of a picture and a reference of that
+// rectangle's size; 256 when the sizes do not fit.
+int MaxDifference(const Picture &picture, const std::vector<uint8_t> &reference, const Rect &visible)
+{
+	if ((size_t)visible.w * visible.h * 4 != reference.size() || (uint32_t)(visible.x + visible.w) > picture.width ||
+	    (uint32_t)(visible.y + visible.h) > picture.height)
+		return 256;
+	int worst = 0;
+	for (int y = 0; y < visible.h; ++y)
+		for (int x = 0; x < visible.w; ++x) {
+			const uint8_t *p = picture.at((uint32_t)(visible.x + x), (uint32_t)(visible.y + y));
+			const uint8_t *r = &reference[((size_t)y * visible.w + x) * 4];
+			for (int c = 0; c < 3; ++c)
+				worst = std::max(worst, std::abs((int)p[c] - (int)r[c]));
+		}
+	return worst;
+}
+
+// Lanczos against the processor's reference: enlarged, shrunk by 2 (kernel twice as wide), shrunk by 5 (kernel at
+// its limit of 4), and at 300 % with the edges cut off. At most 2 of 255 per channel apart.
+void CheckLanczos(Bench &bench)
+{
+	struct Case {
+		Size area;
+		ScaleMode mode;
+		int percent;
+		const char *label;
+	};
+	const Case cases[] = {{{1280, 720}, ScaleMode::Fit, 100, "1280x720"},
+			      {{320, 180}, ScaleMode::Fit, 100, "320x180"},
+			      {{128, 72}, ScaleMode::Fit, 100, "128x72"},
+			      {{640, 360}, ScaleMode::Custom, 300, "300 % in 640x360"}};
+	for (const Case &c : cases) {
+		Picture picture;
+		ScalingPlan plan;
+		std::string error;
+		const bool drawn = bench.draw(Choice(ScalingFilter::Lanczos, c.mode, c.percent), c.area, &picture, &plan, &error);
+		if (!drawn)
+			Line(std::string("bench Lanczos ") + c.label + ": " + error);
+		const int worst = drawn && plan.passes.size() == 2 ? MaxDifference(picture, LanczosReference(bench.pattern(), kPatternW, plan), plan.visible) : 256;
+		char line[512];
+		std::snprintf(line, sizeof(line), "bench Lanczos %s: kernel widening %.3f x %.3f, largest difference from the processor's reference %d of 255",
+			      c.label, plan.passes.size() == 2 ? plan.passes[0].kernel_scale : 0.0f,
+			      plan.passes.size() == 2 ? plan.passes[1].kernel_scale : 0.0f, worst);
+		Line(line);
+		std::snprintf(line, sizeof(line), "Lanczos %s is within 2 of 255 per channel of the processor's reference", c.label);
+		Check(drawn && worst <= 2, line);
+		if (c.mode == ScaleMode::Fit && c.area.w == 1280)
+			PrintTime(bench, "Lanczos 1280x720");
+	}
+}
+
+// A filter that only enlarges, drawn shrunk (320x180, and 50 % in 640x360), gives exactly the picture of Lanczos
+// chosen directly.
+void CheckFallbackEqualsLanczos(Bench &bench, ScalingFilter filter)
+{
+	struct Case {
+		Size area;
+		ScaleMode mode;
+		int percent;
+		const char *label;
+	};
+	const Case cases[] = {{{320, 180}, ScaleMode::Fit, 100, "320x180"}, {{640, 360}, ScaleMode::Custom, 50, "50 % in 640x360"}};
+	for (const Case &c : cases) {
+		Picture fallback, lanczos;
+		ScalingPlan plan, lanczos_plan;
+		std::string error;
+		const bool drawn = bench.draw(Choice(filter, c.mode, c.percent, 100), c.area, &fallback, &plan, &error) &&
+				   bench.draw(Choice(ScalingFilter::Lanczos, c.mode, c.percent), c.area, &lanczos, &lanczos_plan, &error);
+		if (!drawn)
+			Line(std::string("bench fallback of ") + FilterInfo(filter).name + ": " + error);
+		const size_t differ = drawn ? CountDifferent(fallback, lanczos) : 0;
+		char line[512];
+		std::snprintf(line, sizeof(line), "bench %s shrunk to %s: in use %s (fallback %s), %zu bytes differ from Lanczos chosen directly",
+			      FilterInfo(filter).name, c.label, FilterInfo(plan.used).name, plan.fell_back ? "yes" : "no", differ);
+		Line(line);
+		std::snprintf(line, sizeof(line), "%s shrunk to %s falls back to Lanczos and gives the same picture as Lanczos chosen directly",
+			      FilterInfo(filter).name, c.label);
+		Check(drawn && plan.used == ScalingFilter::Lanczos && plan.fell_back && differ == 0, line);
+	}
+}
+
 void CheckBench(Bench &bench)
 {
 	Picture now, old;
@@ -358,6 +495,19 @@ void CheckBench(Bench &bench)
 		std::snprintf(line, sizeof(line), "Bilinear draws exactly the picture of the presenter's old bilinear path (%dx%d)",
 			      area.w, area.h);
 		Check(drawn && old_drawn && differ == 0, line);
+	}
+	{
+		// The same with a crop (top 20, bottom 40, left 60, right 80), enlarged to 1280x720.
+		const Crop crop{60, 20, 80, 40};
+		const bool drawn = bench.draw(Choice(ScalingFilter::Bilinear), Size{1280, 720}, &now, &plan, &error, crop);
+		const bool old_drawn = bench.drawOldBilinear(Size{1280, 720}, &old, &error, crop);
+		if (!drawn || !old_drawn)
+			Line("bench Bilinear with a crop: " + error);
+		const size_t differ = CountDifferent(now, old);
+		std::snprintf(line, sizeof(line), "bench Bilinear 1280x720 with a crop: %zu of %zu bytes differ from the old bilinear path",
+			      differ, old.bgra.size());
+		Line(line);
+		Check(drawn && old_drawn && differ == 0, "bench: Bilinear with a crop is byte for byte the old path");
 	}
 	bench.draw(Choice(ScalingFilter::Bilinear), Size{1280, 720}, &now, &plan, &error);
 	PrintTime(bench, "Bilinear 1280x720");
@@ -463,6 +613,9 @@ void CheckBench(Bench &bench)
 			ExpectPixel(now, 40, 180, 255, 255, 255, "Nearest 300 %, the bar's first row");
 		}
 	}
+
+	CheckLanczos(bench);
+	CheckFallbackEqualsLanczos(bench, ScalingFilter::Integer);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and

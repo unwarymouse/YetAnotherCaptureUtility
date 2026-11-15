@@ -335,8 +335,9 @@ bool D3D11Presenter::present(const PresentParams &params)
 			noteScalingFailure(plan.used, failure);
 			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
 		}
+		failure.clear();
 		if (!chain_.draw(view, frame_size, plan, target_.Get(), &failure) && plan.used != ScalingFilter::Bilinear) {
-			noteScalingFailure(plan.used, failure);
+			noteScalingFailure(plan.used, failure.empty() ? "The filter's draw failed." : failure);
 			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
 			chain_.draw(view, frame_size, plan, target_.Get(), &failure);
 		}

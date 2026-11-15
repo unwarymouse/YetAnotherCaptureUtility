@@ -44,7 +44,7 @@ public:
 	// Video > Scaling (core/scaling.h), from any thread; applied with the next present (a redraw is asked for).
 	void setScaling(const ScalingChoice &choice);
 	// Checks: the scaling filter (an int value of ScalingFilter; -1 none) fails the next time the presenter builds it,
-	// through the normal failure path; it stays failed until the output is rebuilt.
+	// through the normal failure path; it stays failed, also across a rebuild of the output, until this is called with -1.
 	void failScalingFilterForCheck(int filter);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
