@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QTemporaryDir>
 #include "app/check_harness.h"
 #include "app/foreground_watch.h"
@@ -226,6 +228,66 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 		     .arg(YesNo(previous_log == first_log)));
 	Check(!previous_log.isEmpty() && previous_log == first_log, "run 2: the previous log was kept as yavcu.previous.log");
 	Keep(log_path, report_path + QStringLiteral(".run2.log"));
+	// Runs 3 to 5 start from what run 2 saved. Each checks one rule of the preferred display.
+	const int screen_count = (int)QGuiApplication::screens().size();
+	Line(QStringLiteral("screens: %1 connected").arg(screen_count));
+	// Where a run's window stood: on the primary screen or not, and whether its frame fits the screen.
+	auto check_screen = [](const QString &run, const ViewerReport &report, bool expect_primary) {
+		const bool primary = report.monitor.find("(primary)") != std::string::npos;
+		Line(QStringLiteral("%1: window on %2, frame %3, screen available %4")
+			     .arg(run, QString::fromStdString(report.monitor), RectText(report.frame_geometry),
+				  RectText(report.screen_available)));
+		Check(primary == expect_primary,
+		      QStringLiteral("%1: the window is on %2").arg(run, expect_primary ? QStringLiteral("the primary screen")
+											  : QStringLiteral("another screen")));
+		Check(report.screen_available.contains(report.frame_geometry),
+		      QStringLiteral("%1: the window's frame lies inside its screen").arg(run));
+	};
+
+	// Run 3: the file says Display 1; before closing, Display 2 is chosen in the View menu.
+	Settings edited;
+	Check(LoadSettings(settings_path, &edited) == LoadResult::Loaded, "run 3: the saved settings load");
+	edited.preferred_display = 1;
+	Check(SaveSettings(settings_path, edited), "run 3: preferred=1 is written to yavcu.ini");
+	options.before_close = [&](MainWindow &window) {
+		QAction *choice = window.findChild<QAction *>(QStringLiteral("preferredDisplay2"));
+		Check(choice != nullptr, "run 3: the View menu has the Display 2 choice");
+		if (choice)
+			choice->trigger();
+	};
+	ViewerReport third;
+	const int third_code = RunViewer(app, options, &third);
+	Check(third_code == 0 && third.engine_error.isEmpty(), "run 3: the viewer ends with exit code 0");
+	check_screen(QStringLiteral("run 3 (Display 1)"), third, true);
+	Check(third.geometry_restored, "run 3: the saved geometry was restored, then moved onto the preferred display");
+	Check(third.settings_at_close.preferred_display == 2, "run 3: choosing Display 2 in the menu changed the setting");
+	Settings after_menu;
+	Check(LoadSettings(settings_path, &after_menu) == LoadResult::Loaded && after_menu.preferred_display == 2,
+	      "run 3: yavcu.ini says preferred=2 after the menu choice");
+	PrintLoss(QStringLiteral("run 3"), third);
+
+	// Run 4: nothing edited, Display 2 from the file. With one screen it is the primary screen.
+	options.before_close = nullptr;
+	ViewerReport fourth;
+	const int fourth_code = RunViewer(app, options, &fourth);
+	Check(fourth_code == 0 && fourth.engine_error.isEmpty(), "run 4: the viewer ends with exit code 0");
+	check_screen(QStringLiteral("run 4 (Display 2)"), fourth, screen_count < 2);
+	Check(fourth.settings_at_close.preferred_display == 2, "run 4: preferred=2 was restored from yavcu.ini");
+	PrintLoss(QStringLiteral("run 4"), fourth);
+
+	// Run 5: yavcu.ini is read-only, so the window cannot save: it says so and the file stays as it was.
+	Check(QFile::setPermissions(settings_path, QFileDevice::ReadOwner), "run 5: yavcu.ini is made read-only");
+	const QByteArray before_readonly = ReadAll(settings_path);
+	ViewerReport fifth;
+	const int fifth_code = RunViewer(app, options, &fifth);
+	const bool left_alone = ReadAll(settings_path) == before_readonly;
+	QFile::setPermissions(settings_path, QFileDevice::ReadOwner | QFileDevice::WriteOwner); // so the folder can go
+	Check(fifth_code == 0 && fifth.engine_error.isEmpty(), "run 5: the viewer ends with exit code 0");
+	Check(fifth.load == LoadResult::Loaded, "run 5: the read-only file still loads");
+	Check(fifth.save_failure_shown, "run 5: the window said the settings could not be saved");
+	Check(left_alone, "run 5: yavcu.ini is unchanged");
+	PrintLoss(QStringLiteral("run 5"), fifth);
+
 	Keep(settings_path, report_path + QStringLiteral(".settings.ini"));
 	check::RunFor(100); // deliver the last foreground events
 	check::CheckForeground(foreground_watch);
