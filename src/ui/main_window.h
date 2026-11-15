@@ -18,6 +18,7 @@ class QLabel;
 class QMenu;
 class QScreen;
 class QStackedWidget;
+class QToolBar;
 class VideoWidget;
 
 namespace yavcu {
@@ -39,6 +40,10 @@ public:
 	void showNotice(const QString &text); // status bar message for 10 seconds
 	QStringList menuTitles() const;       // top-level menu titles without '&'
 	QStringList statusTexts() const;      // the six status fields, left to right
+	// The eleven texts of the advanced status bar, left to right; empty while the bar is off.
+	QStringList advancedStatusTexts() const;
+	// Whether the advanced status bar is shown now (on in the settings and the window not fullscreen).
+	bool advancedStatusBarVisibleForCheck() const;
 	yavcu::StatsSnapshot stats() const;
 	const yavcu::Settings &settings() const { return settings_; }
 	// The texts of the notices that a window made for a check would have shown in a message box; in that
@@ -95,6 +100,14 @@ protected:
 private:
 	void buildMenus();
 	void buildStatusBar();
+	void buildAdvancedStatusBar();
+	// Fills the advanced bar's figures that are cheap to read, every poll.
+	void updateAdvancedStatus();
+	// Display timing for the advanced bar: turned on and read again every 2 seconds, so the figures are
+	// those of the last 2 seconds. Only while the bar is on.
+	void startAdvancedCycle();
+	void stopAdvancedCycle();
+	void readAdvancedDisplayFigures();
 	// Without saved geometry (or with one that lies mostly outside every screen): a picture area of
 	// 1280x720, at most 90 % of the screen's available area, centred on that screen.
 	void applyDefaultGeometry(QScreen *screen);
@@ -170,6 +183,7 @@ private:
 	QAction *on_top_action_ = nullptr;
 	QAction *aspect_action_ = nullptr;
 	QAction *status_action_ = nullptr;
+	QAction *advanced_action_ = nullptr;
 	QAction *dark_action_ = nullptr;
 
 	QLabel *capture_label_ = nullptr;
@@ -178,6 +192,21 @@ private:
 	QLabel *api_label_ = nullptr;
 	QLabel *delay_label_ = nullptr;
 	QLabel *dropped_label_ = nullptr;
+
+	QToolBar *advanced_bar_ = nullptr;
+	QLabel *adv_to_screen_ = nullptr;
+	QLabel *adv_jitter_ = nullptr;
+	QLabel *adv_rate_ = nullptr;
+	QLabel *adv_monitor_ = nullptr;
+	QLabel *adv_scale_ = nullptr;
+	QLabel *adv_gen_ = nullptr;
+	QLabel *adv_audio_ = nullptr;
+	QLabel *adv_vsync_ = nullptr;
+	QLabel *adv_crop_ = nullptr;
+	QLabel *adv_late_ = nullptr;
+	QLabel *adv_unseen_ = nullptr;
+	QTimer advanced_timer_; // the 2 second cycle of the display figures
+	quint64 late_at_start_ = 0; // late copies when the capture started
 
 	QTimer poll_timer_;
 	QTimer save_timer_;

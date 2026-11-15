@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "check.h"
+#include "core/status_text.h"
+
+using namespace yavcu;
+
+TEST(status_to_screen_text)
+{
+	CHECK_EQ(ToScreenText(67.4, 100), std::string("To screen 67 ms"));
+	CHECK_EQ(ToScreenText(67.6, 100), std::string("To screen 68 ms"));
+	CHECK_EQ(ToScreenText(0.0, 0), std::string("To screen --"));
+	CHECK_EQ(ToScreenText(50.0, 0), std::string("To screen --"));
+	CHECK_EQ(ToScreenText(0.0, 10), std::string("To screen --"));
+}
+
+TEST(status_jitter_text)
+{
+	CHECK_EQ(ScreenJitterText(0.26, 50), std::string("Jitter 0.3 ms"));
+	CHECK_EQ(ScreenJitterText(0.26, 3), std::string("Jitter 0.3 ms"));
+	CHECK_EQ(ScreenJitterText(0.26, 2), std::string("Jitter --"));
+	CHECK_EQ(ScreenJitterText(0.0, 50), std::string("Jitter 0.0 ms"));
+}
+
+TEST(status_capture_rate_text)
+{
+	CHECK_EQ(CaptureRateText(33333333), std::string("In 30.00 fps"));
+	CHECK_EQ(CaptureRateText(16666667), std::string("In 60.00 fps"));
+	CHECK_EQ(CaptureRateText(0), std::string("In --"));
+}
+
+TEST(status_monitor_text)
+{
+	CHECK_EQ(MonitorText(60.0), std::string("Monitor 60 Hz"));
+	CHECK_EQ(MonitorText(59.94), std::string("Monitor 60 Hz"));
+	CHECK_EQ(MonitorText(0.0), std::string("Monitor --"));
+	CHECK_EQ(MonitorText(-1.0), std::string("Monitor --"));
+}
+
+TEST(status_scale_text)
+{
+	CHECK_EQ(ScaleText(1150, 1920), std::string("Scale 60 %"));
+	CHECK_EQ(ScaleText(1920, 1920), std::string("Scale 100 %"));
+	CHECK_EQ(ScaleText(0, 1920), std::string("Scale --"));
+	CHECK_EQ(ScaleText(1150, 0), std::string("Scale --"));
+}
+
+TEST(status_generator_text)
+{
+	CHECK_EQ(GeneratorText(true, 1.5), std::string("Gen 1.5 ms"));
+	CHECK_EQ(GeneratorText(false, 1.5), std::string("Gen off"));
+}
+
+TEST(status_audio_delay_text)
+{
+	CHECK_EQ(AudioDelayText(42), std::string("Audio +42 ms"));
+	CHECK_EQ(AudioDelayText(-20), std::string("Audio -20 ms"));
+	CHECK_EQ(AudioDelayText(0), std::string("Audio 0 ms"));
+}
+
+TEST(status_vsync_text)
+{
+	CHECK_EQ(VsyncText(true, false), std::string("VSync on"));
+	CHECK_EQ(VsyncText(true, true), std::string("VSync on"));
+	CHECK_EQ(VsyncText(false, false), std::string("VSync off"));
+	CHECK_EQ(VsyncText(false, true), std::string("VSync on (frame gen)"));
+}
+
+TEST(status_crop_text)
+{
+	CHECK_EQ(CropText(0, 0, 0, 0), std::string("Crop off"));
+	CHECK_EQ(CropText(0, 0, 256, 256), std::string("Crop T0 B0 L256 R256"));
+	CHECK_EQ(CropText(1, 2, 3, 4), std::string("Crop T1 B2 L3 R4"));
+}
+
+TEST(status_late_and_unseen_text)
+{
+	CHECK_EQ(LateText(35), std::string("Late 35"));
+	CHECK_EQ(LateText(0), std::string("Late 0"));
+	CHECK_EQ(UnseenText(2), std::string("Unseen 2"));
+	CHECK_EQ(UnseenText(0), std::string("Unseen 0"));
+}

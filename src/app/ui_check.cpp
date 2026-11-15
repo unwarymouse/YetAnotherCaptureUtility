@@ -347,6 +347,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live) {
 		uicheck::CheckFrameGeneration(window);
 		uicheck::CheckVideoMenu(window);
+		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckStatusMessage(window, options.report_path);
 		uicheck::CheckHighContrast(window);

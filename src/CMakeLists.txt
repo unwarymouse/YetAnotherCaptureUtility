@@ -12,6 +12,7 @@ add_library(yavcu_core STATIC
   core/display_choice.h core/display_choice.cpp
   core/framegen.h core/framegen.cpp
   core/crop.h core/crop.cpp
+  core/status_text.h core/status_text.cpp
   core/sound_device.h core/sound_device.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
@@ -47,7 +48,7 @@ add_executable(yavcu
   app/selftest.h app/selftest.cpp
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
-  app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_video.cpp
+  app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/main_window.h ui/main_window.cpp

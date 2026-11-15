@@ -18,6 +18,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleHints>
+#include <QToolBar>
 #include <QUrl>
 #include <QWindow>
 #include <algorithm>
@@ -30,7 +31,9 @@
 #include "core/display_choice.h"
 #include "core/frame_message.h"
 #include "core/geometry.h"
+#include "core/crop.h"
 #include "core/sound_device.h"
+#include "core/status_text.h"
 #include "engine/engine.h"
 #include "output/d3d11_presenter.h"
 #include "output/output_stage.h"
@@ -133,6 +136,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 
 	buildMenus();
 	buildStatusBar();
+	buildAdvancedStatusBar();
 	statusBar()->setVisible(settings_.show_status_bar);
 	// The theme was applied before this window (ApplyTheme); Windows high contrast is asked again when
 	// the system's settings change: Qt's signals here, the window messages in nativeEvent. Queued, so
@@ -189,6 +193,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	poll_timer_.setInterval(250);
 	connect(&poll_timer_, &QTimer::timeout, this, &MainWindow::poll);
 	poll_timer_.start();
+	if (settings_.advanced_status_bar)
+		startAdvancedCycle();
 
 	startCapture();
 	updateFrameGeneration();
@@ -203,6 +209,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 MainWindow::~MainWindow()
 {
 	poll_timer_.stop();
+	advanced_timer_.stop();
 	if (stage_)
 		stage_->stop();
 }
@@ -255,6 +262,22 @@ void MainWindow::buildMenus()
 		settings_.show_status_bar = on;
 		if (!isFullScreen())
 			statusBar()->setVisible(on);
+		scheduleSave();
+	});
+
+	advanced_action_ = view->addAction(tr("&Advanced Status Bar"));
+	advanced_action_->setObjectName(QStringLiteral("advancedStatus"));
+	advanced_action_->setCheckable(true);
+	advanced_action_->setChecked(settings_.advanced_status_bar);
+	connect(advanced_action_, &QAction::toggled, this, [this](bool on) {
+		settings_.advanced_status_bar = on;
+		if (!isFullScreen())
+			advanced_bar_->setVisible(on);
+		if (on)
+			startAdvancedCycle();
+		else
+			stopAdvancedCycle();
+		feedback(on ? tr("Advanced status bar on") : tr("Advanced status bar off"));
 		scheduleSave();
 	});
 
@@ -435,6 +458,108 @@ void MainWindow::buildStatusBar()
 	framegen_label_->setText(QStringLiteral("Frame gen: off"));
 }
 
+// The advanced status bar: a tool bar above the status bar, one label per figure. It is not movable and
+// not floatable, and its own context menu is prevented (so the user cannot hide it from there); the window's
+// context menu lists the menus only. View > Advanced Status Bar is the one way to show and hide it.
+void MainWindow::buildAdvancedStatusBar()
+{
+	advanced_bar_ = new QToolBar(tr("Advanced status"), this);
+	advanced_bar_->setObjectName(QStringLiteral("advancedStatusBar"));
+	advanced_bar_->setMovable(false);
+	advanced_bar_->setFloatable(false);
+	advanced_bar_->setContextMenuPolicy(Qt::PreventContextMenu);
+	advanced_bar_->setFocusPolicy(Qt::NoFocus);
+	auto make = [this](const QString &text, const QString &description) {
+		QLabel *label = new QLabel(text, this);
+		label->setAccessibleDescription(description);
+		label->setContentsMargins(6, 0, 6, 0);
+		advanced_bar_->addWidget(label);
+		return label;
+	};
+	adv_to_screen_ = make(QStringLiteral("To screen --"), tr("Time from capture pickup to the monitor, last 2 seconds"));
+	adv_jitter_ = make(QStringLiteral("Jitter --"), tr("Spread of the time between frames on the monitor, last 2 seconds"));
+	adv_rate_ = make(QStringLiteral("In --"), tr("Frame rate of the source, from the capture timestamps"));
+	adv_monitor_ = make(QStringLiteral("Monitor --"), tr("Refresh rate of the monitor the window is on"));
+	adv_scale_ = make(QStringLiteral("Scale --"), tr("Shown picture width against the captured width"));
+	adv_gen_ = make(QStringLiteral("Gen off"), tr("Time the frame generator takes per frame"));
+	adv_audio_ = make(QStringLiteral("Audio 0 ms"), tr("Delay applied to the sound"));
+	adv_vsync_ = make(QStringLiteral("VSync on"), tr("Presenting with VSync"));
+	adv_crop_ = make(QStringLiteral("Crop off"), tr("Pixels cropped from each edge"));
+	adv_late_ = make(QStringLiteral("Late 0"), tr("Frames whose copy arrived late since the capture started"));
+	adv_unseen_ = make(QStringLiteral("Unseen 0"), tr("Presents whose time on the screen could not be measured, last 2 seconds"));
+	addToolBar(Qt::BottomToolBarArea, advanced_bar_);
+	advanced_bar_->setVisible(settings_.advanced_status_bar);
+	advanced_timer_.setInterval(2000);
+	connect(&advanced_timer_, &QTimer::timeout, this, &MainWindow::readAdvancedDisplayFigures);
+}
+
+void MainWindow::startAdvancedCycle()
+{
+	if (!stage_)
+		return;
+	stage_->setDisplayTiming(true);
+	advanced_timer_.start();
+}
+
+void MainWindow::stopAdvancedCycle()
+{
+	advanced_timer_.stop();
+	if (stage_)
+		stage_->setDisplayTiming(false);
+	// The figures of the cycle are not shown again when the bar returns before the first new one.
+	adv_to_screen_->setText(QString::fromStdString(ToScreenText(0.0, 0)));
+	adv_jitter_->setText(QString::fromStdString(ScreenJitterText(0.0, 0)));
+	adv_unseen_->setText(QString::fromStdString(UnseenText(0)));
+}
+
+// Every 2 seconds: shows the display figures gathered since the last time, then turns display timing on
+// again, which starts them afresh.
+void MainWindow::readAdvancedDisplayFigures()
+{
+	if (!stage_ || !settings_.advanced_status_bar)
+		return;
+	const StatsSnapshot s = stage_->stats();
+	adv_to_screen_->setText(QString::fromStdString(ToScreenText(s.display_delay_ms, s.displayed)));
+	adv_jitter_->setText(QString::fromStdString(ScreenJitterText(s.display_jitter_ms, s.displayed)));
+	adv_unseen_->setText(QString::fromStdString(UnseenText(s.display_missed)));
+	stage_->setDisplayTiming(true);
+}
+
+// The figures that cost nothing to read, set every poll while the bar is on.
+void MainWindow::updateAdvancedStatus()
+{
+	const StatsSnapshot s = stage_->stats();
+	const bool generating = frame_gen_wanted_ && stage_->frameGenerationActive();
+	adv_rate_->setText(QString::fromStdString(CaptureRateText(stage_->captureIntervalNs())));
+	adv_monitor_->setText(QString::fromStdString(MonitorText(screen() ? screen()->refreshRate() : 0.0)));
+	// The drawn picture's width, not the widget's: with Keep Aspect Ratio the picture can be narrower.
+	const Size cropped = CroppedSize(crop(), (int)source_w_, (int)source_h_);
+	const qreal ratio = video_->devicePixelRatioF();
+	const Rect drawn = FitRect(cropped.w, cropped.h, qRound(video_->width() * ratio), qRound(video_->height() * ratio),
+				   settings_.keep_aspect);
+	adv_scale_->setText(QString::fromStdString(ScaleText(drawn.w, cropped.w)));
+	adv_gen_->setText(QString::fromStdString(GeneratorText(generating, s.generate_ms)));
+	adv_audio_->setText(QString::fromStdString(AudioDelayText(applied_audio_delay_ms_)));
+	adv_vsync_->setText(QString::fromStdString(VsyncText(settings_.vsync, generating)));
+	adv_crop_->setText(QString::fromStdString(
+		CropText(settings_.crop_top, settings_.crop_bottom, settings_.crop_left, settings_.crop_right)));
+	adv_late_->setText(QString::fromStdString(LateText(std::max<quint64>(engine_.frames().loss().late, late_at_start_) - late_at_start_)));
+}
+
+QStringList MainWindow::advancedStatusTexts() const
+{
+	if (!settings_.advanced_status_bar)
+		return {};
+	return {adv_to_screen_->text(), adv_jitter_->text(), adv_rate_->text(),  adv_monitor_->text(),
+		adv_scale_->text(),     adv_gen_->text(),    adv_audio_->text(), adv_vsync_->text(),
+		adv_crop_->text(),      adv_late_->text(),   adv_unseen_->text()};
+}
+
+bool MainWindow::advancedStatusBarVisibleForCheck() const
+{
+	return advanced_bar_ && settings_.advanced_status_bar && advanced_bar_->isVisible();
+}
+
 void MainWindow::applyDefaultGeometry(QScreen *screen)
 {
 	if (!screen)
@@ -599,6 +724,7 @@ void MainWindow::startCapture()
 	dropped_at_start_ = at_start.dropped;
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	source_lost_at_start_ = loss.skipped + loss.upstream_gaps;
+	late_at_start_ = loss.late;
 
 	// Without the output stage nothing consumes the frames: no capture.
 	if (stage_ok_)
@@ -734,6 +860,7 @@ void MainWindow::poll()
 		presented_at_start_ = s.presented;
 		dropped_at_start_ = s.dropped;
 		source_lost_at_start_ = source_lost;
+		late_at_start_ = loss.late;
 	}
 	const uint64_t now = NowNs();
 	const bool presented_recently = s.last_present_ns != 0 && now > s.last_present_ns &&
@@ -794,6 +921,8 @@ void MainWindow::poll()
 	api_label_->setText(QString::fromLatin1(stage_->apiName()));
 	delay_label_->setText(QStringLiteral("Delay %1 ms").arg(s.delay_ms, 0, 'f', 1));
 	dropped_label_->setText(QStringLiteral("Dropped %1").arg(dropped));
+	if (settings_.advanced_status_bar)
+		updateAdvancedStatus();
 	updateFrameGeneration();
 }
 
@@ -936,12 +1065,14 @@ void MainWindow::toggleFullscreen()
 		setWindowState(was_maximized_ ? kept | Qt::WindowMaximized : kept);
 		menuBar()->show();
 		statusBar()->setVisible(settings_.show_status_bar);
+		advanced_bar_->setVisible(settings_.advanced_status_bar);
 		feedback(tr("Fullscreen off."));
 	} else {
 		was_maximized_ = isMaximized();
 		normal_geometry_ = saveGeometry(); // what closing in fullscreen saves
 		menuBar()->hide();
 		statusBar()->hide();
+		advanced_bar_->hide();
 		// showFullScreen() without its show and activateWindow(): fullscreen is asked for from the
 		// window, so it is active already, and a check's window must not take the keyboard focus. A
 		// state change of a visible window needs no show.

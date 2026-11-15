@@ -49,6 +49,11 @@ void CheckFrameGeneration(MainWindow &window);
 // quarter). Leaves VSync on and no crop.
 void CheckVideoMenu(MainWindow &window);
 
+// View > Advanced Status Bar on the test pattern: the entry's place and access key, the bar's properties,
+// the message, the setting, the eleven texts after 3 seconds, fullscreen, and off again. Leaves the bar and
+// the display timing off.
+void CheckAdvancedStatusBar(MainWindow &window);
+
 // Dialog checks: the Capture Device dialog's controls, names, tab order, lists, cache and keys.
 void CheckDeviceDialog(yavcu::Engine &engine, MainWindow &window);
 

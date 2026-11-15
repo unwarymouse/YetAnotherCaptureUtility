@@ -94,6 +94,7 @@ TEST(settings_round_trip)
 	a.volume_percent = 65;
 	a.muted = true;
 	a.keep_aspect = false;
+	a.advanced_status_bar = true;
 	a.always_on_top = true;
 	a.show_status_bar = false;
 	a.dark_mode = false;
@@ -405,4 +406,19 @@ TEST(settings_bad_framegen_mode_and_sync_offset_fall_back)
 	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
 	CHECK_EQ(s.audio_sync_offset_ms, 0);
 	CHECK_EQ(warnings.size(), 2);
+}
+
+TEST(settings_advanced_status_bar_defaults_to_off_and_round_trips)
+{
+	CHECK_EQ(Settings{}.advanced_status_bar, false);
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.advanced_status_bar = true;
+	CHECK(SaveSettings(path, a));
+	Settings b;
+	CHECK(LoadSettings(path, &b) == LoadResult::Loaded);
+	CHECK_EQ(b.advanced_status_bar, true);
+	CHECK(a == b);
 }

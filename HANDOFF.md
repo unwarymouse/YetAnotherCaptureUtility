@@ -58,8 +58,18 @@ fail with it. Find the cause before the next plan relies on these checks.
 - Menus and shortcuts:
   - File: Capture Device (Ctrl+D), Exit (Ctrl+Q).
   - View: Fullscreen (F11, Alt+Enter; also double-click on the picture, Escape leaves), Always on
-    Top, Zoom 50 % / 100 % / 200 % (Alt+1 / Alt+2 / Alt+3), Show Status Bar, Dark Mode
+    Top, Zoom 50 % / 100 % / 200 % (Alt+1 / Alt+2 / Alt+3), Show Status Bar, Advanced Status Bar, Dark Mode
     (Ctrl+Shift+D), Preferred Display (Automatic, Display 1, Display 2).
+  - Advanced status bar (View > Advanced Status Bar, Alt+V, A; setting `[view] advanced_status_bar`, off by
+    default): a second bar above the status bar with eleven figures: To screen (mean ms from pickup to the
+    monitor), Jitter (spread of the time between frames on the monitor), In (the source's rate from the
+    capture timestamps), Monitor (Hz), Scale (drawn picture width against the cropped captured width), Gen
+    (generator ms per frame, or off), Audio (the delay applied to the sound, signed), VSync (on, off, or "on
+    (frame gen)" when frame generation forces it), Crop, Late (late copies since the capture started) and
+    Unseen (presents whose screen time could not be measured). To screen, Jitter and Unseen are figures of
+    the last 2 seconds (shown "--" until the first 2 seconds are over); the others update every poll. While
+    the bar is on it turns the display polling of the output stage on (and off again when it is hidden).
+    Hidden in fullscreen, like the status bar; messages "Advanced status bar on" / "off".
   - Video (Alt+D): Frame Generation (submenu), Keep Aspect Ratio, VSync, Crop... (see the next
     section).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
@@ -486,17 +496,16 @@ spoken; in fullscreen the status bar is hidden.
 31. Choosing Video > Frame Generation > Auto or Always x2 for the first time opens a message box titled
     "Frame generation and VSync" once; press Enter to close it; it does not come back (if your
     yavcu.ini already has frame generation on, it appears the first time you turn VSync off instead).
+32. Advanced status bar: press Alt+V, then A: the message "Advanced status bar on" shows and a second bar
+    with eleven figures appears above the status bar; after 2 seconds To screen and Jitter have numbers.
+    Compare To screen with Video > Frame Generation Off and Always x2 (it should rise by about 40 ms with
+    generation). Crop and VSync change in the bar when you change them. F11 hides both bars, leaving
+    fullscreen brings them back. Alt+V, A again hides it; the choice is kept after a restart.
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
-Owner's requests of 2026-11-15, to be built first (one plan; the announcements are removed, plan 5 task 1):
-- View > Advanced Status Bar: a toggle that puts more information on the status bar. Candidates,
-  all measured already: the delay from pickup to the screen and the jitter on the screen (needs
-  `OutputStage::setDisplayTiming` on in the viewer while the toggle is on), in-between frames and the
-  generator's time, late copies and skipped frames, the capture format and the monitor's rate, the
-  audio delay in use, VSync and the crop in use.
-0. The delay of frame generation (after the owner's requests above). Pacing is done (plan 3): on the screen
+0. The delay of frame generation. Pacing is done (plan 3): on the screen
    the frames are one refresh apart, also on a real moving picture (2026-11-15, see Known limits).
    What is left is the delay: a real frame reaches the screen 32 to 63 ms later than without
    generation, the target is 33. Ideas, to be

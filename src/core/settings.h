@@ -23,6 +23,7 @@ struct Settings {
 	bool muted = false;
 	// view
 	bool keep_aspect = true;
+	bool advanced_status_bar = false; // View > Advanced Status Bar
 	bool always_on_top = false;
 	bool show_status_bar = true;
 	bool dark_mode = true; // the dark theme; a file without the field gets it

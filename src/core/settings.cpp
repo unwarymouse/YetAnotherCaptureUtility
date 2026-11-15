@@ -50,6 +50,7 @@ static QByteArray ToIni(const Settings &s)
 	put("sync_offset_ms", QString::number(s.audio_sync_offset_ms));
 	section("view");
 	put("keep_aspect", yes(s.keep_aspect));
+	put("advanced_status_bar", yes(s.advanced_status_bar));
 	put("always_on_top", yes(s.always_on_top));
 	put("show_status_bar", yes(s.show_status_bar));
 	put("dark_mode", yes(s.dark_mode));
@@ -174,6 +175,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.audio_sync_offset_ms = (int)r.integer(QStringLiteral("audio.sync_offset_ms"), s.audio_sync_offset_ms, -1000, 1000);
 
 	s.keep_aspect = r.flag(QStringLiteral("view.keep_aspect"), s.keep_aspect);
+	s.advanced_status_bar = r.flag(QStringLiteral("view.advanced_status_bar"), s.advanced_status_bar);
 	s.always_on_top = r.flag(QStringLiteral("view.always_on_top"), s.always_on_top);
 	s.show_status_bar = r.flag(QStringLiteral("view.show_status_bar"), s.show_status_bar);
 	s.dark_mode = r.flag(QStringLiteral("view.dark_mode"), s.dark_mode);
