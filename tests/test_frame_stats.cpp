@@ -418,3 +418,21 @@ TEST(stats_carry_the_catch_ups_figures_and_keep_them_across_a_display_restart)
 	CHECK_EQ(s.generation_skips_wasted, 2ull);
 	CHECK_EQ(s.catch_up_limit_ns, 8'000'000ull);
 }
+
+TEST(stats_count_the_display_rules_skips_in_the_total_and_carry_its_figures)
+{
+	FrameStats stats;
+	stats.onGenerationSkip();
+	stats.onGenerationSkip(true);
+	stats.onGenerationSkip(true);
+	stats.setDisplayCatchUp(1, 56'000'000);
+	StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.generation_skips, 3ull);
+	CHECK_EQ(s.generation_skips_display, 2ull);
+	CHECK_EQ(s.generation_skips_display_wasted, 1ull);
+	CHECK_EQ(s.catch_up_display_limit_ns, 56'000'000ull);
+	stats.restartDisplay();
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.generation_skips_display, 2ull);
+	CHECK_EQ(s.catch_up_display_limit_ns, 56'000'000ull);
+}

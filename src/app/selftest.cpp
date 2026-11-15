@@ -766,11 +766,16 @@ int RunSelfTest(const std::string &report_path)
 				Line(pace_line);
 			std::snprintf(line, sizeof(line),
 				      "catch-up: %llu in-between frames left out (%llu since frame generation was switched on), "
-				      "%llu did not hold, limit now %.0f ms",
+				      "%llu did not hold, limit now %.0f ms; display rule: %llu left out, %llu did not hold, limit now "
+				      "%.1f ms",
 				      (unsigned long long)(fg_after.generation_skips - fg_timed_before.generation_skips),
 				      (unsigned long long)(fg_after.generation_skips - fg_before.generation_skips),
 				      (unsigned long long)(fg_after.generation_skips_wasted - fg_before.generation_skips_wasted),
-				      (double)fg_after.catch_up_limit_ns / 1e6);
+				      (double)fg_after.catch_up_limit_ns / 1e6,
+				      (unsigned long long)(fg_after.generation_skips_display - fg_before.generation_skips_display),
+				      (unsigned long long)(fg_after.generation_skips_display_wasted -
+							   fg_before.generation_skips_display_wasted),
+				      (double)fg_after.catch_up_display_limit_ns / 1e6);
 			Line(line);
 			// Pickup to the screen is printed only: its mean over 3 seconds is one point of the sawtooth that
 			// the drift between the source and the monitor draws (2 to 3 refreshes plus the generator's work).
@@ -793,6 +798,22 @@ int RunSelfTest(const std::string &report_path)
 					      pace.two.lag_median_ns < (int64_t)fg_after.catch_up_limit_ns,
 				      "with frame generation the median lag of the source frames is below the catch-up's "
 				      "small-lag limit (no standing backlog)");
+				// The compositor's side: from a real present's end to the screen, 2 refreshes normally, 3 when it
+				// holds a frame more (measured with the console on, 2026-11-15).
+				const double leg_limit_ms = 2.5 * 1000.0 / monitor_hz;
+				if (pace.two.with_display >= 30) {
+					const double leg_ms = (double)pace.two.present_to_display_median_ns / 1e6;
+					std::snprintf(line, sizeof(line),
+						      "present end to screen: the median of %llu real presents is %.2f ms; below 2.5 "
+						      "monitor refreshes (%.2f ms)",
+						      (unsigned long long)pace.two.with_display, leg_ms, leg_limit_ms);
+					Line(line);
+					Check(leg_ms < leg_limit_ms,
+					      "with frame generation the median time from a real present's end to the screen is below "
+					      "2.5 monitor refreshes (the compositor holds no extra frame)");
+				} else {
+					Line("present end to screen is not judged: fewer than 30 real presents have a screen time");
+				}
 			} else {
 				Line("the backlog is not judged: the monitor cannot show twice the capture rate");
 			}

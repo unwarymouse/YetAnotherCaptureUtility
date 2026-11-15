@@ -92,7 +92,11 @@ private:
 	void addDropped(uint64_t count);
 	void noteResult(bool ok, const std::string &failure); // output thread
 	void finishCapture(bool presented); // output thread, after presenting a new frame
-	void pollDisplayed();               // output thread: passes a newly shown present to the statistics
+	// Output thread: asks for the newest shown present. A real present that was recorded gives the display
+	// rule of the catch-up its leg (present end to screen); `statistics` (display timing on) also passes the
+	// present to the statistics and the trace.
+	void pollDisplayed(bool statistics);
+	void updateRefreshPeriod(); // output thread: the monitor's refresh period for the display rule, at most once a second
 	// Output thread, only while display timing is on: the pacing trace (see paceTrace). The newest record is
 	// the one of the source frame being presented.
 	void tracePush(const PaceRecord &record);
@@ -126,6 +130,7 @@ private:
 	struct PresentedFrame {
 		uint32_t present_count = 0; // 0: empty
 		uint64_t pickup_ns = 0;
+		uint64_t present_end_ns = 0; // NowNs() when its present call returned
 	};
 	std::array<PresentedFrame, 16> presented_frames_{};
 	std::size_t presented_frames_next_ = 0;
@@ -133,8 +138,12 @@ private:
 	PaceCatchUp catch_up_;
 	uint64_t published_wasted_ = 0; // the catch-up's figures as last passed to the statistics
 	uint64_t published_limit_ns_ = 0;
+	uint64_t published_display_wasted_ = 0;
+	uint64_t published_display_limit_ns_ = 0;
+	uint64_t refresh_period_ns_ = 0;      // the monitor's refresh period (0: not known); output thread
+	uint64_t next_refresh_check_ns_ = 0;  // output thread: 0 asks again at once (after a rebuild or resize)
 	void resetCatchUp();   // output thread: catch_up_.reset(), figures passed on
-	void publishCatchUp(); // output thread: passes the catch-up's skips that did not hold and limit to the statistics
+	void publishCatchUp(bool force = false); // output thread: passes the catch-up's skips that did not hold and limits to the statistics
 	static constexpr std::size_t kPaceRecords = 8192;
 	mutable std::mutex pace_mutex_;
 	std::vector<PaceRecord> pace_ring_; // under pace_mutex_: kPaceRecords entries once the first record is pushed

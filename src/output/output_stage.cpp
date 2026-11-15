@@ -4,6 +4,7 @@
 #include <algorithm>
 #include "core/check_rules.h"
 #include "core/clock.h"
+#include "output/monitor.h"
 
 namespace yavcu {
 namespace {
@@ -170,16 +171,27 @@ void OutputStage::setDisplayTiming(bool on)
 	SetEvent(static_cast<HANDLE>(wake_));
 }
 
-void OutputStage::pollDisplayed()
+void OutputStage::pollDisplayed(bool statistics)
 {
 	DisplayedPresent shown;
 	if (!presenter_->pollDisplayed(&shown))
 		return;
 	uint64_t pickup_ns = 0;
+	uint64_t present_end_ns = 0;
 	for (const PresentedFrame &frame : presented_frames_) {
-		if (frame.present_count && frame.present_count == shown.present_count)
+		if (frame.present_count && frame.present_count == shown.present_count) {
 			pickup_ns = frame.pickup_ns;
+			present_end_ns = frame.present_end_ns;
+		}
 	}
+	// A real present that was recorded reached the screen: the time from its present call's end to the screen is
+	// what the display rule of the catch-up watches (2 refreshes normally).
+	if (present_end_ns && shown.display_ns > present_end_ns && refresh_period_ns_) {
+		catch_up_.onDisplayLeg(shown.display_ns - present_end_ns, present_end_ns, refresh_period_ns_);
+		publishCatchUp();
+	}
+	if (!statistics)
+		return;
 	traceDisplayed(shown.present_count, shown.display_ns);
 	std::lock_guard<std::mutex> lock(stats_mutex_);
 	stats_.onDisplayed(shown.present_count, shown.display_ns, pickup_ns);
@@ -233,14 +245,38 @@ void OutputStage::resetCatchUp()
 	publishCatchUp();
 }
 
-void OutputStage::publishCatchUp()
+void OutputStage::publishCatchUp(bool force)
 {
-	if (catch_up_.wastedSkips() == published_wasted_ && catch_up_.limitNs() == published_limit_ns_)
+	if (!force && catch_up_.wastedSkips() == published_wasted_ && catch_up_.limitNs() == published_limit_ns_ &&
+	    catch_up_.displayWastedSkips() == published_display_wasted_ &&
+	    catch_up_.displayLimitNs() == published_display_limit_ns_)
 		return;
 	published_wasted_ = catch_up_.wastedSkips();
 	published_limit_ns_ = catch_up_.limitNs();
+	published_display_wasted_ = catch_up_.displayWastedSkips();
+	published_display_limit_ns_ = catch_up_.displayLimitNs();
 	std::lock_guard<std::mutex> lock(stats_mutex_);
 	stats_.setCatchUp(published_wasted_, published_limit_ns_);
+	stats_.setDisplayCatchUp(published_display_wasted_, published_display_limit_ns_);
+}
+
+// The monitor's refresh rate of the window, from MonitorRefreshHz: it asks Windows for the monitor and its
+// current display mode and sends no message to the window's thread, so the output thread cannot be blocked on
+// the UI thread by it. Asked at most once a second (and again at once after a rebuild or a resize, which set
+// next_refresh_check_ns_ to 0); the display rule does nothing while the period is not known.
+void OutputStage::updateRefreshPeriod()
+{
+	const uint64_t now = NowNs();
+	if (now < next_refresh_check_ns_)
+		return;
+	next_refresh_check_ns_ = now + 1'000'000'000ull;
+	const double hz = MonitorRefreshHz(hwnd_);
+	const uint64_t period = hz > 0.0 ? (uint64_t)(1e9 / hz + 0.5) : 0;
+	if (period == refresh_period_ns_)
+		return;
+	refresh_period_ns_ = period;
+	catch_up_.setRefreshPeriod(period);
+	publishCatchUp();
 }
 
 void OutputStage::traceDiscardNewest()
@@ -415,11 +451,9 @@ void OutputStage::run()
 	uint64_t next_rebuild_ns = 0;
 	bool wait_failure_logged = false;
 	{
-		// The statistics carry the catch-up's limit from the start (0 would read as "not running").
-		std::lock_guard<std::mutex> lock(stats_mutex_);
-		published_wasted_ = catch_up_.wastedSkips();
-		published_limit_ns_ = catch_up_.limitNs();
-		stats_.setCatchUp(published_wasted_, published_limit_ns_);
+		// The statistics carry the catch-up's limits from the start (0 would read as "not running").
+		updateRefreshPeriod();
+		publishCatchUp(true);
 	}
 	while (running_) {
 		// With display timing on, the thread also wakes every 2 ms to ask for the newest shown present: the
@@ -437,7 +471,8 @@ void OutputStage::run()
 		if (!running_)
 			break;
 		if (display_timing)
-			pollDisplayed();
+			pollDisplayed(true);
+		updateRefreshPeriod();
 
 		bool draw = redraw_.exchange(false);
 		const uint64_t size = pending_size_.exchange(0);
@@ -464,6 +499,7 @@ void OutputStage::run()
 					opened_generation_ = 0; // the new device opens the ring again
 					presented_frames_ = {}; // and its swap chain counts its presents from the start
 					resetCatchUp();         // the lags of the old output say nothing about the new one
+					next_refresh_check_ns_ = 0; // the window may be on another monitor now
 					{
 						std::lock_guard<std::mutex> lock(stats_mutex_);
 						stats_.forgetLastDisplayed();
@@ -476,6 +512,7 @@ void OutputStage::run()
 				break;
 			const uint32_t width = (uint32_t)(size >> 32);
 			const uint32_t height = (uint32_t)size;
+			next_refresh_check_ns_ = 0; // a resized window may have moved to another monitor
 			const bool ok = presenter_->resize(width, height);
 			noteResult(ok, "Could not resize the picture to " + std::to_string(width) + "x" +
 					       std::to_string(height) + ".");
@@ -563,6 +600,12 @@ void OutputStage::run()
 		// left out (decided after the first wait, below).
 		uint32_t planned = shown;
 		bool left_out = false;
+		bool left_out_by_display = false; // left out by the display rule (else by a lag rule)
+		// The time from a real present's end to the screen is watched for the display rule of the catch-up while
+		// the frame has an in-between frame (with generation, the polls below and the recording of the real
+		// present with its end time), whether or not display timing is on. Everything that feeds the
+		// statistics and the trace stays tied to display timing.
+		const bool poll_display = display_timing || shown == 2;
 		// The pacing trace: one record per new source frame, pushed now and completed present by present.
 		const bool trace = new_frame && display_timing;
 		if (trace) {
@@ -591,20 +634,29 @@ void OutputStage::run()
 				stats_.onPaceTimeout();
 			}
 			// The path carries a backlog that nothing removes while every refresh is used by a pair of presents:
-			// when this source frame has waited, present only its real frame, which frees one refresh.
+			// when this source frame has waited, or the compositor holds a frame more than it should (the
+			// display rule, see PaceCatchUp), present only its real frame, which frees one refresh. The
+			// display rule exists because of a measurement of 2026-11-15 (MiSTer picture, 60 Hz): the time from a
+			// real present's end to the screen was 33.0 ms (2 refreshes) in every console-off run and became
+			// 49.6 ms (3 refreshes) in a console-on run, with nothing different on this side (same waits, same
+			// present times, a lag under 1 ms): the compositor held one frame more, and as a present arrives at
+			// every refresh nothing drained it. Its cause is not known, only its effect. The wait's poll comes
+			// first: it may bring the leg of an earlier present that decides this.
+			if (poll_display)
+				pollDisplayed(display_timing); // the wait may have taken a refresh: ask before and after the present too
 			if (index == 0 && new_frame && shown == 2) {
-				const bool skip =
-					catch_up_.onFrame(PaceLagNs(newest.pickup_ns, wait_end_ns, popped_ns, acquired_ns), wait_end_ns);
+				PaceSkipReason why = PaceSkipReason::None;
+				const bool skip = catch_up_.onFrame(
+					PaceLagNs(newest.pickup_ns, wait_end_ns, popped_ns, acquired_ns), wait_end_ns, &why);
 				publishCatchUp();
 				if (skip) {
 					planned = 1;
 					left_out = true;
+					left_out_by_display = why == PaceSkipReason::Display;
 					if (trace)
 						traceLeftOut();
 				}
 			}
-			if (display_timing)
-				pollDisplayed(); // the wait may have taken a refresh: ask before and after the present too
 			const bool generated = index + 1 < planned;
 			PresentParams params;
 			params.keep_aspect = keep_aspect_;
@@ -621,10 +673,10 @@ void OutputStage::run()
 				log_("Presenting a frame took " + std::to_string(present_took_ns / 1'000'000ull) +
 				     " ms (the wait for the swap chain included).");
 			// Recorded before the poll below: a frame shown in between is matched with its pickup time.
-			if (ok && new_frame && !generated && display_timing) {
+			if (ok && new_frame && !generated && poll_display) {
 				const uint32_t count = presenter_->lastPresentCount();
 				if (count) {
-					presented_frames_[presented_frames_next_] = {count, newest.pickup_ns};
+					presented_frames_[presented_frames_next_] = {count, newest.pickup_ns, present_start_ns + present_took_ns};
 					presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
 				}
 			}
@@ -638,8 +690,8 @@ void OutputStage::run()
 				traced.generated = generated;
 				tracePresent(index, traced); // before the poll below, which may report this very present
 			}
-			if (display_timing)
-				pollDisplayed();
+			if (poll_display)
+				pollDisplayed(display_timing);
 			if (params.capture)
 				finishCapture(ok);
 			const uint64_t now = NowNs();
@@ -652,7 +704,7 @@ void OutputStage::run()
 				} else {
 					stats_.onPresent(newest.pickup_ns, now);
 					if (left_out)
-						stats_.onGenerationSkip();
+						stats_.onGenerationSkip(left_out_by_display);
 				}
 			}
 			if (new_frame && ok && !generated && first_present_ns_ == 0)
