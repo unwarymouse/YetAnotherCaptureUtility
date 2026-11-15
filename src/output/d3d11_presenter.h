@@ -2,6 +2,7 @@
 #pragma once
 #include <windows.h>
 #include <d3d11_1.h>
+#include <dxgi1_3.h>
 #include <dxgi1_5.h>
 #include <wrl/client.h>
 #include <array>
@@ -25,6 +26,7 @@ public:
 	bool frameGenerationOn() const override { return frc_ && frc_->running(); }
 	std::string frameGenerationError() const override { return fg_error_; }
 	uint32_t displayFrames() const override { return display_frames_; }
+	void waitForPace(uint32_t timeout_ms) override;
 	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }
 	const char *apiName() const override { return "Direct3D 11"; }
 
@@ -47,6 +49,9 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11Device1> device1_;
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
 	Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_;
+	Microsoft::WRL::ComPtr<IDXGISwapChain2> swap2_;
+	HANDLE waitable_ = nullptr; // owned: closed in releaseAll
+	void setupPacing();         // latency 1 and the waitable handle; after creating or resizing the swap chain
 	Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target_;
 	Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
 	Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;

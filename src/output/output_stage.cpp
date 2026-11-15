@@ -387,12 +387,12 @@ void OutputStage::run()
 		if (!draw || needs_rebuild)
 			continue;
 		// With frame generation a new source frame is presented twice: the in-between frame, then the frame
-		// itself. Present(1) does not guarantee the pacing: the swap chain is flip-model with two buffers and
-		// no frame-latency waitable object, so Present returns at once while a buffer is free and the two
-		// presents can be queued back to back; they block only when the queue is full. The pacing is a known
-		// limit (see HANDOFF, next plans).
+		// itself. The swap chain has three buffers and a maximum frame latency of 1, and waitForPace blocks
+		// before each present until the previous one has been taken, so the two presents reach the screen
+		// one vertical blank apart instead of queueing back to back.
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
 		for (uint32_t index = 0; index < shown && running_; ++index) {
+			presenter_->waitForPace(100);
 			const bool generated = index + 1 < shown;
 			PresentParams params;
 			params.keep_aspect = keep_aspect_;

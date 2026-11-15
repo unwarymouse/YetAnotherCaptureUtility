@@ -50,6 +50,10 @@ public:
 	virtual bool frameGenerationOn() const { return false; }
 	virtual std::string frameGenerationError() const { return std::string(); }
 	virtual uint32_t displayFrames() const { return 1; }
+	// Blocks until the swap chain can take another frame without queueing it behind one still waiting, or
+	// until timeout_ms has passed (a timeout is not an error). Called by the output thread before every
+	// present(); the default does not wait.
+	virtual void waitForPace(uint32_t timeout_ms) { (void)timeout_ms; }
 	virtual double lastGenerateMs() const { return 0.0; } // the generator's time for the last acquire()
 	virtual const char *apiName() const = 0;
 };

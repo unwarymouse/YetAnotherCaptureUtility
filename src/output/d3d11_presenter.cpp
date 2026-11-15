@@ -51,6 +51,11 @@ void D3D11Presenter::releaseAll()
 	sampler_.Reset();
 	ps_.Reset();
 	vs_.Reset();
+	if (waitable_) {
+		CloseHandle(waitable_);
+		waitable_ = nullptr;
+	}
+	swap2_.Reset();
 	swap_.Reset();
 	if (context_) {
 		// ClearState drops the context's own references to the objects released above; Flush then
@@ -106,7 +111,7 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	    SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow_tearing,
 						    sizeof(allow_tearing))))
 		tearing_ = allow_tearing != FALSE;
-	swap_flags_ = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+	swap_flags_ = (tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0) | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
 	RECT rc = {};
 	GetClientRect(hwnd, &rc);
@@ -116,7 +121,7 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 	sd.SampleDesc.Count = 1;
 	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	sd.BufferCount = 2;
+	sd.BufferCount = 3;
 	sd.Scaling = DXGI_SCALING_STRETCH;
 	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
@@ -125,6 +130,7 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	if (FAILED(hr))
 		return fail("Could not create the swap chain", hr);
 	factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+	setupPacing();
 
 	ComPtr<ID3DBlob> vs_blob, ps_blob, messages;
 	hr = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vs_blob,
@@ -383,7 +389,27 @@ bool D3D11Presenter::resize(uint32_t width, uint32_t height)
 	target_.Reset();
 	if (FAILED(swap_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, swap_flags_)))
 		return false;
+	setupPacing();
 	return createTarget();
+}
+
+void D3D11Presenter::setupPacing()
+{
+	if (waitable_) {
+		CloseHandle(waitable_);
+		waitable_ = nullptr;
+	}
+	swap2_.Reset();
+	if (!swap_ || FAILED(swap_.As(&swap2_)))
+		return; // no waitable object: waitForPace does not wait
+	swap2_->SetMaximumFrameLatency(1);
+	waitable_ = swap2_->GetFrameLatencyWaitableObject();
+}
+
+void D3D11Presenter::waitForPace(uint32_t timeout_ms)
+{
+	if (waitable_)
+		WaitForSingleObjectEx(waitable_, timeout_ms, FALSE);
 }
 
 bool D3D11Presenter::readPixel(uint32_t x, uint32_t y, uint8_t bgra[4])
