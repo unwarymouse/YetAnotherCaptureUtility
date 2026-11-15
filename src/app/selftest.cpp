@@ -13,6 +13,7 @@
 #include "core/clock.h"
 #include "core/crop.h"
 #include "core/geometry.h"
+#include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -764,18 +765,30 @@ int RunSelfTest(const std::string &report_path)
 			const PaceSummary pace = SummarizePace(stage.paceTrace());
 			for (const std::string &pace_line : PaceSummaryLines(pace))
 				Line(pace_line);
+			// The did-not-hold counts are since frame generation was switched on (the counts of the snapshot
+			// before it are taken off), like the second figure of each rule.
+			const uint64_t display_off_ns =
+				PaceCatchUp::DisplayOffRemainingNs(fg_after.catch_up_display_off_since_ns, NowNs());
+			char display_state[64];
+			if (display_off_ns)
+				std::snprintf(display_state, sizeof(display_state), "off for %llu s more",
+					      (unsigned long long)((display_off_ns + 999'999'999ull) / 1'000'000'000ull));
+			else
+				std::snprintf(display_state, sizeof(display_state), "on");
 			std::snprintf(line, sizeof(line),
 				      "catch-up: %llu in-between frames left out (%llu since frame generation was switched on), "
-				      "%llu did not hold, limit now %.0f ms; display rule: %llu left out, %llu did not hold, limit now "
-				      "%.1f ms",
+				      "%llu did not hold since frame generation was switched on, limit now %.0f ms; display rule: "
+				      "%llu left out (%llu since frame generation was switched on), %llu did not hold since frame "
+				      "generation was switched on, limit %.1f ms, %s",
 				      (unsigned long long)(fg_after.generation_skips - fg_timed_before.generation_skips),
 				      (unsigned long long)(fg_after.generation_skips - fg_before.generation_skips),
 				      (unsigned long long)(fg_after.generation_skips_wasted - fg_before.generation_skips_wasted),
 				      (double)fg_after.catch_up_limit_ns / 1e6,
+				      (unsigned long long)(fg_after.generation_skips_display - fg_timed_before.generation_skips_display),
 				      (unsigned long long)(fg_after.generation_skips_display - fg_before.generation_skips_display),
 				      (unsigned long long)(fg_after.generation_skips_display_wasted -
 							   fg_before.generation_skips_display_wasted),
-				      (double)fg_after.catch_up_display_limit_ns / 1e6);
+				      (double)fg_after.catch_up_display_limit_ns / 1e6, display_state);
 			Line(line);
 			// Pickup to the screen is printed only: its mean over 3 seconds is one point of the sawtooth that
 			// the drift between the source and the monitor draws (2 to 3 refreshes plus the generator's work).
@@ -791,13 +804,14 @@ int RunSelfTest(const std::string &report_path)
 				const double limit_ms = (double)fg_after.catch_up_limit_ns / 1e6;
 				std::snprintf(line, sizeof(line),
 					      "backlog: the median lag of %llu source frames with an in-between frame is %.2f ms; "
-					      "the catch-up's small-lag limit is now %.2f ms",
+					      "the catch-up's own small-lag limit is now %.2f ms (the rule raises it itself when its skips "
+					      "do not hold: not a fixed bound)",
 					      (unsigned long long)pace.two.count, lag_ms, limit_ms);
 				Line(line);
 				Check(pace.two.count > 0 && fg_after.catch_up_limit_ns > 0 &&
 					      pace.two.lag_median_ns < (int64_t)fg_after.catch_up_limit_ns,
-				      "with frame generation the median lag of the source frames is below the catch-up's "
-				      "small-lag limit (no standing backlog)");
+				      "with frame generation the median lag of the source frames is below the catch-up's own "
+				      "current small-lag limit (no standing backlog; the limit is the rule's, not a fixed bound)");
 				// The compositor's side: from a real present's end to the screen, 2 refreshes normally, 3 when it
 				// holds a frame more (measured with the console on, 2026-11-15).
 				const double leg_limit_ms = 2.5 * 1000.0 / monitor_hz;

@@ -63,7 +63,7 @@ PaceSkipReason PaceCatchUp::onFrameLag(uint64_t lag_ns, uint64_t now_ns)
 
 bool PaceCatchUp::displayReady(uint64_t now_ns) const
 {
-	if (!period_ns_ || legs_high_ < kBehindFrames)
+	if (!period_ns_ || legs_high_ < kBehindFrames || displayOff(now_ns))
 		return false;
 	return !have_display_true_ || (now_ns >= last_display_true_ns_ && now_ns - last_display_true_ns_ >= kBehindIntervalNs);
 }
@@ -89,28 +89,38 @@ void PaceCatchUp::setRefreshPeriod(uint64_t period_ns)
 
 uint64_t PaceCatchUp::displayLimitNs() const
 {
-	return period_ns_ ? period_ns_ * kDisplayLegsTimes2 / 2 + (uint64_t)raises_ * period_ns_ : 0;
+	return period_ns_ ? period_ns_ * kDisplayLegsTimes2 / 2 : 0;
 }
 
-void PaceCatchUp::onDisplayLeg(uint64_t leg_ns, uint64_t present_end_ns, uint64_t period_ns)
+void PaceCatchUp::onDisplayLeg(uint64_t leg_ns, uint64_t present_end_ns, uint64_t period_ns, bool from_pair)
 {
 	setRefreshPeriod(period_ns);
-	if (!period_ns_ || present_end_ns < floor_ns_)
-		return; // no period, or a present from before the last skip: it says nothing about the state after it
+	if (!period_ns_ || !from_pair || present_end_ns < floor_ns_)
+		return; // no period, a present without a wait before it, or one from before the last skip: it says nothing
 	if (display_looking_) {
 		if (leg_ns < displayLimitNs()) {
 			display_looking_ = false; // the skip held
 		} else if (++display_looked_ >= kBehindFrames) {
 			display_looking_ = false; // the first four legs after the skip are all still high: it did not hold
-			++display_wasted_;
-			if (raises_ < kDisplayRaises)
-				++raises_;
+			++display_wasted_; // off for kDisplayOffNs: a refresh without a present may not drain it at all
+			have_off_ = true;
+			off_since_ns_ = present_end_ns;
 		}
 	}
 	if (leg_ns < displayLimitNs())
 		legs_high_ = 0;
 	else if (legs_high_ < kBehindFrames)
 		++legs_high_;
+}
+
+uint64_t PaceCatchUp::DisplayOffRemainingNs(uint64_t off_since_ns, uint64_t now_ns)
+{
+	if (!off_since_ns)
+		return 0;
+	if (now_ns < off_since_ns)
+		return kDisplayOffNs; // time going backwards: still off
+	const uint64_t elapsed = now_ns - off_since_ns;
+	return elapsed < kDisplayOffNs ? kDisplayOffNs - elapsed : 0;
 }
 
 void PaceCatchUp::reset()
@@ -122,7 +132,6 @@ void PaceCatchUp::reset()
 	looking_ = false;
 	looked_ = 0;
 	legs_high_ = 0;
-	raises_ = 0;
 	have_display_true_ = false;
 	last_display_true_ns_ = 0;
 	floor_ns_ = 0;

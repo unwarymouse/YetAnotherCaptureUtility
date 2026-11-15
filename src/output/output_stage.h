@@ -131,6 +131,7 @@ private:
 		uint32_t present_count = 0; // 0: empty
 		uint64_t pickup_ns = 0;
 		uint64_t present_end_ns = 0; // NowNs() when its present call returned
+		bool from_pair = false;      // it followed its own in-between frame (its present had a wait before it that blocked on that one)
 	};
 	std::array<PresentedFrame, 16> presented_frames_{};
 	std::size_t presented_frames_next_ = 0;
@@ -140,6 +141,7 @@ private:
 	uint64_t published_limit_ns_ = 0;
 	uint64_t published_display_wasted_ = 0;
 	uint64_t published_display_limit_ns_ = 0;
+	uint64_t published_display_off_since_ns_ = 0;
 	uint64_t refresh_period_ns_ = 0;      // the monitor's refresh period (0: not known); output thread
 	uint64_t next_refresh_check_ns_ = 0;  // output thread: 0 asks again at once (after a rebuild or resize)
 	void resetCatchUp();   // output thread: catch_up_.reset(), figures passed on

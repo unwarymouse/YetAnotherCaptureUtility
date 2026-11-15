@@ -73,8 +73,9 @@ void FrameStats::onGenerationSkip(bool by_display_rule)
 		++generation_skips_display_;
 }
 
-void FrameStats::setDisplayCatchUp(uint64_t wasted_skips, uint64_t limit_ns)
+void FrameStats::setDisplayCatchUp(uint64_t wasted_skips, uint64_t limit_ns, uint64_t off_since_ns)
 {
+	catch_up_display_off_since_ns_ = off_since_ns;
 	generation_skips_display_wasted_ = wasted_skips;
 	catch_up_display_limit_ns_ = limit_ns;
 }
@@ -131,6 +132,7 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.generation_skips_display = generation_skips_display_;
 	s.generation_skips_display_wasted = generation_skips_display_wasted_;
 	s.catch_up_display_limit_ns = catch_up_display_limit_ns_;
+	s.catch_up_display_off_since_ns = catch_up_display_off_since_ns_;
 	s.catch_up_limit_ns = catch_up_limit_ns_;
 	if (display_.delays)
 		s.display_delay_ms = display_.delay_sum / (double)display_.delays;

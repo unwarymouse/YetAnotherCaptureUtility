@@ -178,16 +178,18 @@ void OutputStage::pollDisplayed(bool statistics)
 		return;
 	uint64_t pickup_ns = 0;
 	uint64_t present_end_ns = 0;
+	bool from_pair = false;
 	for (const PresentedFrame &frame : presented_frames_) {
 		if (frame.present_count && frame.present_count == shown.present_count) {
 			pickup_ns = frame.pickup_ns;
 			present_end_ns = frame.present_end_ns;
+			from_pair = frame.from_pair;
 		}
 	}
 	// A real present that was recorded reached the screen: the time from its present call's end to the screen is
 	// what the display rule of the catch-up watches (2 refreshes normally).
 	if (present_end_ns && shown.display_ns > present_end_ns && refresh_period_ns_) {
-		catch_up_.onDisplayLeg(shown.display_ns - present_end_ns, present_end_ns, refresh_period_ns_);
+		catch_up_.onDisplayLeg(shown.display_ns - present_end_ns, present_end_ns, refresh_period_ns_, from_pair);
 		publishCatchUp();
 	}
 	if (!statistics)
@@ -249,20 +251,23 @@ void OutputStage::publishCatchUp(bool force)
 {
 	if (!force && catch_up_.wastedSkips() == published_wasted_ && catch_up_.limitNs() == published_limit_ns_ &&
 	    catch_up_.displayWastedSkips() == published_display_wasted_ &&
-	    catch_up_.displayLimitNs() == published_display_limit_ns_)
+	    catch_up_.displayLimitNs() == published_display_limit_ns_ &&
+	    catch_up_.displayOffSinceNs() == published_display_off_since_ns_)
 		return;
 	published_wasted_ = catch_up_.wastedSkips();
 	published_limit_ns_ = catch_up_.limitNs();
 	published_display_wasted_ = catch_up_.displayWastedSkips();
 	published_display_limit_ns_ = catch_up_.displayLimitNs();
+	published_display_off_since_ns_ = catch_up_.displayOffSinceNs();
 	std::lock_guard<std::mutex> lock(stats_mutex_);
 	stats_.setCatchUp(published_wasted_, published_limit_ns_);
-	stats_.setDisplayCatchUp(published_display_wasted_, published_display_limit_ns_);
+	stats_.setDisplayCatchUp(published_display_wasted_, published_display_limit_ns_, published_display_off_since_ns_);
 }
 
 // The monitor's refresh rate of the window, from MonitorRefreshHz: it asks Windows for the monitor and its
 // current display mode and sends no message to the window's thread, so the output thread cannot be blocked on
-// the UI thread by it. Asked at most once a second (and again at once after a rebuild or a resize, which set
+// the UI thread by it. Called only after the presents of a frame or when the loop is idle (never between a frame's
+// pickup and its present, so its cost is no frame's lag), at most once a second (and again at once after a rebuild or a resize, which set
 // next_refresh_check_ns_ to 0); the display rule does nothing while the period is not known.
 void OutputStage::updateRefreshPeriod()
 {
@@ -472,7 +477,6 @@ void OutputStage::run()
 			break;
 		if (display_timing)
 			pollDisplayed(true);
-		updateRefreshPeriod();
 
 		bool draw = redraw_.exchange(false);
 		const uint64_t size = pending_size_.exchange(0);
@@ -586,8 +590,10 @@ void OutputStage::run()
 			}
 		}
 
-		if (!draw || needs_rebuild)
+		if (!draw || needs_rebuild) {
+			updateRefreshPeriod(); // idle: its cost counts as no frame's lag
 			continue;
+		}
 		// With frame generation a new source frame is presented twice: the in-between frame, then the frame
 		// itself. The swap chain has three buffers and a maximum frame latency of 1, and waitForPace blocks
 		// before each present until the previous one has been taken, so the two presents reach the screen
@@ -676,7 +682,7 @@ void OutputStage::run()
 			if (ok && new_frame && !generated && poll_display) {
 				const uint32_t count = presenter_->lastPresentCount();
 				if (count) {
-					presented_frames_[presented_frames_next_] = {count, newest.pickup_ns, present_start_ns + present_took_ns};
+					presented_frames_[presented_frames_next_] = {count, newest.pickup_ns, present_start_ns + present_took_ns, planned == 2};
 					presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
 				}
 			}
@@ -721,6 +727,7 @@ void OutputStage::run()
 		}
 		if (trace && presents_done < planned)
 			traceDiscardNewest(); // a present failed or the stage is stopping: not a whole source frame
+		updateRefreshPeriod(); // after the presents of a frame: its cost counts as no frame's lag
 	}
 	fg_on_ = false;
 }

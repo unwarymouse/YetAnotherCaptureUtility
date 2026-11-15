@@ -425,14 +425,16 @@ TEST(stats_count_the_display_rules_skips_in_the_total_and_carry_its_figures)
 	stats.onGenerationSkip();
 	stats.onGenerationSkip(true);
 	stats.onGenerationSkip(true);
-	stats.setDisplayCatchUp(1, 56'000'000);
+	stats.setDisplayCatchUp(1, 40'000'000, 123456789ull);
 	StatsSnapshot s = stats.snapshot(1'000'000'000ull);
 	CHECK_EQ(s.generation_skips, 3ull);
 	CHECK_EQ(s.generation_skips_display, 2ull);
 	CHECK_EQ(s.generation_skips_display_wasted, 1ull);
-	CHECK_EQ(s.catch_up_display_limit_ns, 56'000'000ull);
+	CHECK_EQ(s.catch_up_display_limit_ns, 40'000'000ull);
+	CHECK_EQ(s.catch_up_display_off_since_ns, 123456789ull);
 	stats.restartDisplay();
 	s = stats.snapshot(1'000'000'000ull);
 	CHECK_EQ(s.generation_skips_display, 2ull);
-	CHECK_EQ(s.catch_up_display_limit_ns, 56'000'000ull);
+	CHECK_EQ(s.catch_up_display_limit_ns, 40'000'000ull);
+	CHECK_EQ(s.catch_up_display_off_since_ns, 123456789ull);
 }

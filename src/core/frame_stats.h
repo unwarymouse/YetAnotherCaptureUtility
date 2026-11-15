@@ -33,7 +33,8 @@ struct StatsSnapshot {
 	uint64_t generation_skips_display = 0;        // of generation_skips, those made by the display rule
 	uint64_t generation_skips_display_wasted = 0; // display-rule skips that did not hold
 	uint64_t catch_up_display_limit_ns = 0;       // the display rule's limit for the time from a real present's end to the screen now (0: no refresh period known)
-	uint64_t generation_skips = 0;    // in-between frames left out because the source frame was behind (a running count; not dropped frames)
+	uint64_t generation_skips = 0;    // in-between frames left out by any rule of the catch-up (the lag rules and the display rule; a running count; not dropped frames)
+	uint64_t catch_up_display_off_since_ns = 0; // NowNs() when the display rule was last switched off (a skip did not hold), 0 if never; it stays off for PaceCatchUp::kDisplayOffNs
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -53,7 +54,7 @@ public:
 	// count) and the small-lag limit now. Not changed by restartDisplay().
 	void setCatchUp(uint64_t wasted_skips, uint64_t limit_ns);
 	// The same for the display rule: skips that did not hold (running count) and its limit now.
-	void setDisplayCatchUp(uint64_t wasted_skips, uint64_t limit_ns);
+	void setDisplayCatchUp(uint64_t wasted_skips, uint64_t limit_ns, uint64_t off_since_ns);
 	// A present reached the screen. present_count is the swap chain's running count of that present,
 	// display_ns the time of the vertical blank it was shown at, pickup_ns the engine pickup time of a real
 	// frame (0 for an in-between frame or a redraw). An interval counts only between two presents whose
@@ -96,6 +97,7 @@ private:
 	uint64_t generation_skips_display_ = 0;
 	uint64_t generation_skips_display_wasted_ = 0;
 	uint64_t catch_up_display_limit_ns_ = 0;
+	uint64_t catch_up_display_off_since_ns_ = 0;
 	uint64_t generation_skips_wasted_ = 0;
 	uint64_t catch_up_limit_ns_ = 0;
 	uint64_t last_generated_ns_ = 0; // 0: none waiting for its real frame

@@ -34,6 +34,9 @@ public:
 	//   small-lag rule would never fire before it);
 	// - 4 frames in a row reject a single late frame (a hiccup that is gone by itself), and 4 lags are looked
 	//   at after a skip;
+	// - one lag below the limit among the 4 after a skip ends the look as "held", so where harmless lags sit
+	//   close to the limit the self-check works more slowly than the waste happens (lags change slowly with the
+	//   drift, so they mostly stay on one side of the limit for a stretch);
 	// - the small-lag rule fires at most once a second: a skip needs a moment to show its effect, and a lag that
 	//   stays above the limit anyway (the phase between source and screen) is not made smaller by more skips.
 	static constexpr uint64_t kBehindNs = 4'000'000;      // the small-lag limit at the start and after reset()
@@ -51,10 +54,16 @@ public:
 	// refresh, nothing drains it, and the lag rules cannot see it as no wait blocks. Why the compositor does
 	// it is not known, only its effect. Leaving one present out gives it one refresh without a new frame.
 	// The rule: 4 legs in a row at or above 2.5 refresh periods (kDisplayLegsTimes2 / 2) fire it, at most once
-	// a second; if the first 4 legs after its skip are all still at or above the limit the skip did not hold
-	// and the limit goes up by one period (at most kDisplayRaises times).
-	static constexpr uint32_t kDisplayLegsTimes2 = 5;  // the limit starts at 5 / 2 refresh periods
-	static constexpr uint32_t kDisplayRaises = 3;
+	// a second. Only legs of real presents that followed their own in-between frame count (see onDisplayLeg):
+	// the present of a frame whose in-between frame was left out has no wait before it, so its leg is 2 refresh
+	// periods plus the time to the next blank whatever the compositor does (measured 36.4 to 38.5 ms in the
+	// 3-refresh state). If the first 4 legs after the rule's skip are all still at or above the limit the skip
+	// did not hold, and the rule is switched off for kDisplayOffNs: it is not known whether a refresh without a
+	// present drains the compositor at all, and a state that cannot be drained must cost at most one left-out
+	// frame per 5 minutes. The off time is not cleared by reset() (that runs for every frame without an
+	// in-between frame and at every generation switch, which would allow one more wasted skip each time).
+	static constexpr uint32_t kDisplayLegsTimes2 = 5;  // the limit is 5 / 2 refresh periods
+	static constexpr uint64_t kDisplayOffNs = 300'000'000'000ull;
 
 	// Called once per source frame that has an in-between frame to show, with the frame's lag and the time (the
 	// NowNs() clock) the frame's first wait ended. True: leave the in-between frame out this time. After a true
@@ -76,15 +85,22 @@ public:
 	// The display rule (see the comment at the constants): a real present reached the screen leg_ns after
 	// its present call ended (present_end_ns, the NowNs() clock of onFrame's now_ns); period_ns is the
 	// monitor's refresh period (0: not known, the rule does nothing). Legs of presents that ended before
-	// the last skip are ignored.
-	void onDisplayLeg(uint64_t leg_ns, uint64_t present_end_ns, uint64_t period_ns);
+	// the last skip are ignored, and so are legs of presents that did not follow their own in-between frame
+	// (from_pair false: the real present of a frame whose in-between frame was left out, or of a frame
+	// without one), both for firing and for the look at a skip's effect. A skip that did not hold switches
+	// the rule off from present_end_ns of the leg that showed it.
+	void onDisplayLeg(uint64_t leg_ns, uint64_t present_end_ns, uint64_t period_ns, bool from_pair);
 	// Sets the refresh period without a leg (so the limit is known before the first one).
 	void setRefreshPeriod(uint64_t period_ns);
-	// The display rule's limit now: 2.5 refresh periods, plus one for each skip that did not hold (at most
-	// kDisplayRaises); 0 while no period is known. And the running count of its skips that did not hold
-	// (not cleared by reset()).
+	// The display rule's limit: 2.5 refresh periods; 0 while no period is known. The running count of its skips
+	// that did not hold (not cleared by reset()). The time (the clock of onFrame's now_ns) it was switched off
+	// at by the last of them, 0 if never; whether it is off at now_ns, and how long it stays off from now_ns on
+	// (a now_ns before the off time counts as the whole time still to go).
 	uint64_t displayLimitNs() const;
 	uint64_t displayWastedSkips() const { return display_wasted_; }
+	uint64_t displayOffSinceNs() const { return have_off_ ? off_since_ns_ : 0; }
+	bool displayOff(uint64_t now_ns) const { return DisplayOffRemainingNs(displayOffSinceNs(), now_ns) > 0; }
+	static uint64_t DisplayOffRemainingNs(uint64_t off_since_ns, uint64_t now_ns);
 
 private:
 	uint64_t limit_ns_ = kBehindNs;
@@ -104,7 +120,8 @@ private:
 	void noteSkip(uint64_t now_ns, bool display_rule, bool look);
 	uint64_t period_ns_ = 0;
 	uint32_t legs_high_ = 0;       // legs at or above the limit in a row (stops counting at kBehindFrames)
-	uint32_t raises_ = 0;          // skips of the display rule that did not hold, up to kDisplayRaises
+	bool have_off_ = false;        // the display rule was switched off (and stays so for kDisplayOffNs, reset() or not)
+	uint64_t off_since_ns_ = 0;
 	uint64_t display_wasted_ = 0;  // skips of the display rule that did not hold (running count)
 	bool have_display_true_ = false;
 	uint64_t last_display_true_ns_ = 0;

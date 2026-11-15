@@ -313,15 +313,16 @@ struct DisplayRun {
 	PaceCatchUp catch_up;
 	uint64_t now = 20 * kSecond; // the time of the next onFrame
 	uint64_t end = 20 * kSecond; // the end of the next real present
-	void leg(uint64_t leg_ns)
+	// A leg of a real present that followed its own in-between frame (from_pair), or of one that did not.
+	void leg(uint64_t leg_ns, bool from_pair = true)
 	{
-		catch_up.onDisplayLeg(leg_ns, end, kT);
+		catch_up.onDisplayLeg(leg_ns, end, kT, from_pair);
 		end += kFrame;
 	}
-	void legs(int n, uint64_t leg_ns)
+	void legs(int n, uint64_t leg_ns, bool from_pair = true)
 	{
 		for (int i = 0; i < n; ++i)
-			leg(leg_ns);
+			leg(leg_ns, from_pair);
 	}
 	bool frame(PaceSkipReason *reason = nullptr)
 	{
@@ -329,13 +330,14 @@ struct DisplayRun {
 		now += kFrame;
 		return result;
 	}
-	// Four legs at 3 T and a frame: the display rule's true.
+	// Four legs at 3 T and a frame: the display rule's true. The legs that follow are of later presents.
 	void fire()
 	{
 		legs(4, 3 * kT);
 		PaceSkipReason why = PaceSkipReason::None;
 		CHECK(frame(&why));
 		CHECK(why == PaceSkipReason::Display);
+		end = now + kFrame;
 	}
 };
 
@@ -384,11 +386,11 @@ TEST(display_rule_legs_of_presents_from_before_the_true_are_ignored)
 	const uint64_t at = r.now - kFrame; // the time of the true
 	// Four legs of presents that ended before it: ignored (neither a look nor a count).
 	for (int i = 0; i < 4; ++i)
-		r.catch_up.onDisplayLeg(3 * kT, at - 100 * kMs + (uint64_t)i * kMs, kT);
+		r.catch_up.onDisplayLeg(3 * kT, at - 100 * kMs + (uint64_t)i * kMs, kT, true);
 	r.now = at + 2 * kSecond;
 	CHECK(!r.frame());
 	CHECK_EQ(r.catch_up.displayWastedSkips(), 0u);
-	CHECK_EQ(r.catch_up.displayLimitNs(), 40 * kMs);
+	CHECK_EQ(r.catch_up.displayOffSinceNs(), 0u);
 }
 
 TEST(display_rule_fires_at_most_once_a_second)
@@ -396,8 +398,8 @@ TEST(display_rule_fires_at_most_once_a_second)
 	DisplayRun r;
 	r.fire();
 	const uint64_t at = r.now - kFrame;
-	r.end = at + kFrame;
-	r.legs(4, 10 * kT); // four legs of later presents, still high (the skip did not hold)
+	r.leg(2 * kT); // the skip held
+	r.legs(4, 3 * kT);
 	CHECK(!r.frame()); // within the second
 	r.now = at + kSecond - 1;
 	CHECK(!r.frame());
@@ -405,66 +407,141 @@ TEST(display_rule_fires_at_most_once_a_second)
 	CHECK(r.frame());
 }
 
-TEST(display_rule_a_skip_that_did_not_hold_raises_the_limit_by_a_period_at_most_3_times)
+TEST(display_rule_after_a_skip_legs_of_3_periods_from_pairs_did_not_hold)
 {
 	DisplayRun r;
-	uint64_t expected_limit = 40 * kMs;
-	for (int round = 0; round < 5; ++round) {
-		r.now += 2 * kSecond;
-		r.end = r.now + kFrame;
-		r.legs(4, 10 * kT);
-		CHECK(r.frame());
-		r.end = r.now + kFrame;
-		r.legs(4, 10 * kT); // the first 4 legs after the skip are all still at or above the limit
-		if (round < 3)
-			expected_limit += kT;
-		CHECK_EQ(r.catch_up.displayLimitNs(), expected_limit);
-		CHECK_EQ(r.catch_up.displayWastedSkips(), (uint64_t)round + 1);
-	}
-	CHECK_EQ(r.catch_up.displayLimitNs(), 40 * kMs + 3 * kT);
+	r.fire();
+	r.legs(3, 3 * kT);
+	CHECK_EQ(r.catch_up.displayWastedSkips(), 0u);
+	const uint64_t fourth_end = r.end;
+	r.leg(3 * kT);
+	CHECK_EQ(r.catch_up.displayWastedSkips(), 1u);
+	CHECK_EQ(r.catch_up.displayLimitNs(), 40 * kMs); // the limit is not raised any more
+	CHECK_EQ(r.catch_up.displayOffSinceNs(), fourth_end); // switched off from that moment
+}
+
+TEST(display_rule_a_leg_of_a_frame_without_its_in_between_frame_is_ignored_when_firing)
+{
+	DisplayRun r;
+	r.legs(4, 3 * kT, false); // none of them followed an in-between frame
+	CHECK(!r.frame());
+	DisplayRun q;
+	q.legs(3, 3 * kT);
+	q.leg(3 * kT, false); // ignored: it does not count ...
+	CHECK(!q.frame());
+	q.leg(3 * kT);
+	CHECK(q.frame());
+	DisplayRun p;
+	p.legs(3, 3 * kT);
+	p.leg(2 * kT, false); // ... and does not start the count again
+	p.leg(3 * kT);
+	CHECK(p.frame());
+}
+
+TEST(display_rule_a_leg_of_a_frame_without_its_in_between_frame_is_ignored_in_the_look)
+{
+	// The review's case: right after the skip a leg of 2 refreshes plus 5 ms (the skipped frame's own present),
+	// then legs of 3 refreshes from pairs: the skip did not hold.
+	DisplayRun r;
+	r.fire();
+	r.leg(2 * kT + 5 * kMs, false);
+	CHECK_EQ(r.catch_up.displayWastedSkips(), 0u); // not "held" either
+	r.legs(4, 3 * kT);
+	CHECK_EQ(r.catch_up.displayWastedSkips(), 1u);
+	// And such legs, even at 3 refreshes, are not among the 4 that show it.
+	DisplayRun q;
+	q.fire();
+	q.legs(4, 3 * kT, false);
+	CHECK_EQ(q.catch_up.displayWastedSkips(), 0u);
+	q.legs(3, 3 * kT);
+	CHECK_EQ(q.catch_up.displayWastedSkips(), 0u);
+	q.leg(3 * kT);
+	CHECK_EQ(q.catch_up.displayWastedSkips(), 1u);
+}
+
+TEST(display_rule_is_off_for_5_minutes_after_a_skip_that_did_not_hold_also_across_reset)
+{
+	DisplayRun r;
+	r.fire();
+	r.legs(3, 10 * kT);
+	const uint64_t off_since = r.end;
+	r.leg(10 * kT); // did not hold
+	CHECK_EQ(r.catch_up.displayOffSinceNs(), off_since);
+	CHECK(r.catch_up.displayOff(off_since + 1));
+	CHECK(r.catch_up.displayOff(off_since + 5 * 60 * kSecond - 1));
+	CHECK(!r.catch_up.displayOff(off_since + 5 * 60 * kSecond));
+	// Qualifying legs go on: no true while it is off.
+	r.legs(4, 10 * kT);
+	r.now = off_since + 2 * kSecond;
+	CHECK(!r.frame());
+	r.catch_up.reset(); // a frame without an in-between frame, a generation switch: the off time stays
+	r.end = r.now + kFrame;
+	r.legs(4, 10 * kT);
+	r.now = off_since + 5 * 60 * kSecond - 1;
+	CHECK(!r.frame());
+	// And on again after the 5 minutes.
+	r.now = off_since + 5 * 60 * kSecond;
+	PaceSkipReason why = PaceSkipReason::None;
+	CHECK(r.frame(&why));
+	CHECK(why == PaceSkipReason::Display);
+	CHECK_EQ(r.catch_up.displayWastedSkips(), 1u);
+}
+
+TEST(display_rule_time_going_backwards_counts_as_still_off)
+{
+	DisplayRun r;
+	r.fire();
+	r.legs(3, 10 * kT);
+	const uint64_t off_since = r.end;
+	r.leg(10 * kT);
+	r.legs(4, 10 * kT);
+	r.now = off_since - 10 * kSecond;
+	CHECK(r.catch_up.displayOff(r.now));
+	CHECK(!r.frame());
+	CHECK_EQ(PaceCatchUp::DisplayOffRemainingNs(off_since, off_since - 1), 300 * kSecond);
+	CHECK_EQ(PaceCatchUp::DisplayOffRemainingNs(off_since, off_since + kSecond), 299 * kSecond);
+	CHECK_EQ(PaceCatchUp::DisplayOffRemainingNs(off_since, off_since + 300 * kSecond), 0u);
+	CHECK_EQ(PaceCatchUp::DisplayOffRemainingNs(0, 5 * kSecond), 0u); // never switched off
 }
 
 TEST(display_rule_a_held_skip_changes_nothing)
 {
 	DisplayRun r;
 	r.fire();
-	r.end = r.now + kFrame;
 	r.leg(3 * kT);
-	r.leg(2 * kT); // below the limit: the skip held
+	r.leg(2 * kT); // legs back at 2 refreshes: the skip held
 	r.legs(6, 3 * kT);
 	CHECK_EQ(r.catch_up.displayLimitNs(), 40 * kMs);
 	CHECK_EQ(r.catch_up.displayWastedSkips(), 0u);
+	CHECK_EQ(r.catch_up.displayOffSinceNs(), 0u);
+	r.now += 2 * kSecond;
+	CHECK(r.frame()); // still on
 }
 
 TEST(display_rule_without_a_period_never_fires)
 {
 	PaceCatchUp c;
 	for (int i = 0; i < 20; ++i)
-		c.onDisplayLeg(100 * kMs, 20 * kSecond + (uint64_t)i * kFrame, 0);
+		c.onDisplayLeg(100 * kMs, 20 * kSecond + (uint64_t)i * kFrame, 0, true);
 	PaceSkipReason why = PaceSkipReason::LagAtOnce;
 	CHECK(!c.onFrame(0, 30 * kSecond, &why));
 	CHECK(why == PaceSkipReason::None);
 	CHECK_EQ(c.displayLimitNs(), 0u);
 }
 
-TEST(display_rule_reset_restores_the_limit_and_forgets_the_legs_and_the_time)
+TEST(display_rule_reset_forgets_the_legs_and_the_time_of_the_last_true)
 {
 	DisplayRun r;
 	r.fire();
-	r.end = r.now + kFrame;
-	r.legs(4, 10 * kT); // did not hold: limit 3.5 T
-	CHECK_EQ(r.catch_up.displayLimitNs(), 40 * kMs + kT);
 	r.catch_up.reset();
-	r.catch_up.setRefreshPeriod(kT);
-	CHECK_EQ(r.catch_up.displayLimitNs(), 40 * kMs);
-	CHECK_EQ(r.catch_up.displayWastedSkips(), 1u); // a running count
 	// The legs are forgotten: three high legs are not four.
 	r.end = r.now + kFrame;
-	r.legs(3, 10 * kT);
+	r.legs(3, 3 * kT);
 	CHECK(!r.frame());
 	// The time of the last true is forgotten too: the fourth leg fires within a second of the old true.
-	r.leg(10 * kT);
+	r.leg(3 * kT);
 	CHECK(r.frame());
+	CHECK_EQ(r.catch_up.displayLimitNs(), 40 * kMs);
 }
 
 TEST(display_rule_both_rules_at_once_are_one_skip_counted_as_lag)

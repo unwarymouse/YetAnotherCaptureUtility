@@ -20,6 +20,7 @@
 #include "core/check_rules.h"
 #include "core/clock.h"
 #include "core/framegen.h"
+#include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
 #include "core/settings.h"
 #include "engine/engine.h"
@@ -304,9 +305,14 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					     .arg(after.display_delay_ms, 0, 'f', 2));
 				Check(after.display_delay_ms > 0.0 && after.display_delay_ms <= 58.0,
 				      "with frame generation the mean time from pickup to the screen is at most 58 ms");
+				const quint64 display_off_ns =
+					PaceCatchUp::DisplayOffRemainingNs(after.catch_up_display_off_since_ns, NowNs());
+				const QString display_state =
+					display_off_ns ? QStringLiteral("off for %1 s more").arg((display_off_ns + 999'999'999ull) / 1'000'000'000ull)
+						       : QStringLiteral("on");
 				Line(QStringLiteral("catch-up: %1 in-between frames left out (%2 since the window was made), "
-						    "%3 did not hold, limit now %4 ms; display rule: %5 left out (%8 since the window was "
-						    "made), %6 did not hold, limit now %7 ms")
+						    "%3 did not hold since the window was made, limit now %4 ms; display rule: %5 left out "
+						    "(%8 since the window was made), %6 did not hold since the window was made, limit %7 ms, %9")
 					     .arg(after.generation_skips - before.generation_skips)
 					     .arg(after.generation_skips)
 					     .arg(after.generation_skips_wasted)
@@ -314,7 +320,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					     .arg(after.generation_skips_display - before.generation_skips_display)
 					     .arg(after.generation_skips_display_wasted)
 					     .arg((double)after.catch_up_display_limit_ns / 1e6, 0, 'f', 1)
-					     .arg(after.generation_skips_display));
+					     .arg(after.generation_skips_display)
+					     .arg(display_state));
 				{
 					// The compositor's side: from a real present's end to the screen, 2 refreshes normally, 3 when
 					// it holds a frame more (measured with the console on, 2026-11-15).
