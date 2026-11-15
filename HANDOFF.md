@@ -28,9 +28,11 @@ fullscreen, where the status bar is hidden); messages already on the capture mes
 repeated anywhere. The check harness only counts announcement events, and the UI check requires 0.
 A caveat the user must know is shown once as a message box instead: "The settings could not be saved."
 (once per run, when yavcu.ini cannot be written) and the frame generation and VSync notice. In a check's
-window the text is recorded (`noticesForCheck()`) and no box opens. The first-run check's new line for the
-first of these (run 5, read-only `yavcu.ini`) was compiled but has not been run: that check opens the
-capture card (run it with OBS Studio closed).
+window the text is recorded (`noticesForCheck()`) and no box opens. The first-run check's line for the
+first of these (run 5, read-only `yavcu.ini`) passed on build da62c0d (2026-11-15, 49 checks, 0 failed, 0
+announcement events; the console was off, so the pictures of that run are the card's "No Signal"
+screen). The real message box, and its wait while another box of the program is open, have not been
+seen by anyone: the checks only record the text.
 
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
@@ -81,6 +83,8 @@ fail with it. Find the cause before the next plan relies on these checks.
     part of the status bar's accessible name (after the current message, separated by commas, in the
     order of the bar), so the "read status bar" command should read them before the six fields; the bar's
     own frame is named "Advanced status bar". Not tested with a screen reader here (see owner step 32).
+    With View > Show Status Bar off there is no status bar for that command to find, so the figures can
+    then be reached only by object navigation.
   - Video (Alt+D): Frame Generation (submenu), Keep Aspect Ratio, VSync, Crop... (see the next
     section).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
