@@ -3,7 +3,7 @@
 State: plan 1 is merged into `master` (2026-11-14, program at c7d7f90, real-card runs recorded in
 `docs/notes/live-check.md`). Plan 2a (settings in `yavcu.ini`, preferred display) is built on the
 branch `plan-2a-ini-display`, not merged: its first-run check passed on 2026-11-14 with runs 1 to 5
-and 2 screens connected (`build\plan2airst-run-final2.txt`, 46 checks, 0 failed). Open: the
+and 2 screens connected (`build\plan2a\first-run-final2.txt`, 46 checks, 0 failed). Open: the
 owner's steps 20 and 21, and the `engine` ctest entry, which fails (see "Build and run").
 
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
@@ -64,7 +64,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   `scripts\env.ps1` picks the Visual Studio 2026 installation with the C++ ATL component.
 - `build.bat` runs `scripts\build.ps1`: configures and builds into `build\app`, then runs the four
   ctest entries (from a PowerShell prompt, `.\build.bat`). On the plan 2a branch (2026-11-14,
-  `build\plan2auild-final2.txt`): no compiler warnings at /W4, 3 of 4 entries pass:
+  `build\plan2a\build-final2.txt`): no compiler warnings at /W4, 3 of 4 entries pass:
   - `unit`: 100 tests, 0 failures;
   - `engine`: FAILS on "the log has no failed sound device change and no audio monitor warning or
     error" (`audio_monitor_init_wasapi: Failed to initialize: 8889000A`; a VB-Audio CABLE device is
@@ -73,7 +73,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   - `selftest`: 36 checks passed, `build\app\selftest-report.txt` (15.98 s);
   - `ui`: 163 checks passed, `build\app\ui-check-report.txt` (81.02 s).
   The first-run check (`scripts\run-check.ps1 -Mode first-run -Report
-  build\plan2airst-run-final2.txt`): PASS, 46 checks, 2 screens connected (RTK UHD primary,
+  build\plan2a\first-run-final2.txt`): PASS, 46 checks, 2 screens connected (RTK UHD primary,
   Paperlike103 at x=-1280, 731x585 available). Run 3 (preferred=1 from the file, then Display 2
   chosen through the menu action) opened on the primary; run 4 (preferred=2 from the file) opened on
   Paperlike103 with the frame inside it; run 5 (read-only `yavcu.ini`) said the settings could not
