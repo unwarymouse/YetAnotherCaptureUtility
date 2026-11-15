@@ -130,6 +130,7 @@ void OutputStage::rebuild()
 void OutputStage::setFrameGeneration(bool on)
 {
 	fg_wanted_ = on;
+	++fg_request_;
 	SetEvent(static_cast<HANDLE>(wake_));
 }
 
@@ -320,10 +321,16 @@ void OutputStage::run()
 					       std::to_string(height) + ".");
 			draw = true;
 		}
-		if (fg_wanted_ != fg_applied_ && !needs_rebuild) {
-			fg_applied_ = fg_wanted_;
+		const uint32_t request = fg_request_;
+		if (request != fg_applied_request_ && !needs_rebuild) {
+			fg_applied_request_ = request;
+			fg_error_seen_.clear(); // a repeated identical error is passed on and logged again
+			{
+				std::lock_guard<std::mutex> lock(error_mutex_);
+				fg_error_.clear();
+			}
 			std::string text;
-			presenter_->setFrameGeneration(fg_applied_, &text); // the error is read below
+			presenter_->setFrameGeneration(fg_wanted_, &text); // the error is read below
 		}
 
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
@@ -395,8 +402,7 @@ void OutputStage::run()
 			if (new_frame) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				if (!ok) {
-					if (!generated)
-						stats_.onDropped(1);
+					stats_.onDropped(1); // the loop breaks after a failed present: once per new frame
 				} else if (generated) {
 					stats_.onGeneratedPresent(now, presenter_->lastGenerateMs());
 				} else {
@@ -415,6 +421,7 @@ void OutputStage::run()
 			}
 		}
 	}
+	fg_on_ = false;
 }
 
 } // namespace yavcu

@@ -13,6 +13,7 @@ namespace yavcu {
 
 class D3D11Presenter final : public IPresenter {
 public:
+	~D3D11Presenter() override { releaseAll(); } // the generator goes before the device members
 	bool init(void *hwnd, std::string *error) override;
 	bool openRing(const RingInfo &ring, std::string *error) override;
 	bool acquire(uint32_t slot) override;

@@ -84,7 +84,8 @@ private:
 	std::atomic<bool> keep_aspect_{true};
 	std::atomic<bool> fg_wanted_{false};
 	std::atomic<bool> fg_on_{false};
-	bool fg_applied_ = false;    // output thread: what the presenter was last asked
+	std::atomic<uint32_t> fg_request_{0}; // counts setFrameGeneration calls
+	uint32_t fg_applied_request_ = 0;    // output thread: the last request passed to the presenter
 	std::string fg_error_seen_;  // output thread: the last presenter error passed on
 	std::string fg_error_;       // under error_mutex_
 	std::atomic<uint64_t> pending_size_{0}; // (width << 32) | height; 0 = none

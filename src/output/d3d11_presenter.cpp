@@ -280,12 +280,15 @@ bool D3D11Presenter::buildGeneration(std::string *error)
 	td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; // as the probe's inputs
 	for (auto &texture : fg_inputs_) {
 		const HRESULT hr = device_->CreateTexture2D(&td, nullptr, &texture);
-		if (FAILED(hr))
+		if (FAILED(hr)) {
+			stopGeneration();
 			return Fail(error, "Could not create a frame generation texture", hr);
+		}
 	}
 	auto frc = std::make_unique<AmfFrc>();
 	if (!frc->init(device_.Get(), frame_w_, frame_h_, error)) {
 		fg_error_ = error ? *error : std::string();
+		stopGeneration();
 		return false;
 	}
 	frc_ = std::move(frc);
