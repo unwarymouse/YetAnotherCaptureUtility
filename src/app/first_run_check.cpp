@@ -30,8 +30,6 @@ QString LoadText(LoadResult result)
 		return QStringLiteral("Loaded");
 	case LoadResult::Missing:
 		return QStringLiteral("Missing");
-	case LoadResult::Bad:
-		return QStringLiteral("Bad");
 	case LoadResult::Unreadable:
 		return QStringLiteral("Unreadable");
 	}
@@ -96,7 +94,7 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	if (!temp.isValid())
 		return check::Finish();
 	const QDir folder(temp.path());
-	const QString settings_path = folder.filePath(QStringLiteral("settings.json"));
+	const QString settings_path = folder.filePath(QStringLiteral("yavcu.ini"));
 	const QString log_path = folder.filePath(QStringLiteral("yavcu.log"));
 	const QString previous_log_path = folder.filePath(QStringLiteral("yavcu.previous.log"));
 
@@ -159,7 +157,7 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 
 	Settings saved;
 	const LoadResult saved_load = LoadSettings(settings_path, &saved);
-	Line(QStringLiteral("run 1: after closing, settings.json exists: %1, load result %2, device %3 (%4), "
+	Line(QStringLiteral("run 1: after closing, yavcu.ini exists: %1, load result %2, device %3 (%4), "
 			    "resolution %5, interval %6, volume %7")
 		     .arg(YesNo(QFileInfo::exists(settings_path)), LoadText(saved_load), saved.device_name, saved.device_id,
 			  saved.resolution)
@@ -169,7 +167,7 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 		      !saved.device_id.isEmpty() && saved.device_name == first.device_name &&
 		      saved.resolution == first.settings_at_close.resolution &&
 		      saved.frame_interval == first.settings_at_close.frame_interval,
-	      "run 1: settings.json loads as Loaded with the chosen device, resolution and rate");
+	      "run 1: yavcu.ini loads as Loaded with the chosen device, resolution and rate");
 	Check(saved.volume_percent == 90, "run 1: the volume saved after two Volume Down steps from 100 is 90");
 	const QByteArray first_log = ReadAll(log_path);
 	Line(QStringLiteral("run 1: yavcu.log exists: %1, %2 bytes").arg(YesNo(QFileInfo::exists(log_path))).arg(first_log.size()));
@@ -228,7 +226,7 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 		     .arg(YesNo(previous_log == first_log)));
 	Check(!previous_log.isEmpty() && previous_log == first_log, "run 2: the previous log was kept as yavcu.previous.log");
 	Keep(log_path, report_path + QStringLiteral(".run2.log"));
-	Keep(settings_path, report_path + QStringLiteral(".settings.json"));
+	Keep(settings_path, report_path + QStringLiteral(".settings.ini"));
 	check::RunFor(100); // deliver the last foreground events
 	check::CheckForeground(foreground_watch);
 	return check::Finish();

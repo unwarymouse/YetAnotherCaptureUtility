@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <QApplication>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QMessageBox>
@@ -201,6 +202,9 @@ int main(int argc, char **argv)
 			QMessageBox::critical(nullptr, QApplication::applicationName(), error);
 			return 1;
 		}
+		// The settings sit beside the program; the settings.json of the older versions is migrated once.
+		options.settings_folder = QCoreApplication::applicationDirPath();
+		options.legacy_settings_path = QDir(options.data_folder).filePath(QStringLiteral("settings.json"));
 		return RunViewer(app, options, nullptr);
 	}
 

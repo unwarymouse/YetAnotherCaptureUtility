@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QScreen>
+#include <QStringList>
 #include <QTimer>
 #include <algorithm>
 #include <string>
@@ -17,7 +18,8 @@
 int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report)
 {
 	const QDir folder(options.data_folder);
-	const QString settings_path = folder.filePath(QStringLiteral("settings.json"));
+	const QDir settings_folder(options.settings_folder.isEmpty() ? options.data_folder : options.settings_folder);
+	const QString settings_path = settings_folder.filePath(QStringLiteral("yavcu.ini"));
 	const QString log_path = folder.filePath(QStringLiteral("yavcu.log"));
 
 	yavcu::Engine engine;
@@ -36,7 +38,16 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	{
 		const bool existed = QFileInfo::exists(settings_path);
 		yavcu::Settings settings;
-		const yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings);
+		QStringList warnings;
+		yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings, &warnings);
+		bool migrated = false;
+		if (loaded == yavcu::LoadResult::Missing && !options.legacy_settings_path.isEmpty())
+			migrated = yavcu::LoadLegacyJsonSettings(options.legacy_settings_path, &settings);
+		for (const QString &warning : warnings)
+			engine.log("settings: " + warning.toStdString());
+		if (migrated)
+			engine.log("settings: no yavcu.ini; the settings were read from " +
+				   options.legacy_settings_path.toStdString());
 		if (options.force_muted)
 			settings.muted = true;
 		// Before the window is constructed, so nothing is shown in the other theme first.
@@ -49,16 +60,12 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		if (window_report) {
 			window_report->settings_existed = existed;
 			window_report->load = loaded;
+			window_report->migrated = migrated;
 			window_report->device_name = window.settings().device_name; // chosen or restored at start
-		} else if (loaded == yavcu::LoadResult::Bad) {
-			// A message box, not a status bar message, so a screen reader reads it.
-			QMessageBox::warning(&window, QApplication::applicationName(),
-					     QStringLiteral("The settings file could not be read and was set aside as "
-							    "settings.bad.json. Defaults are in use."));
 		} else if (unreadable) {
 			QMessageBox::warning(&window, QApplication::applicationName(),
-					     QStringLiteral("The settings file could not be read. Defaults are in use, and "
-							    "changes are not saved in this session."));
+					     QStringLiteral("The settings file yavcu.ini could not be read. Defaults are in use, "
+							    "and changes are not saved in this session."));
 		}
 		if (options.close_after_ms > 0 && options.before_close) {
 			// The hook may take a while (a frame capture); the close follows 500 ms after it returns.
@@ -78,6 +85,7 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 			window_report->frames_presented = stats.presented;
 			window_report->output_dropped = stats.dropped;
 			window_report->settings_at_close = window.settings();
+			window_report->save_failure_shown = window.saveFailureShown();
 			window_report->first_start_choice = window.firstStartChoiceRan();
 			window_report->geometry_restored = window.savedGeometryApplied();
 			window_report->handed_off = engine.tap().handoffs();

@@ -161,6 +161,10 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	startCapture();
 	if (settings_.always_on_top)
 		setAlwaysOnTop(true);
+	// Writes the file soon after the start: a migration or a first start creates yavcu.ini at once, and a
+	// folder that cannot be written is found (and said) now, not at the first change.
+	if (!test_pattern_)
+		scheduleSave();
 }
 
 MainWindow::~MainWindow()

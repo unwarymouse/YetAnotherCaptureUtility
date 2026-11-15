@@ -54,6 +54,7 @@ public:
 	// Checks: whether the first-start device choice ran, and whether the saved geometry was applied
 	// (false: the default size was used).
 	bool firstStartChoiceRan() const { return first_start_choice_ran_; }
+	bool saveFailureShown() const { return save_failure_shown_; }
 	bool savedGeometryApplied() const { return geometry_restored_; }
 	// Checks: the size of the source picture (0x0 before the first frames), and a copy of the next new
 	// frame as presented (see OutputStage::captureFrame). False when the output did not start.

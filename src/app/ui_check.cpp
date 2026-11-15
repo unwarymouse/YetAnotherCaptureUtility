@@ -101,7 +101,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
 	ApplyTheme(settings.dark_mode);
 	// Never take the keyboard focus from the owner.
-	MainWindow window(engine, settings, temp.filePath("settings.json"), temp.path(), !options.live, true);
+	MainWindow window(engine, settings, temp.filePath("yavcu.ini"), temp.path(), !options.live, true);
 	window.show();
 	RunFor(2000); // warm up
 	const uint64_t period_start_ns = NowNs();

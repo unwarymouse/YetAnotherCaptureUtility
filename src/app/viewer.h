@@ -11,7 +11,10 @@ class MainWindow;
 class QApplication;
 
 struct ViewerOptions {
-	QString data_folder;        // settings.json, yavcu.log, plugin_config live here
+	QString data_folder;        // yavcu.log, yavcu.previous.log and plugin_config live here
+	QString settings_folder;    // yavcu.ini lives here; empty: the data folder (the checks)
+	QString legacy_settings_path; // a settings.json of the older versions to migrate when there is no
+				      // yavcu.ini; empty: no migration (the checks)
 	bool force_muted = false;   // checks only: start muted whatever the settings say
 	bool no_activate = false;   // checks only: show without taking the keyboard focus
 	int close_after_ms = 0;     // checks only: close the window by itself after this time
@@ -24,8 +27,10 @@ struct ViewerOptions {
 // What a check needs to know about one run of the viewer. Filling it changes nothing the window does;
 // a run that fills it shows no message box (their cause is in the report instead).
 struct ViewerReport {
-	bool settings_existed = false; // settings.json was there before the run
+	bool settings_existed = false; // yavcu.ini was there before the run
 	yavcu::LoadResult load = yavcu::LoadResult::Missing;
+	bool migrated = false;         // the settings came from the legacy settings.json
+	bool save_failure_shown = false; // the window said "The settings could not be saved."
 	QString engine_error;          // not empty when the engine did not start (no window was shown)
 	QString device_name;           // the capture device the window chose or restored
 	QRect frame_geometry;          // the window's frame, with its decorations, when it closed
