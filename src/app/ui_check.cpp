@@ -304,9 +304,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					     .arg(after.display_delay_ms, 0, 'f', 2));
 				Check(after.display_delay_ms > 0.0 && after.display_delay_ms <= 58.0,
 				      "with frame generation the mean time from pickup to the screen is at most 58 ms");
-				Line(QStringLiteral("catch-up: %1 in-between frames left out (%2 since the window was made)")
+				Line(QStringLiteral("catch-up: %1 in-between frames left out (%2 since the window was made), "
+						    "%3 did not hold, limit now %4 ms")
 					     .arg(after.generation_skips - before.generation_skips)
-					     .arg(after.generation_skips));
+					     .arg(after.generation_skips)
+					     .arg(after.generation_skips_wasted)
+					     .arg((double)after.catch_up_limit_ns / 1e6, 0, 'f', 0));
 				// Judged on the screen, not on the Present() calls: those return unevenly (the wait before
 				// each present) while the frames reach the screen evenly.
 				const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
@@ -315,7 +318,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					     .arg(refresh_ms, 0, 'f', 2));
 				Check(after.display_delay_ms > 0.0 && after.display_delay_ms <= 3.0 * refresh_ms + 5.0,
 				      QStringLiteral("with frame generation the mean time from pickup to the screen is at most 3 "
-						     "monitor refreshes plus 5 ms (%1 ms)")
+						     "monitor refreshes plus 5 ms (%1 ms; the limit is for a mean over at least one "
+						     "drift cycle between the capture and the monitor)")
 					      .arg(3.0 * refresh_ms + 5.0, 0, 'f', 2));
 				Check(after.displayed > 0 && after.display_missed * 100 <= after.displayed,
 				      "the display time of at least 99 % of the presents was seen");

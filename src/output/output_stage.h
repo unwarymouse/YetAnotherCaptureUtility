@@ -79,6 +79,9 @@ public:
 	// Checks and diagnostics: the pacing trace, one record per source frame presented while display timing
 	// was on (newest kPaceRecords at most), oldest first; setDisplayTiming(true) clears it. A record's screen
 	// times are filled in as the presenter reports them, so the newest records may not have them yet.
+	// Only the checks read it, but it is recorded in normal use too: the advanced status bar turns display
+	// timing on (and restarts it every 2 seconds), so the ring (kPaceRecords records, about 1.1 MB) is
+	// allocated and written then, at the cost of one lock per present and per 2 ms poll.
 	std::vector<PaceRecord> paceTrace() const;
 	const char *apiName() const { return presenter_->apiName(); }
 	IPresenter &presenter() { return *presenter_; } // direct calls only after stop()
@@ -94,7 +97,7 @@ private:
 	// the one of the source frame being presented.
 	void tracePush(const PaceRecord &record);
 	void tracePresent(uint32_t index, const PacePresent &present); // sets the newest record's present
-	void traceFrames(uint32_t frames);                            // the newest record has this many presents after all
+	void traceLeftOut();                                          // the newest record: its in-between frame was left out
 	void traceDiscardNewest();                                    // the frame was not presented after all
 	void traceDisplayed(uint32_t present_count, uint64_t display_ns);
 
@@ -128,6 +131,10 @@ private:
 	std::size_t presented_frames_next_ = 0;
 	// Output thread: decides when a source frame that is behind is presented without its in-between frame.
 	PaceCatchUp catch_up_;
+	uint64_t published_wasted_ = 0; // the catch-up's figures as last passed to the statistics
+	uint64_t published_limit_ns_ = 0;
+	void resetCatchUp();   // output thread: catch_up_.reset(), figures passed on
+	void publishCatchUp(); // output thread: passes the catch-up's skips that did not hold and limit to the statistics
 	static constexpr std::size_t kPaceRecords = 8192;
 	mutable std::mutex pace_mutex_;
 	std::vector<PaceRecord> pace_ring_; // under pace_mutex_: kPaceRecords entries once the first record is pushed

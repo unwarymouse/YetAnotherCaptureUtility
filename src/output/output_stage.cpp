@@ -217,12 +217,30 @@ void OutputStage::tracePresent(uint32_t index, const PacePresent &present)
 	newest.presents[index].display_ns = display_ns;
 }
 
-void OutputStage::traceFrames(uint32_t frames)
+void OutputStage::traceLeftOut()
 {
 	std::lock_guard<std::mutex> lock(pace_mutex_);
 	if (!pace_count_)
 		return; // the trace was cleared meanwhile
-	pace_ring_[(pace_next_ + kPaceRecords - 1) % kPaceRecords].frames = std::min<uint32_t>(frames, 2);
+	PaceRecord &newest = pace_ring_[(pace_next_ + kPaceRecords - 1) % kPaceRecords];
+	newest.frames = 1;
+	newest.left_out = true;
+}
+
+void OutputStage::resetCatchUp()
+{
+	catch_up_.reset();
+	publishCatchUp();
+}
+
+void OutputStage::publishCatchUp()
+{
+	if (catch_up_.wastedSkips() == published_wasted_ && catch_up_.limitNs() == published_limit_ns_)
+		return;
+	published_wasted_ = catch_up_.wastedSkips();
+	published_limit_ns_ = catch_up_.limitNs();
+	std::lock_guard<std::mutex> lock(stats_mutex_);
+	stats_.setCatchUp(published_wasted_, published_limit_ns_);
 }
 
 void OutputStage::traceDiscardNewest()
@@ -396,6 +414,13 @@ void OutputStage::run()
 	bool needs_rebuild = false;
 	uint64_t next_rebuild_ns = 0;
 	bool wait_failure_logged = false;
+	{
+		// The statistics carry the catch-up's limit from the start (0 would read as "not running").
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		published_wasted_ = catch_up_.wastedSkips();
+		published_limit_ns_ = catch_up_.limitNs();
+		stats_.setCatchUp(published_wasted_, published_limit_ns_);
+	}
 	while (running_) {
 		// With display timing on, the thread also wakes every 2 ms to ask for the newest shown present: the
 		// presenter knows only the newest, and one is shown per monitor refresh at most. The present loop below
@@ -438,7 +463,7 @@ void OutputStage::run()
 					needs_rebuild = false;
 					opened_generation_ = 0; // the new device opens the ring again
 					presented_frames_ = {}; // and its swap chain counts its presents from the start
-					catch_up_.reset();      // the lags of the old output say nothing about the new one
+					resetCatchUp();         // the lags of the old output say nothing about the new one
 					{
 						std::lock_guard<std::mutex> lock(stats_mutex_);
 						stats_.forgetLastDisplayed();
@@ -460,7 +485,7 @@ void OutputStage::run()
 		if (request != fg_applied_request_ && !needs_rebuild) {
 			fg_applied_request_ = request;
 			fg_error_seen_.clear(); // a repeated identical error is passed on and logged again
-			catch_up_.reset();      // frame generation is switched: start again
+			resetCatchUp();        // frame generation is switched: start again
 			{
 				std::lock_guard<std::mutex> lock(error_mutex_);
 				fg_error_.clear();
@@ -533,7 +558,7 @@ void OutputStage::run()
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
 		// A source frame without an in-between frame says nothing about being behind: start counting again.
 		if (new_frame && shown != 2)
-			catch_up_.reset();
+			resetCatchUp();
 		// How many presents this source frame gets: `shown`, or 1 when it is behind and its in-between frame is
 		// left out (decided after the first wait, below).
 		uint32_t planned = shown;
@@ -567,12 +592,16 @@ void OutputStage::run()
 			}
 			// The path carries a backlog that nothing removes while every refresh is used by a pair of presents:
 			// when this source frame has waited, present only its real frame, which frees one refresh.
-			if (index == 0 && new_frame && shown == 2 &&
-			    catch_up_.onFrame(PaceLagNs(newest.pickup_ns, wait_end_ns, popped_ns, acquired_ns), wait_end_ns)) {
-				planned = 1;
-				left_out = true;
-				if (trace)
-					traceFrames(1);
+			if (index == 0 && new_frame && shown == 2) {
+				const bool skip =
+					catch_up_.onFrame(PaceLagNs(newest.pickup_ns, wait_end_ns, popped_ns, acquired_ns), wait_end_ns);
+				publishCatchUp();
+				if (skip) {
+					planned = 1;
+					left_out = true;
+					if (trace)
+						traceLeftOut();
+				}
 			}
 			if (display_timing)
 				pollDisplayed(); // the wait may have taken a refresh: ask before and after the present too

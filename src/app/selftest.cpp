@@ -761,28 +761,40 @@ int RunSelfTest(const std::string &report_path)
 			Line(line);
 			DisplayLine("the last 3 seconds with frame generation", fg_after);
 			// The pacing trace of the same 3 seconds: information only.
-			for (const std::string &pace_line : PaceSummaryLines(SummarizePace(stage.paceTrace())))
+			const PaceSummary pace = SummarizePace(stage.paceTrace());
+			for (const std::string &pace_line : PaceSummaryLines(pace))
 				Line(pace_line);
 			std::snprintf(line, sizeof(line),
-				      "catch-up: %llu in-between frames left out (%llu since frame generation was switched on)",
+				      "catch-up: %llu in-between frames left out (%llu since frame generation was switched on), "
+				      "%llu did not hold, limit now %.0f ms",
 				      (unsigned long long)(fg_after.generation_skips - fg_timed_before.generation_skips),
-				      (unsigned long long)(fg_after.generation_skips - fg_before.generation_skips));
+				      (unsigned long long)(fg_after.generation_skips - fg_before.generation_skips),
+				      (unsigned long long)(fg_after.generation_skips_wasted - fg_before.generation_skips_wasted),
+				      (double)fg_after.catch_up_limit_ns / 1e6);
 			Line(line);
-			// Judged only where the monitor can show twice the capture rate (the pattern is 30 fps); the
-			// screen's own refresh sets the limit: 3 refreshes plus 5 ms from pickup to the screen.
+			// Pickup to the screen is printed only: its mean over 3 seconds is one point of the sawtooth that
+			// the drift between the source and the monitor draws (2 to 3 refreshes plus the generator's work).
+			std::snprintf(line, sizeof(line), "pickup to screen with frame generation %.2f ms (printed, not judged)",
+				      fg_after.display_delay_ms);
+			Line(line);
+			// Judged only where the monitor can show twice the capture rate (the pattern is 30 fps): no standing
+			// backlog. The lag of a source frame (PaceLagNs) is how long it waited apart from its own processing;
+			// the median over the frames that kept their in-between frame must be below the catch-up's
+			// small-lag limit, or the catch-up would be firing for most frames.
 			if (monitor_hz >= 30.0 * 2.0 * 0.97) {
-				const double limit_ms = 3.0 * 1000.0 / monitor_hz + 5.0;
+				const double lag_ms = (double)pace.two.lag_median_ns / 1e6;
+				const double limit_ms = (double)fg_after.catch_up_limit_ns / 1e6;
 				std::snprintf(line, sizeof(line),
-					      "pickup to screen with frame generation %.2f ms; at most %.2f ms (3 monitor refreshes "
-					      "of %.2f ms plus 5 ms)",
-					      fg_after.display_delay_ms, limit_ms, 1000.0 / monitor_hz);
+					      "backlog: the median lag of %llu source frames with an in-between frame is %.2f ms; "
+					      "the catch-up's small-lag limit is now %.2f ms",
+					      (unsigned long long)pace.two.count, lag_ms, limit_ms);
 				Line(line);
-				Check(fg_after.display_delay_ms > 0.0 && fg_after.display_delay_ms <= limit_ms,
-				      "with frame generation the mean time from pickup to the screen is at most 3 monitor "
-				      "refreshes plus 5 ms");
+				Check(pace.two.count > 0 && fg_after.catch_up_limit_ns > 0 &&
+					      pace.two.lag_median_ns < (int64_t)fg_after.catch_up_limit_ns,
+				      "with frame generation the median lag of the source frames is below the catch-up's "
+				      "small-lag limit (no standing backlog)");
 			} else {
-				Line("pickup to screen with frame generation is not judged: the monitor cannot show twice the "
-				     "capture rate");
+				Line("the backlog is not judged: the monitor cannot show twice the capture rate");
 			}
 		} else {
 			Line(("frame generation did not start (not judged here): " + stage.frameGenerationError()).c_str());

@@ -44,7 +44,7 @@ TEST(pace_empty_trace)
 	CHECK_EQ(s.two.with_display, 0u);
 	CHECK_EQ(s.two.without_display, 0u);
 	const std::vector<std::string> lines = PaceSummaryLines(s);
-	CHECK_EQ(lines.size(), 2u);
+	CHECK_EQ(lines.size(), 3u);
 	for (const std::string &line : lines)
 		CHECK(line.rfind("pace: ", 0) == 0);
 }
@@ -170,13 +170,18 @@ TEST(pace_summary_lines_print_the_figures)
 {
 	const std::vector<std::string> lines =
 		PaceSummaryLines(SummarizePace({Make(2, 0, 1, 3, 12, 20, 29), Make(1, 0, 0, 0, 0, 5, 0)}));
-	CHECK_EQ(lines.size(), 2u);
+	CHECK_EQ(lines.size(), 3u);
+	if (lines.size() < 3)
+		return;
 	CHECK(lines[0].find("2 frames") != std::string::npos);
 	CHECK(lines[0].find("1 record") != std::string::npos);
 	CHECK(lines[0].find("12.00") != std::string::npos);
 	CHECK(lines[0].find("29.00") != std::string::npos);
-	CHECK(lines[1].find("1 frame") != std::string::npos);
-	CHECK(lines[1].find("1 without") != std::string::npos);
+	CHECK(lines[0].find("lag median 13.00 ms") != std::string::npos);
+	CHECK(lines[1].find("in-between frame left out") != std::string::npos);
+	CHECK(lines[1].find("0 records") != std::string::npos);
+	CHECK(lines[2].find("no in-between frame") != std::string::npos);
+	CHECK(lines[2].find("1 without") != std::string::npos);
 }
 
 TEST(pace_csv_has_a_header_and_one_line_per_record)
@@ -188,6 +193,7 @@ TEST(pace_csv_has_a_header_and_one_line_per_record)
 	first.presents[0].wait_timed_out = true;
 	PaceRecord second = Make(1, 33, 34, 35, 0, 40, 0);
 	second.dropped_before = 2;
+	second.left_out = true;
 	const std::string csv = PaceCsv({first, second});
 	std::vector<std::string> lines;
 	std::size_t start = 0;
@@ -210,8 +216,47 @@ TEST(pace_csv_has_a_header_and_one_line_per_record)
 	CHECK_EQ(lines[0], std::string("seq,frames,dropped_before,pickup_us,capture_us,popped_us,acquired_us,"
 				       "p0_wait_start_us,p0_wait_end_us,p0_wait_timed_out,p0_present_end_us,p0_present_count,"
 				       "p0_generated,p0_display_us,p1_wait_start_us,p1_wait_end_us,p1_wait_timed_out,"
-				       "p1_present_end_us,p1_present_count,p1_generated,p1_display_us"));
+				       "p1_present_end_us,p1_present_count,p1_generated,p1_display_us,left_out"));
 	// The first record starts at 0 microseconds; the second picked up 33 ms later; unseen times are 0.
-	CHECK_EQ(lines[1], std::string("0,2,0,0,0,1000,3000,3000,15000,1,0,9,1,0,0,0,0,20000,10,0,29000"));
-	CHECK_EQ(lines[2], std::string("1,1,2,33000,0,34000,35000,35000,35000,0,40000,10,0,0,0,0,0,0,0,0,0"));
+	CHECK_EQ(lines[1], std::string("0,2,0,0,0,1000,3000,3000,15000,1,0,9,1,0,0,0,0,20000,10,0,29000,0"));
+	CHECK_EQ(lines[2], std::string("1,1,2,33000,0,34000,35000,35000,35000,0,40000,10,0,0,0,0,0,0,0,0,0,1"));
+}
+
+TEST(pace_lag_median_of_the_frames_with_an_in_between_frame)
+{
+	// Make(frames, pickup, popped, acquired, wait, ...): the first wait ends at acquired + wait, the lag is
+	// (that - pickup) - (acquired - popped).
+	const PaceSummary s = SummarizePace({Make(2, 0, 1, 3, 12, 20, 29),  // 15 - 0 - 2 = 13 ms
+					     Make(2, 0, 0, 2, 3, 20, 29),   // 5 - 0 - 2 = 3 ms
+					     Make(2, 10, 11, 12, 0, 30, 0)}); // 12 - 10 - 1 = 1 ms
+	CHECK_EQ(s.two.count, 3u);
+	CHECK_EQ(s.two.lag_median_ns, 3'000'000);
+	// Never below 0: the wait ended before the pickup.
+	PaceRecord early = Make(2, 20, 21, 22, 0, 30, 0);
+	early.presents[0].wait_end_ns = early.pickup_ns - kMs;
+	CHECK_EQ(SummarizePace({early}).two.lag_median_ns, 0);
+	CHECK_EQ(SummarizePace({}).two.lag_median_ns, 0);
+}
+
+TEST(pace_frames_left_out_are_a_group_of_their_own)
+{
+	PaceRecord skipped = Make(1, 0, 1, 3, 15, 20, 29);
+	skipped.left_out = true;
+	PaceRecord skipped2 = Make(1, 33, 34, 36, 20, 50, 0);
+	skipped2.left_out = true;
+	const PaceSummary s = SummarizePace({Make(2, 0, 1, 3, 12, 20, 29), skipped, Make(1, 0, 0, 0, 0, 5, 0), skipped2,
+					     Make(1, 0, 0, 0, 0, 7, 0)});
+	CHECK_EQ(s.two.count, 1u);
+	CHECK_EQ(s.skipped.count, 2u);
+	CHECK_EQ(s.one.count, 2u);
+	CHECK_EQ(s.two.lag_median_ns, 13'000'000); // the skipped frames' lags are not in it
+	CHECK_EQ(s.skipped.pickup_to_present_median_ns, 17'000'000); // 17 and 20: the lower middle
+	CHECK_EQ(s.skipped.blocked, 2u);
+	CHECK_EQ(s.one.blocked, 0u);
+	const std::vector<std::string> lines = PaceSummaryLines(s);
+	CHECK_EQ(lines.size(), 3u);
+	if (lines.size() < 3)
+		return;
+	CHECK(lines[1].find("2 records") != std::string::npos);
+	CHECK(lines[2].find("2 records") != std::string::npos);
 }

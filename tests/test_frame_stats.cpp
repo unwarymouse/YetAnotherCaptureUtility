@@ -403,3 +403,18 @@ TEST(stats_count_the_in_between_frames_left_out_apart_from_the_dropped_ones)
 	stats.restartDisplay();
 	CHECK_EQ(stats.snapshot(1'030'000'000ull).generation_skips, 2ull); // a running count, like the timeouts
 }
+
+TEST(stats_carry_the_catch_ups_figures_and_keep_them_across_a_display_restart)
+{
+	FrameStats stats;
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).generation_skips_wasted, 0ull);
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).catch_up_limit_ns, 0ull);
+	stats.setCatchUp(2, 8'000'000);
+	StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.generation_skips_wasted, 2ull);
+	CHECK_EQ(s.catch_up_limit_ns, 8'000'000ull);
+	stats.restartDisplay();
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.generation_skips_wasted, 2ull);
+	CHECK_EQ(s.catch_up_limit_ns, 8'000'000ull);
+}

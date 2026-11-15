@@ -60,6 +60,12 @@ void FrameStats::onPaceTimeout()
 	++pace_timeouts_;
 }
 
+void FrameStats::setCatchUp(uint64_t wasted_skips, uint64_t limit_ns)
+{
+	generation_skips_wasted_ = wasted_skips;
+	catch_up_limit_ns_ = limit_ns;
+}
+
 void FrameStats::onGenerationSkip()
 {
 	++generation_skips_;
@@ -113,6 +119,8 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.display_missed = display_.missed;
 	s.pace_timeouts = pace_timeouts_;
 	s.generation_skips = generation_skips_;
+	s.generation_skips_wasted = generation_skips_wasted_;
+	s.catch_up_limit_ns = catch_up_limit_ns_;
 	if (display_.delays)
 		s.display_delay_ms = display_.delay_sum / (double)display_.delays;
 	if (display_.intervals) {

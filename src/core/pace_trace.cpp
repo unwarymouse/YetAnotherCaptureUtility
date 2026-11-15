@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/pace_trace.h"
 #include <algorithm>
+#include "core/pace_catch_up.h"
 
 namespace yavcu {
 
@@ -26,7 +27,7 @@ PaceGroupSummary SummarizeGroup(const std::vector<const PaceRecord *> &records)
 {
 	PaceGroupSummary out;
 	out.count = records.size();
-	std::vector<int64_t> waits, to_popped, to_acquired, to_present, present_to_display, to_display;
+	std::vector<int64_t> waits, lags, to_popped, to_acquired, to_present, present_to_display, to_display;
 	for (const PaceRecord *record : records) {
 		const PacePresent &first = record->presents[0];
 		const PacePresent &real = record->presents[record->frames - 1];
@@ -34,6 +35,7 @@ PaceGroupSummary SummarizeGroup(const std::vector<const PaceRecord *> &records)
 		waits.push_back(wait);
 		if (wait >= kBlockedNs)
 			++out.blocked;
+		lags.push_back((int64_t)PaceLagNs(record->pickup_ns, first.wait_end_ns, record->popped_ns, record->acquired_ns));
 		to_popped.push_back(Diff(record->popped_ns, record->pickup_ns));
 		to_acquired.push_back(Diff(record->acquired_ns, record->popped_ns));
 		to_present.push_back(Diff(real.present_end_ns, record->pickup_ns));
@@ -48,6 +50,7 @@ PaceGroupSummary SummarizeGroup(const std::vector<const PaceRecord *> &records)
 	if (!waits.empty())
 		out.wait_max_ns = *std::max_element(waits.begin(), waits.end());
 	out.wait_median_ns = Median(waits);
+	out.lag_median_ns = Median(lags);
 	out.pickup_to_popped_median_ns = Median(to_popped);
 	out.popped_to_acquired_median_ns = Median(to_acquired);
 	out.pickup_to_present_median_ns = Median(to_present);
@@ -64,6 +67,7 @@ std::string GroupLine(const char *what, const PaceGroupSummary &g)
 		return line;
 	line += ", the wait before the first present blocked 1 ms or more " + std::to_string(g.blocked) +
 		" times (median " + PaceMsText(g.wait_median_ns) + " ms, max " + PaceMsText(g.wait_max_ns) + " ms)";
+	line += ", lag median " + PaceMsText(g.lag_median_ns) + " ms";
 	line += ", pickup to popped median " + PaceMsText(g.pickup_to_popped_median_ns) + " ms";
 	line += ", popped to acquired median " + PaceMsText(g.popped_to_acquired_median_ns) + " ms";
 	line += ", pickup to the real present's end median " + PaceMsText(g.pickup_to_present_median_ns) + " ms";
@@ -88,15 +92,16 @@ std::string RelativeUs(uint64_t ns, uint64_t base_ns)
 
 PaceSummary SummarizePace(const std::vector<PaceRecord> &records)
 {
-	std::vector<const PaceRecord *> two, one;
+	std::vector<const PaceRecord *> two, skipped, one;
 	for (const PaceRecord &record : records) {
 		if (record.frames == 2)
 			two.push_back(&record);
 		else if (record.frames == 1)
-			one.push_back(&record);
+			(record.left_out ? skipped : one).push_back(&record);
 	}
 	PaceSummary summary;
 	summary.two = SummarizeGroup(two);
+	summary.skipped = SummarizeGroup(skipped);
 	summary.one = SummarizeGroup(one);
 	return summary;
 }
@@ -113,7 +118,9 @@ std::string PaceMsText(int64_t ns)
 
 std::vector<std::string> PaceSummaryLines(const PaceSummary &summary)
 {
-	return {GroupLine("2 frames per source frame", summary.two), GroupLine("1 frame per source frame", summary.one)};
+	return {GroupLine("2 frames per source frame", summary.two),
+		GroupLine("1 frame per source frame, in-between frame left out", summary.skipped),
+		GroupLine("1 frame per source frame, no in-between frame", summary.one)};
 }
 
 std::string PaceCsv(const std::vector<PaceRecord> &records)
@@ -124,7 +131,7 @@ std::string PaceCsv(const std::vector<PaceRecord> &records)
 		csv += prefix + "wait_start_us" + prefix + "wait_end_us" + prefix + "wait_timed_out" + prefix +
 		       "present_end_us" + prefix + "present_count" + prefix + "generated" + prefix + "display_us";
 	}
-	csv += "\n";
+	csv += ",left_out\n";
 	if (records.empty())
 		return csv;
 	const uint64_t base = records.front().pickup_ns;
@@ -140,7 +147,7 @@ std::string PaceCsv(const std::vector<PaceRecord> &records)
 			       std::to_string(p.present_count) + "," + (p.generated ? "1" : "0") + "," +
 			       RelativeUs(p.display_ns, base);
 		}
-		csv += "\n";
+		csv += r.left_out ? ",1\n" : ",0\n";
 	}
 	return csv;
 }

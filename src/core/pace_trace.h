@@ -25,6 +25,7 @@ struct PaceRecord {
 	uint64_t acquired_ns = 0;    // after acquire returned (the generator's work included)
 	uint32_t frames = 1;         // presents of this source frame: 1, or 2 with frame generation
 	uint32_t dropped_before = 0; // older frames dropped at this pop
+	bool left_out = false;       // the in-between frame was left out (catch-up): frames is 1 though a pair was planned
 	PacePresent presents[2];     // index 0 first; the real frame is presents[frames - 1]
 };
 
@@ -34,6 +35,7 @@ struct PaceGroupSummary {
 	uint64_t blocked = 0; // waits before the first present that took 1 ms or more
 	int64_t wait_median_ns = 0;
 	int64_t wait_max_ns = 0;
+	int64_t lag_median_ns = 0; // the catch-up's lag of the frame (PaceLagNs): the backlog figure
 	int64_t pickup_to_popped_median_ns = 0;
 	int64_t popped_to_acquired_median_ns = 0;
 	int64_t pickup_to_present_median_ns = 0;  // pickup to the end of the real present
@@ -44,8 +46,9 @@ struct PaceGroupSummary {
 };
 
 struct PaceSummary {
-	PaceGroupSummary two; // records with 2 frames
-	PaceGroupSummary one; // records with 1 frame
+	PaceGroupSummary two;     // records with 2 frames
+	PaceGroupSummary skipped; // records with 1 frame whose in-between frame was left out (PaceRecord::left_out)
+	PaceGroupSummary one;     // records with 1 frame and no in-between frame planned
 };
 
 PaceSummary SummarizePace(const std::vector<PaceRecord> &records);
@@ -58,7 +61,10 @@ std::vector<std::string> PaceSummaryLines(const PaceSummary &summary);
 
 // The trace as a CSV text: a header line, then one line per record, LF line ends, plain ASCII. Times are
 // in microseconds relative to the first record's pickup_ns (the capture timestamp relative to the first
-// record's own capture_ts_ns, as it is another clock); 0 is "not seen".
+// record's own capture_ts_ns, as it is another clock); 0 is "not seen" in every time column except two:
+// row 0's pickup_us and capture_us are 0 by construction (each is relative to itself), so an analysis that
+// takes 0 as missing must not drop row 0 for them. The last column, left_out, is 1 when the record's
+// in-between frame was left out (frames is 1 then, and p0 is the real frame), else 0.
 std::string PaceCsv(const std::vector<PaceRecord> &records);
 
 } // namespace yavcu

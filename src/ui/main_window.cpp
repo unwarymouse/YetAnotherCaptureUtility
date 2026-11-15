@@ -769,7 +769,8 @@ void MainWindow::updateFrameGeneration()
 
 // The sound's delay: while generating, one monitor refresh plus 3 ms (AutomaticAudioDelayMs), plus the owner's
 // Sync Offset. Measured on 2026-11-15 at 1080p30 on a 60 Hz monitor: a real frame reaches the screen 46.3 ms
-// after its pickup with generation and 26.2 ms without, 20.1 ms more. For other monitors the one refresh
+// after its pickup with generation and 26.2 ms without, 20.1 ms more (the capture card with the console off,
+// its "No Signal" picture, one monitor, no other GPU load). For other monitors the one refresh
 // follows from how the pair is presented (the in-between frame takes a refresh before the real frame) and the
 // 3 ms is the remainder measured at 60 Hz. The figure still moves by up to one refresh with the phase between
 // the capture and the monitor, so no fixed value is exact. The Present()-based added_delay_ms does not describe
