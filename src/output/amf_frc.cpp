@@ -111,7 +111,7 @@ bool AmfFrc::init(ID3D11Device *device, uint32_t width, uint32_t height, std::st
 	auto init_fn = (AMFInit_Fn)GetProcAddress(d_->dll, AMF_INIT_FUNCTION_NAME);
 	auto version_fn = (AMFQueryVersion_Fn)GetProcAddress(d_->dll, AMF_QUERY_VERSION_FUNCTION_NAME);
 	if (!init_fn || !version_fn)
-		return fail(error, "amfrt64.dll lacks AMFInit or AMFQueryVersion", AMF_FAIL);
+		return fail(error, "The AMD AMF runtime is damaged: AMFInit or AMFQueryVersion is missing", AMF_FAIL);
 	amf_uint64 runtime = 0;
 	version_fn(&runtime);
 	AMF_RESULT res = init_fn(AMF_FULL_VERSION, &d_->factory);
@@ -161,8 +161,11 @@ bool AmfFrc::process(ID3D11Texture2D *frame, int64_t pts, int64_t duration, ID3D
 	const double start = NowMs();
 	amf::AMFSurfacePtr input;
 	AMF_RESULT res = d_->context->CreateSurfaceFromDX11Native(frame, &input, nullptr);
-	if (res != AMF_OK || !input)
-		return Fail(error, "AMF could not use the frame texture", res);
+	if (res != AMF_OK || !input) {
+		Fail(error, "AMF could not use the frame texture", res);
+		shutdown();
+		return false;
+	}
 	input->SetPts(pts);
 	input->SetDuration(duration);
 	d_->inputs[d_->next_input++ % d_->inputs.size()] = input;
@@ -170,8 +173,11 @@ bool AmfFrc::process(ID3D11Texture2D *frame, int64_t pts, int64_t duration, ID3D
 	amf::AMFSurfacePtr in_between;
 	for (int pass = 0; pass < 2; ++pass) {
 		res = d_->component->SubmitInput(input);
-		if (res != AMF_OK && res != AMF_NEED_MORE_INPUT)
-			return Fail(error, "AMF refused a frame", res);
+		if (res != AMF_OK && res != AMF_NEED_MORE_INPUT) {
+			Fail(error, "AMF refused a frame", res);
+			shutdown();
+			return false;
+		}
 		// AMF returns AMF_REPEAT with a surface while more are waiting; a null surface ends the list.
 		for (int call = 0; call < 4; ++call) {
 			amf::AMFDataPtr data;

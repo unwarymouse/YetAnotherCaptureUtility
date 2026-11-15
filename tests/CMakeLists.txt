@@ -33,7 +33,6 @@ add_test(NAME ui
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
 set_tests_properties(ui PROPERTIES TIMEOUT 120)
 add_executable(yavcu_frc_check frc_check.cpp)
-target_include_directories(yavcu_frc_check PRIVATE "${AMF_ROOT}")
 target_link_libraries(yavcu_frc_check PRIVATE yavcu_output d3d11 dxgi)
 yavcu_common(yavcu_frc_check)
 add_test(NAME frc COMMAND yavcu_frc_check)

@@ -53,9 +53,16 @@ ComPtr<ID3D11Texture2D> MakeFrame(ID3D11Device *device, int frame)
 	return tex;
 }
 
-// The centre of the bright pixels of the middle row, or -1 when the row has none.
-double ReadBarCentre(ID3D11Device *device, ID3D11Texture2D *tex)
+struct RowStats {
+	double centre = -1.0; // centre of the bright pixels, -1 when none
+	int bright = 0;       // width of the run of bright pixels (red > 200)
+	int mid = 0;          // mid-grey pixels (red 64..192): a blend has them, a crisp bar does not
+};
+
+// Measures the middle row.
+RowStats ReadBarCentre(ID3D11Device *device, ID3D11Texture2D *tex)
 {
+	RowStats r;
 	D3D11_TEXTURE2D_DESC d;
 	tex->GetDesc(&d);
 	d.ArraySize = 1;
@@ -66,23 +73,30 @@ double ReadBarCentre(ID3D11Device *device, ID3D11Texture2D *tex)
 	d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 	ComPtr<ID3D11Texture2D> staging;
 	if (FAILED(device->CreateTexture2D(&d, nullptr, &staging)))
-		return -1.0;
+		return r;
 	ComPtr<ID3D11DeviceContext> ctx;
 	device->GetImmediateContext(&ctx);
 	ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, 0, nullptr);
 	D3D11_MAPPED_SUBRESOURCE m;
 	if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m)))
-		return -1.0;
+		return r;
 	const uint8_t *row = static_cast<const uint8_t *>(m.pData) + (size_t)m.RowPitch * (kHeight / 2);
 	double sum = 0.0;
 	int count = 0;
-	for (int x = 0; x < kWidth; ++x)
-		if (row[x * 4 + 2] > 128) {
+	for (int x = 0; x < kWidth; ++x) {
+		const int red = row[x * 4 + 2];
+		if (red > 128) {
 			sum += x;
 			++count;
 		}
+		if (red > 200)
+			++r.bright;
+		if (red >= 64 && red <= 192)
+			++r.mid;
+	}
 	ctx->Unmap(staging.Get(), 0);
-	return count ? sum / count : -1.0;
+	r.centre = count ? sum / count : -1.0;
+	return r;
 }
 
 } // namespace
@@ -141,12 +155,14 @@ int main()
 			continue;
 		}
 		++in_between;
-		const double centre = ReadBarCentre(device.Get(), between);
+		const RowStats row = ReadBarCentre(device.Get(), between);
+		const double centre = row.centre;
 		const double expected = (BarCentre(i - 1) + BarCentre(i)) / 2.0;
-		const bool ok = centre >= 0.0 && std::fabs(centre - expected) <= 12.0;
+		const bool ok = centre >= 0.0 && std::fabs(centre - expected) <= 12.0 && std::abs(row.bright - kBar) <= 12 &&
+				row.mid < 16;
 		matched += ok ? 1 : 0;
-		std::printf("input %2d: in-between bar centre %.1f, expected %.1f, %s, %.2f ms\n", i, centre, expected,
-			    ok ? "moved" : "not between", frc.lastProcessMs());
+		std::printf("input %2d: in-between bar centre %.1f, expected %.1f, bright width %d, mid %d, %s, %.2f ms\n", i, centre, expected,
+			    row.bright, row.mid, ok ? "moved" : "not moved", frc.lastProcessMs());
 	}
 	frc.shutdown();
 	std::printf("in-between frames %d of %d, bar between its neighbours in %d (need at least 8); slowest process %.2f ms\n",
