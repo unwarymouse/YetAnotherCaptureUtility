@@ -305,15 +305,16 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 				Check(after.display_delay_ms > 0.0 && after.display_delay_ms <= 58.0,
 				      "with frame generation the mean time from pickup to the screen is at most 58 ms");
 				Line(QStringLiteral("catch-up: %1 in-between frames left out (%2 since the window was made), "
-						    "%3 did not hold, limit now %4 ms; display rule: %5 left out, %6 did not hold, limit now "
-						    "%7 ms")
+						    "%3 did not hold, limit now %4 ms; display rule: %5 left out (%8 since the window was "
+						    "made), %6 did not hold, limit now %7 ms")
 					     .arg(after.generation_skips - before.generation_skips)
 					     .arg(after.generation_skips)
 					     .arg(after.generation_skips_wasted)
 					     .arg((double)after.catch_up_limit_ns / 1e6, 0, 'f', 0)
 					     .arg(after.generation_skips_display - before.generation_skips_display)
 					     .arg(after.generation_skips_display_wasted)
-					     .arg((double)after.catch_up_display_limit_ns / 1e6, 0, 'f', 1));
+					     .arg((double)after.catch_up_display_limit_ns / 1e6, 0, 'f', 1)
+					     .arg(after.generation_skips_display));
 				{
 					// The compositor's side: from a real present's end to the screen, 2 refreshes normally, 3 when
 					// it holds a frame more (measured with the console on, 2026-11-15).
