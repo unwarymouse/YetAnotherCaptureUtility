@@ -22,12 +22,18 @@ add_library(yavcu_engine STATIC
   engine/frame_tap.h engine/frame_tap.cpp)
 target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 dxgi)
 yavcu_common(yavcu_engine)
+set(AMF_ROOT "${CMAKE_SOURCE_DIR}/third_party/amf/amf" CACHE PATH "The 'amf' folder of the AMF SDK")
+if(NOT EXISTS "${AMF_ROOT}/public/include/components/FRC.h")
+  message(FATAL_ERROR "AMF headers not found under ${AMF_ROOT}. Run scripts/fetch-amf.ps1 first.")
+endif()
 add_library(yavcu_output STATIC
   output/presenter.h
   output/d3d11_presenter.h output/d3d11_presenter.cpp
   output/monitor.h output/monitor.cpp
-  output/output_stage.h output/output_stage.cpp)
+  output/output_stage.h output/output_stage.cpp
+  output/amf_frc.h output/amf_frc.cpp)
 target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 dxgi d3dcompiler)
+target_include_directories(yavcu_output PRIVATE "${AMF_ROOT}")
 yavcu_common(yavcu_output)
 
 add_executable(yavcu
