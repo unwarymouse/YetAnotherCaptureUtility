@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <QAccessible>
 #include <QAction>
 #include <QFrame>
 #include <QLabel>
@@ -8,6 +9,7 @@
 #include <QScreen>
 #include <QSet>
 #include <QSize>
+#include <QStatusBar>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -66,6 +68,42 @@ void MeasureBar(const QFrame &bar, int *inside, int *rows)
 		ys.insert(label->geometry().y());
 	}
 	*rows = (int)ys.size();
+}
+
+// The place of each label of the bar.
+QList<QRect> LabelGeometries(const QFrame &bar)
+{
+	QList<QRect> places;
+	for (const QLabel *label : BarLabels(bar))
+		places << label->geometry();
+	return places;
+}
+
+// The status bar's accessible name, as a screen reader asks for it.
+QString AccessibleName(QAccessibleInterface *iface)
+{
+	return iface ? iface->text(QAccessible::Name) : QString();
+}
+
+// True when each text occurs in the name, in this order, each after the one before.
+bool ContainsInOrder(const QString &name, const QStringList &texts)
+{
+	qsizetype from = 0;
+	for (const QString &text : texts) {
+		const qsizetype at = name.indexOf(text, from);
+		if (at < 0)
+			return false;
+		from = at + text.size();
+	}
+	return true;
+}
+
+bool ContainsAny(const QString &name, const QStringList &texts)
+{
+	for (const QString &text : texts)
+		if (name.contains(text))
+			return true;
+	return false;
 }
 
 QString SizeText(const QSize &size)
@@ -136,6 +174,33 @@ void CheckAdvancedStatusBar(MainWindow &window)
 	Check(!window.advancedStatusBarVisibleForCheck() && window.advancedStatusTexts().isEmpty(),
 	      "at the start the bar is hidden and has no texts");
 
+	// A screen reader's "read status bar" command reads the status bar's accessible name and its children.
+	// With the bar off the name is the message alone, as Qt's own interface gives it; the six fields are
+	// children.
+	QStatusBar *status_bar = window.statusBar();
+	QAccessibleInterface *status_iface = QAccessible::queryAccessibleInterface(status_bar);
+	const QString probe_message = QStringLiteral("Readout check message");
+	status_bar->showMessage(probe_message, 0);
+	const QString name_off_message = AccessibleName(status_iface);
+	status_bar->clearMessage();
+	const QString name_off_plain = AccessibleName(status_iface);
+	QStringList child_names;
+	for (int i = 0; status_iface && i < status_iface->childCount(); ++i)
+		child_names << AccessibleName(status_iface->child(i));
+	const QStringList six = window.statusTexts();
+	bool six_are_children = six.size() == 6;
+	for (const QString &field : six)
+		six_are_children = six_are_children && child_names.contains(field);
+	Line(QStringLiteral("status bar accessible name with the bar off: \"%1\" with a message showing, \"%2\" without; "
+			    "role %3, %4 children")
+		     .arg(name_off_message, name_off_plain)
+		     .arg(status_iface ? (int)status_iface->role() : -1)
+		     .arg(child_names.size()));
+	Check(status_iface && status_iface->role() == QAccessible::StatusBar && name_off_message == probe_message &&
+		      name_off_plain.isEmpty(),
+	      "with the bar off the status bar's accessible name is its message alone (empty without one), its role StatusBar");
+	Check(six_are_children, "the six ordinary fields are accessible children of the status bar");
+
 	// With the bar off the window must not touch the display timing: a check's own timing runs undisturbed
 	// for longer than the 2 second cycle (which would restart the figures).
 	{
@@ -154,7 +219,15 @@ void CheckAdvancedStatusBar(MainWindow &window)
 	// On: the message, the setting, the bar.
 	window.clearMessagesForCheck();
 	advanced->trigger();
+	// At once, before any poll: the figures that cost nothing are filled in, the ones of the cycle say "--".
+	const QStringList at_once = window.advancedStatusTexts();
 	RunFor(100);
+	const QList<QRect> places_at_start = LabelGeometries(*bar);
+	Line(QStringLiteral("advanced texts at once: %1").arg(at_once.join(QStringLiteral(" | "))));
+	Check(at_once.size() == 11 && at_once[0] == QStringLiteral("To screen --") && at_once[1] == QStringLiteral("Jitter --") &&
+		      at_once[10] == QStringLiteral("Unseen --") && Matches(at_once[3], QStringLiteral("Monitor \\d+ Hz")) &&
+		      at_once[7] == QStringLiteral("VSync on") && at_once[8] == QStringLiteral("Crop off"),
+	      "turning it on fills the cheap figures at once and shows \"--\" for the display figures, including Unseen");
 	Line(QStringLiteral("Advanced Status Bar on: message \"%1\", setting %2, bar visible %3")
 		     .arg(window.messagesForCheck().join(QStringLiteral(" | ")), check::YesNo(window.settings().advanced_status_bar),
 			  check::YesNo(window.advancedStatusBarVisibleForCheck())));
@@ -207,9 +280,39 @@ void CheckAdvancedStatusBar(MainWindow &window)
 		Check(Matches(t[9], QStringLiteral("Late \\d+")), "the tenth text is \"Late <number>\"");
 		Check(Matches(t[10], QStringLiteral("Unseen \\d+")), "the eleventh text is \"Unseen <number>\" (a number, not \"--\", after 3 seconds)");
 	}
+	// The figures are part of the status bar's accessible name, after the message, in their order.
+	if (t.size() == 11) {
+		const QString name_plain = AccessibleName(status_iface);
+		status_bar->showMessage(probe_message, 0);
+		const QString name_message = AccessibleName(status_iface);
+		status_bar->clearMessage();
+		Line(QStringLiteral("status bar accessible name with the bar on: \"%1\"").arg(name_message));
+		Check(ContainsInOrder(name_plain, t) && name_plain == t.join(QStringLiteral(", ")),
+		      "with the bar on the status bar's accessible name holds all eleven texts in their order, separated by \", \"");
+		Check(name_message.startsWith(probe_message + QStringLiteral(", ")) &&
+			      ContainsInOrder(name_message.mid(probe_message.size()), t),
+		      "with a message showing the name is the message, then the eleven texts in their order");
+		QStringList child_names_on;
+		for (int i = 0; status_iface && i < status_iface->childCount(); ++i)
+			child_names_on << AccessibleName(status_iface->child(i));
+		bool six_still = six.size() == 6;
+		for (const QString &field : window.statusTexts())
+			six_still = six_still && child_names_on.contains(field);
+		Check(six_still && status_iface->role() == QAccessible::StatusBar,
+		      "with the bar on the six ordinary fields are still children of the status bar, whose role is StatusBar");
+	}
 	const QStringList six_during = window.statusTexts();
 	Check(six_during.size() == 6 && six_during[1].startsWith(QStringLiteral("Out ")) && !six_during.contains(QString()),
 	      "the six ordinary status fields are still six, none of them empty, the second one an \"Out ...\" text");
+
+	// Each label has room for its widest text, so the figures coming in moved nothing and changed no row.
+	{
+		const QList<QRect> places_now = LabelGeometries(*bar);
+		Line(QStringLiteral("label places at the start and after 3 seconds are the same: %1")
+			     .arg(check::YesNo(places_now == places_at_start)));
+		Check(places_now.size() == 11 && places_now == places_at_start,
+		      "the figures coming in neither move nor resize any label of the bar");
+	}
 
 	// All eleven figures are visible and inside the bar, in the window as it is and in a narrow one, where the
 	// bar wraps onto more rows.
@@ -232,7 +335,11 @@ void CheckAdvancedStatusBar(MainWindow &window)
 			     .arg(rows_narrow)
 			     .arg(rows_wide));
 		Check(inside_narrow == 11, "in a narrow window all eleven labels are visible and lie inside the bar");
-		Check(rows_narrow > rows_wide || rows_narrow >= 2, "in a narrow window the bar has more rows than before, or at least 2");
+		// 420 pixels cannot hold the eleven labels in one row: a bar that did not wrap would have one row (and
+		// labels outside it), so at least 2 rows and a height that follows the width show the wrapping.
+		Check(rows_narrow >= 2 && rows_narrow >= rows_wide, "in a narrow window the bar wraps onto at least 2 rows, and no fewer than in the wide one");
+		Check(bar->height() == bar->heightForWidth(bar->width()),
+		      "the bar's height is the one its width calls for (heightForWidth)");
 		window.setGeometry(keep);
 		RunFor(200);
 		Check(window.geometry() == keep, "the window's geometry is restored after the narrow window");
@@ -266,12 +373,31 @@ void CheckAdvancedStatusBar(MainWindow &window)
 		fullscreen->trigger();
 		RunFor(300);
 		const bool hidden = !window.advancedStatusBarVisibleForCheck() && window.isFullScreen();
+		// Nothing shows the figures in fullscreen: the display timing is paused there, the setting stays on, and
+		// the status bar's name has no figures (the status bar is hidden too).
+		const quint64 fs_shown_before = window.stats().displayed;
+		RunFor(2500);
+		const quint64 fs_shown_after = window.stats().displayed;
+		const bool setting_stays = window.settings().advanced_status_bar && advanced->isChecked();
+		const bool name_without_figures = !ContainsAny(AccessibleName(status_iface), t);
 		fullscreen->trigger();
 		RunFor(300);
-		Line(QStringLiteral("fullscreen: bar hidden %1, after leaving visible %2")
-			     .arg(check::YesNo(hidden), check::YesNo(window.advancedStatusBarVisibleForCheck())));
+		// Back from fullscreen the cycle runs again: the display figures count afresh and grow.
+		const quint64 back_before = window.stats().displayed;
+		RunFor(1200);
+		const quint64 back_after = window.stats().displayed;
+		Line(QStringLiteral("fullscreen: bar hidden %1, after leaving visible %2; frames displayed %3 then %4 in fullscreen, "
+				    "%5 then %6 after leaving")
+			     .arg(check::YesNo(hidden), check::YesNo(window.advancedStatusBarVisibleForCheck()))
+			     .arg(fs_shown_before)
+			     .arg(fs_shown_after)
+			     .arg(back_before)
+			     .arg(back_after));
 		Check(hidden && !window.isFullScreen() && window.advancedStatusBarVisibleForCheck(),
 		      "the bar is hidden in fullscreen and comes back when fullscreen ends");
+		Check(fs_shown_after == fs_shown_before && setting_stays && name_without_figures,
+		      "in fullscreen the display timing is paused, the setting stays on and the status bar's name has no figures");
+		Check(back_after > back_before, "after leaving fullscreen the display timing runs again");
 	} else {
 		Check(false, "the Fullscreen entry exists");
 	}
@@ -285,6 +411,11 @@ void CheckAdvancedStatusBar(MainWindow &window)
 	Check(!window.settings().advanced_status_bar && !advanced->isChecked() && !window.advancedStatusBarVisibleForCheck() &&
 		      window.advancedStatusTexts().isEmpty(),
 	      "turning it off clears the setting, unticks the entry, hides the bar and empties the texts");
+	status_bar->showMessage(probe_message, 0);
+	const QString name_off_again = AccessibleName(status_iface);
+	status_bar->clearMessage();
+	Check(name_off_again == probe_message && !ContainsAny(name_off_again, t),
+	      "with the bar off again the status bar's accessible name is the message alone, with none of the figures");
 	RunFor(300);
 	const quint64 before = window.stats().displayed;
 	RunFor(2500);
@@ -295,6 +426,7 @@ void CheckAdvancedStatusBar(MainWindow &window)
 			  check::YesNo(window.isFullScreen())));
 	Check(window.geometry() == geometry_before && window.isFullScreen() == fullscreen_before,
 	      "the section leaves the window's geometry and fullscreen state as they were");
+	Check(check::AnnouncementEvents() == 0, "the section sent no announcement to a screen reader");
 }
 
 } // namespace uicheck

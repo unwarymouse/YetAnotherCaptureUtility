@@ -26,6 +26,11 @@ No announcements (owner's decision of 2026-11-15, plan 5): the program sends not
 reader, no text-to-speech support. A message appears on the status bar for 3 seconds (not visible in
 fullscreen, where the status bar is hidden); messages already on the capture message page are not
 repeated anywhere. The check harness only counts announcement events, and the UI check requires 0.
+A caveat the user must know is shown once as a message box instead: "The settings could not be saved."
+(once per run, when yavcu.ini cannot be written) and the frame generation and VSync notice. In a check's
+window the text is recorded (`noticesForCheck()`) and no box opens. The first-run check's new line for the
+first of these (run 5, read-only `yavcu.ini`) was compiled but has not been run: that check opens the
+capture card (run it with OBS Studio closed).
 
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
@@ -67,10 +72,15 @@ fail with it. Find the cause before the next plan relies on these checks.
     (generator ms per frame, or off), Audio (the delay applied to the sound, signed), VSync (on, off, or "on
     (frame gen)" when frame generation forces it), Crop, Late (late copies since the capture started) and
     Unseen (presents whose screen time could not be measured). To screen, Jitter and Unseen are figures of
-    the last 2 seconds (shown "--" for the first 2 seconds); the others update every poll. The display
-    polling of the output stage runs while the setting is on, also in fullscreen, where the bar is not
-    shown. The bar wraps onto more lines in a narrow window and takes its height from the picture area.
-    Hidden in fullscreen, like the status bar; messages "Advanced status bar on" / "off".
+    the last 2 seconds (shown "--" until the first of them is ready, at most 2 seconds); the others
+    update every poll. The display polling of the output stage runs while the setting is on and the bar is
+    shown: it is paused in fullscreen, where the bar is hidden (the setting stays on), and starts again when
+    fullscreen ends. The bar wraps onto more lines in a narrow window and takes its height from the picture
+    area; each field has the width of its widest text, so the figures do not move. Hidden in fullscreen,
+    like the status bar; messages "Advanced status bar on" / "off". For a screen reader the figures are
+    part of the status bar's accessible name (after the current message, separated by commas, in the
+    order of the bar), so the "read status bar" command should read them before the six fields; the bar's
+    own frame is named "Advanced status bar". Not tested with a screen reader here (see owner step 32).
   - Video (Alt+D): Frame Generation (submenu), Keep Aspect Ratio, VSync, Crop... (see the next
     section).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
@@ -394,8 +404,8 @@ How frames are returned:
   `C:\ProgramData\obs-studio-hook`) and `rtmp-services` (it contacts obsproject.com); no third-party
   plugins. The hook folder was restored on 2026-11-14 and is hash-identical to the installed OBS's.
 - Theme: under Windows high contrast NVDA reads "Dark Mode, unavailable" without the reason (Qt 6.11
-  menu items expose no description); the reason is shown in the status bar message of the change and as the tooltip of the disabled
-  View > Dark Mode entry. The
+  menu items expose no description); the reason is shown in the status bar message of the change and as
+  the tooltip of the disabled View > Dark Mode entry. The
   light theme's disabled rate list in the Capture Device dialog is 4.32 to 1 (disabled controls are
   exempt; printed only). The dark push button's focus outline on its body is 3.29 to 1 (passes 3 to
   1 narrowly). The active window's title bar after a theme switch is checked only by the owner's
@@ -425,9 +435,9 @@ spoken; in fullscreen the status bar is hidden.
    card sends, shown like any picture; the status bar's "no signal" appears only when the card stops
    delivering frames.
 3. (removed: the program no longer speaks.)
-4. View has no Announce Status. Press F10: the menu bar's first menu (File) is highlighted, as in
-   other Windows programs; the program gives F10 no meaning of its own any more. In fullscreen, where
-   the menu bar is hidden, nothing visible happens.
+4. View has no Announce Status. Press F10 and say what it does: the program gives F10 no meaning
+   of its own any more, and whether Windows or Qt highlights the File menu was not tried. In
+   fullscreen, where the menu bar is hidden, nothing visible should happen.
 5. F11, Escape; Alt+Enter, Alt+Enter; double-click the picture, Escape.
 6. Alt+1, Alt+2, Alt+3: the window size follows and stays on the screen.
 7. Ctrl+D on the real card: both devices listed, change resolution and rate on the GC573, "Device
@@ -499,9 +509,15 @@ spoken; in fullscreen the status bar is hidden.
     yavcu.ini already has frame generation on, it appears the first time you turn VSync off instead).
 32. Advanced status bar: press Alt+V, then A: the message "Advanced status bar on" shows and a second bar
     with eleven figures appears above the status bar; after 2 seconds To screen and Jitter have numbers.
-    Compare To screen with Video > Frame Generation Off and Always x2 (it should rise by about 40 ms with
-    generation). Crop and VSync change in the bar when you change them. F11 hides both bars, leaving
-    fullscreen brings them back. Alt+V, A again hides it; the choice is kept after a restart.
+    Compare To screen with Video > Frame Generation Off and Always x2 (earlier measurements gave a real
+    frame 32 to 63 ms later on the screen with generation than without; see Known limits). Crop and
+    VSync change in the bar when you change them. F11 hides both bars, leaving fullscreen brings them
+    back. Alt+V, A again hides it; the choice is kept after a restart.
+    With a screen reader: use its "read status bar" command (NVDA+End in NVDA). It should read the
+    current message if there is one, then the eleven figures in the bar's order, then the six fields.
+    This was not tried with a screen reader here: the checks only show that the status bar's accessible
+    name holds the figures. Please report whether the figures are read, in what order, and whether
+    anything is read twice or missing.
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is

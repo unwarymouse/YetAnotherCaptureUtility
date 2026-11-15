@@ -10,9 +10,11 @@
 #include <QMenuBar>
 #include <QScreen>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QTimer>
 #include <QWidget>
 #include <QWindow>
+#include <algorithm>
 #include <functional>
 #include "app/check_harness.h"
 #include "core/geometry.h"
@@ -510,27 +512,81 @@ void CheckCaptureDeviceEntry(MainWindow &window, bool live)
 	}
 }
 
+// The size of the window's frame at the default size on the given screen: the rule of
+// MainWindow::applyDefaultGeometry for a window without the advanced status bar. A picture area of 1280x720,
+// made smaller in its own aspect ratio so the whole window, with its frame and bars, stays within 90 % of the
+// screen's available area.
+static QSize ExpectedDefaultFrameSize(const MainWindow &window, const QScreen &screen)
+{
+	const QRect available = screen.availableGeometry();
+	const QMargins frame = window.windowHandle() ? window.windowHandle()->frameMargins() : QMargins();
+	const int frame_w = frame.left() + frame.right();
+	const int frame_h = frame.top() + frame.bottom();
+	const int bars_h = window.menuBar()->sizeHint().height() +
+			   (window.settings().show_status_bar ? window.statusBar()->sizeHint().height() : 0);
+	const double scale = std::min({1.0, (available.width() * 9 / 10 - frame_w) / 1280.0,
+				       (available.height() * 9 / 10 - frame_h - bars_h) / 720.0});
+	const QSize picture(std::max(160, (int)(1280.0 * scale)), std::max(90, (int)(720.0 * scale)));
+	return QSize(picture.width() + frame_w, picture.height() + bars_h + frame_h);
+}
+
 void CheckOffScreenGeometry(Engine &engine, const Settings &settings, const QString &folder,
 			    const QRect &default_frame)
 {
-QWidget probe; // never shown: its frame is its geometry
-probe.setGeometry(-20000, -20000, 800, 600);
-Settings off_screen = settings;
-off_screen.window_geometry = probe.saveGeometry();
-MainWindow second(engine, off_screen, QString(), folder, true, true);
-second.show();
-RunFor(1000);
-const QScreen *screen = second.screen();
-const QRect available = screen ? screen->availableGeometry() : QRect();
-const QRect frame = second.frameGeometry();
-Line(QStringLiteral("saved geometry entirely off screen (frame %1): window frame %2, saved geometry applied %3, "
-		    "default frame %4, screen available %5")
-	     .arg(RectText(probe.frameGeometry()), RectText(frame), check::YesNo(second.savedGeometryApplied()),
-		  RectText(default_frame), RectText(available)));
-Check(available.isValid() && available.contains(frame) && frame.size() == default_frame.size() &&
-	      !second.savedGeometryApplied(),
-      "a saved geometry entirely off screen gives a window inside its screen at the default size");
-second.close();
+	QWidget probe; // never shown: its frame is its geometry
+	probe.setGeometry(-20000, -20000, 800, 600);
+	Settings off_screen = settings;
+	off_screen.window_geometry = probe.saveGeometry();
+	MainWindow second(engine, off_screen, QString(), folder, true, true);
+	second.show();
+	RunFor(1000);
+	const QScreen *screen = second.screen();
+	const QRect available = screen ? screen->availableGeometry() : QRect();
+	const QRect frame = second.frameGeometry();
+	// The default size depends on the screen the window opened on, and the two check windows need not open on
+	// the same one: the expectation is worked out for this window's own screen.
+	const QSize expected = screen ? ExpectedDefaultFrameSize(second, *screen) : QSize();
+	Line(QStringLiteral("saved geometry entirely off screen (frame %1): window frame %2, saved geometry applied %3, "
+			    "expected default frame size %4x%5 on this screen (the first window's default frame was %6, "
+			    "on its own screen), screen available %7")
+		     .arg(RectText(probe.frameGeometry()), RectText(frame), check::YesNo(second.savedGeometryApplied()))
+		     .arg(expected.width())
+		     .arg(expected.height())
+		     .arg(RectText(default_frame), RectText(available)));
+	Check(available.isValid() && available.contains(frame) && frame.size() == expected && !second.savedGeometryApplied() &&
+		      !second.settings().advanced_status_bar,
+	      "a saved geometry entirely off screen gives a window inside its screen at the default size for that screen");
+	second.close();
+}
+
+void CheckAdvancedBarDefaultSize(Engine &engine, const Settings &settings, const QString &folder)
+{
+	// No saved geometry and the bar on from the start: the window takes the default size, and the picture
+	// area keeps its 16:9 shape because the bar's height at the picture's width (it wraps in a narrow
+	// window) is counted, not the height of one row.
+	Settings with_bar = settings;
+	with_bar.window_geometry.clear();
+	with_bar.advanced_status_bar = true;
+	MainWindow third(engine, with_bar, QString(), folder, true, true);
+	third.show();
+	RunFor(1000);
+	const QScreen *screen = third.screen();
+	const QRect available = screen ? screen->availableGeometry() : QRect();
+	const QRect frame = third.frameGeometry();
+	const QWidget *stack = third.findChild<QWidget *>(QStringLiteral("pictureStack"));
+	const QSize area = stack ? stack->size() : QSize();
+	const int wanted_height = qRound(area.width() * 9.0 / 16.0);
+	Line(QStringLiteral("default size with the advanced bar on: window frame %1, picture area %2x%3 (16:9 would be %4 high), "
+			    "bar visible %5, screen available %6")
+		     .arg(RectText(frame))
+		     .arg(area.width())
+		     .arg(area.height())
+		     .arg(wanted_height)
+		     .arg(check::YesNo(third.advancedStatusBarVisibleForCheck()), RectText(available)));
+	Check(third.advancedStatusBarVisibleForCheck() && available.isValid() && available.contains(frame) &&
+		      !third.savedGeometryApplied() && qAbs(area.height() - wanted_height) <= 2,
+	      "with the advanced bar on from the start, the default window fits its screen and the picture area is 16:9");
+	third.close();
 }
 
 } // namespace uicheck

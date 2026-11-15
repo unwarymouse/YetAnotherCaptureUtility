@@ -373,8 +373,10 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	window.close();
 
 	// A saved geometry that lies entirely off every screen is replaced by the default size.
-	if (!options.live)
+	if (!options.live) {
 		uicheck::CheckOffScreenGeometry(engine, settings, temp.path(), default_frame);
+		uicheck::CheckAdvancedBarDefaultSize(engine, settings, temp.path());
+	}
 
 	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")
 		     .arg(check::AnnouncementEvents())

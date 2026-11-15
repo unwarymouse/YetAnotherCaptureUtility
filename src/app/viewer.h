@@ -2,6 +2,7 @@
 #pragma once
 #include <QRect>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <string>
 #include "core/frame_message.h"
@@ -31,6 +32,7 @@ struct ViewerReport {
 	yavcu::LoadResult load = yavcu::LoadResult::Missing;
 	bool migrated = false;         // the settings came from the legacy settings.json
 	bool save_failure_shown = false; // the window said "The settings could not be saved."
+	QStringList notices;           // the texts of the notices the window would have shown in a message box
 	QString engine_error;          // not empty when the engine did not start (no window was shown)
 	QString device_name;           // the capture device the window chose or restored
 	QRect frame_geometry;          // the window's frame, with its decorations, when it closed

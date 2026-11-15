@@ -105,6 +105,7 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 			window_report->output_dropped = stats.dropped;
 			window_report->settings_at_close = window.settings();
 			window_report->save_failure_shown = window.saveFailureShown();
+			window_report->notices = window.noticesForCheck();
 			window_report->first_start_choice = window.firstStartChoiceRan();
 			window_report->geometry_restored = window.savedGeometryApplied();
 			window_report->handed_off = engine.tap().handoffs();

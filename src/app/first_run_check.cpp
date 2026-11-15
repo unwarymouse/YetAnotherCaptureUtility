@@ -291,6 +291,12 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	Check(fifth_code == 0 && fifth.engine_error.isEmpty(), "run 5: the viewer ends with exit code 0");
 	Check(fifth.load == LoadResult::Loaded, "run 5: the read-only file still loads");
 	Check(fifth.save_failure_shown, "run 5: the window said the settings could not be saved");
+	// Said in a message box, once: a check's window records the text instead of opening the box.
+	QString notices_text = fifth.notices.join(QStringLiteral(" | "));
+	notices_text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+	Line(QStringLiteral("run 5: notices recorded: %1").arg(notices_text));
+	Check(fifth.notices.size() == 1 && fifth.notices[0].startsWith(QStringLiteral("The settings could not be saved.")),
+	      "run 5: the notice \"The settings could not be saved.\" was shown once, as a message box");
 	Check(left_alone, "run 5: yavcu.ini is unchanged");
 	PrintLoss(QStringLiteral("run 5"), fifth);
 

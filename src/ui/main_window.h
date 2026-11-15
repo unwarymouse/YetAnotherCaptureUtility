@@ -37,11 +37,13 @@ public:
 		   const QString &data_folder, bool test_pattern = false, bool show_without_activating = false);
 	~MainWindow() override;
 
-	void showNotice(const QString &text); // status bar message for 10 seconds
 	QStringList menuTitles() const;       // top-level menu titles without '&'
 	QStringList statusTexts() const;      // the six status fields, left to right
 	// The eleven texts of the advanced status bar, left to right; empty while the bar is off.
 	QStringList advancedStatusTexts() const;
+	// What the status bar's accessible name is: the current message and, while the advanced bar is on and
+	// visible, its eleven texts, separated by ", ". A screen reader's "read status bar" command reads it.
+	QString statusBarReadout() const;
 	// Whether the advanced status bar is shown now (on in the settings and the window not fullscreen).
 	bool advancedStatusBarVisibleForCheck() const;
 	yavcu::StatsSnapshot stats() const;
@@ -101,10 +103,11 @@ private:
 	void buildMenus();
 	void buildStatusBar();
 	void buildAdvancedStatusBar();
-	// Fills the advanced bar's figures that are cheap to read, every poll.
-	void updateAdvancedStatus();
+	// Fills the advanced bar's figures that are cheap to read, every poll: from the snapshot and the count of
+	// late copies that the caller has taken.
+	void updateAdvancedStatus(const yavcu::StatsSnapshot &stats, quint64 late);
 	// Display timing for the advanced bar: turned on and read again every 2 seconds, so the figures are
-	// those of the last 2 seconds. Only while the bar is on.
+	// those of the last 2 seconds. Only while the bar is on and shown (not in fullscreen).
 	void startAdvancedCycle();
 	void stopAdvancedCycle();
 	void readAdvancedDisplayFigures();
@@ -151,6 +154,8 @@ private:
 	// Tells the owner once that frame generation always presents with VSync. Called from menu choices only.
 	void showFrameGenVsyncNoticeOnce();
 	void saveNow();
+	// Tells the owner once that the settings could not be saved (a message box).
+	void showSaveFailureNoticeOnce();
 	void rebuildOutputDevices(QMenu *menu);
 	void changeVolume(int delta);
 	void applySoundDevice();

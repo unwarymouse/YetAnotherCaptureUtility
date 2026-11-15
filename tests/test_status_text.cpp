@@ -115,9 +115,23 @@ TEST(status_huge_figures_are_clamped)
 	CHECK_EQ(CaptureRateText(1), std::string("In 9999.00 fps"));
 }
 
+namespace {
+// Puts the numeric locale back when the test ends, however it ends.
+class NumericLocaleGuard {
+public:
+	NumericLocaleGuard() : before_(std::setlocale(LC_NUMERIC, nullptr)) {}
+	~NumericLocaleGuard() { std::setlocale(LC_NUMERIC, before_.c_str()); }
+	NumericLocaleGuard(const NumericLocaleGuard &) = delete;
+	NumericLocaleGuard &operator=(const NumericLocaleGuard &) = delete;
+
+private:
+	std::string before_;
+};
+} // namespace
+
 TEST(status_texts_do_not_depend_on_the_locale)
 {
-	const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+	const NumericLocaleGuard restore;
 	if (!std::setlocale(LC_NUMERIC, "German_Germany.1252")) {
 		std::printf("    note: the German locale cannot be set here; the locale assertions are skipped\n");
 		return;
@@ -133,5 +147,4 @@ TEST(status_texts_do_not_depend_on_the_locale)
 	CHECK_EQ(ToScreenText(67.4, 100), std::string("To screen 67 ms"));
 	CHECK_EQ(MonitorText(59.94), std::string("Monitor 60 Hz"));
 	CHECK_EQ(ScaleText(1150, 1920), std::string("Scale 60 %"));
-	std::setlocale(LC_NUMERIC, before.c_str());
 }

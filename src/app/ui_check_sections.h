@@ -35,6 +35,10 @@ void CheckCaptureDeviceEntry(MainWindow &window, bool live);
 void CheckOffScreenGeometry(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder,
 			    const QRect &default_frame);
 
+// Test-pattern mode, after the check's window closed: a window started with the advanced status bar on and no
+// saved geometry takes the default size with a 16:9 picture area, whatever number of rows the bar wraps to.
+void CheckAdvancedBarDefaultSize(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+
 // Audio checks: the volume, mute and output device menus, and (test-pattern mode) the sound path.
 void CheckAudio(yavcu::Engine &engine, MainWindow &window, bool live);
 
