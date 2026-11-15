@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include "core/framegen.h"
 
 namespace yavcu {
 
@@ -29,6 +30,10 @@ struct Settings {
 	// The display the window opens on at the start: 0 = automatic (where it was last), 1 = the primary
 	// display, 2 = the next one. See core/display_choice.h.
 	int preferred_display = 0;
+	// Frame generation (core/framegen.h) and the manual audio sync correction in milliseconds (positive
+	// delays the sound), -1000 to 1000.
+	FrameGenMode framegen_mode = FrameGenMode::Off;
+	int audio_sync_offset_ms = 0;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {

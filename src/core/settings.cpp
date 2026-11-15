@@ -24,7 +24,8 @@ static QByteArray ToIni(const Settings &s)
 {
 	QString out = QStringLiteral("; Yet Another Video Capture Utility settings.\n"
 				     "; Edit only while the program is closed: it rewrites this file.\n"
-				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n");
+				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
+				     "; [framegen] mode: off, auto or always (x2 frame generation).\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
 		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
@@ -44,6 +45,7 @@ static QByteArray ToIni(const Settings &s)
 	put("monitor_name", s.monitor_name);
 	put("volume_percent", QString::number(s.volume_percent));
 	put("muted", yes(s.muted));
+	put("sync_offset_ms", QString::number(s.audio_sync_offset_ms));
 	section("view");
 	put("keep_aspect", yes(s.keep_aspect));
 	put("always_on_top", yes(s.always_on_top));
@@ -52,6 +54,8 @@ static QByteArray ToIni(const Settings &s)
 	put("window_geometry", QString::fromLatin1(s.window_geometry.toBase64()));
 	section("display");
 	put("preferred", QString::number(s.preferred_display));
+	section("framegen");
+	put("mode", QString::fromLatin1(FrameGenModeName(s.framegen_mode)));
 	return out.toUtf8();
 }
 
@@ -158,6 +162,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.monitor_name = r.text(QStringLiteral("audio.monitor_name"), s.monitor_name);
 	s.volume_percent = (int)r.integer(QStringLiteral("audio.volume_percent"), s.volume_percent, 0, 100);
 	s.muted = r.flag(QStringLiteral("audio.muted"), s.muted);
+	s.audio_sync_offset_ms = (int)r.integer(QStringLiteral("audio.sync_offset_ms"), s.audio_sync_offset_ms, -1000, 1000);
 
 	s.keep_aspect = r.flag(QStringLiteral("view.keep_aspect"), s.keep_aspect);
 	s.always_on_top = r.flag(QStringLiteral("view.always_on_top"), s.always_on_top);
@@ -166,6 +171,10 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.window_geometry = QByteArray::fromBase64(r.text(QStringLiteral("view.window_geometry"), QString()).toLatin1());
 
 	s.preferred_display = (int)r.integer(QStringLiteral("display.preferred"), s.preferred_display, 0, 2);
+
+	const QString mode_text = r.text(QStringLiteral("framegen.mode"), QString::fromLatin1(FrameGenModeName(s.framegen_mode)));
+	if (!ParseFrameGenMode(mode_text.toStdString(), &s.framegen_mode))
+		warnings->append(QStringLiteral("framegen.mode=%1: expected off, auto or always; the default is used").arg(mode_text));
 	return s;
 }
 

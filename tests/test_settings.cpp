@@ -309,3 +309,44 @@ TEST(settings_legacy_json_that_is_missing_or_invalid_gives_false_and_defaults)
 	CHECK(s == Settings{});
 	CHECK(QFile::exists(path)); // never moved or deleted
 }
+
+TEST(settings_framegen_and_sync_offset_default_to_off_and_zero)
+{
+	CHECK(Settings{}.framegen_mode == yavcu::FrameGenMode::Off);
+	CHECK_EQ(Settings{}.audio_sync_offset_ms, 0);
+}
+
+TEST(settings_framegen_and_sync_offset_round_trip)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.framegen_mode = yavcu::FrameGenMode::Auto;
+	a.audio_sync_offset_ms = -35;
+	CHECK(SaveSettings(path, a));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("[framegen]\nmode=auto\n"));
+	CHECK(text.contains("sync_offset_ms=-35\n"));
+	Settings b;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+	CHECK(a == b);
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_bad_framegen_mode_and_sync_offset_fall_back)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[framegen]\nmode=sometimes\n[audio]\nsync_offset_ms=5000\n"));
+	Settings s;
+	s.framegen_mode = yavcu::FrameGenMode::Always;
+	s.audio_sync_offset_ms = 9;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
+	CHECK_EQ(s.audio_sync_offset_ms, 0);
+	CHECK_EQ(warnings.size(), 2);
+}

@@ -10,6 +10,7 @@ add_library(yavcu_core STATIC
   core/check_rules.h core/check_rules.cpp
   core/settings.h core/settings.cpp
   core/display_choice.h core/display_choice.cpp
+  core/framegen.h core/framegen.cpp
   core/sound_device.h core/sound_device.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
