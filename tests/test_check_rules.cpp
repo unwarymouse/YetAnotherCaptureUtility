@@ -90,6 +90,19 @@ TEST(frame_rule_60fps_capture_on_42hz_monitor_does_not_judge_output_drops)
 	CHECK(Find(lines, "loss before the output").kind == RuleLine::Kind::Pass);
 }
 
+TEST(frame_rule_generation_on_a_monitor_too_slow_for_double_rate_does_not_judge_output_drops)
+{
+	// 30 fps capture, generation on, 42 Hz monitor (refresh above the capture rate): 180 drops at the output.
+	FrameCountFigures f = Live(30, 42, 20, 419, 180);
+	f.output_drops_expected = true;
+	const auto lines = JudgeFrameCounts(f, "");
+	Print(lines);
+	CHECK_EQ(Count(lines, RuleLine::Kind::Fail), 0);
+	CHECK(Find(lines, "loss at the output").text == "(missing)");
+	CHECK(Find(lines, "frame generation doubles").kind == RuleLine::Kind::Info);
+	CHECK(Find(lines, "loss before the output").kind == RuleLine::Kind::Pass);
+}
+
 TEST(frame_rule_60fps_capture_on_60hz_monitor_with_3_output_drops_misses_spec_target)
 {
 	const auto lines = JudgeFrameCounts(Live(60, 60, 600, 35997, 3), "");

@@ -27,10 +27,13 @@ void CheckFrameGeneration(MainWindow &window)
 	const yavcu::StatsSnapshot after = window.stats();
 	const QStringList status = window.statusTexts();
 	if (!window.frameGenerationActive()) {
-		// Not a failure: a machine without the AMD runtime cannot generate frames; the mode falls back to off.
-		Line(QStringLiteral("frame generation: skipped, it did not start: %1")
-			     .arg(window.frameGenerationError().isEmpty() ? QStringLiteral("(no reason given)")
-									  : window.frameGenerationError()));
+		// Skipped only when the AMD runtime is not installed; any other reason is a real failure.
+		const QString error = window.frameGenerationError();
+		if (error.contains(QStringLiteral("amfrt64.dll")))
+			Line(QStringLiteral("frame generation: skipped, it did not start: %1").arg(error));
+		else
+			Check(false, QStringLiteral("frame generation started after Always x2 (it did not: %1)")
+					     .arg(error.isEmpty() ? QStringLiteral("(no reason given)") : error));
 		off->trigger();
 		RunFor(500);
 		return;

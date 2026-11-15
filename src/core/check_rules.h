@@ -30,6 +30,9 @@ struct FrameCountFigures {
 	double refresh_hz = 0.0;     // its refresh rate
 	double min_share = 0.9;      // frames that reached the output, as a share of rate x counted time
 	bool judge_loss = false;     // judge the loss before and at the output (the live check)
+	// Frame generation doubles the output on a monitor that cannot show it: output drops are then
+	// expected and not judged, whatever the refresh rate is compared with the capture rate.
+	bool output_drops_expected = false;
 	bool spec_verdict = false;   // say whether the spec target was met (live runs of 600 s or more)
 };
 

@@ -99,13 +99,16 @@ std::vector<RuleLine> JudgeFrameCounts(const FrameCountFigures &f, const std::st
 	const std::string hz = RateText(f.refresh_hz);
 	lines.push_back(Info(label + "monitor: " + (f.monitor.empty() ? std::string("(unknown)") : f.monitor) +
 			     ", refresh rate " + hz + " Hz"));
-	const bool output_judged = rate > 0.0 && f.refresh_hz >= rate - 0.01;
+	const bool output_judged = rate > 0.0 && f.refresh_hz >= rate - 0.01 && !f.output_drops_expected;
 	if (f.judge_loss) {
 		if (output_judged)
 			lines.push_back(Verdict(WithinHalfPercent(f.output_dropped, reached),
 						label + "loss at the output: " + std::to_string(f.output_dropped) +
 							" dropped by the output of the " + std::to_string(reached) +
 							" frames that reached it (at most 0.5 %)"));
+		else if (f.output_drops_expected)
+			lines.push_back(Info(label + "frame generation doubles the output and the monitor (" + hz +
+					     " Hz) cannot show it: output drops are expected and not judged"));
 		else
 			lines.push_back(Info(label + "the monitor (" + hz + " Hz) cannot show every frame of a " +
 					     (rate > 0.0 ? RateText(rate) : std::string("(unknown)")) +

@@ -255,6 +255,18 @@ void CheckEnumeration(Engine &engine, MainWindow &window)
 				    "is not known"));
 		return;
 	}
+	if (window.frameGenerationActive()) {
+		std::string monitor_name;
+		double monitor_hz = 0.0;
+		check::MonitorOf(window, &monitor_name, &monitor_hz);
+		if (monitor_hz < rate * 2.0 * 0.97) {
+			Line(QStringLiteral("enumeration frame count not judged: frame generation is on and the monitor (%1 Hz) cannot "
+					    "show twice the capture rate (%2 fps), so the real frames shown are capped by the monitor")
+				     .arg(monitor_hz, 0, 'f', 2)
+				     .arg(rate, 0, 'f', 2));
+			return;
+		}
+	}
 	Check((double)presented >= std::floor(expected * 0.8),
 	      "frames kept flowing during the enumerations (at least 80 % of the expected count)");
 }

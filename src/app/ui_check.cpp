@@ -176,7 +176,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		figures.upstream_gaps = upstream_gaps;
 		check::MonitorOf(window, &figures.monitor, &figures.refresh_hz);
 			figures_hz = figures.refresh_hz;
-		figures.min_share = 0.9;
+			// Frame generation forced on a monitor that cannot show twice the capture rate: its output
+			// drops are not judged.
+			figures.output_drops_expected = options.live && window.frameGenerationActive() && figures.chosen_fps > 0.0 &&
+							figures.refresh_hz < figures.chosen_fps * 2.0 * 0.97;
+			figures.min_share = 0.9;
 		figures.judge_loss = true;
 		figures.spec_verdict = options.live && options.seconds >= 600;
 		check::Report(JudgeFrameCounts(figures, std::string()));
@@ -247,9 +251,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		// The frame counts are judged by the frame-count rule above.
 		const double monitor_hz = figures_hz;
 		const bool expect_generating = yavcu::FrameGenActive(options.framegen, rate, monitor_hz);
-		if (options.framegen == yavcu::FrameGenMode::Off) {
-			Check(after.delay_ms <= 25.0, "the mean delay from pickup to present is at most 25 ms");
-		} else {
+		const bool can_show = monitor_hz >= rate * 2.0 * 0.97;
+		if (options.framegen != yavcu::FrameGenMode::Off) {
 			const QString fg_message =
 				QStringLiteral("frame generation is %1 (mode %2, capture %3 fps, monitor %4 Hz)%5")
 					.arg(expect_generating ? QStringLiteral("active") : QStringLiteral("idle"),
@@ -257,18 +260,27 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					.arg(rate, 0, 'f', 2)
 					.arg(monitor_hz, 0, 'f', 2)
 					.arg(window.frameGenerationError().isEmpty() ? QString()
-										     : QStringLiteral(": ") + window.frameGenerationError());
+									     : QStringLiteral(": ") + window.frameGenerationError());
 			Check(window.frameGenerationActive() == expect_generating, fg_message);
-			if (window.frameGenerationActive()) {
-				const quint64 generated = after.generated - before.generated;
-				Check(generated * 10 >= presented * 9, "in-between frames were presented for at least 90 % of the real frames");
+		}
+		if (window.frameGenerationActive()) {
+			const quint64 generated = after.generated - before.generated;
+			Check(generated * 10 >= presented * 9, "in-between frames were presented for at least 90 % of the real frames");
+			Check(after.generate_ms <= 8.0, "the generator took at most 8 ms per frame");
+			if (can_show) {
 				Check(after.delay_ms <= 25.0 + 33.0, "the mean delay from pickup to present is at most 58 ms (25 ms plus 33 ms)");
-				Check(after.generate_ms <= 8.0, "the generator took at most 8 ms per frame");
-				if (monitor_hz >= rate * 2.0 * 0.97) {
-					Check(after.jitter_ms <= 2.0, "the present interval jitter is at most 2 ms standard deviation");
-					Check(std::abs(after.fps - rate * 2.0) <= rate * 2.0 * 0.05, "the output rate is within 5 % of twice the capture rate");
-				}
+				Check(after.added_delay_ms <= 33.0, "the frame generation added at most 33 ms");
+				Check(after.jitter_ms <= 2.0, "the present interval jitter is at most 2 ms standard deviation");
+				Check(std::abs(after.fps - rate * 2.0) <= rate * 2.0 * 0.05, "the output rate is within 5 % of twice the capture rate");
+			} else {
+				Line(QStringLiteral("frame generation is forced on a monitor that cannot show twice the capture rate "
+						    "(%1 Hz for %2 fps): output loss, delay, jitter and output rate are not judged")
+					     .arg(monitor_hz, 0, 'f', 2)
+					     .arg(rate, 0, 'f', 2));
 			}
+		} else {
+			// Off, or Auto with the rates saying idle: the plain rule.
+			Check(after.delay_ms <= 25.0, "the mean delay from pickup to present is at most 25 ms");
 		}
 	}
 
