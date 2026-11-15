@@ -2,6 +2,7 @@
 #pragma once
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 namespace yavcu {
 
@@ -25,19 +26,26 @@ struct Settings {
 	bool show_status_bar = true;
 	bool dark_mode = true; // the dark theme; a file without the field gets it
 	QByteArray window_geometry; // QWidget::saveGeometry()
+	// The display the window opens on at the start: 0 = automatic (where it was last), 1 = the primary
+	// display, 2 = the next one. See core/display_choice.h.
+	int preferred_display = 0;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {
-	Loaded,     // *out holds the file's settings
+	Loaded,     // *out holds the file's settings; a bad line gave its setting the default (see warnings)
 	Missing,    // no file; *out holds the defaults
-	Bad,        // the file was not valid settings JSON and has been moved to settings.bad.json; defaults
-	Unreadable, // the file exists but could not be read, or could not be set aside; it is left
-	            // untouched; defaults. The caller must not save to this path.
+	Unreadable, // the file exists but could not be read; it is left untouched; defaults. The caller must
+		    // not save to this path.
 };
 
-// Always leaves *out valid. See LoadResult for what happens to the file.
-LoadResult LoadSettings(const QString &path, Settings *out);
-// Writes atomically; creates the folder if needed.
+// Reads the INI file at path (yavcu.ini). Always leaves *out valid. Each line that cannot be used is
+// described in *warnings (when given) and its setting keeps the default.
+LoadResult LoadSettings(const QString &path, Settings *out, QStringList *warnings = nullptr);
+// Writes atomically (a temporary file renamed over the old one); creates the folder if needed.
 bool SaveSettings(const QString &path, const Settings &settings);
+// Reads the settings.json of the versions before yavcu.ini, for the one-time migration. True when the
+// file was read as settings; false (and *out the defaults) when it is missing or not settings JSON. Never
+// changes the file.
+bool LoadLegacyJsonSettings(const QString &json_path, Settings *out);
 
 } // namespace yavcu

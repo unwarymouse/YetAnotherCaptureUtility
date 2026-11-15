@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <windows.h>
 
@@ -66,17 +67,22 @@ TEST(settings_missing_file_gives_defaults)
 	CHECK(dir.isValid());
 	Settings s;
 	s.volume_percent = 12;
-	CHECK(LoadSettings(dir.filePath("settings.json"), &s) == LoadResult::Missing);
+	CHECK(LoadSettings(dir.filePath("yavcu.ini"), &s) == LoadResult::Missing);
 	CHECK(s == Settings{});
+}
+
+TEST(settings_preferred_display_defaults_to_auto)
+{
+	CHECK_EQ(Settings{}.preferred_display, 0);
 }
 
 TEST(settings_round_trip)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("sub/settings.json"); // the folder does not exist yet
+	const QString path = dir.filePath("sub/yavcu.ini"); // the folder does not exist yet
 	Settings a;
-	a.device_id = "AVerMedia HD Capture GC573 1:\\\\?\\pci#22ven_1461";
+	a.device_id = "AVerMedia HD Capture GC573 1:\\\\?\\pci#22ven_1461;x=y";
 	a.device_name = "AVerMedia HD Capture GC573 1";
 	a.resolution = "1920x1080";
 	a.frame_interval = 166666;
@@ -90,47 +96,93 @@ TEST(settings_round_trip)
 	a.keep_aspect = false;
 	a.always_on_top = true;
 	a.show_status_bar = false;
+	a.dark_mode = false;
+	a.preferred_display = 2;
 	a.window_geometry = QByteArray::fromHex("01d9d0cb0003000000");
 	CHECK(SaveSettings(path, a));
 	Settings b;
-	CHECK(LoadSettings(path, &b) == LoadResult::Loaded);
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
 	CHECK(a == b);
+	CHECK(warnings.isEmpty());
 }
 
-TEST(settings_bad_file_is_set_aside)
+TEST(settings_file_is_plain_ini_text)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	const QByteArray bad = "{ this is not json";
-	CHECK(WriteBytes(path, bad));
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.volume_percent = 65;
+	a.preferred_display = 2;
+	CHECK(SaveSettings(path, a));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("[audio]\n"));
+	CHECK(text.contains("volume_percent=65\n"));
+	CHECK(text.contains("[display]\npreferred=2\n"));
+	CHECK(!text.contains("{")); // not JSON
+}
+
+TEST(settings_bad_lines_fall_back_and_the_rest_is_kept)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "this line is nothing\n"
+			       "[audio]\n"
+			       "volume_percent=abc\n"
+			       "muted=true\n"
+			       "[view\n"
+			       "dark_mode=false\n"
+			       "[view]\n"
+			       "keep_aspect=maybe\n"
+			       "always_on_top=true\n"));
 	Settings s;
-	s.muted = true;
-	CHECK(LoadSettings(path, &s) == LoadResult::Bad);
-	CHECK(s == Settings{});
-	CHECK(!QFile::exists(path));
-	CHECK(QFile::exists(dir.filePath("settings.bad.json")));
-	CHECK(ReadBytes(dir.filePath("settings.bad.json")) == bad);
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK_EQ(s.volume_percent, 100); // not a number: the default
+	CHECK_EQ(s.muted, true);         // the rest of the section is kept
+	CHECK_EQ(s.dark_mode, true);     // under the broken header: ignored, the default
+	CHECK_EQ(s.keep_aspect, true);   // not a yes/no value: the default
+	CHECK_EQ(s.always_on_top, true); // the next good section works again
+	CHECK_EQ(warnings.size(), 4);    // the nothing line, the number, the header, the yes/no
 }
 
 TEST(settings_out_of_range_values_are_corrected)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	CHECK(WriteBytes(path, R"({"version":1,"capture":{"frame_interval":-5},"audio":{"volume_percent":250}})"));
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[capture]\nframe_interval=-5\n[audio]\nvolume_percent=250\n[display]\npreferred=7\n"));
 	Settings s;
+	s.preferred_display = 2;
 	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
 	CHECK_EQ(s.frame_interval, 333333ll);
 	CHECK_EQ(s.volume_percent, 100);
+	CHECK_EQ(s.preferred_display, 0);
+}
+
+TEST(settings_comments_bom_crlf_case_and_spaces_are_accepted)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "\xEF\xBB\xBF; a comment\r\n# another\r\n[Audio]\r\n  Volume_Percent = 40 \r\n"
+			       "[Unknown]\r\nthing=1\r\n[display]\r\npreferred=1\r\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK_EQ(s.volume_percent, 40);
+	CHECK_EQ(s.preferred_display, 1);
+	CHECK(warnings.isEmpty()); // an unknown section and key are not errors
 }
 
 TEST(settings_file_that_cannot_be_opened_is_left_alone)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	const QByteArray good = R"({"version":1,"audio":{"volume_percent":40}})";
+	const QString path = dir.filePath("yavcu.ini");
+	const QByteArray good = "[audio]\nvolume_percent=40\n";
 	CHECK(WriteBytes(path, good));
 	Settings s;
 	s.volume_percent = 12;
@@ -141,77 +193,23 @@ TEST(settings_file_that_cannot_be_opened_is_left_alone)
 		hold.Close();
 	}
 	CHECK(s == Settings{});
-	CHECK(!QFile::exists(dir.filePath("settings.bad.json")));
 	CHECK(QFile::exists(path));
 	CHECK(ReadBytes(path) == good);
 }
 
-TEST(settings_bad_file_that_cannot_be_set_aside_is_left_alone)
+TEST(settings_save_fails_when_the_file_is_read_only_and_leaves_it_alone)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	const QString older = dir.filePath("settings.bad.json");
-	const QByteArray bad = "{ this is not json";
-	CHECK(WriteBytes(path, bad));
-	CHECK(WriteBytes(older, "older bad content"));
-	Settings s;
-	s.muted = true;
-	{
-		ExclusiveHold hold(older);
-		CHECK(hold.IsHeld());
-		CHECK(LoadSettings(path, &s) == LoadResult::Unreadable);
-		hold.Close();
-	}
-	CHECK(s == Settings{});
-	CHECK(QFile::exists(path));
-	CHECK(ReadBytes(path) == bad);
-}
-
-TEST(settings_root_that_is_not_an_object_is_bad)
-{
-	QTemporaryDir dir;
-	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	CHECK(WriteBytes(path, "[]"));
-	Settings s;
-	s.always_on_top = true;
-	CHECK(LoadSettings(path, &s) == LoadResult::Bad);
-	CHECK(s == Settings{});
-	CHECK(!QFile::exists(path));
-	CHECK(ReadBytes(dir.filePath("settings.bad.json")) == "[]");
-}
-
-TEST(settings_older_bad_file_is_replaced)
-{
-	QTemporaryDir dir;
-	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	const QString older = dir.filePath("settings.bad.json");
-	const QByteArray bad = "{ newer bad content";
-	CHECK(WriteBytes(older, "older bad content"));
-	CHECK(WriteBytes(path, bad));
-	Settings s;
-	s.keep_aspect = false;
-	CHECK(LoadSettings(path, &s) == LoadResult::Bad);
-	CHECK(s == Settings{});
-	CHECK(!QFile::exists(path));
-	CHECK(ReadBytes(older) == bad);
-}
-
-TEST(settings_wrong_typed_field_falls_back_to_its_default)
-{
-	QTemporaryDir dir;
-	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	CHECK(WriteBytes(path, R"({"version":1,"audio":{"volume_percent":"x","muted":5}})"));
-	Settings s;
-	s.volume_percent = 12;
-	s.muted = true;
-	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
-	CHECK_EQ(s.volume_percent, 100);
-	CHECK_EQ(s.muted, false);
-	CHECK(s == Settings{});
+	const QString path = dir.filePath("yavcu.ini");
+	const QByteArray good = "[audio]\nvolume_percent=40\n";
+	CHECK(WriteBytes(path, good));
+	CHECK(QFile::setPermissions(path, QFileDevice::ReadOwner));
+	Settings a;
+	a.volume_percent = 10;
+	CHECK(!SaveSettings(path, a));
+	CHECK(ReadBytes(path) == good);
+	CHECK(QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner)); // so the folder can be removed
 }
 
 TEST(settings_dark_mode_defaults_to_on)
@@ -223,7 +221,7 @@ TEST(settings_dark_mode_round_trips)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
+	const QString path = dir.filePath("yavcu.ini");
 	Settings a;
 	a.dark_mode = false;
 	CHECK(SaveSettings(path, a));
@@ -241,9 +239,8 @@ TEST(settings_file_without_dark_mode_loads_as_dark)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	// A file written before the dark theme existed.
-	CHECK(WriteBytes(path, R"({"version":1,"view":{"keep_aspect":true,"always_on_top":false,"show_status_bar":true}})"));
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[view]\nkeep_aspect=true\nalways_on_top=false\nshow_status_bar=true\n"));
 	Settings s;
 	s.dark_mode = false;
 	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
@@ -254,9 +251,48 @@ TEST(settings_file_with_dark_mode_false_loads_as_light)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
-	const QString path = dir.filePath("settings.json");
-	CHECK(WriteBytes(path, R"({"version":1,"view":{"dark_mode":false}})"));
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[view]\ndark_mode=false\n"));
 	Settings s;
 	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
 	CHECK_EQ(s.dark_mode, false);
+}
+
+TEST(settings_legacy_json_is_read_and_left_alone)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("settings.json");
+	const QByteArray json = R"({"version":1,"capture":{"device_id":"cam:1","device_name":"Cam","resolution":"1280x720",)"
+				R"("frame_interval":166666},"audio":{"volume_percent":40,"muted":true},)"
+				R"("view":{"dark_mode":false,"window_geometry":"AQIDBA=="}})";
+	CHECK(WriteBytes(path, json));
+	Settings s;
+	CHECK(yavcu::LoadLegacyJsonSettings(path, &s));
+	CHECK_EQ(s.device_id, QStringLiteral("cam:1"));
+	CHECK_EQ(s.device_name, QStringLiteral("Cam"));
+	CHECK_EQ(s.resolution, QStringLiteral("1280x720"));
+	CHECK_EQ(s.frame_interval, 166666ll);
+	CHECK_EQ(s.volume_percent, 40);
+	CHECK_EQ(s.muted, true);
+	CHECK_EQ(s.dark_mode, false);
+	CHECK(s.window_geometry == QByteArray::fromHex("01020304"));
+	CHECK_EQ(s.preferred_display, 0);
+	CHECK(ReadBytes(path) == json);
+}
+
+TEST(settings_legacy_json_that_is_missing_or_invalid_gives_false_and_defaults)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("settings.json");
+	Settings s;
+	s.muted = true;
+	CHECK(!yavcu::LoadLegacyJsonSettings(path, &s));
+	CHECK(s == Settings{});
+	CHECK(WriteBytes(path, "{ this is not json"));
+	s.muted = true;
+	CHECK(!yavcu::LoadLegacyJsonSettings(path, &s));
+	CHECK(s == Settings{});
+	CHECK(QFile::exists(path)); // never moved or deleted
 }

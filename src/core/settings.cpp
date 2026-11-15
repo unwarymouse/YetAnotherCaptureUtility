@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -10,39 +11,191 @@
 
 namespace yavcu {
 
-static QJsonObject ToJson(const Settings &s)
+// ---- INI -------------------------------------------------------------------------------------------
+
+static QString OneLine(QString text)
 {
-	QJsonObject capture;
-	capture["device_id"] = s.device_id;
-	capture["device_name"] = s.device_name;
-	capture["resolution"] = s.resolution;
-	capture["frame_interval"] = s.frame_interval;
-	capture["video_format"] = s.video_format;
-	capture["use_custom_audio"] = s.use_custom_audio;
-	capture["audio_device_id"] = s.audio_device_id;
-
-	QJsonObject audio;
-	audio["monitor_id"] = s.monitor_id;
-	audio["monitor_name"] = s.monitor_name;
-	audio["volume_percent"] = s.volume_percent;
-	audio["muted"] = s.muted;
-
-	QJsonObject view;
-	view["keep_aspect"] = s.keep_aspect;
-	view["always_on_top"] = s.always_on_top;
-	view["show_status_bar"] = s.show_status_bar;
-	view["dark_mode"] = s.dark_mode;
-	view["window_geometry"] = QString::fromLatin1(s.window_geometry.toBase64());
-
-	QJsonObject root;
-	root["version"] = 1;
-	root["capture"] = capture;
-	root["audio"] = audio;
-	root["view"] = view;
-	return root;
+	text.replace(QLatin1Char('\r'), QLatin1Char(' '));
+	text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+	return text.trimmed();
 }
 
-static Settings FromJson(const QJsonObject &root)
+static QByteArray ToIni(const Settings &s)
+{
+	QString out = QStringLiteral("; Yet Another Video Capture Utility settings.\n"
+				     "; Edit only while the program is closed: it rewrites this file.\n"
+				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n");
+	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
+	auto put = [&out](const char *key, const QString &value) {
+		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
+	};
+	auto yes = [](bool b) { return b ? QStringLiteral("true") : QStringLiteral("false"); };
+
+	section("capture");
+	put("device_id", s.device_id);
+	put("device_name", s.device_name);
+	put("resolution", s.resolution);
+	put("frame_interval", QString::number(s.frame_interval));
+	put("video_format", QString::number(s.video_format));
+	put("use_custom_audio", yes(s.use_custom_audio));
+	put("audio_device_id", s.audio_device_id);
+	section("audio");
+	put("monitor_id", s.monitor_id);
+	put("monitor_name", s.monitor_name);
+	put("volume_percent", QString::number(s.volume_percent));
+	put("muted", yes(s.muted));
+	section("view");
+	put("keep_aspect", yes(s.keep_aspect));
+	put("always_on_top", yes(s.always_on_top));
+	put("show_status_bar", yes(s.show_status_bar));
+	put("dark_mode", yes(s.dark_mode));
+	put("window_geometry", QString::fromLatin1(s.window_geometry.toBase64()));
+	section("display");
+	put("preferred", QString::number(s.preferred_display));
+	return out.toUtf8();
+}
+
+// "section.key" (both lower case) to the text after the first '='. A line that is not a comment, a
+// section header or key=value is a warning. Keys under a broken section header are kept under the
+// section "?", which nothing reads.
+static QHash<QString, QString> ParseIni(const QByteArray &bytes, QStringList *warnings)
+{
+	QString text = QString::fromUtf8(bytes);
+	if (text.startsWith(QChar(0xFEFF))) // the byte order mark Notepad adds
+		text.remove(0, 1);
+	QHash<QString, QString> values;
+	QString section;
+	int number = 0;
+	for (const QString &raw : text.split(QLatin1Char('\n'))) {
+		++number;
+		const QString line = raw.trimmed(); // also removes a trailing \r
+		if (line.isEmpty() || line.startsWith(QLatin1Char(';')) || line.startsWith(QLatin1Char('#')))
+			continue;
+		if (line.startsWith(QLatin1Char('['))) {
+			if (line.endsWith(QLatin1Char(']'))) {
+				section = line.mid(1, line.size() - 2).trimmed().toLower();
+			} else {
+				section = QStringLiteral("?");
+				warnings->append(QStringLiteral("line %1: the section header \"%2\" has no ']'; the lines under it are ignored")
+							 .arg(number)
+							 .arg(line));
+			}
+			continue;
+		}
+		const qsizetype equals = line.indexOf(QLatin1Char('='));
+		if (equals <= 0) {
+			warnings->append(QStringLiteral("line %1: \"%2\" is not key=value; ignored").arg(number).arg(line));
+			continue;
+		}
+		values.insert(section + QLatin1Char('.') + line.left(equals).trimmed().toLower(), line.mid(equals + 1).trimmed());
+	}
+	return values;
+}
+
+class Reader {
+public:
+	Reader(const QHash<QString, QString> &values, QStringList *warnings) : values_(values), warnings_(warnings) {}
+
+	QString text(const QString &key, const QString &fallback) const { return values_.value(key, fallback); }
+
+	bool flag(const QString &key, bool fallback) const
+	{
+		const auto it = values_.constFind(key);
+		if (it == values_.constEnd())
+			return fallback;
+		const QString t = it->toLower();
+		if (t == QLatin1String("true") || t == QLatin1String("1") || t == QLatin1String("yes") || t == QLatin1String("on"))
+			return true;
+		if (t == QLatin1String("false") || t == QLatin1String("0") || t == QLatin1String("no") || t == QLatin1String("off"))
+			return false;
+		warn(key, *it, QStringLiteral("true or false"));
+		return fallback;
+	}
+
+	qint64 integer(const QString &key, qint64 fallback, qint64 min, qint64 max) const
+	{
+		const auto it = values_.constFind(key);
+		if (it == values_.constEnd())
+			return fallback;
+		bool ok = false;
+		const qint64 value = it->toLongLong(&ok);
+		if (!ok || value < min || value > max) {
+			warn(key, *it, QStringLiteral("a whole number from %1 to %2").arg(min).arg(max));
+			return fallback;
+		}
+		return value;
+	}
+
+private:
+	void warn(const QString &key, const QString &value, const QString &expected) const
+	{
+		warnings_->append(QStringLiteral("%1=%2: expected %3; the default is used").arg(key, value, expected));
+	}
+	const QHash<QString, QString> &values_;
+	QStringList *warnings_;
+};
+
+static Settings FromIni(const QHash<QString, QString> &values, QStringList *warnings)
+{
+	const Reader r(values, warnings);
+	Settings s;
+	s.device_id = r.text(QStringLiteral("capture.device_id"), s.device_id);
+	s.device_name = r.text(QStringLiteral("capture.device_name"), s.device_name);
+	s.resolution = r.text(QStringLiteral("capture.resolution"), s.resolution);
+	s.frame_interval = r.integer(QStringLiteral("capture.frame_interval"), s.frame_interval, 1, 1'000'000'000'000ll);
+	s.video_format = (int)r.integer(QStringLiteral("capture.video_format"), s.video_format, 0, 1'000'000'000);
+	s.use_custom_audio = r.flag(QStringLiteral("capture.use_custom_audio"), s.use_custom_audio);
+	s.audio_device_id = r.text(QStringLiteral("capture.audio_device_id"), s.audio_device_id);
+
+	s.monitor_id = r.text(QStringLiteral("audio.monitor_id"), s.monitor_id);
+	s.monitor_name = r.text(QStringLiteral("audio.monitor_name"), s.monitor_name);
+	s.volume_percent = (int)r.integer(QStringLiteral("audio.volume_percent"), s.volume_percent, 0, 100);
+	s.muted = r.flag(QStringLiteral("audio.muted"), s.muted);
+
+	s.keep_aspect = r.flag(QStringLiteral("view.keep_aspect"), s.keep_aspect);
+	s.always_on_top = r.flag(QStringLiteral("view.always_on_top"), s.always_on_top);
+	s.show_status_bar = r.flag(QStringLiteral("view.show_status_bar"), s.show_status_bar);
+	s.dark_mode = r.flag(QStringLiteral("view.dark_mode"), s.dark_mode);
+	s.window_geometry = QByteArray::fromBase64(r.text(QStringLiteral("view.window_geometry"), QString()).toLatin1());
+
+	s.preferred_display = (int)r.integer(QStringLiteral("display.preferred"), s.preferred_display, 0, 2);
+	return s;
+}
+
+LoadResult LoadSettings(const QString &path, Settings *out, QStringList *warnings)
+{
+	*out = Settings{};
+	QFile file(path);
+	if (!file.exists())
+		return LoadResult::Missing;
+	if (!file.open(QIODevice::ReadOnly))
+		return LoadResult::Unreadable;
+	const QByteArray bytes = file.readAll();
+	const bool read_ok = file.error() == QFileDevice::NoError;
+	file.close();
+	if (!read_ok)
+		return LoadResult::Unreadable;
+
+	QStringList local;
+	QStringList *collected = warnings ? warnings : &local;
+	*out = FromIni(ParseIni(bytes, collected), collected);
+	return LoadResult::Loaded;
+}
+
+bool SaveSettings(const QString &path, const Settings &settings)
+{
+	if (!QDir().mkpath(QFileInfo(path).path()))
+		return false;
+	QSaveFile file(path);
+	if (!file.open(QIODevice::WriteOnly))
+		return false;
+	file.write(ToIni(settings));
+	return file.commit();
+}
+
+// ---- the settings.json of the versions before yavcu.ini ---------------------------------------------
+
+static Settings FromLegacyJson(const QJsonObject &root)
 {
 	Settings s;
 	const QJsonObject capture = root["capture"].toObject();
@@ -72,44 +225,22 @@ static Settings FromJson(const QJsonObject &root)
 	return s;
 }
 
-LoadResult LoadSettings(const QString &path, Settings *out)
+bool LoadLegacyJsonSettings(const QString &json_path, Settings *out)
 {
 	*out = Settings{};
-	QFile file(path);
-	if (!file.exists())
-		return LoadResult::Missing;
-
+	QFile file(json_path);
 	if (!file.open(QIODevice::ReadOnly))
-		return LoadResult::Unreadable;
+		return false;
 	const QByteArray bytes = file.readAll();
-	const bool read_ok = file.error() == QFileDevice::NoError;
+	if (file.error() != QFileDevice::NoError)
+		return false;
 	file.close();
-	if (!read_ok)
-		return LoadResult::Unreadable;
-
 	QJsonParseError error;
 	const QJsonDocument doc = QJsonDocument::fromJson(bytes, &error);
-	if (error.error != QJsonParseError::NoError || !doc.isObject()) {
-		const QString bad = QFileInfo(path).dir().filePath(QStringLiteral("settings.bad.json"));
-		if (QFile::exists(bad) && !QFile::remove(bad))
-			return LoadResult::Unreadable;
-		if (!QFile::rename(path, bad))
-			return LoadResult::Unreadable;
-		return LoadResult::Bad;
-	}
-	*out = FromJson(doc.object());
-	return LoadResult::Loaded;
-}
-
-bool SaveSettings(const QString &path, const Settings &settings)
-{
-	if (!QDir().mkpath(QFileInfo(path).path()))
+	if (error.error != QJsonParseError::NoError || !doc.isObject())
 		return false;
-	QSaveFile file(path);
-	if (!file.open(QIODevice::WriteOnly))
-		return false;
-	file.write(QJsonDocument(ToJson(settings)).toJson());
-	return file.commit();
+	*out = FromLegacyJson(doc.object());
+	return true;
 }
 
 } // namespace yavcu
