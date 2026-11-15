@@ -3,7 +3,9 @@
 #   scripts\run-check.ps1 -Mode selftest  [-Report path]
 #   scripts\run-check.ps1 -Mode ui        [-Report path]
 #   scripts\run-check.ps1 -Mode live      [-Seconds n] [-Device text] [-Fps n] [-Report path]
-#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always]] [-Report path]
+#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always [-Display 0|1|2]]] [-Report path]
+#       -Display: the screen of the check's window: 0 Windows chooses (it differs from run to run),
+#       1 the primary, 2 the next one. Timing figures depend on the screen's refresh rate.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -26,6 +28,7 @@ param(
     [string]$Device = '',
     [int]$Fps = 0,
     [string]$FrameGen = '',
+    [int]$Display = 0,
     [string]$Report = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -48,6 +51,15 @@ if ($frameGenGiven -and $Mode -ne 'live') {
 }
 if ($frameGenGiven -and (@('off', 'auto', 'always') -notcontains $FrameGen.ToLower())) {
     Write-Host "-FrameGen must be off, auto or always. The check was not started."
+    exit 4
+}
+$displayGiven = $PSBoundParameters.ContainsKey('Display')
+if ($displayGiven -and ($Mode -ne 'live' -or -not $frameGenGiven)) {
+    Write-Host "-Display applies to the live mode only and needs -Fps and -FrameGen as well (the program takes them in that order). The check was not started."
+    exit 4
+}
+if ($displayGiven -and (@(0, 1, 2) -notcontains $Display)) {
+    Write-Host "-Display must be 0, 1 or 2. The check was not started."
     exit 4
 }
 if ($frameGenGiven -and -not $fpsGiven) {
@@ -111,6 +123,7 @@ switch ($Mode) {
         if ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device
         if ($fpsGiven) { $arguments += [string]$Fps }
         if ($frameGenGiven) { $arguments += $FrameGen.ToLower() }
+        if ($displayGiven) { $arguments += [string]$Display }
         $duration = $Seconds + 90
     }
     'first-run' {

@@ -100,6 +100,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	settings.framegen_mode = options.live ? options.framegen : yavcu::FrameGenMode::Off;
+	if (options.live)
+		settings.preferred_display = options.display;
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
 	ApplyTheme(settings.dark_mode);
 	// Never take the keyboard focus from the owner.

@@ -17,6 +17,9 @@ struct UiCheckOptions {
 	int fps = 0;
 	// Live only: the frame generation mode of the window (the checks use no saved settings).
 	yavcu::FrameGenMode framegen = yavcu::FrameGenMode::Off;
+	// Live only: the window's preferred display (Settings::preferred_display): 0 automatic (Windows
+	// chooses the screen, which differs from run to run), 1 the primary, 2 the next one.
+	int display = 0;
 };
 
 // Opens the real main window, lets it run, and checks what it shows. Uses a

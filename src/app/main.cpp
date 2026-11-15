@@ -43,7 +43,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always]\n"
+			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always] [display 0|1|2]\n"
 			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
@@ -139,7 +139,7 @@ int main(int argc, char **argv)
 	const bool viewer = argc == 1;
 	const bool selftest = mode == "--selftest" && argc == 3;
 	const bool ui_check = mode == "--ui-check" && argc == 3;
-	const bool live_check = mode == "--live-check" && argc >= 4 && argc <= 7;
+	const bool live_check = mode == "--live-check" && argc >= 4 && argc <= 8;
 	const bool first_run_check = mode == "--first-run-check" && (argc == 3 || argc == 4);
 	if (!viewer && !selftest && !ui_check && !live_check && !first_run_check) {
 		PrintUsage();
@@ -170,10 +170,21 @@ int main(int argc, char **argv)
 		}
 	}
 	yavcu::FrameGenMode framegen = yavcu::FrameGenMode::Off;
-	if (live_check && argc == 7 && !yavcu::ParseFrameGenMode(argv[6], &framegen)) {
+	if (live_check && argc >= 7 && !yavcu::ParseFrameGenMode(argv[6], &framegen)) {
 		std::fprintf(stderr, "The frame generation mode %s is not off, auto or always.\n", argv[6]);
 		PrintUsage();
 		return 2;
+	}
+	// The check window's preferred display, as in the settings: 0 automatic, 1 the primary, 2 the next.
+	int display = 0;
+	if (live_check && argc == 8) {
+		const std::string text = argv[7];
+		if (text != "0" && text != "1" && text != "2") {
+			std::fprintf(stderr, "The display value %s is not 0 (automatic), 1 (primary) or 2 (the next one).\n", argv[7]);
+			PrintUsage();
+			return 2;
+		}
+		display = text[0] - '0';
 	}
 
 	// Resolve the report path before the working directory changes.
@@ -238,6 +249,7 @@ int main(int argc, char **argv)
 		options.device_text = QString::fromLocal8Bit(argv[4]);
 	options.fps = fps;
 	options.framegen = framegen;
+	options.display = display;
 	const int result = RunUiCheck(engine, options);
 	engine.stop();
 	if (live_check) {
