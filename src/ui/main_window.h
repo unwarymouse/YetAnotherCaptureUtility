@@ -14,6 +14,7 @@
 class QAction;
 class QLabel;
 class QMenu;
+class QScreen;
 class QStackedWidget;
 class VideoWidget;
 
@@ -81,7 +82,8 @@ private:
 	void buildStatusBar();
 	// Without saved geometry (or with one that lies mostly outside every screen): a picture area of
 	// 1280x720, at most 90 % of the screen's available area, centred on that screen.
-	void applyDefaultGeometry();
+	void applyDefaultGeometry(QScreen *screen);
+	void moveToScreen(QScreen *target, const QRect &saved_frame);
 	void startCapture();
 	void createCapture(); // the source for the current settings; the first-start choice when none
 	void updateCaptureField(bool flowing);

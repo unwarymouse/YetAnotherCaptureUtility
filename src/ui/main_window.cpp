@@ -22,10 +22,12 @@
 #include <QUrl>
 #include <QWindow>
 #include <algorithm>
+#include <vector>
 #include "app/capture_choice.h"
 #include "core/capture_defaults.h"
 #include "core/capture_text.h"
 #include "core/clock.h"
+#include "core/display_choice.h"
 #include "core/frame_message.h"
 #include "core/geometry.h"
 #include "core/sound_device.h"
@@ -76,6 +78,21 @@ static bool MostlyOffScreen(const QRect &rect)
 		on_screens += (qint64)part.width() * part.height();
 	}
 	return on_screens * 2 < area;
+}
+
+static yavcu::Rect ToRect(const QRect &rect)
+{
+	return {rect.x(), rect.y(), rect.width(), rect.height()};
+}
+
+// The screen the preference names; null when the preference is automatic. A missing Display 2 is the
+// primary screen (see PreferredDisplayIndex).
+static QScreen *PreferredScreen(int preferred)
+{
+	const QList<QScreen *> screens = QGuiApplication::screens();
+	const int index = yavcu::PreferredDisplayIndex(preferred, (int)screens.size(),
+						       (int)screens.indexOf(QGuiApplication::primaryScreen()));
+	return index >= 0 ? screens[index] : nullptr;
 }
 
 MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &settings_path,
@@ -130,6 +147,14 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	geometry_restored_ = !settings_.window_geometry.isEmpty() && SavedFrame(settings_.window_geometry, &saved_frame) &&
 			     !MostlyOffScreen(saved_frame) && restoreGeometry(settings_.window_geometry) &&
 			     !MostlyOffScreen(geometry());
+	// A preferred display always wins over where the window was last.
+	QScreen *preferred_screen = PreferredScreen(settings_.preferred_display);
+	if (preferred_screen) {
+		engine_.log("preferred display " + std::to_string(settings_.preferred_display) + ": " +
+			    preferred_screen->name().toStdString());
+		if (geometry_restored_)
+			moveToScreen(preferred_screen, saved_frame);
+	}
 
 	stage_ = std::make_unique<OutputStage>(engine_.frames(), std::make_unique<D3D11Presenter>());
 	stage_->setLog([&engine](const std::string &text) { engine.log(text); });
@@ -145,7 +170,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	// The default size needs the window's screen and its frame size: after the output stage took the
 	// picture's window handle, so the native window exists.
 	if (!geometry_restored_)
-		applyDefaultGeometry();
+		applyDefaultGeometry(preferred_screen); // null: the window's own screen, as before
 
 	applySoundDevice();
 	engine_.setVolume(settings_.volume_percent);
@@ -247,6 +272,25 @@ void MainWindow::buildMenus()
 		scheduleSave();
 	});
 
+	QMenu *display_menu = view->addMenu(tr("Preferred D&isplay"));
+	display_menu->setObjectName(QStringLiteral("preferredDisplay"));
+	QActionGroup *display_group = new QActionGroup(display_menu);
+	display_group->setExclusive(true);
+	const QString display_names[3] = {tr("&Automatic"), tr("Display &1 (primary)"), tr("Display &2")};
+	for (int i = 0; i < 3; ++i) {
+		QAction *choice = display_menu->addAction(display_names[i]);
+		choice->setObjectName(QStringLiteral("preferredDisplay%1").arg(i));
+		choice->setCheckable(true);
+		display_group->addAction(choice);
+		choice->setChecked(settings_.preferred_display == i);
+		connect(choice, &QAction::triggered, this, [this, i] {
+			settings_.preferred_display = i;
+			feedback(i == 0 ? tr("Preferred display automatic")
+					: tr("Preferred display %1, used at the next start").arg(i));
+			scheduleSave();
+		});
+	}
+
 	// F10 is taken from the menu bar on purpose; Alt still reaches the menu bar.
 	QAction *announce_status = view->addAction(tr("&Announce Status"));
 	announce_status->setObjectName(QStringLiteral("announceStatus"));
@@ -320,9 +364,10 @@ void MainWindow::buildStatusBar()
 	framegen_label_->setText(QStringLiteral("Frame gen: off"));
 }
 
-void MainWindow::applyDefaultGeometry()
+void MainWindow::applyDefaultGeometry(QScreen *screen)
 {
-	QScreen *screen = this->screen();
+	if (!screen)
+		screen = this->screen();
 	if (!screen)
 		screen = QGuiApplication::primaryScreen();
 	if (!screen) {
@@ -344,6 +389,21 @@ void MainWindow::applyDefaultGeometry()
 	QRect outer(QPoint(0, 0), size().grownBy(frame));
 	outer.moveCenter(available.center());
 	move(outer.topLeft()); // a window's position is that of its frame
+}
+
+// Moves a window whose saved geometry was just restored onto the target screen: its saved size and its
+// offset inside the screen it was saved on are kept and clamped (core/display_choice.h). A window saved
+// maximized keeps its state; its normal geometry is the one that moves.
+void MainWindow::moveToScreen(QScreen *target, const QRect &saved_frame)
+{
+	std::vector<yavcu::Rect> screens;
+	for (const QScreen *screen : QGuiApplication::screens())
+		screens.push_back(ToRect(screen->geometry()));
+	const int from_index = yavcu::ScreenHolding(ToRect(saved_frame), screens);
+	const yavcu::Rect from = from_index >= 0 ? screens[from_index] : yavcu::Rect{};
+	const yavcu::Rect placed = yavcu::PlaceOnDisplay(ToRect(saved_frame), from, ToRect(target->availableGeometry()));
+	move(pos() + QPoint(placed.x - saved_frame.x(), placed.y - saved_frame.y()));
+	resize(width() - (saved_frame.width() - placed.w), height() - (saved_frame.height() - placed.h));
 }
 
 void MainWindow::startCapture()
