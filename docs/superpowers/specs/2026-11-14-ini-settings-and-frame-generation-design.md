@@ -82,18 +82,20 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
 - Built: with frame generation active each new source frame is presented twice, the in-between frame
   and then the real frame, each with Present(1), in order. With frame generation Off, the output keeps
   the newest-frame-only behaviour.
-- Not built: the guarantee that each present is shown for one refresh. The swap chain is flip-model
-  with two buffers and no frame-latency waitable object, so the two presents can be queued back to
-  back (present jitter up to about 13 ms in the live runs, or a delay of about one source period more);
-  the late-copy absorption with one queued frame does not exist (a late copy is published one engine
-  tick later and reported). The fix is the first item of the HANDOFF's next plans.
+- Built (plan 3): the swap chain is flip-model with three buffers and the frame-latency waitable
+  object, maximum latency 1; the output thread waits on it before every present (at most 100 ms). On
+  the screen the presents are one refresh apart (measured with the swap chain's frame statistics:
+  16.67 ms, jitter 0.02 to 0.48 ms in the live runs at 60 Hz).
+- Not at the target: the added delay. A real frame reaches the screen 32 to 55 ms later than without
+  generation (target 33 ms); see the HANDOFF's known limits and next plans. Not built: the late-copy
+  absorption with one queued frame (a late copy is published one engine tick later and reported).
 - Known limits: the converter keeps its history across a capture restart at the same size (the first
   in-between frame after a restart can blend with the old stream); Auto reacts slowly after a capture
   rate change (the rate is the median of 256 intervals).
 
 ### Audio sync
-- While generation is active, the audio delay is the video path's measured added delay (the one
-  refresh between the two presents) plus the Sync Offset; it is updated in steps of at least 3 ms and
+- While generation is active, the audio delay is 2.5 monitor refreshes (the mean added delay measured
+  on the screen in plan 3; see the HANDOFF) plus the Sync Offset; it is updated in steps of at least 3 ms and
   at once when generation starts or stops.
 - Audio > Sync Offset... opens a dialog (accessible, both themes; -1000 to 1000 ms in steps of 5) for
   a manual correction in milliseconds, on top of the automatic delay; saved as `audio.sync_offset_ms`.

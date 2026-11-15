@@ -58,13 +58,22 @@ fail with it. Find the cause before the next plan relies on these checks.
   fallback off, submit twice) on the app's own Direct3D 11 device. Status bar field `Frame gen:` with
   the values `off`, `x2`, `auto (idle)` (Auto, capture rate too high for the monitor), `starting`,
   `failed` (AMF missing or an error: a message, mode off for the session). While active, each real
-  and in-between frame is shown for one refresh; the sound is delayed by the measured added delay
-  plus the Sync Offset (the delay changes in steps of at least 3 ms). `yavcu.ini` keys `[framegen]
+  and in-between frame is shown for one refresh (plan 3, measured on the screen); the sound is delayed
+  by 2.5 monitor refreshes plus the Sync Offset (the delay changes in steps of at least 3 ms). `yavcu.ini` keys `[framegen]
   mode` (off, auto, always) and `[audio] sync_offset_ms`. Checks: ctest entry `frc`
   (`yavcu_frc_check`, the generator on a moving bar), the frame generation section of `--ui-check`
   (Always, then Off, on the test pattern) and the live check's argument: `--live-check <report>
-  <seconds> [device] [fps] [off|auto|always]`, through `run-check.ps1 -Mode live -Fps 30 -FrameGen
-  off|auto|always` (-FrameGen needs -Fps).
+  <seconds> [device] [fps] [off|auto|always] [display 0|1|2]`, through `run-check.ps1 -Mode live
+  -Fps 30 -FrameGen off|auto|always -Display 1` (-FrameGen needs -Fps, -Display needs -FrameGen;
+  display 1 is the primary monitor, 0 lets Windows choose, which differs from run to run).
+- Pacing and display timing (plan 3): the swap chain has three buffers and the frame-latency
+  waitable object with a maximum latency of 1; the output thread waits on it before every present
+  (at most 100 ms). `OutputStage::setDisplayTiming(true)` (checks only, off in the viewer) makes
+  the output thread ask the swap chain's frame statistics every 2 ms and around each wait and
+  present; `StatsSnapshot::display_*` then holds, since it was turned on: the presents timed on the
+  screen, those missed, the mean interval and its jitter on the screen, and the mean time from
+  pickup to the screen for real frames. The checks print it as the `display:` line; the self-test
+  has a frame generation section that prints it too.
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
   - `--selftest`: output stage on a synthetic source (frames, picture, recovery, stop).
   - `--ui-check`: the window on the test pattern (menus, status bar, announcements, restarts,
@@ -116,7 +125,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   unwritable folder is reported then.
 - `run.bat` starts the viewer (`dist\bin\64bit\yavcu.exe`); arguments are passed on.
 - `scripts\run-check.ps1 -Mode <selftest|ui|live|first-run> [-Seconds n] [-Device text] [-Fps n]
-  [-FrameGen off|auto|always] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
+  [-FrameGen off|auto|always] [-Display 0|1|2] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
   otherwise), prints the report and returns its exit code (0 passed, 1 failed, 2 wrong arguments,
   3 a stop() watchdog fired, 4 refused, 5 time limit). It refuses the card modes while OBS Studio
   runs and keeps the report's companion files (`.png`, `.log`, `.run1.*`, `.run2.*`,
@@ -240,25 +249,35 @@ How frames are returned:
   by the preference was not checked (owner's step 21).
 - Frame generation: Direct3D 11 only; AMD only (no AMF runtime: a status message and mode off for the
   session); the in-between frame uses `FRC_x2_PRESENT`, profile high. The audio delay moves in steps
-  of 3 ms and the measured added delay is the one refresh between the two presents. Behaviour under
+  of 3 ms. Behaviour under
   GPU load from other programs is not measured; frame quality on real video is not judged by a check.
-- Frame generation on the 60 Hz monitor: Always showed a present-interval jitter of 10 to 13 ms
-  (target 2 ms) while Auto showed 0.08 ms, and the mean delay differed (6.5 and 9.1 ms in Always, 47.9
-  ms in Auto). Cause (from the review of the live data): the present loop issues the in-between
-  Present(1) and the real Present(1) back to back on a flip-model swap chain with BufferCount 2 and no
-  waitable object, so two timing states result. State A (Always): the in-between present returns at
-  once, the real one at the next vblank; jitter = 16.67 - phi ms (phi: frame arrival to the next
-  vblank, set by the phase of the card's clock against the monitor's), 12.81 / 9.95 ms measured
-  against 13.4 / 10.5 predicted; reported delay small. State B (Auto, and wherever the monitor cannot
-  show 2x): both presents block on a vblank, intervals exactly 16.67 ms, the output thread just keeps
-  up, every frame waits about one source period, mean delay about 31 + 16.7 = 47.9 ms, one frame lost
-  in 1800. Which state a run reaches depends on the timing at the start. Not fixed (next plans, 1).
-- The automatic audio delay while generating is one monitor refresh (`1000 / refresh rate`, the
-  spec's "one refresh between the two presents"), not the measured `added_delay_ms` (CPU-side
-  Present() timing); revisit after the pacing fix. The converter keeps its history across a capture
+- Frame generation on the 60 Hz monitor, measured on the screen (plan 3, 2026-11-15, GC573 at
+  1080p30, window on Paperlike103 at 60 Hz, reports in `build\plan3\`). The card showed its "No
+  Signal" screen in every run (the console was off): the timing of the path is measured, the
+  generator's work on moving video is not.
+  - Pacing: 60 s Always: 3598 presents timed, 0 missed, interval 16.67 ms, jitter 0.39 ms. 60 s
+    Auto: 3601 timed, 0 missed, 16.66 ms, jitter 0.28 ms. Two 20 s Always runs: jitter 0.02 and 0.48
+    ms. The self-test's section (test pattern, 8 runs): 16.66 ms, jitter 0.01 to 0.03 ms. The
+    Present() calls return unevenly all the while (present jitter 6 to 13 ms in the self-test); the
+    earlier "two timing states" explanation was about those calls, not the screen.
+  - Off for comparison (60 s): interval 33.33 ms, jitter 2.54 ms on the screen, pickup to screen
+    26.3 ms. The jitter is single frames shown one refresh late and the next one early (about 20
+    times a minute): an unsynchronised 30 fps source on a 60 Hz monitor, nothing is paced in Off.
+    With generation the wait before each present evens this out.
+  - Delay, NOT at the spec's target: pickup to screen for real frames was 58.6, 67.6, 68.6 and 81.5
+    ms with generation, 26.3 ms without: 32 to 55 ms added (target: at most 33). The state differs
+    from run to run and stays: twice the capture rate equals the monitor's rate, so a slot lost once
+    (a late frame) is never won back. Seen as the pickup-to-present delay: 17 ms (not behind), 30 ms,
+    49 ms. An experiment with a maximum latency of 2 and no wait between the two presents was worse
+    (75 and 101 ms) and is not built. See next plans, 0.
+- The automatic audio delay while generating is 2.5 monitor refreshes (`2500 / refresh rate`, 42
+  ms at 60 Hz): the mean of the added delay measured on the screen (32, 41, 42 and 55 ms in the four
+  live runs). No fixed value is exact while the delay state differs from run to run; revisit with
+  the latency plan. Not judged by ear yet (owner's steps). The converter keeps its history across a capture
   restart at the same size (the first in-between frame after a restart can blend with the old
   stream); Auto reacts slowly after a capture-rate change (the rate is the median of 256 intervals).
-- The live check's window does not always open on the primary monitor; on 2026-11-15 two Off runs
+- The live check's window does not always open on the primary monitor unless `-Display 1` is given
+  (plan 3); on 2026-11-15 two Off runs
   on the 60 Hz layout were contaminated by menu actions (Frame Generation Always, Preferred Display 1)
   that the check's code never issues, and a third opened on the 42 Hz secondary. Layout changes (the
   primary swapped from RTK UHD to Paperlike103) were made while checks were running.
@@ -390,15 +409,17 @@ In this order; each line names the keys. Have NVDA running.
     produced here, not tested).
 
 ## Next plans, in order
-0. The pacing of frame generation (before anything else). Create the swap chain with BufferCount 3
-   and `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` (kept in `swap_flags_` for
-   `ResizeBuffers`), call `IDXGISwapChain2::SetMaximumFrameLatency(1)` and wait on the waitable
-   object before each present while generating (a smaller first step:
-   `IDXGIDevice1::SetMaximumFrameLatency(1)`). Then judge jitter and delay on DISPLAY times
-   (PresentMon: MsBetweenDisplayChange, MsUntilDisplayed, PresentMode; or `GetFrameStatistics`)
-   instead of Present() returns; get a clean Off run on the 60 Hz monitor; repeat the runs with the
-   owner's hands off the keyboard. The audio delay is one monitor refresh while generating now and
-   must be revisited after that fix.
+0. The delay of frame generation (before anything else; needs the console on). Pacing is done
+   (plan 3): on the screen the frames are one refresh apart. What is left is the delay: a real frame
+   reaches the screen 32 to 55 ms later than without generation, the target is 33. Ideas, to be
+   tried with `setDisplayTiming` and the live check's `display:` line: (a) when the wait before the
+   in-between frame blocks (the path is a slot behind), present only the real frame once, at most
+   once a second, to win the slot back; (b) find out where the half refresh more than without
+   generation goes between Present and the screen (the generator's GPU time at 1080p, or the
+   compositor's deadline); (c) a faster generator setting as an option (compare Lossless Scaling's
+   flow scale and performance mode). Then set the automatic audio delay to the result and have the
+   owner judge the lip sync. Also: one unexplained self-test failure in the rebuild section during
+   plan 3 (0 frames in 1.5 s after a rebuild, a stop of 7.8 s), not seen again in 39 runs.
 1. Filters windows for video and audio, third-party plugin loading (`%ProgramData%\obs-studio\plugins`
    and the legacy `obs-plugins\64bit` layout), the source saved in OBS's own format. Settle first:
    how the plugins that need the OBS main window are kept out (the safe list) without losing

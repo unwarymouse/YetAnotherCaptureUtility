@@ -275,7 +275,17 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			if (can_show) {
 				Check(after.delay_ms <= 25.0 + 33.0, "the mean delay from pickup to present is at most 58 ms (25 ms plus 33 ms)");
 				Check(after.added_delay_ms <= 33.0, "the frame generation added at most 33 ms");
-				Check(after.jitter_ms <= 2.0, "the present interval jitter is at most 2 ms standard deviation");
+				// Judged on the screen, not on the Present() calls: those return unevenly (the wait before
+				// each present) while the frames reach the screen evenly.
+				const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
+				Line(QStringLiteral("present interval jitter %1 ms (printed, not judged); one monitor refresh %2 ms")
+					     .arg(after.jitter_ms, 0, 'f', 2)
+					     .arg(refresh_ms, 0, 'f', 2));
+				Check(after.displayed > 0 && after.display_missed * 100 <= after.displayed,
+				      "the display time of at least 99 % of the presents was seen");
+				Check(std::abs(after.display_interval_ms - refresh_ms) <= 0.5,
+				      "on the screen the presents are one monitor refresh apart in the mean (within 0.5 ms)");
+				Check(after.display_jitter_ms <= 2.0, "on the screen the interval jitter is at most 2 ms standard deviation");
 				Check(std::abs(after.fps - rate * 2.0) <= rate * 2.0 * 0.05, "the output rate is within 5 % of twice the capture rate");
 			} else {
 				Line(QStringLiteral("frame generation is forced on a monitor that cannot show twice the capture rate "

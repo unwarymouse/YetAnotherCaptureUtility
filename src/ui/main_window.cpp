@@ -521,18 +521,20 @@ void MainWindow::updateFrameGeneration()
 	applyAudioDelay(false);
 }
 
-// The sound's delay: while generating, one monitor refresh (the spec's "one refresh between the two
-// presents"), plus the owner's Sync Offset. The measured added_delay_ms is a CPU-side Present() timing that
-// moves with the phase between the capture and monitor clocks and misses the picture backlog, so it is used
-// only when the monitor's rate is unknown. Revisit after the pacing fix. Changed in steps of at least 3 ms,
-// so the sound is not touched for jitter; `force` applies any change (a mode or offset change).
+// The sound's delay: while generating, two and a half monitor refreshes, plus the owner's Sync Offset.
+// Measured on display times (plan 3, four live runs at 1080p30 on a 60 Hz monitor): a real frame reaches the
+// screen 32 to 55 ms later with generation than without, 43 ms in the mean, which is 2.5 refreshes; the
+// figure moves with the phase between the capture and the monitor and with the picture backlog, so no
+// fixed value is exact. The Present()-based added_delay_ms does not describe the screen and is not used.
+// Without a known monitor rate: the 42 ms of a 60 Hz monitor. Changed in steps of at least 3 ms, so the
+// sound is not touched for jitter; `force` applies any change (a mode or offset change).
 void MainWindow::applyAudioDelay(bool force)
 {
 	const bool generating = frame_gen_wanted_ && stage_ && stage_->frameGenerationActive();
 	int automatic = 0;
 	if (generating) {
 		const double hz = screen() ? screen()->refreshRate() : 0.0;
-		automatic = hz > 0.0 ? qRound(1000.0 / hz) : qRound(stage_->stats().added_delay_ms);
+		automatic = hz > 0.0 ? qRound(2500.0 / hz) : 42;
 	}
 	const int total = std::clamp(automatic + settings_.audio_sync_offset_ms, -1000, 1000);
 	// Apply when generation just started or stopped, when forced (a changed Sync Offset), or when the
