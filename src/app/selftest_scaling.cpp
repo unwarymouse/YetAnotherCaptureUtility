@@ -67,6 +67,26 @@ std::vector<uint8_t> BenchPattern()
 	return pixels;
 }
 
+// The "soft edge" frame: grey (R = G = B), the same value down each column, 50 on the left and 205 on the right with
+// a smoothstep between over 8 source pixels (x 316 to 324), so that the rise from 10 % to 90 % spans about 5 source
+// pixels. An unsharp filter does something on this edge (not on a straight ramp and not on a hard step).
+constexpr int kSoftEdgeX = 320; // the centre of the rise
+std::vector<uint8_t> BenchSoftEdge()
+{
+	std::vector<uint8_t> pixels((size_t)kPatternW * kPatternH * 4);
+	for (int x = 0; x < kPatternW; ++x) {
+		const double t = std::clamp(((double)x + 0.5 - (kSoftEdgeX - 4)) / 8.0, 0.0, 1.0);
+		const double smooth = t * t * (3.0 - 2.0 * t);
+		const uint8_t value = (uint8_t)std::lround(50.0 + 155.0 * smooth);
+		for (int y = 0; y < kPatternH; ++y) {
+			uint8_t *p = &pixels[((size_t)y * kPatternW + x) * 4];
+			p[0] = p[1] = p[2] = value;
+			p[3] = 255;
+		}
+	}
+	return pixels;
+}
+
 // The bench: a device of its own, the still pattern as a texture, render targets of any size read back to the
 // processor, and a ScalingChain on that device. A still frame gives exact pixels and the same picture twice; the
 // moving pattern of the engine cannot.
@@ -82,6 +102,7 @@ public:
 			return false;
 		}
 		pattern_ = BenchPattern();
+		const std::vector<uint8_t> soft = BenchSoftEdge();
 		D3D11_TEXTURE2D_DESC td = {};
 		td.Width = kPatternW;
 		td.Height = kPatternH;
@@ -95,12 +116,20 @@ public:
 		hr = device_->CreateTexture2D(&td, &data, &frame_);
 		if (SUCCEEDED(hr))
 			hr = device_->CreateShaderResourceView(frame_.Get(), nullptr, &frame_view_);
+		const D3D11_SUBRESOURCE_DATA soft_data = {soft.data(), kPatternW * 4, 0};
+		if (SUCCEEDED(hr))
+			hr = device_->CreateTexture2D(&td, &soft_data, &soft_frame_);
+		if (SUCCEEDED(hr))
+			hr = device_->CreateShaderResourceView(soft_frame_.Get(), nullptr, &soft_view_);
 		if (FAILED(hr)) {
 			*error = "the bench picture could not be made";
 			return false;
 		}
 		return chain_.init(device_.Get(), context_.Get(), error);
 	}
+
+	// The frame the next draws read: the test pattern (the default) or the soft-edge frame.
+	void useSoftEdgeFrame(bool soft) { soft_ = soft; }
 
 	// Draws the bench picture with `choice` into an area of area.w x area.h, keep-aspect on, as the presenter does:
 	// cleared to black, then the chain. False (with *error when there is a text) when the filter cannot be
@@ -120,7 +149,8 @@ public:
 			*error = text.empty() ? std::string(FilterInfo(plan->used).name) + " failed to build before" : text;
 			return false;
 		}
-		if (!chain_.draw(frame_view_.Get(), Size{kPatternW, kPatternH}, *plan, target_view_.Get(), &text)) {
+		if (!chain_.draw(soft_ ? soft_view_.Get() : frame_view_.Get(), Size{kPatternW, kPatternH}, *plan, target_view_.Get(),
+				 &text)) {
 			*error = text;
 			return false;
 		}
@@ -325,6 +355,9 @@ private:
 	std::vector<uint8_t> pattern_;
 	ComPtr<ID3D11Texture2D> frame_;
 	ComPtr<ID3D11ShaderResourceView> frame_view_;
+	ComPtr<ID3D11Texture2D> soft_frame_;
+	ComPtr<ID3D11ShaderResourceView> soft_view_;
+	bool soft_ = false;
 	ComPtr<ID3D11Texture2D> target_;
 	ComPtr<ID3D11RenderTargetView> target_view_;
 	ComPtr<ID3D11Texture2D> staging_;
@@ -553,8 +586,10 @@ void CheckTimingSlots(Bench &bench)
 }
 
 // Sharpness 0 and 100 of a filter at twice the size: the pictures differ, and the edges across the bar (row 540,
-// source row 270) have more contrast at 100.
-void CheckSharpness(Bench &bench, ScalingFilter filter)
+// source row 270) have more contrast at 100. `contrast_note` is set for the filters whose sharpening does not show
+// on the pattern's hard steps (see the soft-edge check below): the contrast is then printed and not judged, and the
+// note says why.
+void CheckSharpness(Bench &bench, ScalingFilter filter, const char *contrast_note = nullptr)
 {
 	const std::string name = FilterInfo(filter).name;
 	Picture soft, sharp;
@@ -568,12 +603,71 @@ void CheckSharpness(Bench &bench, ScalingFilter filter)
 	const long long e0 = drawn ? EdgeEnergy(soft, 540) : 0;
 	const long long e100 = drawn ? EdgeEnergy(sharp, 540) : 0;
 	char line[512];
-	std::snprintf(line, sizeof(line), "bench %s 1280x720: sharpness 0 and 100 differ in %zu bytes; edge energy of row 540: %lld at 0, %lld at 100",
-		      name.c_str(), differ, e0, e100);
+	std::snprintf(line, sizeof(line), "bench %s 1280x720: sharpness 0 and 100 differ in %zu bytes; edge energy of row 540: %lld at 0, %lld at 100%s%s%s",
+		      name.c_str(), differ, e0, e100, contrast_note ? " (not judged: " : "", contrast_note ? contrast_note : "",
+		      contrast_note ? ")" : "");
 	Line(line);
 	Check(drawn && differ > 0, name + ": sharpness 0 and 100 give different pictures");
-	Check(drawn && e100 > e0, name + ": the edges have more contrast at sharpness 100 than at 0");
+	if (!contrast_note)
+		Check(drawn && e100 > e0, name + ": the edges have more contrast at sharpness 100 than at 0");
 	PrintTime(bench, (name + " 1280x720").c_str());
+}
+
+// The largest absolute step of the green channel between neighbouring pixels of row `y`, and the sum of the squared
+// steps.
+void RowSteps(const Picture &p, uint32_t y, int *largest, long long *squares)
+{
+	*largest = 0;
+	*squares = 0;
+	for (uint32_t x = 0; x + 1 < p.width; ++x) {
+		const int step = std::abs((int)p.at(x + 1, y)[1] - (int)p.at(x, y)[1]);
+		*largest = std::max(*largest, step);
+		*squares += (long long)step * step;
+	}
+}
+
+// The green values of the 12 output pixels around the soft edge's centre (output x 634 to 645 at twice the size).
+std::string EdgeValues(const Picture &p, uint32_t y)
+{
+	std::string text;
+	for (uint32_t x = 634; x < 646 && x < p.width; ++x)
+		text += (text.empty() ? "" : " ") + std::to_string(p.at(x, y)[1]);
+	return text;
+}
+
+// Sharpness 0 and 100 on the soft-edge frame at twice the size: the steepest step across the edge (row 360, the
+// largest absolute step between neighbouring output pixels of the green channel) is larger at 100 than at 0 by at
+// least 2 levels. This is the measure of NVIDIA Image Scaling and SGSR, whose sharpening does not show on a hard
+// step; for the other two sharpening filters it is printed and not judged.
+void CheckSoftEdge(Bench &bench, ScalingFilter filter, bool judged)
+{
+	const std::string name = FilterInfo(filter).name;
+	Picture soft, sharp;
+	ScalingPlan plan;
+	std::string error;
+	bench.useSoftEdgeFrame(true);
+	const bool drawn = bench.draw(Choice(filter, ScaleMode::Fit, 100, 0), Size{1280, 720}, &soft, &plan, &error) &&
+			   bench.draw(Choice(filter, ScaleMode::Fit, 100, 100), Size{1280, 720}, &sharp, &plan, &error);
+	bench.useSoftEdgeFrame(false);
+	if (!drawn)
+		Line("bench " + name + " on a soft edge: " + error);
+	int steepest0 = 0, steepest100 = 0;
+	long long squares0 = 0, squares100 = 0;
+	if (drawn) {
+		RowSteps(soft, 360, &steepest0, &squares0);
+		RowSteps(sharp, 360, &steepest100, &squares100);
+	}
+	char line[640];
+	std::snprintf(line, sizeof(line), "bench: %s on a soft edge: the steepest step is larger at sharpness 100 than at 0 (%d against %d of 255)%s",
+		      name.c_str(), steepest100, steepest0, judged ? "" : " (not judged)");
+	Line(line);
+	const std::string text = line;
+	std::snprintf(line, sizeof(line), "bench %s on a soft edge, row 360: sum of squared steps %lld at 0, %lld at 100; green values of output x 634 to 645: %s at 0, %s at 100%s",
+		      name.c_str(), squares0, squares100, drawn ? EdgeValues(soft, 360).c_str() : "(none)",
+		      drawn ? EdgeValues(sharp, 360).c_str() : "(none)", judged ? "" : " (not judged)");
+	Line(line);
+	if (judged)
+		Check(drawn && steepest100 >= steepest0 + 2, text.substr(std::string("bench: ").size()) + ", by at least 2 levels");
 }
 
 // The same still frame, cropped (left 60, top 20, right 80, bottom 40) and at Custom `percent`, drawn twice: into a
@@ -641,8 +735,8 @@ void CheckCutOffEqualsWhole(Bench &bench, ScalingFilter filter, int percent, int
 			}
 	char line[512];
 	std::snprintf(line, sizeof(line),
-		      "bench: %s with cut-off edges equals the same part of the whole picture (largest difference %d of 255)%s", name.c_str(),
-		      largest, judged ? "" : " (not judged)");
+		      "bench: %s with cut-off edges %s the same part of the whole picture (largest difference %d of 255)%s", name.c_str(),
+		      judged ? "equals" : "compared with", largest, judged ? "" : " (not judged)");
 	Line(line);
 	char place[64];
 	if (largest == 0)
@@ -683,6 +777,10 @@ void CheckNisBeyondTwice(Bench &bench)
 	Check(drawn && nis.width == 1920 && nis.height == 1080 && differ > 0,
 	      "NVIDIA Image Scaling at three times draws a picture of the planned size that differs from Bilinear");
 	ExpectNotBlack(nis, 960, 270, "NVIDIA Image Scaling 3x, the centre of the upper half");
+	// The pattern's own colour there (B 64, G 128, R 192), each within 3.
+	const bool own_colour = drawn && std::abs((int)nis.at(960, 270)[0] - 64) <= 3 && std::abs((int)nis.at(960, 270)[1] - 128) <= 3 &&
+				std::abs((int)nis.at(960, 270)[2] - 192) <= 3;
+	Check(own_colour, "NVIDIA Image Scaling 3x, the centre of the upper half has the pattern's own colour (B 64, G 128, R 192, each within 3)");
 }
 
 void CheckBench(Bench &bench)
@@ -828,7 +926,9 @@ void CheckBench(Bench &bench)
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Integer);
 	CheckTimingSlots(bench);
 	CheckSharpness(bench, ScalingFilter::BilinearCas);
+	CheckSoftEdge(bench, ScalingFilter::BilinearCas, false);
 	CheckSharpness(bench, ScalingFilter::Fsr1);
+	CheckSoftEdge(bench, ScalingFilter::Fsr1, false);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Fsr1);
 	// 400 % has a scale of 1/4: positions and offsets are exact in single precision, so any difference is a fault
 	// of the offset, the margin or the clamping, but the cut offsets divide to whole source pixels. 350 % (a scale
@@ -843,8 +943,10 @@ void CheckBench(Bench &bench)
 	CheckCutOffEqualsWhole(bench, ScalingFilter::BilinearCas, 350, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::BilinearCas, 300, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Fsr1, 300, 1, false);
-	CheckSharpness(bench, ScalingFilter::Nis);
-	CheckSharpness(bench, ScalingFilter::Sgsr);
+	CheckSharpness(bench, ScalingFilter::Nis, "its sharpening is switched off at a hard step");
+	CheckSoftEdge(bench, ScalingFilter::Nis, true);
+	CheckSharpness(bench, ScalingFilter::Sgsr, "it steepens the middle of a hard step, which lowers this sum");
+	CheckSoftEdge(bench, ScalingFilter::Sgsr, true);
 	CheckNisBeyondTwice(bench);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Nis);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Sgsr);

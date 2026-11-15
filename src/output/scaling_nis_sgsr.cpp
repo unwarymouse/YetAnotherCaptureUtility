@@ -138,22 +138,29 @@ bool ScalingChain::runNis(const ScalingPass &pass, const PassIo &io, float sharp
 	if (!ensureTexture(&nis_output_, pass.output, DXGI_FORMAT_R8G8B8A8_UNORM, true, error))
 		return false;
 	NISConfig config = {};
-	// NVScalerUpdateConfig returns false outside 1x to 2x, after setting every field. Above 2x the scaler's
-	// source tiles only get smaller than at 2x, so the constants are used there too (a decision of plan 7); the
-	// planning function never asks NIS to shrink.
-	NVScalerUpdateConfig(config, sharpness, 0, 0, (uint32_t)io.input_size.w, (uint32_t)io.input_size.h,
-			     (uint32_t)io.input_size.w, (uint32_t)io.input_size.h, 0, 0, (uint32_t)pass.output.w,
-			     (uint32_t)pass.output.h, (uint32_t)pass.output.w, (uint32_t)pass.output.h, NISHDRMode::None);
-	if (!(config.kScaleX > 0.0f && config.kScaleX <= 1.0f && config.kScaleY > 0.0f && config.kScaleY <= 1.0f)) {
+	// NVScalerUpdateConfig returns false for a zero-sized viewport (before it sets the scale) and outside 1x to 2x
+	// (after it has set every field). Above 2x the scaler's source tiles only get smaller than at 2x, so the
+	// constants are used there too (a decision of plan 7); the planning function never asks NIS to shrink.
+	const bool in_documented_range =
+		NVScalerUpdateConfig(config, sharpness, 0, 0, (uint32_t)io.input_size.w, (uint32_t)io.input_size.h,
+				     (uint32_t)io.input_size.w, (uint32_t)io.input_size.h, 0, 0, (uint32_t)pass.output.w,
+				     (uint32_t)pass.output.h, (uint32_t)pass.output.w, (uint32_t)pass.output.h, NISHDRMode::None);
+	if (!in_documented_range && (config.kScaleX == 0.0f || config.kScaleY == 0.0f)) {
+		if (error)
+			*error = "NVIDIA Image Scaling was given a picture without a size.";
+		return false;
+	}
+	if (config.kScaleX > 1.0f || config.kScaleY > 1.0f) {
 		if (error)
 			*error = "NVIDIA Image Scaling was asked to shrink the picture.";
 		return false;
 	}
 	D3D11_MAPPED_SUBRESOURCE mapped;
-	if (SUCCEEDED(context_->Map(nis_buffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-		std::memcpy(mapped.pData, &config, sizeof(config));
-		context_->Unmap(nis_buffer_.Get(), 0);
-	}
+	const HRESULT mapped_hr = context_->Map(nis_buffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+	if (FAILED(mapped_hr))
+		return Fail(error, "Could not update the NVIDIA Image Scaling constants", mapped_hr);
+	std::memcpy(mapped.pData, &config, sizeof(config));
+	context_->Unmap(nis_buffer_.Get(), 0);
 	ID3D11ShaderResourceView *inputs[3] = {io.input, nis_coef_scale_.Get(), nis_coef_usm_.Get()};
 	ID3D11UnorderedAccessView *uav = nis_output_.uav.Get();
 	context_->CSSetShader(nis_cs_.Get(), nullptr, 0);
