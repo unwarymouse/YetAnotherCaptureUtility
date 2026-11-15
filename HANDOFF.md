@@ -25,8 +25,9 @@ have the same mean brightness): pickup to screen
 final build b564da0), 26.1 to 26.5 ms without: about 20 ms added, target 33. Before the fix a console-off run measured 86.5 ms. Not settled: in
 the first two console-on runs (before the display rule was built) the compositor held one frame
 more (60.5 and 63.2 ms, both runs FAIL); the display rule made for that state has not fired in any
-run since, because the state has not come back, so that rule is tested by unit tests only. Open
-too: the owner's judgement of the lip sync (step 33).
+run since, because the state has not come back, so that rule is tested by unit tests only. The owner
+checked step 33 on 2026-11-15 after the merge: the lip sync with generation is good and the To
+screen figure is good (no Sync Offset value was needed), and no stutter was noticed.
 
 Plan 4 (Video menu, crop, VSync) is built on the branch `plan-4-video-menu`, not merged: a top-level
 Video menu with Frame Generation and Keep Aspect Ratio (moved from View), VSync and Crop.... The
@@ -423,8 +424,8 @@ How frames are returned:
   generation (console off 46.3 - 26.2 = 20.1 ms, console on 46.0 - 26.5 = 19.5 ms). The
   picture's own delay moves by one refresh with the phase between the capture and the monitor, with
   and without generation, and the sound does not follow that. Measured at 60 Hz only; for other monitors the one refresh
-  follows from how the pair is presented and the 3 ms is the remainder measured at 60 Hz. Not judged
-  by ear yet (owner's step 33). The converter keeps its history across a capture
+  follows from how the pair is presented and the 3 ms is the remainder measured at 60 Hz. Judged
+  good by ear by the owner on 2026-11-15 (step 33, 60 Hz monitor). The converter keeps its history across a capture
   restart at the same size (the first in-between frame after a restart can blend with the old
   stream); Auto reacts slowly after a capture-rate change (the rate is the median of 256 intervals).
 - The live check's window does not always open on the primary monitor unless `-Display 1` is given
