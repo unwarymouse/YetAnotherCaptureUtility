@@ -127,9 +127,10 @@ void DisplayLine(const char *period, const StatsSnapshot &stats)
 	char line[512];
 	std::snprintf(line, sizeof(line),
 		      "display (%s): %llu presents timed on the screen, %llu missed, interval %.2f ms, jitter %.2f ms, "
-		      "pickup to screen %.2f ms",
+		      "pickup to screen %.2f ms, %llu waits timed out",
 		      period, (unsigned long long)stats.displayed, (unsigned long long)stats.display_missed,
-		      stats.display_interval_ms, stats.display_jitter_ms, stats.display_delay_ms);
+		      stats.display_interval_ms, stats.display_jitter_ms, stats.display_delay_ms,
+		      (unsigned long long)stats.pace_timeouts);
 	Line(line);
 }
 
@@ -320,6 +321,9 @@ public:
 	{
 		return inner_->readBackBuffer(bgra, width, height);
 	}
+	bool waitForPace(uint32_t timeout_ms) override { return inner_->waitForPace(timeout_ms); }
+	bool pollDisplayed(DisplayedPresent *shown) override { return inner_->pollDisplayed(shown); }
+	uint32_t lastPresentCount() const override { return inner_->lastPresentCount(); }
 	const char *apiName() const override { return inner_->apiName(); }
 
 private:

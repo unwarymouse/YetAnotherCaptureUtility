@@ -36,7 +36,7 @@ QStringList &Announcements();
 QString LossLine(const QString &label, quint64 handed_off, quint64 presented, quint64 output_dropped,
 		 const yavcu::IFrameSource::SourceLoss &loss);
 
-// "display: N presents timed on the screen, N missed, interval M ms, jitter J ms, pickup to screen D ms":
+// "display: N presents timed on the screen, N missed, interval M ms, jitter J ms, pickup to screen D ms, N waits timed out":
 // the display figures of a snapshot (OutputStage::setDisplayTiming).
 QString DisplayLine(const yavcu::StatsSnapshot &stats);
 

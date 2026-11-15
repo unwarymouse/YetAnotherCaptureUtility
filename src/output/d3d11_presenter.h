@@ -26,7 +26,7 @@ public:
 	bool frameGenerationOn() const override { return frc_ && frc_->running(); }
 	std::string frameGenerationError() const override { return fg_error_; }
 	uint32_t displayFrames() const override { return display_frames_; }
-	void waitForPace(uint32_t timeout_ms) override;
+	bool waitForPace(uint32_t timeout_ms) override;
 	bool pollDisplayed(DisplayedPresent *shown) override;
 	uint32_t lastPresentCount() const override { return last_present_count_; }
 	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }

@@ -523,9 +523,10 @@ void MainWindow::updateFrameGeneration()
 
 // The sound's delay: while generating, two and a half monitor refreshes, plus the owner's Sync Offset.
 // Measured on display times (plan 3, four live runs at 1080p30 on a 60 Hz monitor): a real frame reaches the
-// screen 32 to 55 ms later with generation than without, 43 ms in the mean, which is 2.5 refreshes; the
-// figure moves with the phase between the capture and the monitor and with the picture backlog, so no
-// fixed value is exact. The Present()-based added_delay_ms does not describe the screen and is not used.
+// screen 32 to 55 ms later with generation than without, 42.5 ms in the mean, 2.5 refreshes at 60 Hz.
+// Measured only where twice the capture rate equals the monitor's rate; for other monitors the 2.5
+// refreshes are an assumption. The figure moves with the phase between the capture and the monitor and
+// with the picture backlog, so no fixed value is exact. The Present()-based added_delay_ms does not describe the screen and is not used.
 // Without a known monitor rate: the 42 ms of a 60 Hz monitor. Changed in steps of at least 3 ms, so the
 // sound is not touched for jitter; `force` applies any change (a mode or offset change).
 void MainWindow::applyAudioDelay(bool force)

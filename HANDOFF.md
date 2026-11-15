@@ -11,9 +11,10 @@ Plan 2b (built-in frame generation, AMD AMF x2) is built on the branch `plan-2b-
 (reports `build\plan2b\live-*.txt`; details under "Spec targets"): on the 42 Hz layout (RTK UHD
 primary) Off passed (1800 of 1800, delay 1.0 ms) and Always/Auto ran generation (generator 1.9 to 2.1
 ms) but that monitor cannot show 60 fps; on the 60 Hz layout (Paperlike103 primary) Auto met every
-generation figure (60.03 fps, jitter 0.08 ms, generator 2.20 ms, 0 dropped) while Always showed a
-present-interval jitter of 10 to 13 ms (FAIL, a product-side finding, not fixed here). Open: that
-jitter (see "Known limits"), the 60 Hz Off run, and the owner's checks.
+generation figure (60.03 fps, jitter 0.08 ms, generator 2.20 ms, 0 dropped). Plan 3 (pacing and
+display timing) is built on the branch `plan-3-pacing`: on the screen the frames are one refresh
+apart. What is open is the added delay (32 to 55 ms against a target of 33), see "Known limits" and
+"Next plans" 0, and the owner's checks.
 
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
@@ -72,8 +73,11 @@ fail with it. Find the cause before the next plan relies on these checks.
   the output thread ask the swap chain's frame statistics every 2 ms and around each wait and
   present; `StatsSnapshot::display_*` then holds, since it was turned on: the presents timed on the
   screen, those missed, the mean interval and its jitter on the screen, and the mean time from
-  pickup to the screen for real frames. The checks print it as the `display:` line; the self-test
-  has a frame generation section that prints it too.
+  pickup to the screen for real frames. The checks print it as the `display:` line, which ends
+  with the number of waits that timed out; the self-test has a frame generation section that prints
+  it too. A rebuild of the output or a present that takes a second or more is written to the log.
+  The live check judges the display jitter on a monitor at twice the capture rate, and prints the
+  pickup-to-screen delay against the 58 ms target without judging it yet.
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
   - `--selftest`: output stage on a synthetic source (frames, picture, recovery, stop).
   - `--ui-check`: the window on the test pattern (menus, status bar, announcements, restarts,
@@ -201,6 +205,7 @@ between the capture card's clock and the monitor's; measured 12.81 and 9.95 ms (
 delay about 31 + 16.7 = 47.9 ms, one frame lost in 1800. The owner's own reading on screen (Out 60
 fps, Frame gen: x2, Delay 33.0 ms, Dropped 0) is a third, intermediate state. The auto run's
 mean delay of 47.9 ms is within the 58 ms rule but far above the 3 to 6 ms of the always runs.
+Plan 3 found that these states describe when the Present() calls return, not what the screen shows.
 Verdicts on a 60 Hz monitor: generator at most 8 ms per input: met (1.5 to 2.2 ms); output about 60
 fps (twice 30): met in both modes; no lost frames: met (0 or 1 to 2 dropped, none before the output);
 added delay at most 33 ms: NOT demonstrated (the "added delay" figure is a CPU-side Present() timing;
@@ -267,7 +272,7 @@ How frames are returned:
   - Delay, NOT at the spec's target: pickup to screen for real frames was 58.6, 67.6, 68.6 and 81.5
     ms with generation, 26.3 ms without: 32 to 55 ms added (target: at most 33). The state differs
     from run to run and stays: twice the capture rate equals the monitor's rate, so a slot lost once
-    (a late frame) is never won back. Seen as the pickup-to-present delay: 17 ms (not behind), 30 ms,
+    (a late frame) is never won back (an explanation that fits the figures, not verified in the code; the display line now counts the waits that timed out, which is the first thing to look at). Seen as the pickup-to-present delay: 17 ms (not behind), 30 ms,
     49 ms. An experiment with a maximum latency of 2 and no wait between the two presents was worse
     (75 and 101 ms) and is not built. See next plans, 0.
 - The automatic audio delay while generating is 2.5 monitor refreshes (`2500 / refresh rate`, 42
@@ -398,7 +403,7 @@ In this order; each line names the keys. Have NVDA running.
     (not proven by any check).
 22. View > Frame Generation > Always x2 with the console picture moving (at 30 fps, on the 60 Hz
     monitor): smoother, with no doubled or smeared edges (by eye). Say whether the motion looks even
-    (the live check measured a 10 to 13 ms interval jitter in Always).
+    (the live check measured the frames one refresh apart on the screen (jitter under 0.5 ms) in Always and Auto).
 23. Auto on the 60 Hz monitor at 30 fps shows `Frame gen: x2`; on a monitor too slow for it (the 42 Hz
     one) `Frame gen: auto (idle)`.
 24. Audio > Sync Offset...: change the value while the sound plays: the lip sync follows; close and

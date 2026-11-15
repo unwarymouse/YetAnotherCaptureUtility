@@ -9,6 +9,7 @@ namespace yavcu {
 namespace {
 
 constexpr uint64_t kRebuildIntervalNs = 1'000'000'000ull; // at most one rebuild attempt a second
+constexpr uint64_t kSlowCallNs = 1'000'000'000ull; // a call that keeps the output thread this long is logged
 
 // Waits for handle at most timeout_ms (INFINITE: no limit) while delivering the messages other
 // threads send to this thread's windows: the output thread's DXGI calls (swap chain creation,
@@ -339,6 +340,9 @@ void OutputStage::run()
 				next_rebuild_ns = now + kRebuildIntervalNs;
 				std::string error;
 				const bool ok = presenter_->init(hwnd_, &error);
+				const uint64_t rebuild_took_ns = NowNs() - now;
+				if (rebuild_took_ns >= kSlowCallNs && log_)
+					log_("The output's rebuild took " + std::to_string(rebuild_took_ns / 1'000'000ull) + " ms.");
 				noteResult(ok, error.empty() ? std::string("Could not build the Direct3D 11 output again.")
 							     : error);
 				if (ok) {
@@ -433,7 +437,11 @@ void OutputStage::run()
 		// one vertical blank apart instead of queueing back to back.
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
 		for (uint32_t index = 0; index < shown && running_; ++index) {
-			presenter_->waitForPace(100);
+			const uint64_t present_start_ns = NowNs();
+			if (!presenter_->waitForPace(100)) {
+				std::lock_guard<std::mutex> lock(stats_mutex_);
+				stats_.onPaceTimeout();
+			}
 			if (display_timing)
 				pollDisplayed(); // the wait may have taken a refresh: ask before and after the present too
 			const bool generated = index + 1 < shown;
@@ -442,6 +450,18 @@ void OutputStage::run()
 			params.generated = generated;
 			params.capture = new_frame && !generated && capture_requested_;
 			const bool ok = presenter_->present(params);
+			const uint64_t present_took_ns = NowNs() - present_start_ns;
+			if (present_took_ns >= kSlowCallNs && log_)
+				log_("Presenting a frame took " + std::to_string(present_took_ns / 1'000'000ull) +
+				     " ms (the wait for the swap chain included).");
+			// Recorded before the poll below: a frame shown in between is matched with its pickup time.
+			if (ok && new_frame && !generated && display_timing) {
+				const uint32_t count = presenter_->lastPresentCount();
+				if (count) {
+					presented_frames_[presented_frames_next_] = {count, newest.pickup_ns};
+					presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
+				}
+			}
 			if (display_timing)
 				pollDisplayed();
 			if (params.capture)
@@ -461,13 +481,6 @@ void OutputStage::run()
 				first_present_ns_ = now;
 			// A failed present usually means the graphics device was reset or removed: rebuild.
 			noteResult(ok, "Could not present the picture (the graphics device may have been reset).");
-			if (ok && new_frame && !generated && display_timing) {
-				const uint32_t count = presenter_->lastPresentCount();
-				if (count) {
-					presented_frames_[presented_frames_next_] = {count, newest.pickup_ns};
-					presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
-				}
-			}
 			if (ok) {
 				logged_error_.clear();
 			} else {

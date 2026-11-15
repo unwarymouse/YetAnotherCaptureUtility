@@ -125,12 +125,13 @@ QString LossLine(const QString &label, quint64 handed_off, quint64 presented, qu
 QString DisplayLine(const yavcu::StatsSnapshot &stats)
 {
 	return QStringLiteral("display: %1 presents timed on the screen, %2 missed, interval %3 ms, jitter %4 ms, "
-			      "pickup to screen %5 ms")
+			      "pickup to screen %5 ms, %6 waits timed out")
 		.arg(stats.displayed)
 		.arg(stats.display_missed)
 		.arg(stats.display_interval_ms, 0, 'f', 2)
 		.arg(stats.display_jitter_ms, 0, 'f', 2)
-		.arg(stats.display_delay_ms, 0, 'f', 2);
+		.arg(stats.display_delay_ms, 0, 'f', 2)
+		.arg(stats.pace_timeouts);
 }
 
 void CheckForeground(const ForegroundWatch &watch)

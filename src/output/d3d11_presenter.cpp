@@ -411,10 +411,11 @@ void D3D11Presenter::setupPacing()
 	waitable_ = swap2_->GetFrameLatencyWaitableObject();
 }
 
-void D3D11Presenter::waitForPace(uint32_t timeout_ms)
+bool D3D11Presenter::waitForPace(uint32_t timeout_ms)
 {
 	if (waitable_)
-		WaitForSingleObjectEx(waitable_, timeout_ms, FALSE);
+		return WaitForSingleObjectEx(waitable_, timeout_ms, FALSE) != WAIT_TIMEOUT;
+	return true;
 }
 
 bool D3D11Presenter::pollDisplayed(DisplayedPresent *shown)

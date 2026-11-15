@@ -368,6 +368,18 @@ TEST(display_restart_forgets_the_earlier_display_times)
 	CHECK_NEAR(s.display_delay_ms, 20.0, 0.001);
 }
 
+TEST(stats_count_the_waits_that_timed_out_and_keep_the_count_across_a_display_restart)
+{
+	FrameStats stats;
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).pace_timeouts, 0ull);
+	stats.onPaceTimeout();
+	stats.onPaceTimeout();
+	stats.onPaceTimeout();
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).pace_timeouts, 3ull);
+	stats.restartDisplay();
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).pace_timeouts, 3ull);
+}
+
 TEST(stats_a_generated_frame_far_before_the_real_one_is_not_one_group)
 {
 	FrameStats stats;

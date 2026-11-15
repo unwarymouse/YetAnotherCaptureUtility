@@ -55,6 +55,11 @@ void FrameStats::onDropped(uint64_t count)
 	dropped_ += count;
 }
 
+void FrameStats::onPaceTimeout()
+{
+	++pace_timeouts_;
+}
+
 void FrameStats::onDisplayed(uint32_t present_count, uint64_t display_ns, uint64_t pickup_ns)
 {
 	Display &d = display_;
@@ -101,6 +106,7 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.generate_ms = generate_.mean();
 	s.displayed = display_.displayed;
 	s.display_missed = display_.missed;
+	s.pace_timeouts = pace_timeouts_;
 	if (display_.delays)
 		s.display_delay_ms = display_.delay_sum / (double)display_.delays;
 	if (display_.intervals) {

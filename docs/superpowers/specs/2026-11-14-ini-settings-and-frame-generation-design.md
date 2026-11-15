@@ -103,11 +103,13 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
 ### Measures and checks
 - Output fps, present-interval jitter, capture-to-present delay, dropped and duplicated frames,
   generated frames, shown in the status bar fields and read by View > Announce Status.
-- Live check (`--live-check <report> <seconds> [device] [fps] [off|auto|always]`, through
+- Live check (`--live-check <report> <seconds> [device] [fps] [off|auto|always] [display 0|1|2]`, through
   `run-check.ps1 -Mode live -Fps 30 -FrameGen ...`) on the GC573 at 30 fps on the 60 Hz monitor; on a
   monitor that cannot show twice the capture rate the output rules are information, not judged: delay against the 25 ms Off target and
-  the section 7 Built-in figure (at most 33 ms on top, generator at most 8 ms per input), present
-  interval jitter at most 2 ms standard deviation, no lost frames.
+  the section 7 Built-in figure (generator at most 8 ms per input), no lost frames; on the screen, the
+  mean interval within 0.5 ms of half a capture interval, and the interval jitter at most 2 ms standard
+  deviation on a monitor at twice the capture rate; the pickup-to-screen delay is printed against the
+  58 ms target (25 ms plus 33 ms), not judged yet.
 - Settle by running, before fixing numbers: the 48 px own-device timing repeated on an idle machine
   with a few hundred inputs (frame budget), the effect of GPU load from other programs on late
   copies, and "query only" against "submit twice" by eye on real video.

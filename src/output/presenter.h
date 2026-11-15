@@ -57,9 +57,10 @@ public:
 	virtual std::string frameGenerationError() const { return std::string(); }
 	virtual uint32_t displayFrames() const { return 1; }
 	// Blocks until the swap chain can take another frame without queueing it behind one still waiting, or
-	// until timeout_ms has passed (a timeout is not an error). Called by the output thread before every
+	// until timeout_ms has passed (a timeout is not an error). True when the swap chain was ready or the
+	// presenter does not wait, false when timeout_ms passed first. Called by the output thread before every
 	// present(); the default does not wait.
-	virtual void waitForPace(uint32_t timeout_ms) { (void)timeout_ms; }
+	virtual bool waitForPace(uint32_t timeout_ms) { (void)timeout_ms; return true; }
 	// Display times, for statistics. pollDisplayed is true, with *shown, when the newest present that has
 	// reached the screen is one it did not report before. Only the newest is known: a caller that wants
 	// every present asks more often than the monitor refreshes. lastPresentCount is the swap chain's
