@@ -55,6 +55,13 @@ static QByteArray ToIni(const Settings &s)
 	return out.toUtf8();
 }
 
+bool KeepCopyOfSettingsFile(const QString &path)
+{
+	const QString copy = path + QStringLiteral(".bad");
+	QFile::remove(copy);
+	return QFile::copy(path, copy);
+}
+
 // "section.key" (both lower case) to the text after the first '='. A line that is not a comment, a
 // section header or key=value is a warning. Keys under a broken section header are kept under the
 // section "?", which nothing reads.

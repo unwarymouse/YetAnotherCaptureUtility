@@ -281,6 +281,19 @@ TEST(settings_legacy_json_is_read_and_left_alone)
 	CHECK(ReadBytes(path) == json);
 }
 
+TEST(settings_keep_copy_copies_replaces_an_older_bad_and_leaves_the_original)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "first"));
+	CHECK(WriteBytes(path + ".bad", "older"));
+	CHECK(yavcu::KeepCopyOfSettingsFile(path));
+	CHECK(ReadBytes(path + ".bad") == QByteArray("first"));
+	CHECK(ReadBytes(path) == QByteArray("first"));
+	CHECK(!yavcu::KeepCopyOfSettingsFile(dir.filePath("missing.ini")));
+}
+
 TEST(settings_legacy_json_that_is_missing_or_invalid_gives_false_and_defaults)
 {
 	QTemporaryDir dir;

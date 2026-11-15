@@ -394,8 +394,8 @@ void MainWindow::applyDefaultGeometry(QScreen *screen)
 // Moves a window whose saved geometry was just restored onto the target screen: its saved size and its
 // offset inside the screen it was saved on are kept and clamped (core/display_choice.h). The result is a
 // frame rectangle, placed absolutely once the native window exists (its frame margins are known); a
-// window's position is that of its frame. A window saved maximized keeps its state; its normal geometry
-// is the one that moves.
+// window's position is that of its frame. A window saved maximized is moved by its saved frame; what
+// un-maximizing gives afterwards is not verified.
 void MainWindow::moveToScreen(QScreen *target, const QRect &saved_frame)
 {
 	std::vector<yavcu::Rect> screens;

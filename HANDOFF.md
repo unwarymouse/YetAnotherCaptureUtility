@@ -65,13 +65,13 @@ fail with it. Find the cause before the next plan relies on these checks.
 - `build.bat` runs `scripts\build.ps1`: configures and builds into `build\app`, then runs the four
   ctest entries (from a PowerShell prompt, `.\build.bat`). On the plan 2a branch (2026-11-14,
   `build\plan2a\build-final.txt`): no compiler warnings at /W4, 3 of 4 entries pass:
-  - `unit`: 99 tests, 0 failures;
+  - `unit`: 100 tests, 0 failures;
   - `engine`: FAILS on "the log has no failed sound device change and no audio monitor warning or
     error" (`audio_monitor_init_wasapi: Failed to initialize: 8889000A`; a VB-Audio CABLE device is
     present). Not caused by plan 2a: it also failed on `master` before this work. Cause not yet
     investigated;
-  - `selftest`: 36 checks passed, `build\app\selftest-report.txt` (16.08 s);
-  - `ui`: 163 checks passed, `build\app\ui-check-report.txt` (82.10 s).
+  - `selftest`: 36 checks passed, `build\app\selftest-report.txt` (15.98 s);
+  - `ui`: 163 checks passed, `build\app\ui-check-report.txt` (81.02 s).
   The first-run check (`scripts\run-check.ps1 -Mode first-run -Report
   build\plan2a\first-run-final.txt`): PASS, 46 checks, 2 screens connected (RTK UHD primary,
   Paperlike103 at x=-1280, 731x585 available). Run 3 (preferred=1 from the file, then Display 2
@@ -86,7 +86,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   otherwise), prints the report and returns its exit code (0 passed, 1 failed, 2 wrong arguments,
   3 a stop() watchdog fired, 4 refused, 5 time limit). It refuses the card modes while OBS Studio
   runs and keeps the report's companion files (`.png`, `.log`, `.run1.*`, `.run2.*`,
-  `.settings.json`). Example: `scripts\run-check.ps1 -Mode live -Seconds 600 -Device GC573
+  `.settings.ini`). Example: `scripts\run-check.ps1 -Mode live -Seconds 600 -Device GC573
   -Report build\final-runs\live-600-final.txt`.
 
 ## Verified
@@ -153,6 +153,10 @@ How frames are returned:
   2.82 ms submit twice.
 
 ## Known limits
+- Settings protections: a `settings.json` that exists, with no `yavcu.ini`, but cannot be read: the
+  log says so, nothing is saved in that session and a message says to fix or delete it. A
+  `yavcu.ini` that loads with unusable lines: a copy is kept as `yavcu.ini.bad` before the first
+  save (the log says so).
 - Preferred display: Display 2 is the first screen in Qt's screen order that is not the primary one;
   with three or more monitors which one that is was not checked. A window saved maximized and moved
   by the preference was not checked (owner's step 21).
@@ -223,8 +227,8 @@ How frames are returned:
 
 ## For the owner to check
 In this order; each line names the keys. Have NVDA running.
-1. First start: `run.bat`. It creates `%APPDATA%\YetAnotherVideoCaptureUtility` (`settings.json`,
-   `yavcu.log`), chooses the first capture device (the GC573) at 1920x1080 and 30 fps, plays the
+1. First start: `run.bat`. It creates `yavcu.ini` beside `yavcu.exe` (the log, `yavcu.log`, stays in
+   `%APPDATA%\YetAnotherVideoCaptureUtility`), chooses the first capture device (the GC573) at 1920x1080 and 30 fps, plays the
    card's sound at once at volume 100 (not muted), opens dark, about 864x559 (logical) near the
    top left of the primary monitor, and announces "Starting the capture...", then "Picture shown".
 2. With the console off or asleep the picture is the card's own "No Signal" screen: a picture the
@@ -268,8 +272,9 @@ In this order; each line names the keys. Have NVDA running.
     settings over (device, volume, theme, window place); settings.json in %APPDATA% stays untouched.
     Alt+V, arrow to Preferred Display: Display 2, Enter ("Preferred display 2, used at the next
     start" is announced); close and start again: the window opens on the second monitor, at the
-    place it had. Choose Display 1: it opens on the first monitor (the 60 Hz one). Choose Automatic:
-    it opens where it was closed. With one monitor connected, Display 2 opens on the primary.
+    place it had. Choose Display 1: it opens on the primary monitor as Windows and Qt report it (the
+    checks saw RTK UHD at 42 Hz as primary; confirm which monitor is the primary and its refresh
+    rate before relying on "Display 1 = 60 Hz"). Choose Automatic: it opens where it was closed. With one monitor connected, Display 2 opens on the primary.
 21. A window saved maximized, with Display 2 chosen: say whether it opens maximized on Display 2
     (not proven by any check).
 

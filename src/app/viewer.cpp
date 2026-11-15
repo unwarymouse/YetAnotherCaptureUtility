@@ -41,20 +41,34 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		QStringList warnings;
 		yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings, &warnings);
 		bool migrated = false;
-		if (loaded == yavcu::LoadResult::Missing && !options.legacy_settings_path.isEmpty())
+		bool legacy_unreadable = false;
+		if (loaded == yavcu::LoadResult::Missing && !options.legacy_settings_path.isEmpty()) {
 			migrated = yavcu::LoadLegacyJsonSettings(options.legacy_settings_path, &settings);
+			if (!migrated && QFileInfo::exists(options.legacy_settings_path)) {
+				legacy_unreadable = true;
+				engine.log("settings: settings.json exists but could not be read: " +
+					   options.legacy_settings_path.toStdString());
+			}
+		}
 		for (const QString &warning : warnings)
 			engine.log("settings: " + warning.toStdString());
 		if (migrated)
 			engine.log("settings: no yavcu.ini; the settings were read from " +
 				   options.legacy_settings_path.toStdString());
+		if (loaded == yavcu::LoadResult::Loaded && !warnings.isEmpty()) {
+			const bool kept = yavcu::KeepCopyOfSettingsFile(settings_path);
+			engine.log("settings: yavcu.ini had " + std::to_string(warnings.size()) +
+				   " unusable lines; " +
+				   (kept ? "a copy is kept as yavcu.ini.bad" : "a copy could not be kept"));
+		}
 		if (options.force_muted)
 			settings.muted = true;
 		// Before the window is constructed, so nothing is shown in the other theme first.
 		yavcu::ApplyTheme(settings.dark_mode);
 		// An unreadable file must not be overwritten: an empty path turns saving off.
 		const bool unreadable = loaded == yavcu::LoadResult::Unreadable;
-		MainWindow window(engine, settings, unreadable ? QString() : settings_path, options.data_folder, false,
+		const bool no_saving = unreadable || legacy_unreadable;
+		MainWindow window(engine, settings, no_saving ? QString() : settings_path, options.data_folder, false,
 				  options.no_activate);
 		window.show();
 		if (window_report) {
@@ -66,6 +80,11 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 			QMessageBox::warning(&window, QApplication::applicationName(),
 					     QStringLiteral("The settings file yavcu.ini could not be read. Defaults are in use, "
 							    "and changes are not saved in this session."));
+		} else if (legacy_unreadable) {
+			QMessageBox::warning(&window, QApplication::applicationName(),
+					     QStringLiteral("The old settings file settings.json could not be read. Defaults "
+							    "are in use, and changes are not saved in this session. Fix "
+							    "or delete settings.json, then start again."));
 		}
 		if (options.close_after_ms > 0 && options.before_close) {
 			// The hook may take a while (a frame capture); the close follows 500 ms after it returns.

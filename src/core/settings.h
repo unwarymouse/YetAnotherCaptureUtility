@@ -48,4 +48,8 @@ bool SaveSettings(const QString &path, const Settings &settings);
 // changes the file.
 bool LoadLegacyJsonSettings(const QString &json_path, Settings *out);
 
+// Copies the file at `path` to `path + ".bad"` (an older .bad is replaced). False when the copy fails.
+// Never changes `path`.
+bool KeepCopyOfSettingsFile(const QString &path);
+
 } // namespace yavcu

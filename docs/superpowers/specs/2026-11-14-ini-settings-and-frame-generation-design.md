@@ -19,6 +19,11 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
     running. The first save happens about 500 ms after the start (the debounced save at the end of the
     window's constructor), and a failed save shows one message then ("The settings could not be
     saved.", status message and announcement), not at the very first instant;
+  - `settings.json` exists, there is no `yavcu.ini` and the JSON cannot be read: the log says so, the
+    program runs on defaults, saves nothing in that session and shows a message to fix or delete the
+    file;
+  - a `yavcu.ini` that loads with unusable lines: a copy is kept as `yavcu.ini.bad` before the first
+    save, and the log says so;
   - an unreadable or invalid line: that setting takes its default, the rest are kept; the log names
     the line;
   - the file is written to a temporary file and renamed, so a crash cannot leave half a file.
@@ -43,13 +48,13 @@ section "Plans"). Two pieces, each with its own plan, built and checked in this 
   absolutely, its size clamped to that display's available area, its offset kept inside the display
   it was saved on and clamped onto the target. With no saved geometry the default size is centred on
   that display. If Display 2 is not connected, the primary monitor is used. `0` keeps today's
-  behaviour (the remembered place). A window saved maximized keeps its state; the move acts on its
-  normal geometry.
+  behaviour (the remembered place). A window saved maximized is moved by its saved frame; what
+  un-maximizing gives afterwards is not verified (owner's step 21).
 
 ### Tests
 - Unit: ini read/write round trip, bad lines, migration from `settings.json`, atomic write, display
   choice (present, missing, clamped offset).
-- First-run check: a step with `display.preferred` set, and a step with the folder unwritable.
+- First-run check: a step with `display.preferred` set, and a step with a read-only settings file.
 
 ## Piece B: Built-in frame generation on Direct3D 11 (plan 2)
 
