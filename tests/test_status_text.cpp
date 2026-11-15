@@ -148,3 +148,26 @@ TEST(status_texts_do_not_depend_on_the_locale)
 	CHECK_EQ(MonitorText(59.94), std::string("Monitor 60 Hz"));
 	CHECK_EQ(ScaleText(1150, 1920), std::string("Scale 60 %"));
 }
+
+TEST(status_text_filter_figure)
+{
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::Fsr1, 0.4, 3) == "Filter FSR 1 0.4 ms");
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::Bilinear, 0.04, 10) == "Filter Bilinear 0.0 ms");
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::Anime4K, 1.26, 1) == "Filter Anime4K 1.3 ms");
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::SharpBilinear, 0.25, 1) == "Filter Sharp 0.3 ms");
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::Nis, 0.5, 0) == "Filter NIS --");
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::Xbr, -1.0, 5) == "Filter xBR --");
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::Lanczos, 12345.0, 1) == "Filter Lanczos 9999.0 ms");
+	CHECK(yavcu::FilterText(yavcu::ScalingFilter::BilinearCas, 2.0, 4) == "Filter CAS 2.0 ms");
+}
+
+TEST(status_text_scaling_messages)
+{
+	CHECK(yavcu::ScalingMessage(yavcu::ScalingFilter::Fsr1) == "Scaling: AMD FSR 1");
+	CHECK(yavcu::ScalingMessage(yavcu::ScalingFilter::BilinearCas) == "Scaling: Bilinear + CAS");
+	CHECK(yavcu::ScalingMessage(yavcu::ScalingFilter::Bilinear) == "Scaling: Bilinear");
+	CHECK(yavcu::SharpnessMessage(90, yavcu::ScalingFilter::Fsr1) == "Sharpness 90 for AMD FSR 1");
+	CHECK(yavcu::SharpnessMessage(0, yavcu::ScalingFilter::Nis) == "Sharpness 0 for NVIDIA Image Scaling");
+	CHECK(yavcu::ScaleFactorMessage(yavcu::ScaleMode::Fit, 300) == "Scale factor: fit the window");
+	CHECK(yavcu::ScaleFactorMessage(yavcu::ScaleMode::Custom, 150) == "Scale factor 150 %");
+}

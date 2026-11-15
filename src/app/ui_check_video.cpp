@@ -28,8 +28,6 @@ using check::RunFor;
 
 namespace uicheck {
 
-namespace {
-
 // The access key of a menu text or label: the letter after the first single '&', lower case; empty when
 // there is none.
 QString AccessKey(const QString &text)
@@ -79,6 +77,8 @@ QStringList WithoutAmpersand(QStringList texts)
 		t.remove(QLatin1Char('&'));
 	return texts;
 }
+
+namespace {
 
 // What View > Zoom 100 % should show for a picture of source_w x source_h with the crop applied:
 // as the window sizes itself (the zoomed, cropped picture in device-independent pixels against the
@@ -162,8 +162,8 @@ void CheckVideoMenu(MainWindow &window)
 	const QStringList entries = WithoutAmpersand(EntryTexts(*video));
 	Line(QStringLiteral("Video menu entries: %1").arg(entries.join(QStringLiteral(" | "))));
 	Check(entries == QStringList({QStringLiteral("Frame Generation"), QStringLiteral("Keep Aspect Ratio"),
-				      QStringLiteral("VSync"), QStringLiteral("Crop...")}),
-	      "Video holds Frame Generation, Keep Aspect Ratio, VSync and Crop..., in this order");
+				      QStringLiteral("VSync"), QStringLiteral("Crop..."), QStringLiteral("Scaling")}),
+	      "Video holds Frame Generation, Keep Aspect Ratio, VSync, Crop... and Scaling, in this order");
 
 	// Access keys: the Video entries, and the menu bar's titles.
 	QStringList keys;

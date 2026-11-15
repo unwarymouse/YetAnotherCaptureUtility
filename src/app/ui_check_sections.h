@@ -2,9 +2,11 @@
 #pragma once
 #include <QRect>
 #include <QString>
+#include <QStringList>
 
 class MainWindow;
 class QLabel;
+class QMenu;
 class QWidget;
 
 namespace yavcu {
@@ -47,14 +49,32 @@ void CheckAudio(yavcu::Engine &engine, MainWindow &window, bool live);
 // field follows, and Off stops it with the picture still flowing.
 void CheckFrameGeneration(MainWindow &window);
 
+// Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
+// single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
+// "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.
+QString AccessKey(const QString &text);
+bool UniqueKeys(const QStringList &texts, QStringList *keys);
+QStringList EntryTexts(const QMenu &menu);
+QStringList WithoutAmpersand(QStringList texts);
+
 // The Video menu on the test pattern: its place and entries, unique access keys (also of the menu bar),
 // VSync off and on, the Crop dialog's controls, names, tab order and Reset, and a crop applied through
 // the window (the message, the settings, the picture's size at Zoom 100 %, no white in the lower
 // quarter). Leaves VSync on and no crop.
 void CheckVideoMenu(MainWindow &window);
 
+// Video > Scaling on the test pattern: the submenu's place, order, ticks and unique access keys; each filter's
+// message, setting and Sharpness... state; the Filter figure; a filter that cannot be built (made to fail by the
+// check) and the fallback notice, each recorded once; the Sharpness and Scale Factor dialogs' controls, names,
+// ranges and tab order; custom factors applied (cut-off edges, black around); the settings' round trip. Leaves
+// Bilinear, fit, the default sharpness values and the advanced bar off.
+void CheckScaling(MainWindow &window);
+// Test-pattern mode, after the check's window closed: a window started with scaling settings ticks the saved
+// filter and keeps the factor and the sharpness.
+void CheckScalingRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+
 // View > Advanced Status Bar on the test pattern: the entry's place and access key, the bar's properties,
-// the message, the setting, the eleven texts after 3 seconds, fullscreen, and off again. Leaves the bar and
+// the message, the setting, the twelve texts after 3 seconds, fullscreen, and off again. Leaves the bar and
 // the display timing off.
 void CheckAdvancedStatusBar(MainWindow &window);
 

@@ -43,6 +43,8 @@
 #include "ui/crop_dialog.h"
 #include "ui/device_dialog.h"
 #include "ui/flow_layout.h"
+#include "ui/scale_factor_dialog.h"
+#include "ui/sharpness_dialog.h"
 #include "ui/sync_offset_dialog.h"
 #include "ui/theme.h"
 #include "ui/video_widget.h"
@@ -108,7 +110,7 @@ namespace {
 
 // The accessible interface of this window's status bar. It is the status bar's usual one (role StatusBar,
 // the six fields as children) except for the name: that is the window's status bar readout, the current
-// message and then, while the advanced bar is on, its eleven figures. A screen reader's "read status bar"
+// message and then, while the advanced bar is on, its twelve figures. A screen reader's "read status bar"
 // command finds the status bar object and reads its name and its children, so this is how the figures
 // reach it. The name is worked out when asked; no event announces a change of it.
 class StatusBarAccessible : public QAccessibleWidget {
@@ -217,6 +219,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	stage_->setKeepAspect(settings_.keep_aspect);
 	stage_->setVsync(settings_.vsync);
 	stage_->setCrop(crop());
+	stage_->setScaling(ScalingChoiceOf(settings_));
 	connect(video_, &VideoWidget::pixelSizeChanged, this,
 		[this](int w, int h) { stage_->resize((uint32_t)w, (uint32_t)h); });
 	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });
@@ -431,6 +434,44 @@ void MainWindow::buildMenus()
 		applyCrop(dialog.crop());
 	});
 
+	QMenu *scaling_menu = video->addMenu(tr("&Scaling"));
+	scaling_menu->setObjectName(QStringLiteral("scaling"));
+	QActionGroup *scaling_group = new QActionGroup(scaling_menu);
+	scaling_group->setExclusive(true);
+	for (int i = 0; i < kScalingFilterCount; ++i) {
+		const ScalingFilter filter = FilterAt(i);
+		QAction *choice = scaling_menu->addAction(QString::fromLatin1(FilterInfo(filter).menu_text));
+		choice->setObjectName(QStringLiteral("scaling%1").arg(i));
+		choice->setCheckable(true);
+		scaling_group->addAction(choice);
+		choice->setChecked(settings_.scaling == filter);
+		connect(choice, &QAction::triggered, this, [this, filter] { applyScalingFilter(filter); });
+	}
+	scaling_menu->addSeparator();
+	sharpness_action_ = scaling_menu->addAction(tr("S&harpness..."));
+	sharpness_action_->setObjectName(QStringLiteral("sharpness"));
+	connect(sharpness_action_, &QAction::triggered, this, [this] {
+		const int current = SharpnessOf(settings_, settings_.scaling);
+		if (current < 0)
+			return;
+		SharpnessDialog dialog(current, QString::fromLatin1(FilterInfo(settings_.scaling).name), this);
+		if (dialog.exec() != QDialog::Accepted || dialog.sharpness() == current)
+			return;
+		applySharpness(dialog.sharpness());
+	});
+	QAction *scale_factor = scaling_menu->addAction(tr("Scale Fac&tor..."));
+	scale_factor->setObjectName(QStringLiteral("scaleFactor"));
+	connect(scale_factor, &QAction::triggered, this, [this] {
+		ScaleFactorDialog dialog(settings_.scale_mode, settings_.scale_percent, this);
+		if (dialog.exec() != QDialog::Accepted)
+			return;
+		const bool same = dialog.mode() == settings_.scale_mode &&
+				  (dialog.mode() == ScaleMode::Fit || dialog.percent() == settings_.scale_percent);
+		if (!same)
+			applyScaleFactor(dialog.mode(), dialog.percent());
+	});
+	updateSharpnessAction();
+
 	QMenu *audio = menuBar()->addMenu(tr("&Audio"));
 	QMenu *devices = audio->addMenu(tr("&Output Device"));
 	devices->setObjectName(QStringLiteral("outputDevice"));
@@ -558,6 +599,19 @@ void MainWindow::buildAdvancedStatusBar()
 			 tr("Frames whose copy arrived late since the capture started"));
 	adv_unseen_ = make(QString::fromStdString(UnseenText(0, 0)), QStringLiteral("Unseen 99999"),
 			   tr("Presents whose time on the screen could not be measured, last 2 seconds"));
+	// The widest Filter text: every short name with the widest time.
+	QString widest_filter;
+	int widest_advance = -1;
+	for (int i = 0; i < kScalingFilterCount; ++i) {
+		const QString text = QString::fromStdString(FilterText(FilterAt(i), 9999.9, 1));
+		const int advance = fontMetrics().horizontalAdvance(text);
+		if (advance > widest_advance) {
+			widest_advance = advance;
+			widest_filter = text;
+		}
+	}
+	adv_filter_ = make(QString::fromStdString(FilterText(ScalingFilter::Bilinear, 0.0, 0)), widest_filter,
+			   tr("Scaling filter in use and its graphics-card time per present"));
 	static_cast<QVBoxLayout *>(centralWidget()->layout())->addWidget(advanced_bar_);
 	advanced_bar_->setVisible(settings_.advanced_status_bar);
 	advanced_timer_.setInterval(2000);
@@ -605,18 +659,20 @@ void MainWindow::updateAdvancedStatus(const StatsSnapshot &s, quint64 late)
 	const bool generating = frame_gen_wanted_ && stage_->frameGenerationActive();
 	adv_rate_->setText(QString::fromStdString(CaptureRateText(stage_->captureIntervalNs())));
 	adv_monitor_->setText(QString::fromStdString(MonitorText(screen() ? screen()->refreshRate() : 0.0)));
-	// The drawn picture's width, not the widget's: with Keep Aspect Ratio the picture can be narrower.
+	// The drawn picture's width, not the widget's: with Keep Aspect Ratio, a custom scale factor or Integer it differs.
 	const Size cropped = CroppedSize(crop(), (int)source_w_, (int)source_h_);
 	const qreal ratio = video_->devicePixelRatioF();
-	const Rect drawn = FitRect(cropped.w, cropped.h, qRound(video_->width() * ratio), qRound(video_->height() * ratio),
-				   settings_.keep_aspect);
-	adv_scale_->setText(QString::fromStdString(ScaleText(drawn.w, cropped.w)));
+	const ScalingPlan plan = PlanScaling(Size{(int)source_w_, (int)source_h_}, crop(),
+					     Size{qRound(video_->width() * ratio), qRound(video_->height() * ratio)},
+					     settings_.keep_aspect, ScalingChoiceOf(settings_));
+	adv_scale_->setText(QString::fromStdString(ScaleText(plan.target.w, cropped.w)));
 	adv_gen_->setText(QString::fromStdString(GeneratorText(generating, s.generate_ms)));
 	adv_audio_->setText(QString::fromStdString(AudioDelayText(applied_audio_delay_ms_)));
 	adv_vsync_->setText(QString::fromStdString(VsyncText(settings_.vsync, generating)));
 	adv_crop_->setText(QString::fromStdString(
 		CropText(settings_.crop_top, settings_.crop_bottom, settings_.crop_left, settings_.crop_right)));
 	adv_late_->setText(QString::fromStdString(LateText(std::max<quint64>(late, late_at_start_) - late_at_start_)));
+	adv_filter_->setText(QString::fromStdString(FilterText(s.scaling_filter, s.scaling_ms, s.scaling_timed)));
 }
 
 QStringList MainWindow::advancedStatusTexts() const
@@ -625,7 +681,7 @@ QStringList MainWindow::advancedStatusTexts() const
 		return {};
 	return {adv_to_screen_->text(), adv_jitter_->text(), adv_rate_->text(),  adv_monitor_->text(),
 		adv_scale_->text(),     adv_gen_->text(),    adv_audio_->text(), adv_vsync_->text(),
-		adv_crop_->text(),      adv_late_->text(),   adv_unseen_->text()};
+		adv_crop_->text(),      adv_late_->text(),   adv_unseen_->text(), adv_filter_->text()};
 }
 
 QString MainWindow::statusBarReadout() const
@@ -947,6 +1003,14 @@ void MainWindow::poll()
 	}
 
 	const StatsSnapshot s = stage_->stats();
+	// Scaling: a filter that could not be built, and the first fallback to Lanczos (both from the output's last presents).
+	for (int i = 0; i < kScalingFilterCount; ++i) {
+		const uint32_t bit = ScalingBit(FilterAt(i));
+		if ((s.scaling_failed & bit) && !(scaling_failures_shown_ & bit))
+			showScalingFailureNotice(FilterAt(i));
+	}
+	if (s.scaling_fell_back)
+		showScalingFallbackNoticeOnce();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;
 	if (loss.device_lost || engine_.videoFailed())
@@ -1215,6 +1279,83 @@ void MainWindow::applyCrop(const Crop &crop)
 				       .arg(crop.left)
 				       .arg(crop.right));
 	scheduleSave();
+}
+
+void MainWindow::applyScalingFilter(ScalingFilter filter)
+{
+	settings_.scaling = filter;
+	stage_->setScaling(ScalingChoiceOf(settings_));
+	updateSharpnessAction();
+	feedback(QString::fromStdString(ScalingMessage(filter)));
+	scheduleSave();
+}
+
+void MainWindow::applySharpness(int sharpness)
+{
+	if (!FilterInfo(settings_.scaling).has_sharpness)
+		return;
+	SetSharpness(&settings_, settings_.scaling, sharpness);
+	stage_->setScaling(ScalingChoiceOf(settings_));
+	feedback(QString::fromStdString(SharpnessMessage(SharpnessOf(settings_, settings_.scaling), settings_.scaling)));
+	scheduleSave();
+}
+
+void MainWindow::applyScaleFactor(ScaleMode mode, int percent)
+{
+	settings_.scale_mode = mode;
+	if (mode == ScaleMode::Custom) // the percentage is kept while the mode is fit
+		settings_.scale_percent = std::clamp(percent, kScalePercentMin, kScalePercentMax);
+	stage_->setScaling(ScalingChoiceOf(settings_));
+	feedback(QString::fromStdString(ScaleFactorMessage(mode, settings_.scale_percent)));
+	scheduleSave();
+}
+
+void MainWindow::updateSharpnessAction()
+{
+	const bool has = FilterInfo(settings_.scaling).has_sharpness;
+	sharpness_action_->setEnabled(has);
+	sharpness_action_->setStatusTip(has ? tr("Set the sharpness of the chosen filter.")
+					    : tr("The chosen filter has no sharpness setting."));
+}
+
+void MainWindow::failScalingFilterForCheck(int filter)
+{
+	if (stage_)
+		stage_->failScalingFilterForCheck(filter);
+}
+
+void MainWindow::showScalingFallbackNoticeOnce()
+{
+	if (settings_.scaling_fallback_notice_shown)
+		return;
+	// A box or dialog of the program is open: this one waits for it, so that boxes never stack (the next poll
+	// comes here again).
+	if (!checks_only_ && QApplication::activeModalWidget())
+		return;
+	settings_.scaling_fallback_notice_shown = true;
+	scheduleSave();
+	const QString title = tr("Scaling filter");
+	const QString text = tr("This filter only enlarges the picture. While the picture is drawn smaller than the capture, "
+				"Lanczos is used instead.\n\nThis message is shown once.");
+	if (checks_only_)
+		notices_for_check_ << text;
+	else
+		QMessageBox::information(this, title, text);
+}
+
+void MainWindow::showScalingFailureNotice(ScalingFilter filter)
+{
+	if (!checks_only_ && QApplication::activeModalWidget())
+		return; // as above: the next poll tries again
+	scaling_failures_shown_ |= ScalingBit(filter);
+	const QString title = tr("Scaling filter not available");
+	const QString text = tr("The scaling filter %1 could not be started, so the picture is drawn with Bilinear instead. "
+				"The log has the details. The setting is kept.\n\nThis message is shown once while the program runs.")
+				     .arg(QString::fromLatin1(FilterInfo(filter).name));
+	if (checks_only_)
+		notices_for_check_ << text;
+	else
+		QMessageBox::warning(this, title, text);
 }
 
 void MainWindow::setZoom(int percent)

@@ -412,6 +412,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live) {
 		uicheck::CheckFrameGeneration(window);
 		uicheck::CheckVideoMenu(window);
+		uicheck::CheckScaling(window);
 		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckStatusMessage(window, options.report_path);
@@ -441,6 +442,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live) {
 		uicheck::CheckOffScreenGeometry(engine, settings, temp.path(), default_frame);
 		uicheck::CheckAdvancedBarDefaultSize(engine, settings, temp.path());
+		uicheck::CheckScalingRestored(engine, settings, temp.path());
 	}
 
 	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")

@@ -2,10 +2,11 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include "core/scaling.h"
 
 namespace yavcu {
 
-// The texts of the advanced status bar's eleven fields, built from plain numbers. A figure that is not
+// The texts of the advanced status bar's twelve fields, built from plain numbers. A figure that is not
 // finite or is negative is "no figure" and prints as "--"; one above 9999 prints as 9999. The texts do not
 // depend on the process locale (a decimal point always).
 
@@ -31,5 +32,13 @@ std::string CropText(int top, int bottom, int left, int right);
 std::string LateText(uint64_t late);
 // "Unseen 2" (the last 2 seconds); "Unseen --" while nothing was displayed yet.
 std::string UnseenText(uint64_t display_missed, uint64_t displayed);
+// "Filter FSR 1 0.4 ms": the short name of the scaling filter in use and its graphics-card time per present (one
+// decimal); "Filter FSR 1 --" before the first measurement of that filter.
+std::string FilterText(ScalingFilter used, double gpu_ms, uint64_t timed);
+
+// Status bar messages of Video > Scaling.
+std::string ScalingMessage(ScalingFilter chosen);                  // "Scaling: AMD FSR 1"
+std::string SharpnessMessage(int sharpness, ScalingFilter filter); // "Sharpness 90 for AMD FSR 1"
+std::string ScaleFactorMessage(ScaleMode mode, int percent);       // "Scale factor: fit the window", "Scale factor 150 %"
 
 } // namespace yavcu

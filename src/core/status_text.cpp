@@ -127,4 +127,29 @@ std::string UnseenText(uint64_t display_missed, uint64_t displayed)
 	return Format("Unseen %llu", (unsigned long long)display_missed);
 }
 
+std::string FilterText(ScalingFilter used, double gpu_ms, uint64_t timed)
+{
+	const std::string name = std::string("Filter ") + FilterInfo(used).short_name;
+	if (timed == 0 || !Measurable(gpu_ms))
+		return name + " --";
+	return name + " " + Tenths(gpu_ms) + " ms";
+}
+
+std::string ScalingMessage(ScalingFilter chosen)
+{
+	return std::string("Scaling: ") + FilterInfo(chosen).name;
+}
+
+std::string SharpnessMessage(int sharpness, ScalingFilter filter)
+{
+	return Format("Sharpness %d for ", sharpness) + FilterInfo(filter).name;
+}
+
+std::string ScaleFactorMessage(ScaleMode mode, int percent)
+{
+	if (mode == ScaleMode::Fit)
+		return "Scale factor: fit the window";
+	return Format("Scale factor %d %%", percent);
+}
+
 } // namespace yavcu

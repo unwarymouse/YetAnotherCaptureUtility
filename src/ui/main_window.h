@@ -12,6 +12,7 @@
 #include "core/frame_stats.h"
 #include "core/framegen.h"
 #include "core/pace_trace.h"
+#include "core/scaling.h"
 #include "core/settings.h"
 
 class QAction;
@@ -40,10 +41,10 @@ public:
 
 	QStringList menuTitles() const;       // top-level menu titles without '&'
 	QStringList statusTexts() const;      // the six status fields, left to right
-	// The eleven texts of the advanced status bar, left to right; empty while the bar is off.
+	// The twelve texts of the advanced status bar, left to right; empty while the bar is off.
 	QStringList advancedStatusTexts() const;
 	// What the status bar's accessible name is: the current message and, while the advanced bar is on and
-	// visible, its eleven texts, separated by ", ". A screen reader's "read status bar" command reads it.
+	// visible, its twelve texts, separated by ", ". A screen reader's "read status bar" command reads it.
 	QString statusBarReadout() const;
 	// Whether the advanced status bar is shown now (on in the settings and the window not fullscreen).
 	bool advancedStatusBarVisibleForCheck() const;
@@ -86,6 +87,13 @@ public:
 	// The crop from the settings, and what Video > Crop does on OK: settings, output stage, status bar message, save.
 	yavcu::Crop crop() const;
 	void applyCropForCheck(const yavcu::Crop &crop) { applyCrop(crop); }
+	// Video > Scaling: what Sharpness... and Scale Factor... do on OK (settings, output stage, status bar message,
+	// save), for the checks.
+	void applySharpnessForCheck(int sharpness) { applySharpness(sharpness); }
+	void applyScaleFactorForCheck(yavcu::ScaleMode mode, int percent) { applyScaleFactor(mode, percent); }
+	// Checks: the scaling filter (an int value of yavcu::ScalingFilter; -1 none) fails the next time the output builds
+	// it, through the normal failure path (OutputStage::failScalingFilterForCheck).
+	void failScalingFilterForCheck(int filter);
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
 	// Checks, for the frame-count rule: the milliseconds from the window's first capture start to the
 	// first presented frame (-1 before it), that frame's NowNs() (0 before it), NowNs() when the window
@@ -143,6 +151,17 @@ private:
 	void setAlwaysOnTop(bool on);
 	void setZoom(int percent);
 	void applyCrop(const yavcu::Crop &crop);
+	void applyScalingFilter(yavcu::ScalingFilter filter);
+	void applySharpness(int sharpness);
+	void applyScaleFactor(yavcu::ScaleMode mode, int percent);
+	// Sharpness... is enabled only for a filter with sharpness; its status tip says why when it is not.
+	void updateSharpnessAction();
+	// The first time a filter that only enlarges is replaced by Lanczos: a message box once ever
+	// (Settings::scaling_fallback_notice_shown). In a check's window the text is recorded instead.
+	void showScalingFallbackNoticeOnce();
+	// A filter that could not be built: a message box once per run and filter, naming it and saying that Bilinear
+	// is used. In a check's window the text is recorded instead.
+	void showScalingFailureNotice(yavcu::ScalingFilter filter);
 	void showPicture(bool picture, const QString &message = QString());
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
 	// reads it.
@@ -194,6 +213,8 @@ private:
 	QAction *status_action_ = nullptr;
 	QAction *advanced_action_ = nullptr;
 	QAction *dark_action_ = nullptr;
+	QAction *sharpness_action_ = nullptr;
+	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)
 
 	QLabel *capture_label_ = nullptr;
 	QLabel *output_label_ = nullptr;
@@ -214,6 +235,7 @@ private:
 	QLabel *adv_crop_ = nullptr;
 	QLabel *adv_late_ = nullptr;
 	QLabel *adv_unseen_ = nullptr;
+	QLabel *adv_filter_ = nullptr;
 	QTimer advanced_timer_; // the 2 second cycle of the display figures
 	quint64 late_at_start_ = 0; // late copies when the capture started
 
