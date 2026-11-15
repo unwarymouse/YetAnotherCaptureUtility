@@ -651,7 +651,8 @@ int RunSelfTest(const std::string &report_path)
 	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
 	char line[512];
-	std::snprintf(line, sizeof(line), "monitor refresh rate: %.0f Hz", MonitorRefreshHz(hwnd));
+	const double monitor_hz = MonitorRefreshHz(hwnd);
+	std::snprintf(line, sizeof(line), "monitor refresh rate: %.0f Hz", monitor_hz);
 	Line(line);
 
 	OutputStage stage(engine.tap(), std::make_unique<D3D11Presenter>());
@@ -732,14 +733,16 @@ int RunSelfTest(const std::string &report_path)
 	Check(log_calls == 0, "the output logs no failure during the clean run (resizes, redraw, keep-aspect, rebuild, "
 			      "picture captures)");
 
-	// Frame generation on the 30 fps pattern for 3 seconds, on display times. Printed only: whether the
-	// generator can run depends on the graphics driver, and the UI and live checks judge it.
+	// Frame generation on the 30 fps pattern for 3 seconds, on display times. Whether the
+	// generator can run depends on the graphics driver, so only the pickup to the screen is judged here, and
+	// only where it runs; the UI and live checks judge the rest.
 	{
 		const StatsSnapshot fg_before = stage.stats();
 		stage.setFrameGeneration(true);
 		PumpFor(700); // the generator starts with the next frames
 		if (stage.frameGenerationActive()) {
 			stage.setDisplayTiming(true);
+			const StatsSnapshot fg_timed_before = stage.stats();
 			PumpFor(3000);
 			const StatsSnapshot fg_after = stage.stats();
 			stage.setDisplayTiming(false);
@@ -760,6 +763,27 @@ int RunSelfTest(const std::string &report_path)
 			// The pacing trace of the same 3 seconds: information only.
 			for (const std::string &pace_line : PaceSummaryLines(SummarizePace(stage.paceTrace())))
 				Line(pace_line);
+			std::snprintf(line, sizeof(line),
+				      "catch-up: %llu in-between frames left out (%llu since frame generation was switched on)",
+				      (unsigned long long)(fg_after.generation_skips - fg_timed_before.generation_skips),
+				      (unsigned long long)(fg_after.generation_skips - fg_before.generation_skips));
+			Line(line);
+			// Judged only where the monitor can show twice the capture rate (the pattern is 30 fps); the
+			// screen's own refresh sets the limit: 3 refreshes plus 5 ms from pickup to the screen.
+			if (monitor_hz >= 30.0 * 2.0 * 0.97) {
+				const double limit_ms = 3.0 * 1000.0 / monitor_hz + 5.0;
+				std::snprintf(line, sizeof(line),
+					      "pickup to screen with frame generation %.2f ms; at most %.2f ms (3 monitor refreshes "
+					      "of %.2f ms plus 5 ms)",
+					      fg_after.display_delay_ms, limit_ms, 1000.0 / monitor_hz);
+				Line(line);
+				Check(fg_after.display_delay_ms > 0.0 && fg_after.display_delay_ms <= limit_ms,
+				      "with frame generation the mean time from pickup to the screen is at most 3 monitor "
+				      "refreshes plus 5 ms");
+			} else {
+				Line("pickup to screen with frame generation is not judged: the monitor cannot show twice the "
+				     "capture rate");
+			}
 		} else {
 			Line(("frame generation did not start (not judged here): " + stage.frameGenerationError()).c_str());
 		}

@@ -299,18 +299,24 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 						    "timings, printed, not judged: they do not describe the screen)")
 					     .arg(after.delay_ms, 0, 'f', 2)
 					     .arg(after.added_delay_ms, 0, 'f', 2));
-				const bool target_met = after.display_delay_ms > 0.0 && after.display_delay_ms <= 58.0;
 				Line(QStringLiteral("pickup to screen %1 ms with frame generation; the target is at most 58 ms "
-						    "(25 ms plus 33 ms): %2 (printed, not judged yet: the delay of frame generation "
-						    "is the next plan)")
-					     .arg(after.display_delay_ms, 0, 'f', 2)
-					     .arg(target_met ? QStringLiteral("met") : QStringLiteral("NOT met")));
+						    "(25 ms plus 33 ms)")
+					     .arg(after.display_delay_ms, 0, 'f', 2));
+				Check(after.display_delay_ms > 0.0 && after.display_delay_ms <= 58.0,
+				      "with frame generation the mean time from pickup to the screen is at most 58 ms");
+				Line(QStringLiteral("catch-up: %1 in-between frames left out (%2 since the window was made)")
+					     .arg(after.generation_skips - before.generation_skips)
+					     .arg(after.generation_skips));
 				// Judged on the screen, not on the Present() calls: those return unevenly (the wait before
 				// each present) while the frames reach the screen evenly.
 				const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
 				Line(QStringLiteral("present interval jitter %1 ms (printed, not judged); one monitor refresh %2 ms")
 					     .arg(after.jitter_ms, 0, 'f', 2)
 					     .arg(refresh_ms, 0, 'f', 2));
+				Check(after.display_delay_ms > 0.0 && after.display_delay_ms <= 3.0 * refresh_ms + 5.0,
+				      QStringLiteral("with frame generation the mean time from pickup to the screen is at most 3 "
+						     "monitor refreshes plus 5 ms (%1 ms)")
+					      .arg(3.0 * refresh_ms + 5.0, 0, 'f', 2));
 				Check(after.displayed > 0 && after.display_missed * 100 <= after.displayed,
 				      "the display time of at least 99 % of the presents was seen");
 				// The generated output has twice the capture rate, whatever the monitor's rate.

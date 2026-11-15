@@ -388,3 +388,18 @@ TEST(stats_a_generated_frame_far_before_the_real_one_is_not_one_group)
 	const StatsSnapshot s = stats.snapshot(1'600'000'000ull);
 	CHECK_EQ(s.added_delay_ms, 0.0);
 }
+
+TEST(stats_count_the_in_between_frames_left_out_apart_from_the_dropped_ones)
+{
+	FrameStats stats;
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).generation_skips, 0ull);
+	stats.onGenerationSkip();
+	stats.onGenerationSkip();
+	stats.onPresent(1'000'000'000ull, 1'030'000'000ull);
+	const StatsSnapshot s = stats.snapshot(1'030'000'000ull);
+	CHECK_EQ(s.generation_skips, 2ull);
+	CHECK_EQ(s.dropped, 0ull);
+	CHECK_EQ(s.presented, 1ull);
+	stats.restartDisplay();
+	CHECK_EQ(stats.snapshot(1'030'000'000ull).generation_skips, 2ull); // a running count, like the timeouts
+}

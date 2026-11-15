@@ -14,6 +14,7 @@ add_library(yavcu_core STATIC
   core/crop.h core/crop.cpp
   core/status_text.h core/status_text.cpp
   core/pace_trace.h core/pace_trace.cpp
+  core/pace_catch_up.h core/pace_catch_up.cpp
   core/sound_device.h core/sound_device.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)

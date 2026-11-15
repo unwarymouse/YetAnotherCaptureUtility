@@ -217,6 +217,14 @@ void OutputStage::tracePresent(uint32_t index, const PacePresent &present)
 	newest.presents[index].display_ns = display_ns;
 }
 
+void OutputStage::traceFrames(uint32_t frames)
+{
+	std::lock_guard<std::mutex> lock(pace_mutex_);
+	if (!pace_count_)
+		return; // the trace was cleared meanwhile
+	pace_ring_[(pace_next_ + kPaceRecords - 1) % kPaceRecords].frames = std::min<uint32_t>(frames, 2);
+}
+
 void OutputStage::traceDiscardNewest()
 {
 	std::lock_guard<std::mutex> lock(pace_mutex_);
@@ -430,6 +438,7 @@ void OutputStage::run()
 					needs_rebuild = false;
 					opened_generation_ = 0; // the new device opens the ring again
 					presented_frames_ = {}; // and its swap chain counts its presents from the start
+					catch_up_.reset();      // the lags of the old output say nothing about the new one
 					{
 						std::lock_guard<std::mutex> lock(stats_mutex_);
 						stats_.forgetLastDisplayed();
@@ -451,6 +460,7 @@ void OutputStage::run()
 		if (request != fg_applied_request_ && !needs_rebuild) {
 			fg_applied_request_ = request;
 			fg_error_seen_.clear(); // a repeated identical error is passed on and logged again
+			catch_up_.reset();      // frame generation is switched: start again
 			{
 				std::lock_guard<std::mutex> lock(error_mutex_);
 				fg_error_.clear();
@@ -481,11 +491,10 @@ void OutputStage::run()
 			}
 		}
 		bool new_frame = false;
-		uint64_t popped_ns = 0;   // the pacing trace (only while display timing is on)
-		uint64_t acquired_ns = 0; // the pacing trace
+		uint64_t popped_ns = 0;   // for the lag of the frame (catch-up) and the pacing trace
+		uint64_t acquired_ns = 0; // the same
 		if (popped) {
-			if (display_timing)
-				popped_ns = NowNs();
+			popped_ns = NowNs();
 			if (popped > 1)
 				addDropped(popped - 1);
 			if (!needs_rebuild) {
@@ -494,8 +503,7 @@ void OutputStage::run()
 				new_frame = newest.ring_generation == opened_generation_ &&
 					    presenter_->acquire(newest.slot);
 			}
-			if (display_timing)
-				acquired_ns = NowNs();
+			acquired_ns = NowNs();
 			if (new_frame)
 				draw = true;
 			else
@@ -523,6 +531,13 @@ void OutputStage::run()
 		// before each present until the previous one has been taken, so the two presents reach the screen
 		// one vertical blank apart instead of queueing back to back.
 		const uint32_t shown = new_frame ? std::max<uint32_t>(1, presenter_->displayFrames()) : 1;
+		// A source frame without an in-between frame says nothing about being behind: start counting again.
+		if (new_frame && shown != 2)
+			catch_up_.reset();
+		// How many presents this source frame gets: `shown`, or 1 when it is behind and its in-between frame is
+		// left out (decided after the first wait, below).
+		uint32_t planned = shown;
+		bool left_out = false;
 		// The pacing trace: one record per new source frame, pushed now and completed present by present.
 		const bool trace = new_frame && display_timing;
 		if (trace) {
@@ -536,7 +551,7 @@ void OutputStage::run()
 			tracePush(record);
 		}
 		uint32_t presents_done = 0;
-		for (uint32_t index = 0; index < shown && running_; ++index) {
+		for (uint32_t index = 0; index < planned && running_; ++index) {
 			const uint64_t present_start_ns = NowNs();
 			// The wait is never skipped, whatever the VSync choice. The frame-latency object is a semaphore:
 			// every completed present releases one signal and every wait consumes one. A present without a
@@ -545,14 +560,23 @@ void OutputStage::run()
 			// returns at once whenever the previous frame has been taken.
 			const bool vsync = vsync_ || shown > 1;
 			const bool paced = presenter_->waitForPace(100);
-			const uint64_t wait_end_ns = trace ? NowNs() : 0;
+			const uint64_t wait_end_ns = NowNs();
 			if (!paced) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				stats_.onPaceTimeout();
 			}
+			// The path carries a backlog that nothing removes while every refresh is used by a pair of presents:
+			// when this source frame has waited, present only its real frame, which frees one refresh.
+			if (index == 0 && new_frame && shown == 2 &&
+			    catch_up_.onFrame(PaceLagNs(newest.pickup_ns, wait_end_ns, popped_ns, acquired_ns))) {
+				planned = 1;
+				left_out = true;
+				if (trace)
+					traceFrames(1);
+			}
 			if (display_timing)
 				pollDisplayed(); // the wait may have taken a refresh: ask before and after the present too
-			const bool generated = index + 1 < shown;
+			const bool generated = index + 1 < planned;
 			PresentParams params;
 			params.keep_aspect = keep_aspect_;
 			params.vsync = vsync;
@@ -598,6 +622,8 @@ void OutputStage::run()
 					stats_.onGeneratedPresent(now, presenter_->lastGenerateMs());
 				} else {
 					stats_.onPresent(newest.pickup_ns, now);
+					if (left_out)
+						stats_.onGenerationSkip();
 				}
 			}
 			if (new_frame && ok && !generated && first_present_ns_ == 0)
@@ -612,7 +638,7 @@ void OutputStage::run()
 			}
 			++presents_done;
 		}
-		if (trace && presents_done < shown)
+		if (trace && presents_done < planned)
 			traceDiscardNewest(); // a present failed or the stage is stopping: not a whole source frame
 	}
 	fg_on_ = false;

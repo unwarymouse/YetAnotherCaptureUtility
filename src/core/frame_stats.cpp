@@ -60,6 +60,11 @@ void FrameStats::onPaceTimeout()
 	++pace_timeouts_;
 }
 
+void FrameStats::onGenerationSkip()
+{
+	++generation_skips_;
+}
+
 void FrameStats::onDisplayed(uint32_t present_count, uint64_t display_ns, uint64_t pickup_ns)
 {
 	Display &d = display_;
@@ -107,6 +112,7 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.displayed = display_.displayed;
 	s.display_missed = display_.missed;
 	s.pace_timeouts = pace_timeouts_;
+	s.generation_skips = generation_skips_;
 	if (display_.delays)
 		s.display_delay_ms = display_.delay_sum / (double)display_.delays;
 	if (display_.intervals) {

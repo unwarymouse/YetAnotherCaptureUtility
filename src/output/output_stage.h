@@ -13,6 +13,7 @@
 #include "core/crop.h"
 #include "core/frame_message.h"
 #include "core/frame_stats.h"
+#include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
 #include "output/presenter.h"
 
@@ -93,6 +94,7 @@ private:
 	// the one of the source frame being presented.
 	void tracePush(const PaceRecord &record);
 	void tracePresent(uint32_t index, const PacePresent &present); // sets the newest record's present
+	void traceFrames(uint32_t frames);                            // the newest record has this many presents after all
 	void traceDiscardNewest();                                    // the frame was not presented after all
 	void traceDisplayed(uint32_t present_count, uint64_t display_ns);
 
@@ -124,6 +126,8 @@ private:
 	};
 	std::array<PresentedFrame, 16> presented_frames_{};
 	std::size_t presented_frames_next_ = 0;
+	// Output thread: decides when a source frame that is behind is presented without its in-between frame.
+	PaceCatchUp catch_up_;
 	static constexpr std::size_t kPaceRecords = 8192;
 	mutable std::mutex pace_mutex_;
 	std::vector<PaceRecord> pace_ring_; // under pace_mutex_: kPaceRecords entries once the first record is pushed

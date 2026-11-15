@@ -28,6 +28,7 @@ struct StatsSnapshot {
 	uint64_t displayed = 0;           // presents whose display time was reported
 	uint64_t display_missed = 0;      // presents in between whose display time was never seen
 	uint64_t pace_timeouts = 0;       // waits before a present that ran into their time limit (the swap chain was not ready)
+	uint64_t generation_skips = 0;    // in-between frames left out because the source frame was behind (a running count; not dropped frames)
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -40,6 +41,9 @@ public:
 	void onGeneratedPresent(uint64_t present_ns, double generate_ms);
 	void onDropped(uint64_t count);
 	void onPaceTimeout(); // a wait before a present ran into its time limit; a running count, never reset
+	// The in-between frame of a source frame was left out to catch up (see PaceCatchUp); a running count, never
+	// reset. The real frame is presented, so this is not a dropped frame.
+	void onGenerationSkip();
 	// A present reached the screen. present_count is the swap chain's running count of that present,
 	// display_ns the time of the vertical blank it was shown at, pickup_ns the engine pickup time of a real
 	// frame (0 for an in-between frame or a redraw). An interval counts only between two presents whose
@@ -78,6 +82,7 @@ private:
 	uint64_t dropped_ = 0;
 	uint64_t generated_ = 0;
 	uint64_t pace_timeouts_ = 0;
+	uint64_t generation_skips_ = 0;
 	uint64_t last_generated_ns_ = 0; // 0: none waiting for its real frame
 	// Display times since the last restartDisplay(): running sums, in milliseconds.
 	struct Display {
