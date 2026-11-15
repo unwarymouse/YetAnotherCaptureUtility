@@ -457,8 +457,9 @@ In this order; each line names the keys. Have NVDA running.
     check).
 29. Crop: press Alt+D, then C: the Crop dialog opens and the screen reader reads the picture's
     size. Press Alt+L and type a value, Alt+R and type a value, then Enter: you hear "Crop top 0,
-    bottom 0, left N, right N" and the bars are gone. (A 4:3 game in a 1920 x 1080 picture, as the
-    MiSTer gives it, has black bars of 240 pixels left and right: 240 and 240 removes them.) Close
+    bottom 0, left N, right N" and the bars are gone. (The MiSTer game captured on 2026-11-15 had black bars of about 255 pixels left
+    and right in its 1920 x 1080 picture, measured in the live check's saved picture: 256 and 256
+    should remove them; an exact 4:3 picture would have 240.) Close
     the viewer and start it again: the crop is kept. Alt+D, C again, then Alt+S (Reset) and Enter:
     you hear "Crop off".
 30. In the Crop dialog: Tab goes Top, Bottom, Left, Right, Reset, OK, Cancel; the access keys Alt+T,
