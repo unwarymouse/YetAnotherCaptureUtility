@@ -26,9 +26,6 @@ public:
 	QString deviceName() const; // the chosen device's display name
 	int captureOptionsCalls() const { return options_calls_; } // engine queries made so far (checks)
 
-protected:
-	void showEvent(QShowEvent *event) override; // announces when there is no capture device
-
 private:
 	// The engine's lists for a partly chosen configuration, asked once per device, resolution and rate.
 	yavcu::CaptureOptions options(const yavcu::CaptureConfig &partial);

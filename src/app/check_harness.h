@@ -14,8 +14,8 @@ class ForegroundWatch;
 class QWidget;
 
 // The report harness the window checks share (the UI check, the live check, the first-run check):
-// one report file, one line per step, PASS/FAIL checks, the RESULT line, and the recorder that keeps
-// the window's screen reader announcements from the platform.
+// one report file, one line per step, PASS/FAIL checks, the RESULT line, and the counter of
+// announcement events, which keeps them from the platform.
 namespace check {
 
 bool Open(const QString &report_path); // false: the file could not be opened (said on stderr)
@@ -28,9 +28,9 @@ void RunFor(int ms); // runs the event loop for ms
 QString RectText(const QRect &r); // "WxH at (x,y)"
 QString YesNo(bool value);
 
-// Records announcements instead of passing them to the platform, so a check does not talk over the
-// owner's screen reader. Started by Open, stopped by Finish.
-QStringList &Announcements();
+// The number of QAccessible::Announcement events seen since Open. The program sends none; the counter
+// holds any that slips through back from the platform. Started by Open, stopped by Finish.
+int AnnouncementEvents();
 
 // "loss<label>: N handed off, N presented, N dropped by the output, N skipped, N late, N upstream gaps"
 QString LossLine(const QString &label, quint64 handed_off, quint64 presented, quint64 output_dropped,

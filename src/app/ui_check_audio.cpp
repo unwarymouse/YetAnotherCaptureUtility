@@ -12,7 +12,6 @@
 #include "ui/main_window.h"
 
 using namespace yavcu;
-using check::Announcements;
 using check::Check;
 using check::Line;
 using check::RectText;
@@ -32,7 +31,7 @@ static QAction *AudioMenuAction(MainWindow &window)
 void CheckAudio(Engine &engine, MainWindow &window, bool live)
 {
 	// Audio > Volume Up, Volume Down and Mute. The test pattern has no sound: this proves the menu,
-	// the settings and the announcements, not what is heard. With a real capture card an unmute
+	// the settings and the status bar messages, not what is heard. With a real capture card an unmute
 	// would play its sound and a device switch would move it, so live mode only looks at the menu.
 	if (live) {
 		QAction *audio_menu = AudioMenuAction(window);
@@ -61,7 +60,7 @@ void CheckAudio(Engine &engine, MainWindow &window, bool live)
 					fullscreen = a;
 			Check(fullscreen && !fullscreen->autoRepeat(), "holding F11 does not repeat Fullscreen");
 			const int start = window.settings().volume_percent; // 100 in the check's settings
-			Announcements().clear();
+			window.clearMessagesForCheck();
 			down->trigger();
 			down->trigger();
 			Check(window.settings().volume_percent == start - 10, "Volume Down lowers the volume by 5 each time");
@@ -73,29 +72,29 @@ void CheckAudio(Engine &engine, MainWindow &window, bool live)
 			up->trigger();
 			up->trigger();
 			Check(window.settings().volume_percent == 100, "the volume stops at 100");
-			Line(QStringLiteral("volume announcements: %1").arg(Announcements().join(" | ")));
-			Check(Announcements() == QStringList({"Volume 95 %, muted", "Volume 90 %, muted", "Volume 95 %, muted",
+			Line(QStringLiteral("volume messages: %1").arg(window.messagesForCheck().join(" | ")));
+			Check(window.messagesForCheck() == QStringList({"Volume 95 %, muted", "Volume 90 %, muted", "Volume 95 %, muted",
 							      "Volume 100 %, muted", "Volume 100 %, muted"}),
-			      "every volume step is announced with \"muted\" while muted, also a repeat at the limit");
+			      "every volume step shows the message with \"muted\" while muted, also a repeat at the limit");
 			mute->trigger();
 			Check(!window.settings().muted, "Mute toggles the setting");
-			Line(QStringLiteral("unmute announcement: %1").arg(Announcements().value(Announcements().size() - 1)));
-			Check(Announcements().value(Announcements().size() - 1) == QStringLiteral("Sound on, volume 100 %") &&
+			Line(QStringLiteral("unmute message: %1").arg(window.messagesForCheck().value(window.messagesForCheck().size() - 1)));
+			Check(window.messagesForCheck().value(window.messagesForCheck().size() - 1) == QStringLiteral("Sound on, volume 100 %") &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Sound on, volume 100 %"),
-			      "unmuting shows and announces \"Sound on, volume 100 %\"");
-			Announcements().clear();
+			      "unmuting shows the message \"Sound on, volume 100 %\"");
+			window.clearMessagesForCheck();
 			down->trigger();
 			up->trigger();
-			Line(QStringLiteral("volume announcements with sound on: %1").arg(Announcements().join(" | ")));
-			Check(Announcements() == QStringList({"Volume 95 %", "Volume 100 %"}) &&
+			Line(QStringLiteral("volume messages with sound on: %1").arg(window.messagesForCheck().join(" | ")));
+			Check(window.messagesForCheck() == QStringList({"Volume 95 %", "Volume 100 %"}) &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Volume 100 %"),
-			      "with sound on a volume step shows and announces \"Volume n %\" alone");
+			      "with sound on a volume step shows the message \"Volume n %\" alone");
 			mute->trigger();
 			Check(window.settings().muted, "Mute toggles back");
-			Line(QStringLiteral("mute announcement: %1").arg(Announcements().value(Announcements().size() - 1)));
-			Check(Announcements().value(Announcements().size() - 1) == QStringLiteral("Muted") &&
+			Line(QStringLiteral("mute message: %1").arg(window.messagesForCheck().value(window.messagesForCheck().size() - 1)));
+			Check(window.messagesForCheck().value(window.messagesForCheck().size() - 1) == QStringLiteral("Muted") &&
 				      window.statusBar()->currentMessage() == QStringLiteral("Muted"),
-			      "muting shows and announces \"Muted\"");
+			      "muting shows the message \"Muted\"");
 
 			// The clamp at 0.
 			for (int i = 0; i < 21; ++i)
@@ -158,14 +157,14 @@ void CheckAudio(Engine &engine, MainWindow &window, bool live)
 			}
 			if (!listed.empty() && entries.size() == (int)listed.size() + 1) {
 				const QStringList expected_names = QStringList({QStringLiteral("Default")}) + names;
-				Announcements().clear();
+				window.clearMessagesForCheck();
 				entries.value(1)->trigger();
 				const QString chosen = QStringLiteral("Sound output: %1").arg(names[0]);
-				Line(QStringLiteral("device announcement: %1").arg(Announcements().value(Announcements().size() - 1)));
+				Line(QStringLiteral("device message: %1").arg(window.messagesForCheck().value(window.messagesForCheck().size() - 1)));
 				Check(window.settings().monitor_id == QString::fromStdString(listed[0].id) &&
 					      window.settings().monitor_name == names[0] &&
-					      Announcements().value(Announcements().size() - 1) == chosen,
-				      "choosing a device stores it and announces \"Sound output: <name>\"");
+					      window.messagesForCheck().value(window.messagesForCheck().size() - 1) == chosen,
+				      "choosing a device stores it and shows the message \"Sound output: <name>\"");
 				emit devices->aboutToShow(); // rebuilt: the old entries are gone
 				Check(devices->actions().size() == expected_names.size() && devices->actions().value(1)->isChecked() &&
 					      !devices->actions().value(0)->isChecked(),
@@ -173,7 +172,7 @@ void CheckAudio(Engine &engine, MainWindow &window, bool live)
 				devices->actions().value(0)->trigger();
 				Check(window.settings().monitor_id == QStringLiteral("default") &&
 					      window.settings().monitor_name == QStringLiteral("Default") &&
-					      Announcements().value(Announcements().size() - 1) == QStringLiteral("Sound output: Default"),
+					      window.messagesForCheck().value(window.messagesForCheck().size() - 1) == QStringLiteral("Sound output: Default"),
 				      "choosing Default goes back to the default device");
 
 				// The sound path itself: with the test pattern's silent audio, sound on, a device chosen

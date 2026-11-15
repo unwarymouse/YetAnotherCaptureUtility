@@ -26,7 +26,6 @@
 #include "ui/theme.h"
 
 using namespace yavcu;
-using check::Announcements;
 using check::Check;
 using check::Line;
 using check::RectText;
@@ -323,23 +322,18 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Check(message && message_name == message->text() && message_name != QStringLiteral("Capture status"),
 	      "the capture message's accessible name is its text");
 
-	Line(QStringLiteral("announcements since the start: %1").arg(Announcements().join(" | ")));
-	Check(Announcements().contains(QStringLiteral("Picture shown")), "the first picture is announced as \"Picture shown\"");
+	Line(QStringLiteral("messages since the start: %1").arg(window.messagesForCheck().join(" | ")));
+	Check(window.messagesForCheck().contains(QStringLiteral("Picture shown")),
+	      "the first picture shows the message \"Picture shown\"");
 
-	// View > Announce Status.
-	QAction *announce =window.findChild<QAction *>(QStringLiteral("announceStatus"));
-	Check(announce && announce->shortcut() == QKeySequence(Qt::Key_F10) && window.actions().contains(announce),
-	      "View > Announce Status has the shortcut F10, also in fullscreen");
-	Announcements().clear();
-	if (announce)
-		announce->trigger();
-	const QString status_text = window.statusAnnouncement();
-	Line(QStringLiteral("status announcement: %1").arg(Announcements().isEmpty() ? QStringLiteral("(none)")
-										      : Announcements().last()));
-	Check(!Announcements().isEmpty() && Announcements().last() == status_text,
-	      "Announce Status announces the status text");
-	Check(status_text.contains(QStringLiteral("Direct3D 11")) && status_text.contains(status.size() == 6 ? status[2] : QString()),
-	      "the status announcement names \"Direct3D 11\" and the frame generation field");
+	// The program has no View > Announce Status and no F10 shortcut any more.
+	bool f10_taken = false;
+	for (const QAction *action : window.findChildren<QAction *>())
+		for (const QKeySequence &shortcut : action->shortcuts())
+			if (shortcut == QKeySequence(Qt::Key_F10))
+				f10_taken = true;
+	Check(!window.findChild<QAction *>(QStringLiteral("announceStatus")), "View has no action \"announceStatus\"");
+	Check(!f10_taken, "no action of the window has F10 as a shortcut");
 
 	if (!options.live)
 		uicheck::CheckWindowBehaviour(engine, window, message, rate);
@@ -380,6 +374,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	// A saved geometry that lies entirely off every screen is replaced by the default size.
 	if (!options.live)
 		uicheck::CheckOffScreenGeometry(engine, settings, temp.path(), default_frame);
+
+	Line(QStringLiteral("announcement events during the check: %1").arg(check::AnnouncementEvents()));
+	Check(check::AnnouncementEvents() == 0, "the program sent no announcement to a screen reader");
 
 	RunFor(100); // deliver the last foreground events
 	check::CheckForeground(foreground_watch);

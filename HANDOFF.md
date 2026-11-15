@@ -20,7 +20,12 @@ Plan 4 (Video menu, crop, VSync) is built on the branch `plan-4-video-menu`, not
 Video menu with Frame Generation and Keep Aspect Ratio (moved from View), VSync and Crop.... The
 unit, selftest, ui and frc checks pass on the test pattern. The live check was run on the real card
 with plan 4's build (frame generation off, always and auto, on a MiSTer picture), but the crop and VSync
-off were not tried on the card and nothing was tried with a screen reader (owner's steps 27 to 30).
+off were not tried on the card (owner's steps 27 to 30).
+
+No announcements (owner's decision of 2026-11-15, plan 5): the program sends nothing to a screen
+reader, no text-to-speech support. A message appears on the status bar for 3 seconds (not visible in
+fullscreen, where the status bar is hidden); messages already on the capture message page are not
+repeated anywhere. The check harness only counts announcement events, and the UI check requires 0.
 
 Known weakness of the checks: the line "no window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
@@ -35,14 +40,15 @@ fail with it. Find the cause before the next plan relies on these checks.
   - Direct3D 11 output, its back buffer sized from the picture's native window;
   - sound through OBS monitoring (Audio > Output Device, Volume Up and Down, Mute);
   - File / View / Video / Audio / Help menus, a status bar of six fields, the Capture Device dialog;
-  - screen reader announcements (UIA notifications) and View > Announce Status (F10);
+  - no announcements: messages go to the status bar for 3 seconds (not in fullscreen); keyboard access,
+    access keys and accessible names stay;
   - a dark theme, on by default, for the whole program (main window, menus, status bar, message
     page, Capture Device dialog, message boxes, tooltips, title bars): Qt's Fusion style through a
     proxy style with the program's own dark and light palettes; the picture area and its bars stay
     black in both themes; applied before the first window appears;
   - Windows high contrast decides the colours when it is on: the program then uses the system's
     colours, leaves the title bar to Windows, disables View > Dark Mode (the saved setting is kept)
-    and announces "Windows high contrast is on" / "off" on a change;
+    and shows "Windows high contrast is on" / "off" on the status bar on a change;
   - one instance at a time (a second start shows an "already running" box);
   - settings in `yavcu.ini` beside `yavcu.exe` (sections [capture], [audio], [view], [display], [framegen], [video]; a bad
     line takes its default and the log names it; an old
@@ -53,21 +59,21 @@ fail with it. Find the cause before the next plan relies on these checks.
   - File: Capture Device (Ctrl+D), Exit (Ctrl+Q).
   - View: Fullscreen (F11, Alt+Enter; also double-click on the picture, Escape leaves), Always on
     Top, Zoom 50 % / 100 % / 200 % (Alt+1 / Alt+2 / Alt+3), Show Status Bar, Dark Mode
-    (Ctrl+Shift+D), Announce Status (F10), Preferred Display (Automatic, Display 1, Display 2).
+    (Ctrl+Shift+D), Preferred Display (Automatic, Display 1, Display 2).
   - Video (Alt+D): Frame Generation (submenu), Keep Aspect Ratio, VSync, Crop... (see the next
     section).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
   - Help: About.
   - Video > Frame Generation (submenu, radio group; it was under View before plan 4): Off, "Auto (x2 when the capture is at most half
-    the monitor rate)", Always x2; saved at once and announced ("Frame generation off / automatic /
-    always x2"). Audio > Sync Offset... (dialog, -1000 to 1000 ms in steps of 5; announces "Sync
+    the monitor rate)", Always x2; saved at once and shown on the status bar ("Frame generation off / automatic /
+    always x2"). Audio > Sync Offset... (dialog, -1000 to 1000 ms in steps of 5; shows "Sync
     offset N ms").
 - Video menu, crop and VSync (plan 4): the menu bar reads File, View, Video, Audio, Help; the Video
   menu's title is `Vi&deo` (Alt+D; Alt+V stays View) and holds, in order, Frame &Generation (submenu,
   `frameGen`), &Keep Aspect Ratio (`keepAspect`), &VSync (`vsync`, ticked by default) and &Crop...
   (`crop`); the menu is `videoMenu`. Keys in `yavcu.ini` section `[video]`: `vsync` (true or false,
   default true; the reader also takes yes and no) and `crop_top`, `crop_bottom`, `crop_left`, `crop_right` (0 to 8192, default 0);
-  `view.keep_aspect` and `framegen.mode` keep their keys. Announcements: "VSync on", "VSync off",
+  `view.keep_aspect` and `framegen.mode` keep their keys. Status bar messages: "VSync on", "VSync off",
   "Crop top N, bottom N, left N, right N" and "Crop off" (all four 0). Crop is applied at
   presentation: the presenter draws the sub-rectangle of the frame (and of the in-between frame),
   the fit into the window and View > Zoom use the cropped size, and the frame generator still sees the
@@ -115,7 +121,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   pickup-to-screen delay against the 58 ms target without judging it yet.
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
   - `--selftest`: output stage on a synthetic source (frames, picture, recovery, stop).
-  - `--ui-check`: the window on the test pattern (menus, status bar, announcements, restarts,
+  - `--ui-check`: the window on the test pattern (menus, status bar messages, restarts,
     dialog, audio, frame generation, the Video menu, theme, high contrast, focus).
   - `--live-check`: the window on a real capture card (seconds to measure, part of the device
     name, optionally an fps and a frame generation mode).
@@ -377,15 +383,15 @@ How frames are returned:
   `C:\ProgramData\obs-studio-hook`) and `rtmp-services` (it contacts obsproject.com); no third-party
   plugins. The hook folder was restored on 2026-11-14 and is hash-identical to the installed OBS's.
 - Theme: under Windows high contrast NVDA reads "Dark Mode, unavailable" without the reason (Qt 6.11
-  menu items expose no description); the reason is spoken only in the change announcement. The
+  menu items expose no description); the reason is shown only in the status bar message of the change. The
   light theme's disabled rate list in the Capture Device dialog is 4.32 to 1 (disabled controls are
   exempt; printed only). The dark push button's focus outline on its body is 3.29 to 1 (passes 3 to
   1 narrowly). The active window's title bar after a theme switch is checked only by the owner's
   sight.
 - Not exercised on the real card: sound (the checks stay muted and never switch the sound device),
   signal loss and recovery, fullscreen, zoom, always on top, the theme switch,
-  motion (the console's game was paused during the final runs), and the screen reader actually
-  speaking (the checks record the announcements). `yavcu.exe` was never started without arguments
+  motion (the console's game was paused during the final runs), and nothing was tried with a screen
+  reader (the program sends no announcements; accessible names and keyboard access remain). `yavcu.exe` was never started without arguments
   (the owner's first start), and the Capture Device dialog's OK was never pressed on the card by a
   check (the restart path it uses was).
 - Proven by reading only: the popup branch of the menu focus rule.
@@ -393,27 +399,29 @@ How frames are returned:
   determined (synthetic bar only); which adapter AMF picked for its own devices is not determined.
 
 ## For the owner to check
-In this order; each line names the keys. Have NVDA running.
+In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
+spoken; in fullscreen the status bar is hidden.
 1. First start: `run.bat`. It creates `yavcu.ini` beside `yavcu.exe` (the log, `yavcu.log`, stays in
    `%APPDATA%\YetAnotherVideoCaptureUtility`), chooses the first capture device (the GC573) at 1920x1080 and 30 fps, plays the
    card's sound at once at volume 100 (not muted), opens dark, about 864x559 (logical) near the
-   top left of the primary monitor, and announces "Starting the capture...", then "Picture shown".
+   top left of the primary monitor; the message page reads "Starting the capture...", then the picture
+   appears and the status bar shows "Picture shown".
 2. With the console off or asleep the picture is the card's own "No Signal" screen: a picture the
    card sends, shown like any picture; the status bar's "no signal" appears only when the card stops
    delivering frames.
-3. NVDA speaks each announcement once; note any message spoken twice (a message takes the focus and
-   is also announced).
-4. F10 (Announce Status) in a window, then F11 and F10 again in fullscreen: six fields read, and
-   the menu bar does not open.
+3. Nothing is spoken by the program; the capture message page still takes the keyboard focus (its
+   label is the accessible name), so a screen reader that follows the focus reads it by itself.
+4. View has no Announce Status and F10 has no function of the program any more; say what F10 does
+   (it may open the menu bar) in a window and in fullscreen.
 5. F11, Escape; Alt+Enter, Alt+Enter; double-click the picture, Escape.
 6. Alt+1, Alt+2, Alt+3: the window size follows and stays on the screen.
 7. Ctrl+D on the real card: both devices listed, change resolution and rate on the GC573, "Device
-   default", Cancel changes nothing, OK applies and announces the result.
+   default", Cancel changes nothing, OK applies and the status bar shows the result ("Capture device changed to ...").
 8. Ctrl+Up, Ctrl+Down, Ctrl+M with real sound, and Audio > Output Device (Alt+A, O): the sound
    follows; a status message such as "Muted" or "Volume 95 %" shows in full at the left of the status
-   bar for 2 seconds, then the capture field returns, and F10 still reads six fields.
-9. Ctrl+Shift+D twice with the picture focused: one announcement each ("Dark mode off", "Dark mode
-   on"), focus unchanged, Ctrl+M still works. Alt+V, arrow to Dark Mode, Enter. Open the View menu
+   bar for 3 seconds, then the capture field returns.
+9. Ctrl+Shift+D twice with the picture focused: the status bar shows "Dark mode off", then "Dark mode
+   on", focus unchanged, Ctrl+M still works. Alt+V, arrow to Dark Mode, Enter. Open the View menu
    and press Ctrl+Shift+D while it is open. F11, then Ctrl+Shift+D. Ctrl+D, then Ctrl+Shift+D inside
    the dialog (expected to do nothing); Tab through the dialog and open a list with Alt+Down, in
    both themes. Alt+Tab away and back after a switch.
@@ -431,14 +439,13 @@ In this order; each line names the keys. Have NVDA running.
     the "already running" box after about 3 seconds.
 17. Alt during "Starting the capture..." (start or Ctrl+D), wait for "Picture shown", Escape: say
     where the focus is.
-18. Switch the console off and on (or unplug HDMI): "Capture signal lost" and "Picture restored"
-    are announced; the card's own "No Signal" screen may be shown meanwhile.
+18. Switch the console off and on (or unplug HDMI): the status bar shows "Capture signal lost" and "Picture restored"; the card's own "No Signal" screen may be shown meanwhile.
 19. If they can be produced: "No sound output device" (all output devices disabled) and "No capture
     device" (card disabled in Device Manager).
 20. First start after this version: run.bat creates yavcu.ini beside yavcu.exe and carries the old
     settings over (device, volume, theme, window place); settings.json in %APPDATA% stays untouched.
-    Alt+V, arrow to Preferred Display: Display 2, Enter ("Preferred display 2, used at the next
-    start" is announced); close and start again: the window opens on the second monitor, at the
+    Alt+V, arrow to Preferred Display: Display 2, Enter (the status bar shows "Preferred display 2, used at the next
+    start"); close and start again: the window opens on the second monitor, at the
     place it had. Choose Display 1: it opens on the primary monitor as Windows and Qt report it (the
     checks saw RTK UHD at 42 Hz as primary; confirm which monitor is the primary and its refresh
     rate before relying on "Display 1 = 60 Hz"). Choose Automatic: it opens where it was closed. With one monitor connected, Display 2 opens on the primary.
@@ -459,20 +466,20 @@ In this order; each line names the keys. Have NVDA running.
 27. Plan 4: press Alt+D: the Video menu opens on Frame Generation; arrow down through its four
     entries (Frame Generation, Keep Aspect Ratio, VSync, Crop...). Alt+V still opens View, which no longer has Frame Generation
     or Keep Aspect Ratio.
-28. VSync: first Alt+D, G, O (Frame Generation Off). Then Alt+D, V: you hear "VSync off"; the same
+28. VSync: first Alt+D, G, O (Frame Generation Off). Then Alt+D, V: the status bar shows "VSync off"; the same
     keys again: "VSync on". With it off
     the picture still flows; say whether tearing is seen on the console picture (not provable by a
     check).
-29. Crop: press Alt+D, then C: the Crop dialog opens and the screen reader reads the picture's
-    size (the dialog's description; say whether your screen reader reads it). Press Alt+L and type a value, Alt+R and type a value, then Enter: you hear "Crop top 0,
+29. Crop: press Alt+D, then C: the Crop dialog opens and shows the picture's
+    size. Press Alt+L and type a value, Alt+R and type a value, then Enter: the status bar shows "Crop top 0,
     bottom 0, left N, right N" and the bars are gone. (The MiSTer game captured on 2026-11-15 had black bars of about 255 pixels left
     and right in its 1920 x 1080 picture, measured in the live check's saved picture: 256 and 256
     should remove them; an exact 4:3 picture would have 240.) Close
     the viewer and start it again: the crop is kept. Alt+D, C again, then Alt+S (Reset) and Enter:
-    you hear "Crop off".
+    the status bar shows "Crop off".
 30. In the Crop dialog: Tab goes Top, Bottom, Left, Right, Reset, OK, Cancel; the access keys Alt+T,
-    Alt+B, Alt+L, Alt+R, Alt+S work; the screen reader reads each field's name ("Crop top in pixels"
-    and so on) and the picture size when the dialog opens; Esc cancels. Both themes.
+    Alt+B, Alt+L, Alt+R, Alt+S work; each field has its accessible name ("Crop top in pixels"
+    and so on) and the dialog shows the picture size; Esc cancels. Both themes.
 31. Choosing Video > Frame Generation > Auto or Always x2 for the first time opens a message box titled
     "Frame generation and VSync" once; press Enter to close it; it does not come back (if your
     yavcu.ini already has frame generation on, it appears the first time you turn VSync off instead).
@@ -480,15 +487,7 @@ In this order; each line names the keys. Have NVDA running.
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
-Owner's requests of 2026-11-15, to be built first (one plan):
-- Remove the screen reader announcements altogether: the owner said the app does not need TTS
-  support. That is every announcement the window sends ("Picture shown", "Starting the capture...",
-  "VSync off", "Crop off", the device, volume and zoom messages and the rest), View > Announce Status
-  with its F10 shortcut, and the parts of the checks that require them (the recorder in the check
-  harness and every check on an announced text). Stays: the short status bar messages as visible
-  text, keyboard access with the access keys, the names on controls, and the one-time message box
-  about frame generation and VSync. A caveat the user must know is shown once as a message box, not
-  spoken (this is how the VSync notice of plan 4 came about).
+Owner's requests of 2026-11-15, to be built first (one plan; the announcements are removed, plan 5 task 1):
 - View > Advanced Status Bar: a toggle that puts more information on the status bar. Candidates,
   all measured already: the delay from pickup to the screen and the jitter on the screen (needs
   `OutputStage::setDisplayTiming` on in the viewer while the toggle is on), in-between frames and the

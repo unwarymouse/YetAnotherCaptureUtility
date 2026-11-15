@@ -22,7 +22,6 @@
 #include "ui/main_window.h"
 
 using namespace yavcu;
-using check::Announcements;
 using check::Check;
 using check::Line;
 using check::RunFor;
@@ -81,7 +80,7 @@ QStringList WithoutAmpersand(QStringList texts)
 	return texts;
 }
 
-// What View > Zoom 100 % should announce for a picture of source_w x source_h with the crop applied:
+// What View > Zoom 100 % should show for a picture of source_w x source_h with the crop applied:
 // as the window sizes itself (the zoomed, cropped picture in device-independent pixels against the
 // picture area now), the screen's available area and the window's minimum size. "Zoom 100 %" when it
 // fits; *target gets the size the picture area should reach then.
@@ -121,7 +120,7 @@ int WhiteInLowerQuarter(MainWindow &window)
 	return white;
 }
 
-// Zooms to 100 % and checks the announcement and the picture area's size for the crop now set.
+// Zooms to 100 % and checks the message and the picture area's size for the crop now set.
 void CheckZoom100(MainWindow &window, const Crop &crop, const QString &label)
 {
 	QAction *zoom100 = window.findChild<QAction *>(QStringLiteral("zoom100"));
@@ -132,17 +131,17 @@ void CheckZoom100(MainWindow &window, const Crop &crop, const QString &label)
 	}
 	QSize target;
 	const QString expected = ExpectedZoom100(window, crop, &target);
-	Announcements().clear();
+	window.clearMessagesForCheck();
 	zoom100->trigger();
 	RunFor(400);
 	const QSize reached = stack->size();
-	Line(QStringLiteral("%1: Zoom 100 % announced \"%2\" (expected \"%3\"), picture area %4x%5 (wanted %6x%7)")
-		     .arg(label, Announcements().join(QStringLiteral(" | ")), expected)
+	Line(QStringLiteral("%1: Zoom 100 % message \"%2\" (expected \"%3\"), picture area %4x%5 (wanted %6x%7)")
+		     .arg(label, window.messagesForCheck().join(QStringLiteral(" | ")), expected)
 		     .arg(reached.width())
 		     .arg(reached.height())
 		     .arg(target.width())
 		     .arg(target.height()));
-	Check(Announcements() == QStringList({expected}), label + QStringLiteral(": Zoom 100 % says what the screen allows"));
+	Check(window.messagesForCheck() == QStringList({expected}), label + QStringLiteral(": Zoom 100 % says what the screen allows"));
 	if (expected == QStringLiteral("Zoom 100 %"))
 		Check(qAbs(reached.width() - target.width()) <= 1 && qAbs(reached.height() - target.height()) <= 1,
 		      label + QStringLiteral(": the picture area has the size of the cropped picture at 100 %"));
@@ -193,27 +192,27 @@ void CheckVideoMenu(MainWindow &window)
 	QAction *aspect = window.findChild<QAction *>(QStringLiteral("keepAspect"));
 	Check(aspect && video->actions().contains(aspect), "Keep Aspect Ratio (keepAspect) is an entry of Video");
 
-	// VSync: ticked by default, off and on again announced, the picture keeps flowing, the setting follows.
+	// VSync: ticked by default, off and on again shown as messages, the picture keeps flowing, the setting follows.
 	QAction *vsync = window.findChild<QAction *>(QStringLiteral("vsync"));
 	Check(vsync && vsync->isCheckable() && vsync->isChecked() && window.settings().vsync,
 	      "VSync is a tick entry and starts ticked, as the settings' default says");
 	if (vsync) {
-		Announcements().clear();
+		window.clearMessagesForCheck();
 		const quint64 before = window.stats().presented;
 		vsync->trigger();
 		RunFor(1000);
 		const quint64 grown = window.stats().presented - before;
-		Line(QStringLiteral("VSync off: announced \"%1\", setting vsync %2, %3 frames presented in 1 second")
-			     .arg(Announcements().join(QStringLiteral(" | ")), check::YesNo(window.settings().vsync))
+		Line(QStringLiteral("VSync off: message \"%1\", setting vsync %2, %3 frames presented in 1 second")
+			     .arg(window.messagesForCheck().join(QStringLiteral(" | ")), check::YesNo(window.settings().vsync))
 			     .arg(grown));
-		Check(Announcements() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync && !vsync->isChecked(),
-		      "VSync off is announced \"VSync off\", unticks the entry and the setting");
+		Check(window.messagesForCheck() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync && !vsync->isChecked(),
+		      "VSync off shows the message \"VSync off\", unticks the entry and the setting");
 		Check(grown >= 20, "frames still flow one second after VSync off (at least 20 presented)");
-		Announcements().clear();
+		window.clearMessagesForCheck();
 		vsync->trigger();
 		RunFor(300);
-		Check(Announcements() == QStringList({QStringLiteral("VSync on")}) && window.settings().vsync && vsync->isChecked(),
-		      "VSync on again is announced \"VSync on\" and ticks the entry and the setting");
+		Check(window.messagesForCheck() == QStringList({QStringLiteral("VSync on")}) && window.settings().vsync && vsync->isChecked(),
+		      "VSync on again shows the message \"VSync on\" and ticks the entry and the setting");
 
 		// The one-time notice that frame generation always uses VSync. The frame generation section ran before
 		// this one and turned frame generation on, so the notice has been recorded once; the window made for a
@@ -230,20 +229,20 @@ void CheckVideoMenu(MainWindow &window)
 		Check(always && gen_off, "the Frame Generation entries frameGen2 and frameGen0 exist");
 		if (always && gen_off) {
 			always->trigger();
-			Announcements().clear();
+			window.clearMessagesForCheck();
 			vsync->trigger();
 			RunFor(300);
-			Line(QStringLiteral("VSync off with frame generation Always x2: announced \"%1\", notices %2")
-				     .arg(Announcements().join(QStringLiteral(" | ")))
+			Line(QStringLiteral("VSync off with frame generation Always x2: message \"%1\", notices %2")
+				     .arg(window.messagesForCheck().join(QStringLiteral(" | ")))
 				     .arg(window.noticesForCheck().size()));
-			Check(Announcements() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync,
-			      "VSync off with frame generation on is announced \"VSync off\"");
+			Check(window.messagesForCheck() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync,
+			      "VSync off with frame generation on shows the message \"VSync off\"");
 			Check(window.noticesForCheck().size() == 1, "the notice is shown once only");
-			Announcements().clear();
+			window.clearMessagesForCheck();
 			vsync->trigger();
 			RunFor(300);
-			Check(Announcements() == QStringList({QStringLiteral("VSync on")}) && window.settings().vsync,
-			      "VSync on again with frame generation on is announced \"VSync on\"");
+			Check(window.messagesForCheck() == QStringList({QStringLiteral("VSync on")}) && window.settings().vsync,
+			      "VSync on again with frame generation on shows the message \"VSync on\"");
 			gen_off->trigger();
 			RunFor(300);
 		}
@@ -360,17 +359,17 @@ void CheckVideoMenu(MainWindow &window)
 
 		Crop bottom;
 		bottom.bottom = 180;
-		Announcements().clear();
+		window.clearMessagesForCheck();
 		window.applyCropForCheck(bottom);
 		RunFor(300);
-		Line(QStringLiteral("Crop bottom 180: announced \"%1\"; settings top %2, bottom %3, left %4, right %5")
-			     .arg(Announcements().join(QStringLiteral(" | ")))
+		Line(QStringLiteral("Crop bottom 180: message \"%1\"; settings top %2, bottom %3, left %4, right %5")
+			     .arg(window.messagesForCheck().join(QStringLiteral(" | ")))
 			     .arg(window.settings().crop_top)
 			     .arg(window.settings().crop_bottom)
 			     .arg(window.settings().crop_left)
 			     .arg(window.settings().crop_right));
-		Check(Announcements() == QStringList({QStringLiteral("Crop top 0, bottom 180, left 0, right 0")}),
-		      "a crop of 180 at the bottom announces \"Crop top 0, bottom 180, left 0, right 0\"");
+		Check(window.messagesForCheck() == QStringList({QStringLiteral("Crop top 0, bottom 180, left 0, right 0")}),
+		      "a crop of 180 at the bottom shows the message \"Crop top 0, bottom 180, left 0, right 0\"");
 		Check(window.settings().crop_top == 0 && window.settings().crop_bottom == 180 && window.settings().crop_left == 0 &&
 			      window.settings().crop_right == 0 && window.crop().bottom == 180,
 		      "the settings hold the crop");
@@ -385,23 +384,23 @@ void CheckVideoMenu(MainWindow &window)
 		four.top = 4;
 		four.right = 6;
 		four.bottom = 8;
-		Announcements().clear();
+		window.clearMessagesForCheck();
 		window.applyCropForCheck(four);
 		RunFor(300);
-		Line(QStringLiteral("Crop left 2, top 4, right 6, bottom 8: announced \"%1\"").arg(Announcements().join(QStringLiteral(" | "))));
+		Line(QStringLiteral("Crop left 2, top 4, right 6, bottom 8: message \"%1\"").arg(window.messagesForCheck().join(QStringLiteral(" | "))));
 		Check(window.settings().crop_left == 2 && window.settings().crop_top == 4 && window.settings().crop_right == 6 &&
 			      window.settings().crop_bottom == 8,
 		      "the settings hold four different crop values, each in its own member");
 		Check(window.crop().left == 2 && window.crop().top == 4 && window.crop().right == 6 && window.crop().bottom == 8,
 		      "the window's crop holds the same four values by member");
-		Check(Announcements() == QStringList({QStringLiteral("Crop top 4, bottom 8, left 2, right 6")}),
-		      "the four values are announced \"Crop top 4, bottom 8, left 2, right 6\"");
+		Check(window.messagesForCheck() == QStringList({QStringLiteral("Crop top 4, bottom 8, left 2, right 6")}),
+		      "the four values show the message \"Crop top 4, bottom 8, left 2, right 6\"");
 
-		Announcements().clear();
+		window.clearMessagesForCheck();
 		window.applyCropForCheck(Crop{});
 		RunFor(300);
-		Check(Announcements() == QStringList({QStringLiteral("Crop off")}) && window.crop().none(),
-		      "removing the crop announces \"Crop off\"");
+		Check(window.messagesForCheck() == QStringList({QStringLiteral("Crop off")}) && window.crop().none(),
+		      "removing the crop shows the message \"Crop off\"");
 		CheckZoom100(window, Crop{}, QStringLiteral("crop off again"));
 		window.resize(size_before);
 		window.move(pos_before);

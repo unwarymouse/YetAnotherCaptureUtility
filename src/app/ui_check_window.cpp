@@ -21,7 +21,6 @@
 #include "ui/main_window.h"
 
 using namespace yavcu;
-using check::Announcements;
 using check::Check;
 using check::Line;
 using check::RectText;
@@ -74,7 +73,7 @@ QString ActiveActionName(QMenuBar *bar)
 	return active ? active->text().remove(QLatin1Char('&')) : QStringLiteral("(none)");
 }
 
-// What View > Zoom percent should announce for the current picture, from the screen's available area
+// What View > Zoom percent should show for the current picture, from the screen's available area
 // and the window's minimum size, as the window sizes itself: the window grows or shrinks by the
 // difference between the zoomed picture and the picture area now.
 QString ExpectedZoomText(MainWindow &window, int percent)
@@ -194,30 +193,30 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 
 	// A restart whose new capture delivers nothing must end on the "No picture" message, although
 	// frames of the old capture were still presented just after the restart.
-	Announcements().clear();
+	window.clearMessagesForCheck();
 	window.restartCaptureForCheck();
 	RunFor(100);
 	engine.clearCapture(); // the new capture is gone: no frame can come
 	RunFor(3500);
 	const QString dead_page = current_page();
 	const QString dead_text = message ? message->text() : QString();
-	const bool dead_announced = Announcements().contains(dead_text);
-	Line(QStringLiteral("restart without frames: current page %1, message \"%2\", announced %3")
+	const bool dead_shown = message && message->isVisible() && message->text() == dead_text;
+	Line(QStringLiteral("restart without frames: current page %1, message \"%2\", label visible %3")
 		     .arg(dead_page, QString(dead_text).replace(QLatin1Char('\n'), QLatin1Char(' ')),
-			  dead_announced ? QStringLiteral("yes") : QStringLiteral("no")));
+			  dead_shown ? QStringLiteral("yes") : QStringLiteral("no")));
 	Check(dead_page == QStringLiteral("captureMessage") && dead_text.startsWith(QStringLiteral("No picture from")),
 	      "a restart that delivers no frame shows \"No picture from ...\"");
-	Check(dead_announced, "the \"No picture from ...\" message is announced");
+	Check(dead_shown, "the \"No picture from ...\" message is the visible text of the message label");
 	Line(QStringLiteral("focus on the message page: %1").arg(FocusName(window)));
 	Check(message && window.focusWidget() == message,
 	      "the message label has the keyboard focus while the message page is shown");
 	// Zoom without a picture says why it does nothing.
 	if (QAction *zoom50 = window.findChild<QAction *>(QStringLiteral("zoom50"))) {
-		Announcements().clear();
+		window.clearMessagesForCheck();
 		zoom50->trigger();
-		Line(QStringLiteral("zoom without a picture: %1").arg(Announcements().join(" | ")));
-		Check(Announcements() == QStringList({QStringLiteral("Zoom needs a picture first")}),
-		      "Zoom without a picture announces \"Zoom needs a picture first\"");
+		Line(QStringLiteral("zoom without a picture: %1").arg(window.messagesForCheck().join(" | ")));
+		Check(window.messagesForCheck() == QStringList({QStringLiteral("Zoom needs a picture first")}),
+		      "Zoom without a picture shows the message \"Zoom needs a picture first\"");
 	} else {
 		Check(false, "View > Zoom 50 % exists");
 	}
@@ -246,23 +245,23 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	CheckMenuKeyboardFocus(engine, window);
 
 	// A device change that is tried again on the same dead device: the same failure text is the
-	// result again, and it must be spoken again. No device change may be announced.
-	Announcements().clear();
+	// result again, and it must be shown again. No device change may be shown on the status bar.
+	window.clearMessagesForCheck();
 	window.restartAsDeviceChangeForCheck();
 	RunFor(100);
 	engine.clearCapture();
 	RunFor(3500);
 	const QString retry_page = current_page();
 	const QString retry_text = message ? message->text() : QString();
-	Line(QStringLiteral("device change retried without frames: current page %1, announced: %2")
-		     .arg(retry_page, QString(Announcements().join(" | ")).replace(QLatin1Char('\n'), QLatin1Char(' '))));
+	Line(QStringLiteral("device change retried without frames: current page %1, status bar messages: %2")
+		     .arg(retry_page, QString(window.messagesForCheck().join(" | ")).replace(QLatin1Char('\n'), QLatin1Char(' '))));
 	Check(retry_page == QStringLiteral("captureMessage") && retry_text == dead_text &&
-		      Announcements() == QStringList({QStringLiteral("Starting the capture..."), retry_text}),
-	      "a device change retried on a dead device announces \"Starting the capture...\", then the same "
-	      "\"No picture from ...\" message again, and no device change");
+		      window.messagesForCheck().isEmpty(),
+	      "a device change retried on a dead device shows the same \"No picture from ...\" message again on the "
+	      "message page, and shows no device change on the status bar");
 
 	// Restarting again brings the picture back, from frames of the new capture.
-	Announcements().clear();
+	window.clearMessagesForCheck();
 	const quint64 presented_before_restart = window.stats().presented;
 	window.restartCaptureForCheck();
 	RunFor(2000);
@@ -270,9 +269,9 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	const QString live_page = current_page();
 	const QString capture_field = window.statusTexts().value(0);
 	Line(QStringLiteral("restart with frames: %1 presented in 2 seconds, current page %2, capture field \"%3\", "
-			    "announced: %4")
+			    "status bar messages: %4")
 		     .arg(after_restart)
-		     .arg(live_page, capture_field, Announcements().join(" | ")));
+		     .arg(live_page, capture_field, window.messagesForCheck().join(" | ")));
 	Check(live_page == QStringLiteral("capturePicture"), "the picture page is current after the second restart");
 	Line(QStringLiteral("focus on the picture page: %1").arg(FocusName(window)));
 	Check(window.focusWidget() && window.focusWidget()->objectName() == QStringLiteral("capturePicture"),
@@ -280,36 +279,35 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	Check((double)after_restart >= rate * 2 * 0.5, "frames were presented after the second restart");
 	Check(capture_field == QStringLiteral("YAVCU test pattern, 360p 30"),
 	      "the capture field reads \"YAVCU test pattern, 360p 30\" after the second restart");
-	Check(Announcements().value(0) == QStringLiteral("Starting the capture...") &&
-		      Announcements().contains(QStringLiteral("Picture shown")),
-	      "a restart from the message announces \"Starting the capture...\", then \"Picture shown\"");
-	Check(Announcements().filter(QStringLiteral("Capture device changed")).isEmpty(),
-	      "a plain restart after a failed device change announces no device change");
+	Check(window.messagesForCheck() == QStringList({QStringLiteral("Picture shown")}),
+	      "a restart from the message shows the message \"Picture shown\" (\"Starting the capture...\" is on the "
+	      "message page only)");
+	Check(window.messagesForCheck().filter(QStringLiteral("Capture device changed")).isEmpty(),
+	      "a plain restart after a failed device change shows no device change");
 
-	// A device change is announced when the new capture's first frames flow, with the real size.
+	// A device change is shown on the status bar when the new capture's first frames flow, with the real size.
 	const QString changed = QStringLiteral("Capture device changed to YAVCU test pattern, 640x360 at 30 fps");
-	Announcements().clear();
+	window.clearMessagesForCheck();
 	window.restartAsDeviceChangeForCheck();
 	RunFor(2000);
-	Line(QStringLiteral("device change from the picture: current page %1, announced: %2")
-		     .arg(current_page(), Announcements().join(" | ")));
-	Check(current_page() == QStringLiteral("capturePicture") && Announcements() == QStringList({changed}),
-	      QStringLiteral("a device change from the picture announces only \"%1\"").arg(changed));
+	Line(QStringLiteral("device change from the picture: current page %1, status bar messages: %2")
+		     .arg(current_page(), window.messagesForCheck().join(" | ")));
+	Check(current_page() == QStringLiteral("capturePicture") && window.messagesForCheck() == QStringList({changed}),
+	      QStringLiteral("a device change from the picture shows only the message \"%1\"").arg(changed));
 
-	// From the message page: "Starting the capture...", then the change, and no "Picture shown".
+	// From the message page: the change, and no "Picture shown".
 	window.restartCaptureForCheck();
 	RunFor(100);
 	engine.clearCapture();
 	RunFor(3500);
-	Announcements().clear();
+	window.clearMessagesForCheck();
 	window.restartAsDeviceChangeForCheck();
 	RunFor(2000);
-	Line(QStringLiteral("device change from the message: current page %1, announced: %2")
-		     .arg(current_page(), Announcements().join(" | ")));
+	Line(QStringLiteral("device change from the message: current page %1, status bar messages: %2")
+		     .arg(current_page(), window.messagesForCheck().join(" | ")));
 	Check(current_page() == QStringLiteral("capturePicture") &&
-		      Announcements() == QStringList({QStringLiteral("Starting the capture..."), changed}),
-	      QStringLiteral("a device change from the message announces \"Starting the capture...\", then \"%1\", "
-			     "and not \"Picture shown\"")
+		      window.messagesForCheck() == QStringList({changed}),
+	      QStringLiteral("a device change from the message shows only the message \"%1\" and not \"Picture shown\"")
 		      .arg(changed));
 	Check(window.statusTexts().value(0) == QStringLiteral("YAVCU test pattern, 360p 30"),
 	      "the capture field reads \"YAVCU test pattern, 360p 30\" after the device change");
@@ -354,7 +352,7 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 		if (fullscreen && zoom50 && zoom100 && picture) {
 			const WId picture_id = picture->winId();
 			RunFor(300);
-			Announcements().clear();
+			window.clearMessagesForCheck();
 			zoom50->trigger();
 			RunFor(300);
 			const QRect frame_before = window.frameGeometry();
@@ -374,12 +372,12 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 			zoom100->trigger();
 			RunFor(300);
 			check::CheckPictureSize(window, QStringLiteral("after Zoom 100 %: "));
-			Line(QStringLiteral("fullscreen and zoom announcements: %1").arg(Announcements().join(" | ")));
-			Check(Announcements() == QStringList({QStringLiteral("Zoom 50 %"),
+			Line(QStringLiteral("fullscreen and zoom messages: %1").arg(window.messagesForCheck().join(" | ")));
+			Check(window.messagesForCheck() == QStringList({QStringLiteral("Zoom 50 %"),
 							      QStringLiteral("Fullscreen on. Escape leaves fullscreen."),
 							      QStringLiteral("Zoom is not available in fullscreen"),
 							      QStringLiteral("Fullscreen off."), QStringLiteral("Zoom 100 %")}),
-			      "Zoom, Fullscreen on, Zoom in fullscreen and Fullscreen off are each announced");
+			      "Zoom, Fullscreen on, Zoom in fullscreen and Fullscreen off each show their message");
 			Check(was_fullscreen && !window.isFullScreen(), "the window entered fullscreen and left it again");
 			Line(QStringLiteral("fullscreen: window %1 on a screen of %2; frame %3 before, %4 after leaving")
 				     .arg(RectText(full_geometry), RectText(screen_geometry), RectText(frame_before),
@@ -395,7 +393,7 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 			// first is shown again (Qt shows it maximized without activating it); for the second the
 			// check reads the state the window chose when leaving fullscreen. That Qt then shows that
 			// state on the screen is not checked here.
-			Announcements().clear();
+			window.clearMessagesForCheck();
 			window.hide();
 			window.setWindowState(Qt::WindowMaximized);
 			window.show();
@@ -412,11 +410,11 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 			window.show();
 			RunFor(500);
 			Line(QStringLiteral("maximized: %1, fullscreen from maximized: %2, maximized again after: %3; "
-					    "announced: %4")
+					    "messages: %4")
 				     .arg(check::YesNo(maximized), check::YesNo(maximized_fullscreen),
-					  check::YesNo(maximized_again), Announcements().join(" | ")));
-			Check(Announcements().value(0) == QStringLiteral("Zoom is not available while the window is maximized"),
-			      "zoom on a maximized window announces \"Zoom is not available while the window is maximized\"");
+					  check::YesNo(maximized_again), window.messagesForCheck().join(" | ")));
+			Check(window.messagesForCheck().value(0) == QStringLiteral("Zoom is not available while the window is maximized"),
+			      "zoom on a maximized window shows the message \"Zoom is not available while the window is maximized\"");
 			Check(maximized && maximized_fullscreen && maximized_again,
 			      "a maximized window that goes fullscreen is maximized again when it leaves fullscreen");
 
@@ -424,7 +422,7 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 			engine.setTestPattern(1920, 1080, 30);
 			for (int i = 0; i < 30 && window.sourceSize() != QSize(1920, 1080); ++i)
 				RunFor(100);
-			Announcements().clear();
+			window.clearMessagesForCheck();
 			const QString expected100 = ExpectedZoomText(window, 100);
 			zoom100->trigger();
 			RunFor(400);
@@ -433,8 +431,8 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 			RunFor(400);
 			const QRect available = window.screen() ? window.screen()->availableGeometry() : QRect();
 			Line(QStringLiteral("zoom with a 1920x1080 picture on a screen with %1 available: %2 (expected: %3 | %4)")
-				     .arg(RectText(available), Announcements().join(" | "), expected100, expected50));
-			Check(window.sourceSize() == QSize(1920, 1080) && Announcements() == QStringList({expected100, expected50}),
+				     .arg(RectText(available), window.messagesForCheck().join(" | "), expected100, expected50));
+			Check(window.sourceSize() == QSize(1920, 1080) && window.messagesForCheck() == QStringList({expected100, expected50}),
 			      "Zoom 100 % and Zoom 50 % of a 1920x1080 picture say whether it fits the screen's available area");
 			window.restartCaptureForCheck(); // back to the 640x360 pattern
 			RunFor(1500);

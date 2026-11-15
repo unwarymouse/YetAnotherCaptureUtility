@@ -3,7 +3,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QAccessible>
 #include <QFormLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -35,7 +34,7 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 {
 	setWindowTitle(tr("Capture Device"));
 
-	// Shown at the top only when there is no capture device (see below and showEvent).
+	// Shown at the top only when there is no capture device (see below).
 	no_device_ = new QLabel(tr("No capture device was found. Connect one and open this dialog again."), this);
 	no_device_->setObjectName(QStringLiteral("noDeviceMessage"));
 	no_device_->setWordWrap(true);
@@ -90,7 +89,7 @@ DeviceDialog::DeviceDialog(Engine &engine, const CaptureConfig &current, QWidget
 	SetAvailable(device_, have_device, tr("No capture device was found"));
 	ok_->setEnabled(have_device); // there is nothing to accept
 	// The disabled list's description alone is skipped by Tab: say it at the top and as the dialog's own
-	// description, and announce it when the dialog opens.
+	// description.
 	no_device_->setVisible(!have_device);
 	setAccessibleDescription(have_device ? QString() : no_device_->text());
 
@@ -213,15 +212,6 @@ void DeviceDialog::reloadFormats()
 		SetAvailable(format_, false, why.isEmpty() ? tr("Choose a frame rate first") : why);
 	} else {
 		SetAvailable(format_, format_->count() > 0, tr("This frame rate offers no video format"));
-	}
-}
-
-void DeviceDialog::showEvent(QShowEvent *event)
-{
-	QDialog::showEvent(event);
-	if (device_->count() == 0) {
-		QAccessibleAnnouncementEvent announcement(this, no_device_->text());
-		QAccessible::updateAccessibility(&announcement);
 	}
 }
 

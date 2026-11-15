@@ -45,7 +45,7 @@ void CheckFrameGeneration(MainWindow &window);
 
 // The Video menu on the test pattern: its place and entries, unique access keys (also of the menu bar),
 // VSync off and on, the Crop dialog's controls, names, tab order and Reset, and a crop applied through
-// the window (the announcement, the settings, the picture's size at Zoom 100 %, no white in the lower
+// the window (the message, the settings, the picture's size at Zoom 100 %, no white in the lower
 // quarter). Leaves VSync on and no crop.
 void CheckVideoMenu(MainWindow &window);
 
@@ -57,14 +57,14 @@ void CheckDeviceDialog(yavcu::Engine &engine, MainWindow &window);
 // window handle and frames through every switch (also in fullscreen). Saves the window's grab in
 // each theme as <report_path>.dark.png and <report_path>.light.png.
 void CheckTheme(MainWindow &window, yavcu::Engine &engine, const QString &report_path);
-// Status bar messages, test-pattern mode: a 2 second message (Volume Down while muted) is shown in
-// full in the room the capture field leaves, F10's six fields are still read while it shows, and the
+// Status bar messages, test-pattern mode: a 3 second message (Volume Down while muted) is shown in
+// full in the room the capture field leaves, the six fields are still returned by statusTexts() while it shows, and the
 // capture field comes back after it. Saves the window's grab with the message as
 // <report_path>.message.png.
 void CheckStatusMessage(MainWindow &window, const QString &report_path);
 // Windows high contrast, test-pattern mode, through the check's override (the system setting is
 // never changed): with it on, View > Dark Mode is disabled with its explanation, the program's
-// palettes are gone, the shortcut changes nothing and the change is announced; with it off again the
+// palettes are gone, the shortcut changes nothing and the change shows its message; with it off again the
 // program's theme and the entry return. The picture keeps its window handle throughout.
 void CheckHighContrast(MainWindow &window);
 

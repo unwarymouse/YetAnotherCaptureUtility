@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "ui/main_window.h"
 #include <windows.h>
-#include <QAccessible>
 #include <QAccessibilityHints>
 #include <QActionGroup>
 #include <QApplication>
@@ -294,12 +293,6 @@ void MainWindow::buildMenus()
 		});
 	}
 
-	// F10 is taken from the menu bar on purpose; Alt still reaches the menu bar.
-	QAction *announce_status = view->addAction(tr("&Announce Status"));
-	announce_status->setObjectName(QStringLiteral("announceStatus"));
-	announce_status->setShortcut(QKeySequence(Qt::Key_F10));
-	connect(announce_status, &QAction::triggered, this, [this] { announceAlways(statusAnnouncement()); });
-
 	QMenu *video = menuBar()->addMenu(tr("Vi&deo"));
 	video->setObjectName(QStringLiteral("videoMenu"));
 	QMenu *framegen_menu = video->addMenu(tr("Frame &Generation"));
@@ -584,13 +577,9 @@ void MainWindow::applyAudioDelay(bool force)
 
 void MainWindow::startCapture()
 {
-	// A new capture may lose its signal or come back with the same words as the last one.
-	last_announcement_.clear();
 	if (stack_->currentWidget() == message_) {
-		// Say at once that something happens, also when a dead device is tried again.
-		const QString starting = tr("Starting the capture...");
-		showMessage(starting);
-		announce(starting);
+		// Show at once that something happens, also when a dead device is tried again.
+		showMessage(tr("Starting the capture..."));
 	}
 
 	// A restart always creates a new source, so no frame of the old one can follow.
@@ -766,24 +755,24 @@ void MainWindow::poll()
 		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Device."));
 	} else if (had_frames_) {
 		if (change_pending_) {
-			// The first frames of a device change: its result, with the real picture size, is said
+			// The first frames of a device change: its result, with the real picture size, is shown
 			// instead of "Picture shown".
 			change_pending_ = false;
 			if (stack_->currentWidget() != video_) {
 				stack_->setCurrentWidget(video_);
 				focusCurrentPage();
 			}
-			announceAlways(deviceChangeText());
+			feedback(deviceChangeText());
 		} else {
 			showPicture(true);
 		}
 		// A signal lost later keeps the last picture; the capture field reads "no signal".
 		if (!flowing && !signal_lost_) {
 			signal_lost_ = true;
-			announce(tr("Capture signal lost"));
+			feedback(tr("Capture signal lost"));
 		} else if (flowing && signal_lost_) {
 			signal_lost_ = false;
-			announce(tr("Picture restored"));
+			feedback(tr("Picture restored"));
 		}
 	} else if (since_start_ms > 3000) {
 		showPicture(false, tr("No picture from %1.\n"
@@ -792,7 +781,7 @@ void MainWindow::poll()
 					   .arg(settings_.device_name));
 		// This message is the result of a device change that shows no frame. startCapture() put
 		// "Starting the capture..." on the message page or left the picture page, so showPicture()
-		// announces it, also when the same failure text comes back after a retry.
+		// shows it again, also when the same failure text comes back after a retry.
 		change_pending_ = false;
 	}
 
@@ -814,15 +803,13 @@ void MainWindow::showPicture(bool picture, const QString &message)
 		if (stack_->currentWidget() != video_) {
 			stack_->setCurrentWidget(video_);
 			focusCurrentPage();
-			// Always: the message is gone, so the same message may come back. Also the first picture
-			// after the start: it tells a screen reader user the capture works.
-			announceAlways(tr("Picture shown"));
+			// Also the first picture after the start: it tells the user the capture works.
+			feedback(tr("Picture shown"));
 		}
 		return;
 	}
 	if (message_->text() != message || stack_->currentWidget() != message_) {
 		showMessage(message);
-		announce(message);
 	}
 }
 
@@ -856,25 +843,11 @@ void MainWindow::focusCurrentPage()
 	stack_->currentWidget()->setFocus();
 }
 
-void MainWindow::announce(const QString &text)
-{
-	if (text == last_announcement_)
-		return;
-	last_announcement_ = text;
-	QAccessibleAnnouncementEvent event(this, text);
-	QAccessible::updateAccessibility(&event);
-}
-
-void MainWindow::announceAlways(const QString &text)
-{
-	last_announcement_.clear();
-	announce(text);
-}
-
 void MainWindow::feedback(const QString &text)
 {
-	statusBar()->showMessage(text, 2000);
-	announceAlways(text); // also a repeat, such as Volume Up at 100 %
+	statusBar()->showMessage(text, 3000);
+	if (checks_only_)
+		messages_for_check_ << text;
 }
 
 void MainWindow::checkHighContrast()
@@ -883,7 +856,7 @@ void MainWindow::checkHighContrast()
 		return;
 	high_contrast_ = ApplyTheme(settings_.dark_mode); // the saved setting is left as it is
 	updateDarkModeAction();
-	announceAlways(high_contrast_ ? tr("Windows high contrast is on") : tr("Windows high contrast is off"));
+	feedback(high_contrast_ ? tr("Windows high contrast is on") : tr("Windows high contrast is off"));
 }
 
 void MainWindow::updateDarkModeAction()
@@ -939,7 +912,7 @@ void MainWindow::rebuildOutputDevices(QMenu *menu)
 			settings_.monitor_name = name;
 			settings_.monitor_id = id;
 			engine_.setMonitorDevice(name.toStdString(), id.toStdString());
-			announceAlways(tr("Sound output: %1").arg(name));
+			feedback(tr("Sound output: %1").arg(name));
 			scheduleSave();
 		});
 	}
@@ -954,11 +927,6 @@ void MainWindow::changeVolume(int delta)
 	scheduleSave();
 }
 
-QString MainWindow::statusAnnouncement() const
-{
-	return statusTexts().join(QStringLiteral(", "));
-}
-
 void MainWindow::toggleFullscreen()
 {
 	if (isFullScreen()) {
@@ -968,7 +936,7 @@ void MainWindow::toggleFullscreen()
 		setWindowState(was_maximized_ ? kept | Qt::WindowMaximized : kept);
 		menuBar()->show();
 		statusBar()->setVisible(settings_.show_status_bar);
-		announceAlways(tr("Fullscreen off."));
+		feedback(tr("Fullscreen off."));
 	} else {
 		was_maximized_ = isMaximized();
 		normal_geometry_ = saveGeometry(); // what closing in fullscreen saves
@@ -978,7 +946,7 @@ void MainWindow::toggleFullscreen()
 		// window, so it is active already, and a check's window must not take the keyboard focus. A
 		// state change of a visible window needs no show.
 		setWindowState((windowState() & ~(Qt::WindowMinimized | Qt::WindowMaximized)) | Qt::WindowFullScreen);
-		announceAlways(tr("Fullscreen on. Escape leaves fullscreen."));
+		feedback(tr("Fullscreen on. Escape leaves fullscreen."));
 	}
 	fullscreen_action_->setChecked(isFullScreen());
 }
@@ -1019,15 +987,15 @@ void MainWindow::applyCrop(const Crop &crop)
 void MainWindow::setZoom(int percent)
 {
 	if (isFullScreen()) {
-		announceAlways(tr("Zoom is not available in fullscreen"));
+		feedback(tr("Zoom is not available in fullscreen"));
 		return;
 	}
 	if (isMaximized()) {
-		announceAlways(tr("Zoom is not available while the window is maximized"));
+		feedback(tr("Zoom is not available while the window is maximized"));
 		return;
 	}
 	if (!source_w_ || !source_h_ || stack_->currentWidget() != video_) {
-		announceAlways(tr("Zoom needs a picture first"));
+		feedback(tr("Zoom needs a picture first"));
 		return;
 	}
 	const Size cropped = CroppedSize(crop(), (int)source_w_, (int)source_h_);
@@ -1064,12 +1032,12 @@ void MainWindow::setZoom(int percent)
 		const int dw = reached.width() - target.width();
 		const int dh = reached.height() - target.height();
 		if (qAbs(dw) <= 1 && qAbs(dh) <= 1)
-			announceAlways(tr("Zoom %1 %").arg(percent));
+			feedback(tr("Zoom %1 %").arg(percent));
 		else if (dw >= -1 && dh >= -1) // larger than asked for: the window's minimum size
-			announceAlways(tr("Zoom %1 % is smaller than the window can be; the window is as small as it can be.")
+			feedback(tr("Zoom %1 % is smaller than the window can be; the window is as small as it can be.")
 					       .arg(percent));
 		else
-			announceAlways(tr("Zoom %1 % does not fit this screen; the window is as large as the screen allows.")
+			feedback(tr("Zoom %1 % does not fit this screen; the window is as large as the screen allows.")
 					       .arg(percent));
 	});
 }
@@ -1159,7 +1127,6 @@ void MainWindow::saveNow()
 		save_failure_shown_ = true;
 		const QString notice = tr("The settings could not be saved.");
 		showNotice(notice);
-		announce(notice);
 	}
 }
 

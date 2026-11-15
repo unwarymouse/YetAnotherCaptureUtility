@@ -294,6 +294,8 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	PrintLoss(QStringLiteral("run 5"), fifth);
 
 	Keep(settings_path, report_path + QStringLiteral(".settings.ini"));
+	Line(QStringLiteral("announcement events during the check: %1").arg(check::AnnouncementEvents()));
+	Check(check::AnnouncementEvents() == 0, "the program sent no announcement to a screen reader");
 	check::RunFor(100); // deliver the last foreground events
 	check::CheckForeground(foreground_watch);
 	return check::Finish();

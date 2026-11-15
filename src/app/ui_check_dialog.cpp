@@ -14,7 +14,6 @@
 #include "ui/main_window.h"
 
 using namespace yavcu;
-using check::Announcements;
 using check::Check;
 using check::Line;
 using check::RectText;

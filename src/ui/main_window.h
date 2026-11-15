@@ -41,15 +41,17 @@ public:
 	QStringList statusTexts() const;      // the six status fields, left to right
 	yavcu::StatsSnapshot stats() const;
 	const yavcu::Settings &settings() const { return settings_; }
-	QString statusAnnouncement() const; // what View > Announce Status says
 	// The texts of the notices that a window made for a check would have shown in a message box; in that
 	// mode no box is opened (it would block the check and take the keyboard focus).
 	QStringList noticesForCheck() const { return notices_for_check_; }
-	// Restarts the current capture as a plain restart: nothing is announced as a device change, and
+	// The texts feedback() put on the status bar since the last clear; kept only in a check's window.
+	QStringList messagesForCheck() const { return messages_for_check_; }
+	void clearMessagesForCheck() { messages_for_check_.clear(); }
+	// Restarts the current capture as a plain restart: nothing is shown as a device change, and
 	// the result is "Picture shown" or the "No picture" message, as after the first start.
 	void restartCaptureForCheck();
 	// Restarts the capture as File > Capture Device does after OK, also in test-pattern mode: the
-	// change is announced when the first frames of the new capture flow.
+	// change is shown on the status bar when the first frames of the new capture flow.
 	void restartAsDeviceChangeForCheck();
 	// Takes a choice the way File > Capture Device takes the dialog's choice after OK: the settings
 	// change, then the capture restarts. Not for test-pattern mode.
@@ -70,7 +72,7 @@ public:
 	// Checks: the size of the source picture (0x0 before the first frames), and a copy of the next new
 	// frame as presented (see OutputStage::captureFrame). False when the output did not start.
 	QSize sourceSize() const { return QSize((int)source_w_, (int)source_h_); }
-	// The crop from the settings, and what Video > Crop does on OK: settings, output stage, announcement, save.
+	// The crop from the settings, and what Video > Crop does on OK: settings, output stage, status bar message, save.
 	yavcu::Crop crop() const;
 	void applyCropForCheck(const yavcu::Crop &crop) { applyCrop(crop); }
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
@@ -108,7 +110,7 @@ private:
 	void startCapture();
 	void createCapture(); // the source for the current settings; the first-start choice when none
 	void updateCaptureField(bool flowing);
-	// Restarts the capture with the settings just chosen; poll() announces the result.
+	// Restarts the capture with the settings just chosen; poll() shows the result.
 	void beginDeviceChange();
 	// Stores a chosen device and format in the settings and restarts the capture with them.
 	void applyDeviceChoice(const yavcu::CaptureConfig &chosen, const QString &device_name);
@@ -123,7 +125,7 @@ private:
 	void applyCrop(const yavcu::Crop &crop);
 	void showPicture(bool picture, const QString &message = QString());
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
-	// reads it also without the announcement.
+	// reads it.
 	void showMessage(const QString &text);
 	// Gives the current page (the message or the picture) the keyboard focus, unless the menu is in
 	// use: moving the focus then would end the menu's keyboard mode or make a screen reader jump. The
@@ -136,14 +138,12 @@ private:
 	// Tells the owner once that frame generation always presents with VSync. Called from menu choices only.
 	void showFrameGenVsyncNoticeOnce();
 	void saveNow();
-	void announce(const QString &text); // screen reader announcement; a repeat of the last text is skipped
-	void announceAlways(const QString &text); // asked for by the user: spoken even when it repeats
 	void rebuildOutputDevices(QMenu *menu);
 	void changeVolume(int delta);
 	void applySoundDevice();
-	void feedback(const QString &text); // status bar for 2 seconds and an announcement, always
+	void feedback(const QString &text); // the one way to tell the user something: the status bar for 3 seconds
 	// Asks again whether Windows high contrast is on; when that changed, applies the theme (the system's
-	// colours, or the program's as the setting says), updates View > Dark Mode and announces it.
+	// colours, or the program's as the setting says), updates View > Dark Mode and says so with feedback().
 	void checkHighContrast();
 	// View > Dark Mode is disabled, with the reason as its tooltip, while high contrast decides.
 	void updateDarkModeAction();
@@ -155,6 +155,7 @@ private:
 	bool test_pattern_ = false;
 	bool checks_only_ = false; // the constructor's show_without_activating: no message boxes
 	QStringList notices_for_check_;
+	QStringList messages_for_check_;
 
 	std::unique_ptr<yavcu::OutputStage> stage_;
 	bool stage_ok_ = false;
@@ -201,9 +202,8 @@ private:
 	bool was_maximized_ = false; // maximized when fullscreen was entered
 	QByteArray normal_geometry_; // saveGeometry() when fullscreen was entered; saved while in fullscreen
 	bool save_failure_shown_ = false;
-	QString last_announcement_;
 	bool focus_pending_ = false;       // a focus move held back while the menu is in use
-	int zoom_serial_ = 0;              // the newest zoom; an older one's result is not announced
+	int zoom_serial_ = 0;              // the newest zoom; an older one's result is not shown
 	bool first_start_choice_ran_ = false;
 	bool geometry_restored_ = false;   // the saved geometry was applied at construction
 	bool high_contrast_ = false;       // Windows high contrast decides the colours

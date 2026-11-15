@@ -21,15 +21,16 @@ namespace {
 
 QFile *g_report = nullptr;
 int g_failures = 0;
-QStringList g_announcements;
+int g_announcement_events = 0;
 QAccessible::UpdateHandler g_previous_handler = nullptr;
 bool g_recording = false;
 
-void RecordAnnouncements(QAccessibleEvent *event)
+void CountAnnouncements(QAccessibleEvent *event)
 {
+	// The program sends no announcements. If one ever slipped through it is counted here and not passed
+	// on, so a check does not talk over the owner's screen reader.
 	if (event->type() == QAccessible::Announcement) {
-		if (auto *announcement = dynamic_cast<QAccessibleAnnouncementEvent *>(event))
-			g_announcements << announcement->message();
+		++g_announcement_events;
 		return;
 	}
 	// Other events go to the previous handler; with none installed (the usual case) they are dropped,
@@ -50,8 +51,8 @@ bool Open(const QString &report_path)
 	}
 	g_report = file;
 	g_failures = 0;
-	g_announcements.clear();
-	g_previous_handler = QAccessible::installUpdateHandler(&RecordAnnouncements);
+	g_announcement_events = 0;
+	g_previous_handler = QAccessible::installUpdateHandler(&CountAnnouncements);
 	g_recording = true;
 	return true;
 }
@@ -104,9 +105,9 @@ QString YesNo(bool value)
 	return value ? QStringLiteral("yes") : QStringLiteral("no");
 }
 
-QStringList &Announcements()
+int AnnouncementEvents()
 {
-	return g_announcements;
+	return g_announcement_events;
 }
 
 QString LossLine(const QString &label, quint64 handed_off, quint64 presented, quint64 output_dropped,
