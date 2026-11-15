@@ -54,6 +54,10 @@ public:
 	// until timeout_ms has passed (a timeout is not an error). Called by the output thread before every
 	// present(); the default does not wait.
 	virtual void waitForPace(uint32_t timeout_ms) { (void)timeout_ms; }
+	// Display times of presents, for statistics: true and *display_ns (NowNs() clock) when a present that was
+	// not reported before has reached the screen since the last call. Called by the output thread after each
+	// present(); the default reports none.
+	virtual bool pollDisplayTime(uint64_t *display_ns) { (void)display_ns; return false; }
 	virtual double lastGenerateMs() const { return 0.0; } // the generator's time for the last acquire()
 	virtual const char *apiName() const = 0;
 };

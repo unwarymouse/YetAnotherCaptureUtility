@@ -19,6 +19,8 @@ struct StatsSnapshot {
 	double added_delay_ms = 0.0;   // mean wait of a real frame behind its in-between frame; 0 without one
 	double generate_ms = 0.0;      // mean time the generator took per source frame
 	uint64_t last_present_ns = 0;
+	double display_jitter_ms = 0.0;   // standard deviation of the intervals between display times (screen), not presents
+	double display_interval_ms = 0.0; // their mean
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -30,6 +32,7 @@ public:
 	// jitter), not in `presented` or the delay mean. generate_ms is the generator's time for its source frame.
 	void onGeneratedPresent(uint64_t present_ns, double generate_ms);
 	void onDropped(uint64_t count);
+	void onDisplayed(uint64_t display_ns); // a present reached the screen at this time (increasing times only)
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
 private:
@@ -58,6 +61,9 @@ private:
 	uint64_t dropped_ = 0;
 	uint64_t generated_ = 0;
 	uint64_t last_generated_ns_ = 0; // 0: none waiting for its real frame
+	std::array<uint64_t, kWindow> displayed_{};
+	std::size_t displayed_count_ = 0;
+	std::size_t displayed_next_ = 0;
 	Samples added_;
 	Samples generate_;
 };

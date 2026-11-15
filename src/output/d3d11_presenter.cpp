@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include "core/clock.h"
 #include "core/geometry.h"
 
 using Microsoft::WRL::ComPtr;
@@ -56,6 +57,7 @@ void D3D11Presenter::releaseAll()
 		waitable_ = nullptr;
 	}
 	swap2_.Reset();
+	last_displayed_count_ = 0;
 	swap_.Reset();
 	if (context_) {
 		// ClearState drops the context's own references to the objects released above; Flush then
@@ -410,6 +412,18 @@ void D3D11Presenter::waitForPace(uint32_t timeout_ms)
 {
 	if (waitable_)
 		WaitForSingleObjectEx(waitable_, timeout_ms, FALSE);
+}
+
+bool D3D11Presenter::pollDisplayTime(uint64_t *display_ns)
+{
+	DXGI_FRAME_STATISTICS fs = {};
+	if (!swap_ || FAILED(swap_->GetFrameStatistics(&fs)) || fs.SyncQPCTime.QuadPart == 0)
+		return false;
+	if (fs.PresentCount == last_displayed_count_)
+		return false;
+	last_displayed_count_ = fs.PresentCount;
+	*display_ns = QpcToNs(fs.SyncQPCTime.QuadPart);
+	return true;
 }
 
 bool D3D11Presenter::readPixel(uint32_t x, uint32_t y, uint8_t bgra[4])

@@ -416,6 +416,11 @@ void OutputStage::run()
 				first_present_ns_ = now;
 			// A failed present usually means the graphics device was reset or removed: rebuild.
 			noteResult(ok, "Could not present the picture (the graphics device may have been reset).");
+			uint64_t display_ns = 0;
+			if (ok && presenter_->pollDisplayTime(&display_ns)) {
+				std::lock_guard<std::mutex> lock(stats_mutex_);
+				stats_.onDisplayed(display_ns);
+			}
 			if (ok) {
 				logged_error_.clear();
 			} else {

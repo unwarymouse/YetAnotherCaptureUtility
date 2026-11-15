@@ -27,6 +27,7 @@ public:
 	std::string frameGenerationError() const override { return fg_error_; }
 	uint32_t displayFrames() const override { return display_frames_; }
 	void waitForPace(uint32_t timeout_ms) override;
+	bool pollDisplayTime(uint64_t *display_ns) override;
 	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }
 	const char *apiName() const override { return "Direct3D 11"; }
 
@@ -50,6 +51,7 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
 	Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_;
 	Microsoft::WRL::ComPtr<IDXGISwapChain2> swap2_;
+	UINT last_displayed_count_ = 0; // PresentCount of the last reported display time
 	HANDLE waitable_ = nullptr; // owned: closed in releaseAll
 	void setupPacing();         // latency 1 and the waitable handle; after creating or resizing the swap chain
 	Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target_;

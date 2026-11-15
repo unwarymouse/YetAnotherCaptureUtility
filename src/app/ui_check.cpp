@@ -132,13 +132,15 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Line(QStringLiteral("menus: %1").arg(window.menuTitles().join(", ")));
 	Line(QStringLiteral("status: %1").arg(status.join(" | ")));
 	Line(QStringLiteral("%1 seconds: %2 handed off, %3 presented, %4 dropped, jitter %5 ms, delay %6 ms, "
-			    "frame tap: %7 skipped, %8 late")
+			    "display jitter %7 ms, display interval %8 ms, frame tap: %9 skipped, %10 late")
 		     .arg(options.seconds)
 		     .arg(handoffs)
 		     .arg(presented)
 		     .arg(dropped)
 		     .arg(after.jitter_ms, 0, 'f', 2)
 		     .arg(after.delay_ms, 0, 'f', 2)
+		     .arg(after.display_jitter_ms, 0, 'f', 2)
+		     .arg(after.display_interval_ms, 0, 'f', 2)
 		     .arg(tap_skipped)
 		     .arg(tap_late));
 	Line(check::LossLine(QStringLiteral(" in the %1 seconds").arg(options.seconds), handoffs, presented, stage_dropped,

@@ -38,11 +38,14 @@ void CheckFrameGeneration(MainWindow &window)
 		RunFor(500);
 		return;
 	}
-	Line(QStringLiteral("frame generation: %1 generated, %2 presented in 3 s, generator %3 ms, added delay %4 ms")
+	Line(QStringLiteral("frame generation: %1 generated, %2 presented in 3 s, generator %3 ms, added delay %4 ms, "
+			    "display jitter %5 ms, display interval %6 ms")
 		     .arg(after.generated - before.generated)
 		     .arg(after.presented - before.presented)
 		     .arg(after.generate_ms, 0, 'f', 2)
-		     .arg(after.added_delay_ms, 0, 'f', 2));
+		     .arg(after.added_delay_ms, 0, 'f', 2)
+		     .arg(after.display_jitter_ms, 0, 'f', 2)
+		     .arg(after.display_interval_ms, 0, 'f', 2));
 	Check(after.generated > before.generated + 30, "frame generation presented in-between frames (more than 30 in 3 s)");
 	Check(status.size() == 6 && status[2] == QStringLiteral("Frame gen: x2"), "the frame generation field reads \"Frame gen: x2\"");
 	Check(after.presented > before.presented + 30, "the real frames kept flowing with frame generation on");

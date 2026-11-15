@@ -180,6 +180,52 @@ TEST(stats_a_real_frame_without_a_generated_one_adds_no_delay_sample)
 	CHECK_NEAR(s.delay_ms, 5.0, 0.001);
 }
 
+TEST(display_figures_are_zero_without_display_times)
+{
+	FrameStats stats;
+	const StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.display_jitter_ms, 0.0);
+	CHECK_EQ(s.display_interval_ms, 0.0);
+}
+
+TEST(display_intervals_of_even_frames_have_no_jitter)
+{
+	FrameStats stats;
+	uint64_t t = 5'000'000'000ull;
+	for (int i = 0; i < 40; ++i) {
+		stats.onDisplayed(t);
+		t += 16'666'667ull;
+	}
+	const StatsSnapshot s = stats.snapshot(t);
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001);
+	CHECK_NEAR(s.display_jitter_ms, 0.0, 0.001);
+}
+
+TEST(display_jitter_is_the_spread_of_uneven_display_intervals)
+{
+	FrameStats stats;
+	uint64_t t = 5'000'000'000ull;
+	for (int i = 0; i < 41; ++i) { // 40 intervals, 10 ms and 23.33 ms alternate: the mean stays 16.67
+		stats.onDisplayed(t);
+		t += (i % 2) ? 23'333'333ull : 10'000'000ull;
+	}
+	const StatsSnapshot s = stats.snapshot(t);
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.01);
+	CHECK_NEAR(s.display_jitter_ms, 6.666667, 0.05);
+}
+
+TEST(display_times_that_are_not_increasing_are_ignored)
+{
+	FrameStats stats;
+	stats.onDisplayed(5'000'000'000ull);
+	stats.onDisplayed(5'000'000'000ull); // same time again
+	stats.onDisplayed(4'000'000'000ull); // earlier
+	stats.onDisplayed(5'016'666'667ull);
+	stats.onDisplayed(5'033'333'334ull);
+	const StatsSnapshot s = stats.snapshot(6'000'000'000ull);
+	CHECK_NEAR(s.display_interval_ms, 16.666667, 0.001);
+}
+
 TEST(stats_a_generated_frame_far_before_the_real_one_is_not_one_group)
 {
 	FrameStats stats;

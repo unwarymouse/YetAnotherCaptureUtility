@@ -55,6 +55,19 @@ void FrameStats::onDropped(uint64_t count)
 	dropped_ += count;
 }
 
+void FrameStats::onDisplayed(uint64_t display_ns)
+{
+	if (displayed_count_) {
+		const std::size_t last = (displayed_next_ + kWindow - 1) % kWindow;
+		if (display_ns <= displayed_[last])
+			return;
+	}
+	displayed_[displayed_next_] = display_ns;
+	displayed_next_ = (displayed_next_ + 1) % kWindow;
+	if (displayed_count_ < kWindow)
+		++displayed_count_;
+}
+
 StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 {
 	StatsSnapshot s;
@@ -63,6 +76,21 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.generated = generated_;
 	s.added_delay_ms = added_.mean();
 	s.generate_ms = generate_.mean();
+	if (displayed_count_ >= 2) {
+		const std::size_t first = (displayed_next_ + kWindow - displayed_count_) % kWindow;
+		double sum = 0.0, sq = 0.0;
+		for (std::size_t i = 1; i < displayed_count_; ++i) {
+			const double ms = (double)(displayed_[(first + i) % kWindow] - displayed_[(first + i - 1) % kWindow]) / 1e6;
+			sum += ms;
+			sq += ms * ms;
+		}
+		const double n = (double)(displayed_count_ - 1);
+		s.display_interval_ms = sum / n;
+		if (displayed_count_ >= 3) {
+			const double variance = sq / n - s.display_interval_ms * s.display_interval_ms;
+			s.display_jitter_ms = variance > 0.0 ? std::sqrt(variance) : 0.0;
+		}
+	}
 	if (!count_)
 		return s;
 
