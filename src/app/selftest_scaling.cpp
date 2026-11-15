@@ -207,6 +207,58 @@ float4 ps(VSOut i) : SV_Target { return float4(tex.Sample(smp, clamp(i.uv, uv_mi
 		return readBack(out);
 	}
 
+	// Draws with each of `filters` in turn at `area` (keep-aspect on), one right after the other: nothing is read back
+	// or waited for in between, so the draws' timing queries are still pending when the next draw begins. The shaders
+	// are built first, so that no draw waits for a compile.
+	bool drawInARow(const std::vector<ScalingFilter> &filters, Size area, std::string *error)
+	{
+		std::vector<ScalingPlan> plans;
+		for (const ScalingFilter f : filters) {
+			plans.push_back(PlanScaling(Size{kPatternW, kPatternH}, Crop{}, area, true, Choice(f)));
+			std::string text;
+			if (!chain_.prepare(plans.back().used, &text)) {
+				*error = text;
+				return false;
+			}
+		}
+		if (!makeTarget(area)) {
+			*error = "the bench target could not be made";
+			return false;
+		}
+		ScalingFilter old_filter = ScalingFilter::Bilinear;
+		double old_ms = 0.0;
+		while (chain_.takeGpuTime(&old_filter, &old_ms)) {
+		} // times of earlier draws are not wanted
+		for (const ScalingPlan &plan : plans) {
+			std::string text;
+			if (!chain_.draw(frame_view_.Get(), Size{kPatternW, kPatternH}, plan, target_view_.Get(), &text)) {
+				*error = text;
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// The filter of the newest graphics-card time that comes back within a second, waiting until it is `last`'s.
+	// False when no time came back.
+	bool newestTimedFilter(ScalingFilter last, ScalingFilter *newest)
+	{
+		bool any = false;
+		context_->Flush();
+		for (int i = 0; i < 500; ++i) {
+			double ms = 0.0;
+			ScalingFilter filter = ScalingFilter::Bilinear;
+			while (chain_.takeGpuTime(&filter, &ms)) {
+				*newest = filter;
+				any = true;
+			}
+			if (any && *newest == last)
+				break;
+			Sleep(2);
+		}
+		return any;
+	}
+
 	// The newest graphics-card time of the chain, waiting up to a second for it.
 	bool timeOf(ScalingFilter *filter, double *ms)
 	{
@@ -412,7 +464,8 @@ int MaxDifference(const Picture &picture, const std::vector<uint8_t> &reference,
 }
 
 // Lanczos against the processor's reference: enlarged, shrunk by 2 (kernel twice as wide), shrunk by 5 (kernel at
-// its limit of 4), and at 300 % with the edges cut off. At most 2 of 255 per channel apart.
+// its limit of 4), at 300 % with the edges cut off, and shrunk with a crop (so that the edges of the readable part
+// are used). At most 2 of 255 per channel apart.
 void CheckLanczos(Bench &bench)
 {
 	struct Case {
@@ -420,16 +473,19 @@ void CheckLanczos(Bench &bench)
 		ScaleMode mode;
 		int percent;
 		const char *label;
+		Crop crop;
 	};
-	const Case cases[] = {{{1280, 720}, ScaleMode::Fit, 100, "1280x720"},
-			      {{320, 180}, ScaleMode::Fit, 100, "320x180"},
-			      {{128, 72}, ScaleMode::Fit, 100, "128x72"},
-			      {{640, 360}, ScaleMode::Custom, 300, "300 % in 640x360"}};
+	const Case cases[] = {{{1280, 720}, ScaleMode::Fit, 100, "1280x720", Crop{}},
+			      {{320, 180}, ScaleMode::Fit, 100, "320x180", Crop{}},
+			      {{128, 72}, ScaleMode::Fit, 100, "128x72", Crop{}},
+			      {{640, 360}, ScaleMode::Custom, 300, "300 % in 640x360", Crop{}},
+			      {{320, 180}, ScaleMode::Fit, 100, "320x180 with a crop (left 60, top 20, right 80, bottom 40)",
+			       Crop{60, 20, 80, 40}}};
 	for (const Case &c : cases) {
 		Picture picture;
 		ScalingPlan plan;
 		std::string error;
-		const bool drawn = bench.draw(Choice(ScalingFilter::Lanczos, c.mode, c.percent), c.area, &picture, &plan, &error);
+		const bool drawn = bench.draw(Choice(ScalingFilter::Lanczos, c.mode, c.percent), c.area, &picture, &plan, &error, c.crop);
 		if (!drawn)
 			Line(std::string("bench Lanczos ") + c.label + ": " + error);
 		const int worst = drawn && plan.passes.size() == 2 ? MaxDifference(picture, LanczosReference(bench.pattern(), kPatternW, plan), plan.visible) : 256;
@@ -473,6 +529,25 @@ void CheckFallbackEqualsLanczos(Bench &bench, ScalingFilter filter)
 			      FilterInfo(filter).name, c.label);
 		Check(drawn && plan.used == ScalingFilter::Lanczos && plan.fell_back && differ == 0, line);
 	}
+}
+
+// The timing slots take turns: four draws in a row, each with another filter, are all timed (a draw whose slot is
+// still pending would be left untimed), so the newest time that comes back is the fourth draw's.
+void CheckTimingSlots(Bench &bench)
+{
+	const std::vector<ScalingFilter> filters = {ScalingFilter::Nearest, ScalingFilter::SharpBilinear, ScalingFilter::Bilinear,
+						    ScalingFilter::Lanczos};
+	std::string error;
+	const bool drawn = bench.drawInARow(filters, Size{1280, 720}, &error);
+	if (!drawn)
+		Line("bench timing slots: " + error);
+	ScalingFilter timed = ScalingFilter::Bilinear;
+	const bool came_back = drawn && bench.newestTimedFilter(filters.back(), &timed);
+	char line[256];
+	std::snprintf(line, sizeof(line), "bench timing slots: after 4 draws in a row (%s last) the newest graphics-card time is of %s",
+		      FilterInfo(filters.back()).name, came_back ? FilterInfo(timed).name : "(none)");
+	Line(line);
+	Check(came_back && timed == filters.back(), "the timing slots take turns: the fourth of four draws in a row is timed");
 }
 
 void CheckBench(Bench &bench)
@@ -616,6 +691,7 @@ void CheckBench(Bench &bench)
 
 	CheckLanczos(bench);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Integer);
+	CheckTimingSlots(bench);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and
@@ -625,6 +701,7 @@ void CheckOnStage(OutputStage &stage, ScalingFilter filter, Size area)
 {
 	ScalingChoice choice = Choice(filter);
 	choice.sharpness = std::max(0, FilterInfo(filter).default_sharpness);
+	const uint64_t presented_before = stage.stats().presented;
 	stage.setScaling(choice);
 	stage.resize((uint32_t)area.w, (uint32_t)area.h);
 	PumpFor(500);
@@ -651,6 +728,13 @@ void CheckOnStage(OutputStage &stage, ScalingFilter filter, Size area)
 	Check(captured && !IsBlack(picture.at(x, y)), at + ": the presented picture is not blank where the plan draws");
 	Check(s.scaling_filter == plan.used, at + ": the filter in use is the planned one");
 	Check(s.scaling_timed > 0 && s.scaling_ms <= 8.0, at + ": at most 8 ms of graphics-card time per present");
+	// The window's presents are the real frames presented since the filter was chosen (the stage keeps no count of the
+	// few redraws a resize adds, which are timed as well); the timed ones are those of the filter in use.
+	const uint64_t made = s.presented - presented_before;
+	std::snprintf(line, sizeof(line), "output %s at %dx%d: %llu presents timed of the %llu real frames presented in the window",
+		      name.c_str(), area.w, area.h, (unsigned long long)s.scaling_timed, (unsigned long long)made);
+	Line(line);
+	Check(made > 0 && s.scaling_timed * 2 > made, at + ": more than half of the presents were timed");
 }
 
 } // namespace

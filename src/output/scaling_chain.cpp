@@ -630,6 +630,7 @@ ScalingChain::Timing *ScalingChain::beginTiming(ScalingFilter filter)
 	Timing &t = timing_[timing_next_ % timing_.size()];
 	if (!t.disjoint || t.pending)
 		return nullptr; // the slot's result has not come back yet: this draw is not timed
+	++timing_next_;
 	t.filter = filter;
 	t.serial = ++timing_serial_;
 	context_->Begin(t.disjoint.Get());
