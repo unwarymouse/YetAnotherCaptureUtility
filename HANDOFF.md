@@ -309,8 +309,9 @@ How frames are returned:
     interval 33.33 ms, jitter 4.51 ms on the screen, pickup to screen 26.7 ms, 0 dropped, 38 late
     copies. Always: 3601 presents timed, 0 missed, 16.66 ms, jitter 0.28 ms, pickup to screen 67.9
     ms, generator 1.5 ms. Auto: 3595 timed, 0 missed, 16.68 ms, jitter 0.62 ms, pickup to screen
-    89.3 ms, 1 frame dropped. So the pacing holds on moving video and the delay does not: 41 and 63
-    ms added. How the in-between frames look was not judged (the saved pictures are real frames).
+    89.3 ms, 1 frame dropped. After plan 4's final fixes, Always again: 3597 timed, 2 missed, 16.67
+    ms, jitter 0.39 ms, pickup to screen 80.7 ms. So the pacing holds on moving video and the delay
+    does not: 41 to 63 ms added. How the in-between frames look was not judged (the saved pictures are real frames).
   - Delay, NOT at the spec's target: pickup to screen for real frames was 58.6, 67.6, 68.6 and 81.5
     ms with generation, 26.3 ms without: 32 to 55 ms added (target: at most 33). The state differs
     from run to run and stays: twice the capture rate equals the monitor's rate, so a slot lost once
@@ -479,7 +480,21 @@ In this order; each line names the keys. Have NVDA running.
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
-0. The delay of frame generation (before anything else). Pacing is done (plan 3): on the screen
+Owner's requests of 2026-11-15, to be built first (one plan):
+- Remove the screen reader announcements altogether: the owner said the app does not need TTS
+  support. That is every announcement the window sends ("Picture shown", "Starting the capture...",
+  "VSync off", "Crop off", the device, volume and zoom messages and the rest), View > Announce Status
+  with its F10 shortcut, and the parts of the checks that require them (the recorder in the check
+  harness and every check on an announced text). Stays: the short status bar messages as visible
+  text, keyboard access with the access keys, the names on controls, and the one-time message box
+  about frame generation and VSync. A caveat the user must know is shown once as a message box, not
+  spoken (this is how the VSync notice of plan 4 came about).
+- View > Advanced Status Bar: a toggle that puts more information on the status bar. Candidates,
+  all measured already: the delay from pickup to the screen and the jitter on the screen (needs
+  `OutputStage::setDisplayTiming` on in the viewer while the toggle is on), in-between frames and the
+  generator's time, late copies and skipped frames, the capture format and the monitor's rate, the
+  audio delay in use, VSync and the crop in use.
+0. The delay of frame generation (after the owner's requests above). Pacing is done (plan 3): on the screen
    the frames are one refresh apart, also on a real moving picture (2026-11-15, see Known limits).
    What is left is the delay: a real frame reaches the screen 32 to 63 ms later than without
    generation, the target is 33. Ideas, to be
