@@ -435,6 +435,14 @@ int main()
 	sound_step("setMuted(false)", true, [&] { engine.setMuted(false); });
 	Check(frames_throughout, "frames keep being published through every sound step (at least 5 in 300 ms each)");
 	Check(monitoring_as_expected, "the source is monitored at every unmuted step and not while muted");
+	// The audio delay: libobs's sync offset of the source, in milliseconds.
+	engine.setAudioDelayMs(40);
+	Check(engine.audioDelayMs() == 40, "a source with audio holds the audio delay of 40 ms");
+	engine.setAudioDelayMs(-20);
+	Check(engine.audioDelayMs() == -20, "a negative audio delay (earlier sound) is held too");
+	engine.setAudioDelayMs(5000);
+	Check(engine.audioDelayMs() == 1000, "an audio delay above 1000 ms is clamped to 1000 ms");
+	engine.setAudioDelayMs(0);
 
 	const uint64_t upstream_gaps = tap.loss().upstream_gaps;
 	const uint64_t steady_two_gaps = upstream_gaps - steady_two_start;

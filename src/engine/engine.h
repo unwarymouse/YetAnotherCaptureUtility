@@ -83,6 +83,10 @@ public:
 	void setMonitorDevice(const std::string &name, const std::string &id);
 	void setVolume(int percent); // 0..100
 	void setMuted(bool muted);
+	// Delays the sound by ms (-1000 to 1000; negative plays it earlier): libobs's sync offset of the
+	// source. Remembered, and applied to the current and every later source.
+	void setAudioDelayMs(int ms);
+	int audioDelayMs() const; // what libobs holds for the current source; the remembered value without one
 	// True when the current source has audio and monitoring is switched on for it: after
 	// setMuted(false), false after setMuted(true). This is libobs's flag, which is set even when
 	// libobs could not create the monitor (for example on a device that failed to open); it does not

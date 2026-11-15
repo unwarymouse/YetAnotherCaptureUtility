@@ -114,6 +114,7 @@ struct Engine::Impl {
 	uint32_t canvas_h = 1080;
 	int volume = 100;
 	bool muted = false;
+	int audio_delay_ms = 0;
 	bool video_failed = false; // the canvas could neither be changed nor restored
 	FrameTap tap;
 
@@ -128,6 +129,7 @@ struct Engine::Impl {
 			return;
 		obs_source_set_audio_mixers(source, 0); // sound device only, no output mix
 		obs_source_set_volume(source, (float)volume / 100.0f);
+		obs_source_set_sync_offset(source, (int64_t)audio_delay_ms * 1'000'000); // nanoseconds
 		// The monitor ignores the source's mute flag, so mute switches monitoring off.
 		obs_source_set_monitoring_enabled(source, !muted);
 	}
@@ -406,6 +408,19 @@ void Engine::setMuted(bool muted)
 {
 	d->muted = muted;
 	d->applyAudio();
+}
+
+void Engine::setAudioDelayMs(int ms)
+{
+	d->audio_delay_ms = std::clamp(ms, -1000, 1000);
+	d->applyAudio();
+}
+
+int Engine::audioDelayMs() const
+{
+	if (d->source && (obs_source_get_output_flags(d->source) & OBS_SOURCE_AUDIO))
+		return (int)(obs_source_get_sync_offset(d->source) / 1'000'000);
+	return d->audio_delay_ms;
 }
 
 FrameTap &Engine::tap()
