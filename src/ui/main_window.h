@@ -9,6 +9,7 @@
 #include <memory>
 #include <vector>
 #include "core/frame_stats.h"
+#include "core/framegen.h"
 #include "core/settings.h"
 
 class QAction;
@@ -56,6 +57,8 @@ public:
 	// (false: the default size was used).
 	bool firstStartChoiceRan() const { return first_start_choice_ran_; }
 	bool saveFailureShown() const { return save_failure_shown_; }
+	bool frameGenerationActive() const;
+	QString frameGenerationError() const;
 	bool savedGeometryApplied() const { return geometry_restored_; }
 	// Checks: the size of the source picture (0x0 before the first frames), and a copy of the next new
 	// frame as presented (see OutputStage::captureFrame). False when the output did not start.
@@ -85,6 +88,13 @@ private:
 	void applyDefaultGeometry(QScreen *screen);
 	void moveToScreen(QScreen *target, const QRect &saved_frame);
 	bool showOnPreferredDisplay();
+	void updateFrameGeneration(); // decides, from the mode and the two rates, whether frames are generated; label and audio delay
+	void applyAudioDelay(bool force);
+	QString frameGenerationText() const;
+	bool frame_gen_wanted_ = false;   // what the output stage was last asked
+	bool frame_gen_failed_ = false;   // the generator could not run: no new attempt until the mode is changed
+	int applied_audio_delay_ms_ = 0;  // what the engine was last given: the automatic part plus the Sync Offset
+	bool audio_delay_has_auto_ = false; // that value included the delay frame generation adds
 	void startCapture();
 	void createCapture(); // the source for the current settings; the first-start choice when none
 	void updateCaptureField(bool flowing);

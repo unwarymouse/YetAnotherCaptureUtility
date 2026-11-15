@@ -22,6 +22,7 @@
 #include <QUrl>
 #include <QWindow>
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 #include "app/capture_choice.h"
 #include "core/capture_defaults.h"
@@ -35,6 +36,7 @@
 #include "output/d3d11_presenter.h"
 #include "output/output_stage.h"
 #include "ui/device_dialog.h"
+#include "ui/sync_offset_dialog.h"
 #include "ui/theme.h"
 #include "ui/video_widget.h"
 
@@ -175,6 +177,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	applySoundDevice();
 	engine_.setVolume(settings_.volume_percent);
 	engine_.setMuted(settings_.muted);
+	engine_.setAudioDelayMs(settings_.audio_sync_offset_ms);
+	applied_audio_delay_ms_ = settings_.audio_sync_offset_ms;
 
 	save_timer_.setSingleShot(true);
 	save_timer_.setInterval(500);
@@ -184,6 +188,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	poll_timer_.start();
 
 	startCapture();
+	updateFrameGeneration();
 	if (settings_.always_on_top)
 		setAlwaysOnTop(true);
 	// Writes the file soon after the start: a migration or a first start creates yavcu.ini at once, and a
@@ -294,6 +299,31 @@ void MainWindow::buildMenus()
 		});
 	}
 
+	QMenu *framegen_menu = view->addMenu(tr("Frame &Generation"));
+	framegen_menu->setObjectName(QStringLiteral("frameGen"));
+	QActionGroup *framegen_group = new QActionGroup(framegen_menu);
+	framegen_group->setExclusive(true);
+	const QString framegen_names[3] = {tr("&Off"), tr("&Auto (x2 when the capture is at most half the monitor rate)"),
+					   tr("Always &x2")};
+	const FrameGenMode framegen_modes[3] = {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always};
+	for (int i = 0; i < 3; ++i) {
+		QAction *choice = framegen_menu->addAction(framegen_names[i]);
+		choice->setObjectName(QStringLiteral("frameGen%1").arg(i));
+		choice->setCheckable(true);
+		framegen_group->addAction(choice);
+		choice->setChecked(settings_.framegen_mode == framegen_modes[i]);
+		const FrameGenMode mode = framegen_modes[i];
+		connect(choice, &QAction::triggered, this, [this, mode] {
+			settings_.framegen_mode = mode;
+			frame_gen_failed_ = false; // a changed mode is a new attempt
+			updateFrameGeneration();
+			feedback(mode == FrameGenMode::Off ? tr("Frame generation off")
+				 : mode == FrameGenMode::Auto  ? tr("Frame generation automatic")
+							       : tr("Frame generation always x2"));
+			scheduleSave();
+		});
+	}
+
 	// F10 is taken from the menu bar on purpose; Alt still reaches the menu bar.
 	QAction *announce_status = view->addAction(tr("&Announce Status"));
 	announce_status->setObjectName(QStringLiteral("announceStatus"));
@@ -323,6 +353,19 @@ void MainWindow::buildMenus()
 		settings_.muted = on;
 		engine_.setMuted(on);
 		feedback(on ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent));
+		scheduleSave();
+	});
+
+	audio->addSeparator();
+	QAction *sync_offset = audio->addAction(tr("Sync &Offset..."));
+	sync_offset->setObjectName(QStringLiteral("syncOffset"));
+	connect(sync_offset, &QAction::triggered, this, [this] {
+		SyncOffsetDialog dialog(settings_.audio_sync_offset_ms, this);
+		if (dialog.exec() != QDialog::Accepted || dialog.offsetMs() == settings_.audio_sync_offset_ms)
+			return;
+		settings_.audio_sync_offset_ms = dialog.offsetMs();
+		applyAudioDelay(true);
+		feedback(tr("Sync offset %1 ms").arg(settings_.audio_sync_offset_ms));
 		scheduleSave();
 	});
 
@@ -424,6 +467,78 @@ bool MainWindow::showOnPreferredDisplay()
 	if (target != screen())
 		moveToScreen(target, frameGeometry());
 	return true;
+}
+
+bool MainWindow::frameGenerationActive() const
+{
+	return stage_ && stage_->frameGenerationActive();
+}
+
+QString MainWindow::frameGenerationError() const
+{
+	return stage_ ? QString::fromStdString(stage_->frameGenerationError()) : QString();
+}
+
+// The text of the status bar's frame generation field.
+QString MainWindow::frameGenerationText() const
+{
+	if (frame_gen_failed_)
+		return QStringLiteral("Frame gen: failed");
+	if (frame_gen_wanted_)
+		return stage_ && stage_->frameGenerationActive() ? QStringLiteral("Frame gen: x2")
+								 : QStringLiteral("Frame gen: starting");
+	return settings_.framegen_mode == FrameGenMode::Auto ? QStringLiteral("Frame gen: auto (idle)")
+							     : QStringLiteral("Frame gen: off");
+}
+
+// Called at every poll and when the mode changes: asks the output stage for generation when the mode and
+// the two rates say so (the capture rate from the capture timestamps, the monitor rate of the screen the
+// window is on), tells the owner once when it could not start, and keeps the field and the audio delay
+// in step.
+void MainWindow::updateFrameGeneration()
+{
+	if (!stage_ || !stage_ok_)
+		return;
+	const uint64_t interval_ns = stage_->captureIntervalNs();
+	const double capture_fps = interval_ns ? 1e9 / (double)interval_ns : 0.0;
+	const QScreen *current = screen();
+	const double monitor_hz = current ? current->refreshRate() : 0.0;
+	const bool want = !frame_gen_failed_ && FrameGenActive(settings_.framegen_mode, capture_fps, monitor_hz);
+	if (want != frame_gen_wanted_) {
+		frame_gen_wanted_ = want;
+		stage_->setFrameGeneration(want);
+	}
+	// A generator that could not start (no AMD driver) or stopped: say it once and stop trying until the
+	// mode is changed; the picture keeps showing without it, and the saved setting stays.
+	const QString error = QString::fromStdString(stage_->frameGenerationError());
+	if (frame_gen_wanted_ && !error.isEmpty()) {
+		frame_gen_failed_ = true;
+		frame_gen_wanted_ = false;
+		stage_->setFrameGeneration(false);
+		feedback(tr("Frame generation could not run: %1").arg(error));
+	}
+	framegen_label_->setText(frameGenerationText());
+	applyAudioDelay(false);
+}
+
+// The sound's delay: the delay frame generation adds to the picture (measured: how long a real frame waits
+// behind its in-between frame), plus the owner's Sync Offset. Changed in steps of at least 3 ms, so the
+// sound is not touched for jitter; `force` applies any change (a mode or offset change).
+void MainWindow::applyAudioDelay(bool force)
+{
+	const bool generating = frame_gen_wanted_ && stage_ && stage_->frameGenerationActive();
+	const int automatic = generating ? qRound(stage_->stats().added_delay_ms) : 0;
+	const int total = std::clamp(automatic + settings_.audio_sync_offset_ms, -1000, 1000);
+	// Apply when generation just started or stopped, when forced (a changed Sync Offset), or when the
+	// value moved by 3 ms or more.
+	const bool changed_state = generating != audio_delay_has_auto_;
+	if (total == applied_audio_delay_ms_ && !changed_state)
+		return;
+	if (!force && !changed_state && std::abs(total - applied_audio_delay_ms_) < 3)
+		return;
+	audio_delay_has_auto_ = generating;
+	applied_audio_delay_ms_ = total;
+	engine_.setAudioDelayMs(total);
 }
 
 void MainWindow::startCapture()
@@ -649,6 +764,7 @@ void MainWindow::poll()
 	api_label_->setText(QString::fromLatin1(stage_->apiName()));
 	delay_label_->setText(QStringLiteral("Delay %1 ms").arg(s.delay_ms, 0, 'f', 1));
 	dropped_label_->setText(QStringLiteral("Dropped %1").arg(dropped));
+	updateFrameGeneration();
 }
 
 void MainWindow::showPicture(bool picture, const QString &message)
