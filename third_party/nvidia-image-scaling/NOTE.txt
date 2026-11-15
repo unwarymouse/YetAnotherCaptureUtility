@@ -1,0 +1,10 @@
+Taken from: https://github.com/NVIDIAGameWorks/NVIDIAImageScaling
+Commit: 35e13ba316c98eeecf16f37eae70ce88019911f6
+Fetched: 2026-11-15 by scripts\fetch-scaling-shaders.ps1 -Set nis
+Files (path in the repository -> name here, SHA-256 as downloaded):
+  NIS/NIS_Scaler.h -> NIS_Scaler.h  sha256 2d3bd5b45d6a0c4169fe36dfe349e7ff5a099dff6fb6876f8a3286489f74d3bf
+  NIS/NIS_Config.h -> NIS_Config.h  sha256 f33c5dd82bb63f3c1cc7cefd86690053de0bd3fe0e730463a5e63e90e7778754
+  NIS/NIS_Main.hlsl -> NIS_Main.hlsl  sha256 46402103801007b402aeeb8481d60b1bda37799bf68b543b32daea65f255f301
+  licence.txt -> licence.txt  sha256 62207f1c0fae72800ea7d28ee108e7dbeb852dde20b00c70fc7b0d235e19e46d
+Licence: MIT. Each file keeps its own notice. Compatible with YAVCU's GPL-2.0-or-later.
+Changes: none. NIS_Main.hlsl and NIS_Scaler.h are compiled at run time (the scaler, a compute shader) from copies built into yavcu.exe; NIS_Config.h is compiled into yavcu.exe (the constants and the coefficient tables).

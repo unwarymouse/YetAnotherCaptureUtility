@@ -35,10 +35,10 @@ constexpr int kBarW = 40;
 // the task that builds it; Integer shrinks through Lanczos.
 const std::vector<ScalingFilter> kEnlarge = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
 					     ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
-					     ScalingFilter::Fsr1};
+					     ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr};
 const std::vector<ScalingFilter> kShrink = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
 					    ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
-					    ScalingFilter::Fsr1};
+					    ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr};
 
 ScalingChoice Choice(ScalingFilter filter, ScaleMode mode = ScaleMode::Fit, int percent = 100, int sharpness = 0)
 {
@@ -605,14 +605,30 @@ void CheckCutOffEqualsWhole(Bench &bench, ScalingFilter filter, int percent, int
 			    whole_plan.target.w == cut_plan.target.w && whole_plan.target.h == cut_plan.target.h &&
 			    whole_plan.visible == whole_plan.target && v.x + dx >= 0 && v.y + dy >= 0 &&
 			    v.x + v.w + dx <= (int)whole.width && v.y + v.h + dy <= (int)whole.height;
+	// The whole picture must show something: two black pictures must not pass as equal.
+	bool whole_has_content = false;
+	if (drawn && whole_plan.target.w > 0 && whole_plan.target.h > 0 && whole_plan.target.x >= 0 && whole_plan.target.y >= 0 &&
+	    whole_plan.target.x + whole_plan.target.w <= (int)whole.width && whole_plan.target.y + whole_plan.target.h <= (int)whole.height) {
+		const uint8_t *first = whole.at((uint32_t)whole_plan.target.x, (uint32_t)whole_plan.target.y);
+		for (int y = whole_plan.target.y; y < whole_plan.target.y + whole_plan.target.h && !whole_has_content; ++y)
+			for (int x = whole_plan.target.x; x < whole_plan.target.x + whole_plan.target.w; ++x)
+				if (std::memcmp(whole.at((uint32_t)x, (uint32_t)y), first, 4) != 0) {
+					whole_has_content = true;
+					break;
+				}
+	}
 	int largest = 0, at_x = 0, at_y = 0, at_channel = 0;
+	size_t over = 0; // the pixels where any channel differs by more than the tolerance
 	if (placed)
 		for (int y = v.y; y < v.y + v.h; ++y)
 			for (int x = v.x; x < v.x + v.w; ++x) {
 				const uint8_t *a = cut.at((uint32_t)x, (uint32_t)y);
 				const uint8_t *b = whole.at((uint32_t)(x + dx), (uint32_t)(y + dy));
+				bool pixel_over = false;
 				for (int c = 0; c < 4; ++c) {
 					const int d = std::abs((int)a[c] - (int)b[c]);
+					if (d > tolerance)
+						pixel_over = true;
 					if (d > largest) {
 						largest = d;
 						at_x = x;
@@ -620,24 +636,53 @@ void CheckCutOffEqualsWhole(Bench &bench, ScalingFilter filter, int percent, int
 						at_channel = c;
 					}
 				}
+				if (pixel_over)
+					++over;
 			}
 	char line[512];
 	std::snprintf(line, sizeof(line),
-		      "bench: %s with cut-off edges equals the same part of the whole picture (largest difference %d of 255)", name.c_str(),
-		      largest);
+		      "bench: %s with cut-off edges equals the same part of the whole picture (largest difference %d of 255)%s", name.c_str(),
+		      largest, judged ? "" : " (not judged)");
 	Line(line);
+	char place[64];
+	if (largest == 0)
+		std::snprintf(place, sizeof(place), "none");
+	else
+		std::snprintf(place, sizeof(place), "cut pixel (%d,%d), channel %s", at_x, at_y,
+			      at_channel == 0 ? "B" : at_channel == 1 ? "G" : at_channel == 2 ? "R" : "A");
 	std::snprintf(line, sizeof(line),
-		      "bench %s cut-off edges at %d %%: target %dx%d at (%d,%d) cut to %dx%d, whole picture %ux%u with the target at (%d,%d); largest difference at cut pixel (%d,%d), channel %s%s",
+		      "bench %s cut-off edges at %d %%: target %dx%d at (%d,%d) cut to %dx%d, whole picture %ux%u with the target at (%d,%d); largest difference at %s; %zu pixels differ by more than %d%s",
 		      name.c_str(), percent, cut_plan.target.w, cut_plan.target.h, cut_plan.target.x, cut_plan.target.y,
-		      cut_plan.visible.w, cut_plan.visible.h, whole.width, whole.height, whole_plan.target.x, whole_plan.target.y, at_x, at_y,
-		      at_channel == 0 ? "B" : at_channel == 1 ? "G" : at_channel == 2 ? "R" : "A", judged ? "" : " (not judged)");
+		      cut_plan.visible.w, cut_plan.visible.h, whole.width, whole.height, whole_plan.target.x, whole_plan.target.y, place,
+		      over, tolerance, judged ? "" : " (not judged)");
 	Line(line);
 	if (!judged)
 		return;
 	Check(placed, name + " with cut-off edges: the target is the cropped frame at the factor, whole in the large area, cut on all sides in the small one");
+	Check(whole_has_content, name + " with cut-off edges: the whole picture is not blank (its target holds at least two different pixel values)");
 	std::snprintf(line, sizeof(line), "%s with cut-off edges at %d %% equals the same part of the whole picture (largest difference %d of 255, at most %d)",
 		      name.c_str(), percent, largest, tolerance);
-	Check(placed && largest <= tolerance, line);
+	Check(placed && whole_has_content && largest <= tolerance, line);
+}
+
+// NVIDIA Image Scaling at three times (beyond the SDK's documented 1x to 2x, see the plan's decisions): a picture of
+// the planned size that is not blank and differs from Bilinear's.
+void CheckNisBeyondTwice(Bench &bench)
+{
+	Picture nis, bilinear;
+	ScalingPlan plan;
+	std::string error;
+	const bool drawn = bench.draw(Choice(ScalingFilter::Nis, ScaleMode::Fit, 100, kDefaultSharpnessNis), Size{1920, 1080}, &nis, &plan, &error) &&
+			   bench.draw(Choice(ScalingFilter::Bilinear), Size{1920, 1080}, &bilinear, &plan, &error);
+	if (!drawn)
+		Line("bench NVIDIA Image Scaling 1920x1080: " + error);
+	const size_t differ = drawn ? CountDifferent(nis, bilinear) : 0;
+	char line[256];
+	std::snprintf(line, sizeof(line), "bench NVIDIA Image Scaling 1920x1080 (3x): %zu bytes differ from Bilinear", differ);
+	Line(line);
+	Check(drawn && nis.width == 1920 && nis.height == 1080 && differ > 0,
+	      "NVIDIA Image Scaling at three times draws a picture of the planned size that differs from Bilinear");
+	ExpectNotBlack(nis, 960, 270, "NVIDIA Image Scaling 3x, the centre of the upper half");
 }
 
 void CheckBench(Bench &bench)
@@ -786,12 +831,32 @@ void CheckBench(Bench &bench)
 	CheckSharpness(bench, ScalingFilter::Fsr1);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Fsr1);
 	// 400 % has a scale of 1/4: positions and offsets are exact in single precision, so any difference is a fault
-	// of the offset, the margin or the clamping. At 300 % (a scale of 1/3) EASU's result at the bar's corner
-	// differs by float rounding of the positions alone (printed, not judged); Bilinear + CAS is exact at both.
+	// of the offset, the margin or the clamping, but the cut offsets divide to whole source pixels. 350 % (a scale
+	// of 2/7) gives fractional offsets and no output pixel on a texel boundary. At 300 % (a scale of 1/3) a third of
+	// the output pixels sit exactly on a texel boundary; EASU's result at the bar's corner differs there, which is
+	// attributed to the rounding of positions on those boundaries (EASU clamps its result to the nearest four
+	// texels, and which four are nearest flips at a boundary); this was not isolated, so 300 % is printed, not
+	// judged. Bilinear + CAS is exact at all three.
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Fsr1, 400, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Fsr1, 350, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::BilinearCas, 400, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::BilinearCas, 350, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::BilinearCas, 300, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Fsr1, 300, 1, false);
+	CheckSharpness(bench, ScalingFilter::Nis);
+	CheckSharpness(bench, ScalingFilter::Sgsr);
+	CheckNisBeyondTwice(bench);
+	CheckFallbackEqualsLanczos(bench, ScalingFilter::Nis);
+	CheckFallbackEqualsLanczos(bench, ScalingFilter::Sgsr);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Sgsr, 400, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Sgsr, 350, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Sgsr, 300, 1, false);
+	// NVIDIA Image Scaling starts its input from whole source pixels at cut-off edges (decision 14 of the plan), up to
+	// half a source pixel of offset: the figures are printed and not judged.
+	Line("bench NVIDIA Image Scaling cut-off edges (not judged: NIS starts from whole source pixels at cut-off edges):");
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Nis, 400, 1, false);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Nis, 350, 1, false);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Nis, 300, 1, false);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and

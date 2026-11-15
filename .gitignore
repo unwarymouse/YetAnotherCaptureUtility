@@ -12,5 +12,8 @@ CMakeUserPresets.json
 /third_party/amf/
 /third_party/nvof/
 
+# A download of the fetch scripts that did not finish
+*.download
+
 # Session tooling
 /.superpowers/

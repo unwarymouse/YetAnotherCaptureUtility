@@ -43,6 +43,7 @@ add_library(yavcu_output STATIC
   output/amf_frc.h output/amf_frc.cpp)
 target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 dxgi d3dcompiler)
 target_include_directories(yavcu_output PRIVATE "${AMF_ROOT}")
+target_include_directories(yavcu_output PRIVATE "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling")
 yavcu_common(yavcu_output)
 
 # The third-party shader files of the scaling filters, built into yavcu.exe as RCDATA resources (the scaling chain
@@ -52,7 +53,10 @@ set(YAVCU_SCALING_SHADER_FILES
   "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-fsr/ffx_a.h"
   "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-fsr/ffx_fsr1.h"
   "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/ffx_a.h"
-  "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/ffx_cas.h")
+  "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/ffx_cas.h"
+  "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling/NIS_Main.hlsl"
+  "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling/NIS_Scaler.h"
+  "${CMAKE_SOURCE_DIR}/third_party/snapdragon-gsr/sgsr1_mobile.h")
 configure_file(app/scaling_shaders.rc.in "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" PROPERTIES
   OBJECT_DEPENDS "${YAVCU_SCALING_SHADER_FILES}")
@@ -93,4 +97,10 @@ add_custom_command(TARGET yavcu POST_BUILD
           "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-fsr.txt"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/LICENSE.txt"
           "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-cas.txt"
+  VERBATIM)
+add_custom_command(TARGET yavcu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling/licence.txt"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/nvidia-image-scaling.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/snapdragon-gsr/LICENSE"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/snapdragon-gsr.txt"
   VERBATIM)

@@ -6,7 +6,8 @@
 # The fetched files are committed with the program; run this only to add a set or to check one again. A file is
 # downloaded under a temporary name and moved into place only when its hash and licence text are as expected;
 # otherwise the download is deleted, a file already in place is left untouched, and the script stops with exit
-# code 1: the file must not be used, and the owner must be told. Exit code 2: an unknown set.
+# code 1: the file must not be used, and the owner must be told. Exit code 2: an unknown set. When a later file of a
+# set fails, the earlier files of that set are already in place and no NOTE.txt is written.
 param(
     [Parameter(Mandatory = $true)]
     [string]$Set
@@ -36,6 +37,26 @@ $Sets = @{
             @{ Path = 'LICENSE.txt'; Name = 'LICENSE.txt'; Sha256 = 'e008031a95f6f655def9eaf914118531c9e1055b8ea201eb98b9f95f1af9bec4'; Markers = $Mit }
         )
     }
+    'nis' = @{
+        Folder = 'nvidia-image-scaling'; Repository = 'NVIDIAGameWorks/NVIDIAImageScaling'
+        Commit = '35e13ba316c98eeecf16f37eae70ce88019911f6'; Licence = 'MIT'
+        Use = 'NIS_Main.hlsl and NIS_Scaler.h are compiled at run time (the scaler, a compute shader) from copies built into yavcu.exe; NIS_Config.h is compiled into yavcu.exe (the constants and the coefficient tables).'
+        Files = @(
+            @{ Path = 'NIS/NIS_Scaler.h'; Name = 'NIS_Scaler.h'; Sha256 = '2d3bd5b45d6a0c4169fe36dfe349e7ff5a099dff6fb6876f8a3286489f74d3bf'; Markers = @('Permission is hereby granted, free of charge', 'NVIDIA CORPORATION') },
+            @{ Path = 'NIS/NIS_Config.h'; Name = 'NIS_Config.h'; Sha256 = 'f33c5dd82bb63f3c1cc7cefd86690053de0bd3fe0e730463a5e63e90e7778754'; Markers = @('Permission is hereby granted, free of charge', 'NVIDIA CORPORATION') },
+            @{ Path = 'NIS/NIS_Main.hlsl'; Name = 'NIS_Main.hlsl'; Sha256 = '46402103801007b402aeeb8481d60b1bda37799bf68b543b32daea65f255f301'; Markers = @('Permission is hereby granted, free of charge', 'NVIDIA CORPORATION') },
+            @{ Path = 'licence.txt'; Name = 'licence.txt'; Sha256 = '62207f1c0fae72800ea7d28ee108e7dbeb852dde20b00c70fc7b0d235e19e46d'; Markers = @('Permission is hereby granted, free of charge', 'NVIDIA CORPORATION') }
+        )
+    }
+    'sgsr' = @{
+        Folder = 'snapdragon-gsr'; Repository = 'SnapdragonGameStudios/snapdragon-gsr'
+        Commit = 'd926f074bcb9d714e179f1ce0fcb9ee2eeb5074e'; Licence = 'BSD 3-clause'
+        Use = 'sgsr1_mobile.h is compiled at run time (SGSR 1) from a copy built into yavcu.exe; while it is compiled, its line "#define EdgeSharpness 2.0" is served as "#define EdgeSharpness sgsr_edge_sharpness" so that Sharpness... can set it. The file itself is unchanged.'
+        Files = @(
+            @{ Path = 'sgsr/v1/include/hlsl/sgsr1_mobile.h'; Name = 'sgsr1_mobile.h'; Sha256 = 'ada85dc193372b520b4c72b766b2eba57797384eda064b935b815655f080aa34'; Markers = @('SPDX-License-Identifier: BSD-3-Clause', 'Qualcomm Innovation Center') },
+            @{ Path = 'LICENSE'; Name = 'LICENSE'; Sha256 = 'bc496633d3db8c6ca1362216ec382d361b69c7d5518acd6bbfd91503febfb3ef'; Markers = @('Redistribution and use in source and binary forms', 'Qualcomm Innovation Center') }
+        )
+    }
 }
 if (-not $Sets.ContainsKey($Set)) {
     Write-Host "Unknown set '$Set'. Known sets: $(($Sets.Keys | Sort-Object) -join ', ')."
@@ -51,20 +72,24 @@ foreach ($f in $s.Files) {
     $target = Join-Path $dir $f.Name
     $temporary = "$target.download"
     Write-Host "Fetching $url"
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temporary
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $temporary).Hash.ToLower()
-    $text = [IO.File]::ReadAllText($temporary)
-    $problems = @()
-    if ($hash -ne $f.Sha256) { $problems += "its SHA-256 is $hash, expected $($f.Sha256)" }
-    foreach ($m in $f.Markers) {
-        if (-not $text.Contains($m)) { $problems += "the licence text '$m' is missing" }
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temporary
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $temporary).Hash.ToLower()
+        $text = [IO.File]::ReadAllText($temporary)
+        $problems = @()
+        if ($hash -ne $f.Sha256) { $problems += "its SHA-256 is $hash, expected $($f.Sha256)" }
+        foreach ($m in $f.Markers) {
+            if (-not $text.Contains($m)) { $problems += "the licence text '$m' is missing" }
+        }
+        if ($problems.Count) {
+            Write-Host "STOP: $($f.Path): $($problems -join '; '). The download was deleted and must not be used; a file already in place was left as it is. Report this to the owner."
+            exit 1
+        }
+        Move-Item -LiteralPath $temporary -Destination $target -Force
     }
-    if ($problems.Count) {
-        Remove-Item -LiteralPath $temporary -Force
-        Write-Host "STOP: $($f.Path): $($problems -join '; '). The download was deleted and must not be used; a file already in place was left as it is. Report this to the owner."
-        exit 1
+    finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
     }
-    Move-Item -LiteralPath $temporary -Destination $target -Force
     $lines += "  $($f.Path) -> $($f.Name)  sha256 $hash"
 }
 $note = @(

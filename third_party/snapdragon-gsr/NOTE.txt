@@ -1,0 +1,8 @@
+Taken from: https://github.com/SnapdragonGameStudios/snapdragon-gsr
+Commit: d926f074bcb9d714e179f1ce0fcb9ee2eeb5074e
+Fetched: 2026-11-15 by scripts\fetch-scaling-shaders.ps1 -Set sgsr
+Files (path in the repository -> name here, SHA-256 as downloaded):
+  sgsr/v1/include/hlsl/sgsr1_mobile.h -> sgsr1_mobile.h  sha256 ada85dc193372b520b4c72b766b2eba57797384eda064b935b815655f080aa34
+  LICENSE -> LICENSE  sha256 bc496633d3db8c6ca1362216ec382d361b69c7d5518acd6bbfd91503febfb3ef
+Licence: BSD 3-clause. Each file keeps its own notice. Compatible with YAVCU's GPL-2.0-or-later.
+Changes: none. sgsr1_mobile.h is compiled at run time (SGSR 1) from a copy built into yavcu.exe; while it is compiled, its line "#define EdgeSharpness 2.0" is served as "#define EdgeSharpness sgsr_edge_sharpness" so that Sharpness... can set it. The file itself is unchanged.
