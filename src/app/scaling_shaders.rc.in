@@ -1,0 +1,6 @@
+// The third-party shader files of the scaling filters, built into yavcu.exe as RCDATA resources. The scaling chain
+// loads them by these names (src/output/shader_compile.cpp, LoadShaderResource). Configured by src/CMakeLists.txt.
+YAVCU_FSR_FFX_A RCDATA "@YAVCU_ROOT@/third_party/fidelityfx-fsr/ffx_a.h"
+YAVCU_FSR_FFX_FSR1 RCDATA "@YAVCU_ROOT@/third_party/fidelityfx-fsr/ffx_fsr1.h"
+YAVCU_CAS_FFX_A RCDATA "@YAVCU_ROOT@/third_party/fidelityfx-cas/ffx_a.h"
+YAVCU_CAS_FFX_CAS RCDATA "@YAVCU_ROOT@/third_party/fidelityfx-cas/ffx_cas.h"

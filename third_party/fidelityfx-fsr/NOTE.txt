@@ -1,0 +1,9 @@
+Taken from: https://github.com/GPUOpen-Effects/FidelityFX-FSR
+Commit: a21ffb8f6c13233ba336352bdff293894c706575
+Fetched: 2026-11-15 by scripts\fetch-scaling-shaders.ps1 -Set fsr
+Files (path in the repository -> name here, SHA-256 as downloaded):
+  ffx-fsr/ffx_a.h -> ffx_a.h  sha256 f60e2722fcd13989523b9164d776ab382b3692791767f3bf8bb19967f763f3fb
+  ffx-fsr/ffx_fsr1.h -> ffx_fsr1.h  sha256 93c3922362ea7fc99cbcc698ca30c98de4f8c246d1fbb0b09e015ddef38ce3a5
+  license.txt -> license.txt  sha256 db089274ce766da70f5b7d791029c3486f9f9e27c8c79c652689603d3192e802
+Licence: MIT. Each file keeps its own notice. Compatible with YAVCU's GPL-2.0-or-later.
+Changes: none. ffx_a.h and ffx_fsr1.h are compiled at run time (EASU and RCAS of AMD FSR 1) from copies built into yavcu.exe.

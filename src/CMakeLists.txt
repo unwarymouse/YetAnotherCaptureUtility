@@ -45,6 +45,18 @@ target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 dxgi d3dcompi
 target_include_directories(yavcu_output PRIVATE "${AMF_ROOT}")
 yavcu_common(yavcu_output)
 
+# The third-party shader files of the scaling filters, built into yavcu.exe as RCDATA resources (the scaling chain
+# loads them by name). A change of one of these files rebuilds the resources.
+set(YAVCU_ROOT "${CMAKE_SOURCE_DIR}")
+set(YAVCU_SCALING_SHADER_FILES
+  "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-fsr/ffx_a.h"
+  "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-fsr/ffx_fsr1.h"
+  "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/ffx_a.h"
+  "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/ffx_cas.h")
+configure_file(app/scaling_shaders.rc.in "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" PROPERTIES
+  OBJECT_DEPENDS "${YAVCU_SCALING_SHADER_FILES}")
+
 add_executable(yavcu
   app/main.cpp
   app/capture_choice.h app/capture_choice.cpp
@@ -65,7 +77,8 @@ add_executable(yavcu
   ui/device_dialog.h ui/device_dialog.cpp
   ui/sync_offset_dialog.h ui/sync_offset_dialog.cpp
   ui/crop_dialog.h ui/crop_dialog.cpp
-  ui/sharpness_dialog.h ui/sharpness_dialog.cpp ui/scale_factor_dialog.h ui/scale_factor_dialog.cpp)
+  ui/sharpness_dialog.h ui/sharpness_dialog.cpp ui/scale_factor_dialog.h ui/scale_factor_dialog.cpp
+  "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
 target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
 # A GUI program whose entry point is the ordinary main().
@@ -73,3 +86,11 @@ target_link_options(yavcu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 yavcu_common(yavcu)
 set_target_properties(yavcu PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${YAVCU_DIST}/bin/64bit")
+# The licences of the third-party shader code built into yavcu.exe, beside it.
+add_custom_command(TARGET yavcu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${YAVCU_DIST}/bin/64bit/third-party-licences"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-fsr/license.txt"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-fsr.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/LICENSE.txt"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-cas.txt"
+  VERBATIM)

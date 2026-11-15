@@ -34,9 +34,11 @@ constexpr int kBarW = 40;
 // The filters run on the output stage, enlarging (1280x720) and shrinking (320x180). A filter is added to a list in
 // the task that builds it; Integer shrinks through Lanczos.
 const std::vector<ScalingFilter> kEnlarge = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
-					     ScalingFilter::SharpBilinear, ScalingFilter::Lanczos};
+					     ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
+					     ScalingFilter::Fsr1};
 const std::vector<ScalingFilter> kShrink = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
-					    ScalingFilter::SharpBilinear, ScalingFilter::Lanczos};
+					    ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
+					    ScalingFilter::Fsr1};
 
 ScalingChoice Choice(ScalingFilter filter, ScaleMode mode = ScaleMode::Fit, int percent = 100, int sharpness = 0)
 {
@@ -550,6 +552,30 @@ void CheckTimingSlots(Bench &bench)
 	Check(came_back && timed == filters.back(), "the timing slots take turns: the fourth of four draws in a row is timed");
 }
 
+// Sharpness 0 and 100 of a filter at twice the size: the pictures differ, and the edges across the bar (row 540,
+// source row 270) have more contrast at 100.
+void CheckSharpness(Bench &bench, ScalingFilter filter)
+{
+	const std::string name = FilterInfo(filter).name;
+	Picture soft, sharp;
+	ScalingPlan plan;
+	std::string error;
+	const bool drawn = bench.draw(Choice(filter, ScaleMode::Fit, 100, 0), Size{1280, 720}, &soft, &plan, &error) &&
+			   bench.draw(Choice(filter, ScaleMode::Fit, 100, 100), Size{1280, 720}, &sharp, &plan, &error);
+	if (!drawn)
+		Line("bench " + name + ": " + error);
+	const size_t differ = drawn ? CountDifferent(soft, sharp) : 0;
+	const long long e0 = drawn ? EdgeEnergy(soft, 540) : 0;
+	const long long e100 = drawn ? EdgeEnergy(sharp, 540) : 0;
+	char line[512];
+	std::snprintf(line, sizeof(line), "bench %s 1280x720: sharpness 0 and 100 differ in %zu bytes; edge energy of row 540: %lld at 0, %lld at 100",
+		      name.c_str(), differ, e0, e100);
+	Line(line);
+	Check(drawn && differ > 0, name + ": sharpness 0 and 100 give different pictures");
+	Check(drawn && e100 > e0, name + ": the edges have more contrast at sharpness 100 than at 0");
+	PrintTime(bench, (name + " 1280x720").c_str());
+}
+
 void CheckBench(Bench &bench)
 {
 	Picture now, old;
@@ -692,6 +718,9 @@ void CheckBench(Bench &bench)
 	CheckLanczos(bench);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Integer);
 	CheckTimingSlots(bench);
+	CheckSharpness(bench, ScalingFilter::BilinearCas);
+	CheckSharpness(bench, ScalingFilter::Fsr1);
+	CheckFallbackEqualsLanczos(bench, ScalingFilter::Fsr1);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and
