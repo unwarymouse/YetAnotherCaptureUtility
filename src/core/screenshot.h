@@ -21,15 +21,17 @@ std::string ScreenshotFileName(int year, int month, int day, int hour, int minut
 			       int serial);
 
 // What a key press is, as far as the rule for shortcut keys needs it.
-enum class KeyClass { Other, Escape, Tab, Enter, Space, Modifier };
+enum class KeyClass { Other, Escape, Tab, Enter, Space, F4, Modifier };
 struct KeyPress {
 	KeyClass key = KeyClass::Other;
 	bool ctrl = false;
 	bool shift = false;
 	bool alt = false;
+	bool meta = false; // the Windows key
 };
-// Whether a key press may become the key of an action. A modifier key (Ctrl, Shift, Alt) alone is not accepted, and
-// neither are Esc, Tab, Enter and Space without Ctrl, Shift or Alt: they keep working a dialog.
+// Whether a key press may become the key of an action. Not accepted: a modifier key (Ctrl, Shift, Alt) alone; Esc, Tab,
+// Enter and Space without Ctrl, Shift or Alt (they keep working a dialog); the keys Windows uses for windows (Alt+F4, Alt+Space,
+// Alt+Tab, Alt+Esc); and any key with the Windows key held.
 bool ShortcutAccepted(const KeyPress &press);
 
 // A key in use: its portable text and the title of the entry that has it.

@@ -13,6 +13,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QImage>
@@ -185,8 +186,9 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 			bool readable = false;
 			const QString text = ReadKeyText(*key.text, &readable);
 			if (!readable) {
-				engine_.log(std::string("The key \"") + key.text->toStdString() + "\" for " + key.name +
-					    " in the settings is not a key that can be used; the default " + key.fallback + " is used.");
+				logWarning(QStringLiteral("The key \"%1\" for %2 in the settings is not a key that can be used; the default %3 "
+							  "is used.")
+						   .arg(*key.text, QString::fromLatin1(key.name), QString::fromLatin1(key.fallback)));
 				*key.text = QString::fromLatin1(key.fallback);
 			} else {
 				*key.text = text;
@@ -229,6 +231,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	focusCurrentPage(); // the message page is shown first
 
 	buildMenus();
+	checkScreenshotKeys();
 	buildStatusBar();
 	buildAdvancedStatusBar();
 	statusBar()->setVisible(settings_.show_status_bar);
@@ -1551,6 +1554,43 @@ bool MainWindow::captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *widt
 	return stage_ok_ && stage_->captureFrame(bgra, width, height, timeout_ms);
 }
 
+void MainWindow::logWarning(const QString &text)
+{
+	engine_.log(text.toStdString());
+	if (checks_only_)
+		log_for_check_ << text;
+}
+
+// The keys the settings gave the screenshot actions, judged as the Change... box judges a key: one that another entry of the
+// window has, or that an earlier screenshot action has, is not used. The action falls back to its default key, and when that
+// is taken too, to no key; the log names the key and what has it. The actions were built with the keys as read.
+void MainWindow::checkScreenshotKeys()
+{
+	QString *texts[3] = {&settings_.key_screenshot_raw, &settings_.key_screenshot_processed, &settings_.key_screenshot_both};
+	const char *names[3] = {"screenshot_raw", "screenshot_processed", "screenshot_both"};
+	const char *defaults[3] = {yavcu::kDefaultKeyRaw, yavcu::kDefaultKeyProcessed, yavcu::kDefaultKeyBoth};
+	std::vector<yavcu::KeyUse> uses = shortcutUses();
+	for (int i = 0; i < 3; ++i) {
+		const QString user = QString::fromStdString(yavcu::KeyConflict(texts[i]->toStdString(), uses));
+		if (!user.isEmpty()) {
+			const QString taken = *texts[i];
+			QString chosen = QString::fromLatin1(defaults[i]);
+			const bool default_taken = !yavcu::KeyConflict(chosen.toStdString(), uses).empty();
+			if (default_taken)
+				chosen.clear();
+			logWarning(QStringLiteral("The key \"%1\" for %2 in the settings is already used by %3; %4.")
+					   .arg(taken, QString::fromLatin1(names[i]), user,
+						default_taken ? QStringLiteral("the default %1 is used by another entry too, so the action has no key")
+								      .arg(QString::fromLatin1(defaults[i]))
+							      : QStringLiteral("the default %1 is used").arg(chosen)));
+			*texts[i] = chosen;
+			screenshot_actions_[i]->setShortcut(chosen.isEmpty() ? QKeySequence()
+									     : QKeySequence::fromString(chosen, QKeySequence::PortableText));
+		}
+		uses.push_back({texts[i]->toStdString(), SettingsDialog::ActionName(i).toStdString()});
+	}
+}
+
 ScreenshotKeys MainWindow::screenshotKeys() const
 {
 	return {settings_.key_screenshot_raw, settings_.key_screenshot_processed, settings_.key_screenshot_both};
@@ -1573,7 +1613,9 @@ void MainWindow::applyScreenshotKeys(const ScreenshotKeys &keys)
 			feedback(QString::fromStdString(yavcu::KeyChangedText(SettingsDialog::ActionName(i).toStdString(),
 									     KeyCaptureDialog::ReadableKey(now[i]).toStdString())));
 	}
-	scheduleSave();
+	// OK saves at once, not with the delay of the other settings.
+	save_timer_.stop();
+	saveNow();
 }
 
 std::vector<yavcu::KeyUse> MainWindow::shortcutUses() const
@@ -1599,20 +1641,28 @@ std::vector<yavcu::KeyUse> MainWindow::shortcutUses() const
 }
 
 // What a screenshot is as a file: the picture's bytes (B, G, R, A) as a JPEG, quality 95. Empty text when it was written,
-// else the reason it was not.
-static QString WriteJpeg(const std::vector<uint8_t> &bgra, uint32_t width, uint32_t height, const QString &path)
+// else the reason it was not. The file is made new: one that exists is never opened, and *taken says that was why.
+static QString WriteJpeg(const std::vector<uint8_t> &bgra, uint32_t width, uint32_t height, const QString &path, bool *taken)
 {
+	*taken = false;
 	// Qt's JPEG writer is a plugin that sits beside the program; the program says so when it is missing.
 	if (!QImageWriter::supportedImageFormats().contains("jpg"))
 		return QObject::tr("this installation of the program cannot write JPEG files");
 	// RGB32 ignores the alpha byte: the file is opaque whatever the source's alpha.
 	const QImage image(bgra.data(), (int)width, (int)height, (qsizetype)width * 4, QImage::Format_RGB32);
-	QImageWriter writer(path, "jpg");
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+		*taken = QFileInfo::exists(path);
+		return file.errorString();
+	}
+	QImageWriter writer(&file, "jpg");
 	writer.setQuality(95);
-	if (writer.write(image))
-		return QString();
+	const bool written = writer.write(image);
 	const QString reason = writer.errorString();
-	QFile::remove(path); // no half file stays behind
+	file.close();
+	if (written && file.error() == QFileDevice::NoError)
+		return QString();
+	QFile::remove(path); // no half file stays behind (this call made it)
 	return reason.isEmpty() ? QObject::tr("the file could not be written") : reason;
 }
 
@@ -1663,21 +1713,31 @@ void MainWindow::takeScreenshot(bool raw, bool processed)
 	}
 	const QDir dir(folder);
 	QStringList saved;
+	// The first serial for which no file of this screenshot exists (_2, _3, ... when names are taken in one second): the two
+	// files of Both carry the same one.
+	int first_serial = 1;
+	for (; first_serial < 9999; ++first_serial) {
+		bool free = true;
+		for (const Shot &shot : shots)
+			free = free && !dir.exists(name_of(shot.kind, first_serial));
+		if (free)
+			break;
+	}
 	for (const Shot &shot : shots) {
-		// The first name that is free: _2, _3, ... when two are taken in one second.
-		int serial = 1;
-		QString name = name_of(shot.kind, serial);
-		while (dir.exists(name) && serial < 9999)
-			name = name_of(shot.kind, ++serial);
-		if (dir.exists(name)) {
-			failed(name, tr("there is no free file name"));
-			continue;
+		// A name taken between the look and the write (the file is made new) raises the serial and tries again.
+		for (int serial = first_serial;; ++serial) {
+			const QString name = name_of(shot.kind, serial);
+			bool taken = false;
+			const QString reason = WriteJpeg(*shot.bgra, shot.width, shot.height, dir.filePath(name), &taken);
+			if (reason.isEmpty()) {
+				saved << name;
+				break;
+			}
+			if (taken && serial < 9999)
+				continue;
+			failed(name, taken ? tr("there is no free file name") : reason);
+			break;
 		}
-		const QString reason = WriteJpeg(*shot.bgra, shot.width, shot.height, dir.filePath(name));
-		if (reason.isEmpty())
-			saved << name;
-		else
-			failed(name, reason);
 	}
 	if (saved.size() == 2)
 		feedback(QString::fromStdString(yavcu::ScreenshotsSavedText(saved[0].toStdString(), saved[1].toStdString())));

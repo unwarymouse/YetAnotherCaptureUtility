@@ -23,6 +23,8 @@ yavcu::KeyClass ClassOf(int key)
 		return yavcu::KeyClass::Enter;
 	case Qt::Key_Space:
 		return yavcu::KeyClass::Space;
+	case Qt::Key_F4:
+		return yavcu::KeyClass::F4;
 	case Qt::Key_Control:
 	case Qt::Key_Shift:
 	case Qt::Key_Alt:
@@ -72,7 +74,7 @@ QString KeyCaptureDialog::shownText() const
 
 namespace {
 
-const Qt::KeyboardModifiers kUsedModifiers = Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier;
+const Qt::KeyboardModifiers kUsedModifiers = Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier;
 
 yavcu::KeyPress PressOf(int key, Qt::KeyboardModifiers modifiers)
 {
@@ -81,6 +83,7 @@ yavcu::KeyPress PressOf(int key, Qt::KeyboardModifiers modifiers)
 	press.ctrl = modifiers.testFlag(Qt::ControlModifier);
 	press.shift = modifiers.testFlag(Qt::ShiftModifier);
 	press.alt = modifiers.testFlag(Qt::AltModifier);
+	press.meta = modifiers.testFlag(Qt::MetaModifier);
 	return press;
 }
 
@@ -96,7 +99,12 @@ void KeyCaptureDialog::keyPressEvent(QKeyEvent *event)
 	const int key = event->key();
 	const Qt::KeyboardModifiers modifiers = event->modifiers() & kUsedModifiers;
 	const yavcu::KeyPress press = PressOf(key, modifiers);
-	if (press.key == yavcu::KeyClass::Escape && !press.ctrl && !press.shift && !press.alt) {
+	if (press.key == yavcu::KeyClass::Escape && !press.ctrl && !press.shift && !press.alt && !press.meta) {
+		reject();
+		return;
+	}
+	// Alt+F4 closes a window: here it closes the box, as Esc does, and is never taken as the key.
+	if (press.key == yavcu::KeyClass::F4 && press.alt && !press.meta) {
 		reject();
 		return;
 	}
@@ -107,6 +115,7 @@ void KeyCaptureDialog::keyPressEvent(QKeyEvent *event)
 	// The keypad's Enter and the main Enter are one key here (Qt matches them as different keys).
 	const int stored = key == Qt::Key_Enter ? (int)Qt::Key_Return : key;
 	const QString text = QKeySequence(QKeyCombination(modifiers, Qt::Key(stored))).toString(QKeySequence::PortableText);
+	// (no Windows key can be in `modifiers` here: such a press was refused above)
 	const QString user = entry_using_ ? entry_using_(text) : QString();
 	if (!user.isEmpty()) {
 		text_->setText(QString::fromStdString(yavcu::KeyInUseText(ReadableKey(text).toStdString(), user.toStdString())) +

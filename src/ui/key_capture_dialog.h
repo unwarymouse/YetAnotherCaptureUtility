@@ -10,7 +10,8 @@ class QLabel;
 // The small box that File > Settings > Change... opens: "Press the new key for <action>. Esc cancels." The next key
 // press, with its Ctrl, Shift and Alt, becomes the key if the rule for shortcut keys accepts it (core/screenshot.h) and
 // no other entry has it. A key that is not accepted is ignored (Esc, Tab, Enter and Space alone keep working the dialog,
-// and Esc closes it); a key that another entry has is refused and the box says so and stays open. The box has no
+// and Esc closes it; Alt+F4 closes it too; Alt+Space, Alt+Tab, Alt+Esc and any key with the Windows key held are ignored, as
+// Windows uses them); a key that another entry has is refused and the box says so and stays open. The box has no
 // control that takes keys.
 class KeyCaptureDialog : public QDialog {
 	Q_OBJECT

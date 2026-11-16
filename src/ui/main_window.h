@@ -58,6 +58,8 @@ public:
 	QStringList noticesForCheck() const { return notices_for_check_; }
 	// The texts feedback() put on the status bar since the last clear; kept only in a check's window.
 	QStringList messagesForCheck() const { return messages_for_check_; }
+	// The warnings the window itself wrote to the log (a screenshot key it could not use); kept only in a check's window.
+	QStringList logForCheck() const { return log_for_check_; }
 	void clearMessagesForCheck() { messages_for_check_.clear(); }
 	// Restarts the current capture as a plain restart: nothing is shown as a device change, and
 	// the result is "Picture shown" or the "No picture" message, as after the first start.
@@ -197,6 +199,9 @@ private:
 	void queueScreenshotFailures();
 	void showScreenshotFailure();
 	void applyScreenshotKeys(const ScreenshotKeys &keys);
+	void checkScreenshotKeys();
+	// A warning line in the log; a check's window keeps the text too.
+	void logWarning(const QString &text);
 	void showPicture(bool picture, const QString &message = QString());
 	// The message page with this text; the message label takes the keyboard focus, so a screen reader
 	// reads it.
@@ -252,6 +257,7 @@ private:
 	QAction *screenshot_actions_[3] = {}; // raw, processed, both
 	QString screenshot_folder_;           // checks only: where a check's window saves; empty = beside the program
 	QDateTime screenshot_time_for_check_;
+	QStringList log_for_check_;           // the warnings logWarning() wrote; kept only in a check's window
 	QStringList screenshot_failures_;     // failure texts waiting for a message box
 	bool screenshot_failure_queued_ = false;
 	bool scaling_notice_queued_ = false;  // a call of showDueScalingNotices is queued behind the poll

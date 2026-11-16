@@ -18,14 +18,20 @@ std::string ScreenshotFileName(int year, int month, int day, int hour, int minut
 
 bool ShortcutAccepted(const KeyPress &press)
 {
+	if (press.meta)
+		return false; // the Windows key combinations are Windows's, not the program's
 	switch (press.key) {
 	case KeyClass::Modifier:
 		return false;
 	case KeyClass::Escape:
 	case KeyClass::Tab:
-	case KeyClass::Enter:
 	case KeyClass::Space:
+		// Alone they keep working a dialog; with Alt they are Alt+Esc, Alt+Tab and Alt+Space, which Windows uses.
+		return !press.alt && (press.ctrl || press.shift);
+	case KeyClass::Enter:
 		return press.ctrl || press.shift || press.alt;
+	case KeyClass::F4:
+		return !press.alt; // Alt+F4 closes the window
 	case KeyClass::Other:
 		break;
 	}

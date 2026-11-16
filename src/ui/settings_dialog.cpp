@@ -73,7 +73,6 @@ SettingsDialog::SettingsDialog(const ScreenshotKeys &keys, const std::vector<yav
 	QHBoxLayout *bottom = new QHBoxLayout();
 	QPushButton *reset = new QPushButton(tr("&Reset to Defaults"), this);
 	reset->setObjectName(QStringLiteral("resetKeys"));
-	reset->setAccessibleName(tr("Reset the screenshot keys to their defaults"));
 	connect(reset, &QPushButton::clicked, this, [this] {
 		for (int row = 0; row < 3; ++row) {
 			keys_[row] = QString::fromLatin1(kRows[row].default_key);

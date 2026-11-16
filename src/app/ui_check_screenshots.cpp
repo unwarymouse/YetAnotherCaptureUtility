@@ -21,6 +21,7 @@
 #include <QShortcutEvent>
 #include <QStackedWidget>
 #include <QTemporaryDir>
+#include <QtMath>
 #include <QTime>
 #include <functional>
 #include <vector>
@@ -128,6 +129,7 @@ void PressInBox(KeyCaptureDialog &box, Qt::Key key, Qt::KeyboardModifiers modifi
 // What the Change... box did when the given keys were pressed in it, one after the other.
 struct BoxRun {
 	bool accepted = false;
+	bool closed = false;
 	QString key;
 	QStringList shown_after; // the box's text after each key
 };
@@ -146,6 +148,7 @@ BoxRun ChangeKey(SettingsDialog &dialog, const char *button_name, const std::vec
 			PressInBox(box, spec.first, spec.second);
 			run.shown_after << box.shownText();
 		}
+		run.closed = closed;
 		run.accepted = closed && box.result() == QDialog::Accepted;
 		run.key = box.keyText();
 		return run.accepted;
@@ -324,6 +327,8 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		label_texts << reset->text();
 		Check(reset->text() == QStringLiteral("&Reset to Defaults") && UniqueKeys(label_texts, &dialog_keys),
 		      "Reset to Defaults has the access key R and the access keys of the dialog are all different");
+		Check(reset->accessibleName().isEmpty() || reset->accessibleName().contains(QStringLiteral("Reset to Defaults")),
+		      "Reset to Defaults's accessible name contains its visible label");
 		Line(QStringLiteral("Settings dialog access keys: %1").arg(dialog_keys.join(QStringLiteral(", "))));
 		Check(TabOrderIs(fields[0], {fields[0], buttons[0], fields[1], buttons[1], fields[2], buttons[2], reset, ok, cancel}),
 		      "the Settings dialog's tab order is each row's field and Change... button, Reset to Defaults, OK, Cancel");
@@ -346,6 +351,26 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			Check(run.accepted && run.key == QStringLiteral("F6") && dialog.keys().raw == QStringLiteral("F6") &&
 				      fields[0]->text() == QStringLiteral("F6"),
 			      "Tab, Enter, Space and the modifier keys alone are ignored by the Change... box; the next key (F6) becomes the key");
+		}
+		// The keys Windows uses for windows are never taken as the key: the box ignores them and goes on waiting.
+		{
+			const BoxRun run = ChangeKey(dialog, "changeKeyRaw",
+						     {{Qt::Key_Space, Qt::AltModifier},
+						      {Qt::Key_Tab, Qt::AltModifier},
+						      {Qt::Key_Escape, Qt::AltModifier},
+						      {Qt::Key_F5, Qt::MetaModifier},
+						      {Qt::Key_D, Qt::MetaModifier | Qt::ControlModifier},
+						      {Qt::Key_F6, Qt::NoModifier}});
+			Check(run.accepted && run.key == QStringLiteral("F6") && run.shown_after.size() == 6,
+			      "Alt+Space, Alt+Tab, Alt+Esc and keys with the Windows key held are not taken as the key: the box ignores them and "
+			      "waits for the next one");
+		}
+		// Alt+F4 closes the box, as Esc does, and is not taken as the key.
+		{
+			const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F4, Qt::AltModifier}, {Qt::Key_F7, Qt::NoModifier}});
+			Check(run.closed && !run.accepted && run.key.isEmpty() && dialog.keys().raw == QStringLiteral("F6") &&
+				      fields[0]->text() == QStringLiteral("F6"),
+			      "Alt+F4 sent to the Change... box closes it without taking a key, and the key is unchanged");
 		}
 		// Esc closes the box and changes nothing.
 		{
@@ -537,7 +562,30 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		      "the raw file's colours are the picture's: the background is red 192, green 128, blue 64 (not swapped, not tinted)");
 		QAction *nearest = window.findChild<QAction *>(QStringLiteral("scaling%1").arg((int)ScalingFilter::Nearest));
 		QAction *bilinear = window.findChild<QAction *>(QStringLiteral("scaling%1").arg((int)ScalingFilter::Bilinear));
-		if (nearest && bilinear && area.width() >= source.width() && area.height() >= source.height()) {
+		// The comparison needs a picture area at least as large as the capture: the window is made larger for it when it is not
+		// (and put back after), and the check fails with a line when it cannot run.
+		const QSize window_before = window.size();
+		QSize room = area;
+		if (nearest && bilinear && (room.width() < source.width() || room.height() < source.height())) {
+			const qreal ratio = window.devicePixelRatioF();
+			window.resize(window_before + QSize(qCeil(qMax(0, source.width() - room.width()) / ratio) + 2,
+							    qCeil(qMax(0, source.height() - room.height()) / ratio) + 2));
+			RunFor(500);
+			room = PictureAreaPixels(window);
+			Line(QStringLiteral("the picture area was %1x%2, smaller than the capture; the window was made larger: now %3x%4")
+				     .arg(area.width())
+				     .arg(area.height())
+				     .arg(room.width())
+				     .arg(room.height()));
+		}
+		if (!nearest || !bilinear || room.width() < source.width() || room.height() < source.height()) {
+			Line(QStringLiteral("the same-frame comparison could not run: the picture area is %1x%2 and the capture %3x%4")
+				     .arg(room.width())
+				     .arg(room.height())
+				     .arg(source.width())
+				     .arg(source.height()));
+			Check(false, "the raw and the processed file of Both show the same source frame (the comparison could not run)");
+		} else {
 			window.applyScaleFactorForCheck(ScaleMode::Custom, 100);
 			nearest->trigger();
 			RunFor(400);
@@ -549,8 +597,8 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 				both->trigger();
 				const QImage r(shots + QStringLiteral("/2026-11-15_14-30-%1_raw.jpg").arg(20 + i));
 				const QImage p(shots + QStringLiteral("/2026-11-15_14-30-%1_processed.jpg").arg(20 + i));
-				const int left = (area.width() - source.width()) / 2;
-				const int top = (area.height() - source.height()) / 2;
+				const int left = (room.width() - source.width()) / 2;
+				const int top = (room.height() - source.height()) / 2;
 				const int raw_bar = r.isNull() ? -1 : BarX(r, source.height() * 3 / 4);
 				const int shown_bar = p.isNull() ? -1 : BarX(p, top + source.height() * 3 / 4);
 				const int off = raw_bar < 0 || shown_bar < 0 ? 999 : qAbs(shown_bar - left - raw_bar);
@@ -566,9 +614,25 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			bilinear->trigger();
 			window.applyScaleFactorForCheck(ScaleMode::Fit, 100);
 			RunFor(300);
-		} else {
-			Line(QStringLiteral("the same-frame comparison is not judged: the picture area is smaller than the capture"));
 		}
+		if (window.size() != window_before) {
+			window.resize(window_before);
+			RunFor(500);
+		}
+	}
+	// Both uses one serial for its two files: after a Raw in the same second, Both gives _raw_2 and _processed_2.
+	{
+		window.setScreenshotTimeForCheck(At(30));
+		raw->trigger();
+		both->trigger();
+		QStringList got = FilesIn(shots).filter(QStringLiteral("14-30-30"));
+		got.sort();
+		Line(QStringLiteral("a Raw and then Both in one second: %1").arg(got.join(QStringLiteral(", "))));
+		QStringList want = {QStringLiteral("2026-11-15_14-30-30_processed_2.jpg"), QStringLiteral("2026-11-15_14-30-30_raw.jpg"),
+				    QStringLiteral("2026-11-15_14-30-30_raw_2.jpg")};
+		want.sort();
+		Check(got == want,
+		      "a Raw followed by Both in the same second gives _raw.jpg, then _raw_2.jpg with _processed_2.jpg: the pair has one suffix");
 	}
 	// Fullscreen: the keys are the window's, the menu bar is hidden.
 	{
@@ -727,9 +791,12 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	QAction *raw = other.findChild<QAction *>(QStringLiteral("screenshotRaw"));
 	QAction *processed = other.findChild<QAction *>(QStringLiteral("screenshotProcessed"));
 	QAction *both = other.findChild<QAction *>(QStringLiteral("screenshotBoth"));
-	Line(QStringLiteral("a window started with the keys \"Ctrl+Banana\", \"Esc\" and \"shift+f9\" has: %1, %2, %3")
+	Line(QStringLiteral("a window started with the keys \"Ctrl+Banana\", \"Esc\" and \"shift+f9\" has: %1, %2, %3; log: %4")
 		     .arg(other.settings().key_screenshot_raw, other.settings().key_screenshot_processed,
-			  other.settings().key_screenshot_both));
+			  other.settings().key_screenshot_both, other.logForCheck().join(QStringLiteral(" | "))));
+	Check(other.logForCheck().size() == 2 && other.logForCheck()[0].contains(QStringLiteral("\"Ctrl+Banana\" for screenshot_raw")) &&
+		      other.logForCheck()[1].contains(QStringLiteral("\"Esc\" for screenshot_processed")),
+	      "each key that is not usable gets a log warning that names the key and the setting");
 	Check(raw && processed && both && other.settings().key_screenshot_raw == QStringLiteral("F11") &&
 		      other.settings().key_screenshot_processed == QStringLiteral("F12") &&
 		      other.settings().key_screenshot_both == QStringLiteral("Shift+F9") && raw->shortcut() == QKeySequence(Qt::Key_F11) &&
@@ -737,6 +804,53 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	      "a saved key that is not one key, or not one that may be a key (Esc alone), reads as its default; a key in other case is "
 	      "read as it means");
 	other.close();
+
+	// A key that another screenshot action or another shortcut of the window has reads as the default, with a log warning that
+	// names the key and what has it; when the default is taken too, as no key.
+	Settings clash = settings;
+	clash.window_geometry.clear();
+	clash.key_screenshot_raw = QStringLiteral("Ctrl+D");       // Capture Device's
+	clash.key_screenshot_processed = QStringLiteral("F7");
+	clash.key_screenshot_both = QStringLiteral("F7");          // the same as Processed's
+	MainWindow second(engine, clash, QString(), folder, true, true);
+	second.show();
+	RunFor(300);
+	QAction *raw2 = second.findChild<QAction *>(QStringLiteral("screenshotRaw"));
+	QAction *processed2 = second.findChild<QAction *>(QStringLiteral("screenshotProcessed"));
+	QAction *both2 = second.findChild<QAction *>(QStringLiteral("screenshotBoth"));
+	Line(QStringLiteral("a window started with Ctrl+D, F7 and F7 has: %1, %2, %3; log: %4")
+		     .arg(second.settings().key_screenshot_raw, second.settings().key_screenshot_processed,
+			  second.settings().key_screenshot_both, second.logForCheck().join(QStringLiteral(" | "))));
+	Check(raw2 && processed2 && both2 && second.settings().key_screenshot_raw == QStringLiteral("F11") &&
+		      second.settings().key_screenshot_processed == QStringLiteral("F7") && second.settings().key_screenshot_both == QStringLiteral("F10") &&
+		      raw2->shortcut() == QKeySequence(Qt::Key_F11) && processed2->shortcut() == QKeySequence(Qt::Key_F7) &&
+		      both2->shortcut() == QKeySequence(Qt::Key_F10),
+	      "a screenshot key equal to another shortcut of the window (Ctrl+D) or to an earlier screenshot key (F7 twice) reads as its default");
+	Check(second.logForCheck().size() == 2 &&
+		      second.logForCheck()[0].contains(QStringLiteral("\"Ctrl+D\" for screenshot_raw")) &&
+		      second.logForCheck()[0].contains(QStringLiteral("already used by Capture Device")) &&
+		      second.logForCheck()[1].contains(QStringLiteral("\"F7\" for screenshot_both")) &&
+		      second.logForCheck()[1].contains(QStringLiteral("already used by Take Screenshot (Processed)")),
+	      "each such key gets a log warning that names the key and the entry that has it");
+	second.close();
+
+	Settings both_taken = settings;
+	both_taken.window_geometry.clear();
+	both_taken.key_screenshot_raw = QStringLiteral("F12");     // Processed's default
+	both_taken.key_screenshot_processed = QStringLiteral("F12"); // the same as Raw's, and its own default is Raw's key too
+	MainWindow third(engine, both_taken, QString(), folder, true, true);
+	third.show();
+	RunFor(300);
+	QAction *raw3 = third.findChild<QAction *>(QStringLiteral("screenshotRaw"));
+	QAction *processed3 = third.findChild<QAction *>(QStringLiteral("screenshotProcessed"));
+	Line(QStringLiteral("a window started with F12 and F12 has: %1, \"%2\"; log: %3")
+		     .arg(third.settings().key_screenshot_raw, third.settings().key_screenshot_processed, third.logForCheck().join(QStringLiteral(" | "))));
+	Check(raw3 && processed3 && third.settings().key_screenshot_raw == QStringLiteral("F12") && third.settings().key_screenshot_processed.isEmpty() &&
+		      raw3->shortcut() == QKeySequence(Qt::Key_F12) && processed3->shortcut().isEmpty() && third.logForCheck().size() == 1 &&
+		      third.logForCheck()[0].contains(QStringLiteral("\"F12\" for screenshot_processed")) &&
+		      third.logForCheck()[0].contains(QStringLiteral("no key")),
+	      "when the default key is taken too, the action has no key, and the log says so");
+	third.close();
 }
 
 } // namespace uicheck
