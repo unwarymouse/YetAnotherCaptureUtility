@@ -8,3 +8,4 @@ YAVCU_NIS_MAIN RCDATA "@YAVCU_ROOT@/third_party/nvidia-image-scaling/NIS_Main.hl
 YAVCU_NIS_SCALER RCDATA "@YAVCU_ROOT@/third_party/nvidia-image-scaling/NIS_Scaler.h"
 YAVCU_SGSR1_MOBILE RCDATA "@YAVCU_ROOT@/third_party/snapdragon-gsr/sgsr1_mobile.h"
 YAVCU_ANIME4K RCDATA "@YAVCU_ROOT@/third_party/anime4k/Anime4K_Upscale_CNN_x2_M.hlsl"
+YAVCU_XBR RCDATA "@YAVCU_ROOT@/third_party/xbr/xbr_lv2_2x.hlsl"

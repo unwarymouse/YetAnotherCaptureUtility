@@ -36,10 +36,11 @@ constexpr int kBarW = 40;
 const std::vector<ScalingFilter> kEnlarge = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
 					     ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
 					     ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr,
-					     ScalingFilter::Anime4K};
+					     ScalingFilter::Anime4K, ScalingFilter::Xbr};
 const std::vector<ScalingFilter> kShrink = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
 					    ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
-					    ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr, ScalingFilter::Anime4K};
+					    ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr, ScalingFilter::Anime4K,
+					    ScalingFilter::Xbr};
 
 ScalingChoice Choice(ScalingFilter filter, ScaleMode mode = ScaleMode::Fit, int percent = 100, int sharpness = 0)
 {
@@ -1014,6 +1015,11 @@ void CheckBench(Bench &bench)
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Anime4K, 400, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Anime4K, 350, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Anime4K, 300, 1, false);
+	CheckFixedFactor(bench, ScalingFilter::Xbr);
+	CheckFallbackEqualsLanczos(bench, ScalingFilter::Xbr);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Xbr, 400, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Xbr, 350, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Xbr, 300, 1, false);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and

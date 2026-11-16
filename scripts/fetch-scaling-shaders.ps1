@@ -66,6 +66,14 @@ $Sets = @{
             @{ Path = 'LICENSE'; Name = 'LICENSE'; Sha256 = '5bad448b737378e3d0c977ad0d0521fa37ad279a7e76ea9a31d9257eeb6953f5'; Markers = @('Permission is hereby granted, free of charge', 'bloc97') }
         )
     }
+    'xbr' = @{
+        Folder = 'xbr'; Repository = 'libretro/slang-shaders'
+        Commit = '259ff81f4b8d63800bdaa752e3f05df3e3df3761'; Licence = 'MIT (the header of the file)'
+        Use = 'xbr-lv2-standalone.slang is the original (a libretro shader), kept for comparison and not built. xbr_lv2_2x.hlsl beside it is the hand port to HLSL that yavcu.exe compiles at run time (the parameters at their defaults, drawn at exactly twice the source), and it keeps the original licence.'
+        Files = @(
+            @{ Path = 'edge-smoothing/xbr/shaders/xbr-lv2-standalone.slang'; Name = 'xbr-lv2-standalone.slang'; Sha256 = '8fd8e802bbd25e73c169cccf343acec79d22cf03fe5febcf3633740dffad2255'; Markers = @('Permission is hereby granted, free of charge', 'Hyllian') }
+        )
+    }
 }
 if (-not $Sets.ContainsKey($Set)) {
     Write-Host "Unknown set '$Set'. Known sets: $(($Sets.Keys | Sort-Object) -join ', ')."
