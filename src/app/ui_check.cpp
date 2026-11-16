@@ -70,12 +70,17 @@ QString RepeatFiguresLine(const StatsSnapshot &s)
 // added delay at most D plus one refresh, judged against Off's path (a real frame on the screen 1 to 2 refreshes plus 1 ms
 // after its pickup): the mean pickup to screen (the pickup of the moment each present shows) at most the mean D plus 3
 // refreshes plus 5 ms, the 5 ms for the time from the pickup to the output thread and the generator's own. Starting limits:
-// the controller's live runs replace them. The generator's time is judged as x2's is, when frames were made. monitor_hz is
-// the rate of the panel the window is on (MonitorRefreshHz, which the target is held to); Adaptive's own refresh grid follows
-// the desktop's composition period, which is printed beside it (the two differ on a panel slower than the desktop).
-void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, double monitor_hz, quint64 stage_dropped,
-		   int target_fps)
+// the controller's live runs replace them. The generator's time is judged as x2's is, when frames were made. A "refresh" here
+// is one period of the desktop's composition (CompositionRefreshHz): Adaptive presents once per composition refresh, its
+// grid follows it and the screen times come from the swap chain's frame statistics, which count in it. It is the panel's
+// rate (MonitorRefreshHz, which the target is held to) only where the two agree (a 60 Hz panel on a desktop composed at 60 Hz);
+// on a slower panel (42 Hz here) the panel's rate would be the wrong clock. Both are printed. intervals and off_refresh are
+// the screen intervals of the first presents of the period (MainWindow::adaptiveScreenIntervalsForCheck).
+void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, double panel_hz, quint64 stage_dropped,
+		   int target_fps, uint64_t intervals, uint64_t off_refresh)
 {
+	const double composition_hz = CompositionRefreshHz();
+	const double monitor_hz = composition_hz > 0.0 ? composition_hz : panel_hz;
 	const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
 	const quint64 made = after.generated - before.generated;
 	Line(QStringLiteral("adaptive: target %1, the game's real rate %2 fps, shown %3 fps, D %4 ms (mean %5 ms over the period), "
@@ -93,8 +98,8 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 		     .arg(after.adaptive_hitches)
 		     .arg(after.adaptive_repeats)
 		     .arg(after.adaptive_new_frames)
-		     .arg(monitor_hz, 0, 'f', 2)
-		     .arg(CompositionRefreshHz(), 0, 'f', 2));
+		     .arg(panel_hz, 0, 'f', 2)
+		     .arg(composition_hz, 0, 'f', 2));
 	Check(refresh_ms > 0.0 && after.displayed > 0 && std::abs(after.display_interval_ms - refresh_ms) <= 0.5 &&
 		      after.display_missed * 100 <= after.displayed,
 	      QStringLiteral("with Adaptive one frame is shown per monitor refresh (the mean interval on the screen %1 ms, within "
@@ -103,6 +108,13 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 		      .arg(refresh_ms, 0, 'f', 2)
 		      .arg(after.display_missed)
 		      .arg(after.displayed));
+	Line(QStringLiteral("with Adaptive %1 of %2 screen intervals (of the first presents of the period) are more than 0.5 ms from "
+			    "one refresh of %3 ms (a refresh shown twice or missed)")
+		     .arg(off_refresh)
+		     .arg(intervals)
+		     .arg(refresh_ms, 0, 'f', 2));
+	Check(intervals > 0 && off_refresh * 100 <= intervals,
+	      "with Adaptive at most 1 % of the screen intervals are more than 0.5 ms from one monitor refresh");
 	Check(stage_dropped == 0, QStringLiteral("with Adaptive the output dropped no frame in the measuring period (%1 dropped)")
 					  .arg(stage_dropped));
 	const double limit_ms = after.adaptive_delay_mean_ms + 3.0 * refresh_ms + 5.0;
@@ -236,6 +248,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 						     options.framegen == yavcu::FrameGenMode::Adaptive);
 	if (repeat_figures)
 		window.setRepeatFiguresForCheck(true);
+	const bool adaptive_check = options.live && options.framegen == yavcu::FrameGenMode::Adaptive;
+	if (adaptive_check)
+		window.setAdaptiveRecordingForCheck(true); // the screen intervals of the period's first 4096 presents
 	const uint64_t period_start_ns = NowNs();
 	const StatsSnapshot before = window.stats();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
@@ -244,6 +259,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
 	const QString repeat_error = repeat_figures ? window.repeatErrorForCheck() : QString(); // before the figures are switched off
+	uint64_t screen_intervals = 0, screen_off_refresh = 0;
+	if (adaptive_check) {
+		const double composition_hz = CompositionRefreshHz();
+		const double hz = composition_hz > 0.0 ? composition_hz : window.monitorHzForCheck();
+		window.adaptiveScreenIntervalsForCheck(hz > 0.0 ? 1000.0 / hz : 0.0, &screen_intervals, &screen_off_refresh);
+		window.setAdaptiveRecordingForCheck(false);
+	}
 	window.setDisplayTimingForCheck(false);
 	window.setScalingTimingForCheck(false);
 	window.setGeneratorTimingForCheck(false);
@@ -420,9 +442,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			Check(window.frameGenerationActive() == expect_generating, fg_message);
 		}
 		if (window.frameGenerationActive() && options.framegen == yavcu::FrameGenMode::Adaptive) {
-			// The rate of the panel the output reads (the target is held to it); Qt's figure when that is not known.
+			// The panel's rate as the output reads it (the target is held to it); Qt's figure when that is not known. The
+			// judged rate is the composition rate (see JudgeAdaptive).
 			const double panel_hz = window.monitorHzForCheck();
-			JudgeAdaptive(before, after, panel_hz > 0.0 ? panel_hz : monitor_hz, stage_dropped, options.target_fps);
+			JudgeAdaptive(before, after, panel_hz > 0.0 ? panel_hz : monitor_hz, stage_dropped, options.target_fps,
+				      screen_intervals, screen_off_refresh);
 		} else if (window.frameGenerationActive()) {
 			const quint64 generated = after.generated - before.generated;
 			Check(generated * 10 >= presented * 9, "in-between frames were presented for at least 90 % of the real frames");

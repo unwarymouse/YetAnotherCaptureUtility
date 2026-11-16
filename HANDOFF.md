@@ -11,8 +11,8 @@ Frame Rate..., the program's own shader-based generator, repeat detection, compi
 catch-up backing off under graphics-card load. Design `docs/superpowers/specs/2026-11-15-adaptive-frame-generation-design.md`,
 plan `docs/superpowers/plans/2026-11-15-yavcu-plan-8-adaptive-frame-generation.md`. The unit, selftest, ui and frc checks pass
 on the test pattern (the last build's figures in the next paragraph) except the known lines; the live runs are the
-controller's (section "Live runs of plan 8"; not run by the implementers, so nothing of Adaptive has been measured on the
-capture card, and nobody has looked at what the generator makes). Next: plan 9, Fixed x3 and x4.
+controller's (section "Live runs of plan 8": the Adaptive runs passed on the 60 Hz primary with a 28 fps game; nobody has
+looked at the moving picture the generator makes). Next: plan 9, Fixed x3 and x4.
 
 Plan 8's last full `.\build.bat` (Task 9's commit, 2026-11-16, log `.superpowers\sdd\task-9-build.log` in an ignored folder): no
 compiler warning at /W4; 5 entries, 3 passed and 2 failed. `unit` passed (319 tests, 0 failures) and `frc` passed. `engine`
@@ -126,7 +126,7 @@ most runs of 2026-11-15 on this PC (14 to 25 frames skipped). It also failed onc
 plan's first task, and it failed in most runs of the day on this branch; whether the branch's later changes
 matter was not compared for this line. The live runs of that evening show the frame tap's copies late on
 `master` too (22 to 39 late per run; those are late copies, not skipped frames: no live run skipped one). `ui`
-takes about 130 s (ctest limit 180 s). The line "no
+takes about 159 s (ctest limit 180 s; about 130 s before plan 8). The line "no
 window of the check took the keyboard focus" fails in
 some runs of `selftest` and `ui` (a check window is activated although it is shown without
 activation; seen right after the merge, when the run was started from the program that had the
@@ -373,7 +373,8 @@ fail with it. Find the cause before the next plan relies on these checks.
   the code and from the checks on the test pattern; nothing of it was run on the capture card by an implementer
   ("Live runs of plan 8" is the controller's).
   - The generator (`src/output/frame_generator.cpp`, compute shaders, shader model 5, compiled ahead on a worker thread
-    when Adaptive starts, about 6.8 to 7 s on this PC; real frames are shown meanwhile and the self-test judges that no
+    when Adaptive starts, about 6.8 to 7 s on this PC in the bench and the UI check (4.6 s on the output stage in the self-test,
+    5.3 s in the live check: the compile time varies with the load on the graphics card and the processor); real frames are shown meanwhile and the self-test judges that no
     gap above 250 ms occurs; it works on the captured picture before the scaling and writes R8G8B8A8). Per pair of real
     frames A and B: a motion field in both directions (A to B and B to A), found on a pyramid of 4 levels with block sums
     from which each block's mean is removed (so a brightness change between the frames does not hide a match), checked
@@ -387,11 +388,19 @@ fail with it. Find the cause before the next plan relies on these checks.
     one field, a fixed 24 level agreement and one cost per pixel, plan decisions 5 to 10) was replaced by this during the
     task's six fix rounds (last commit 6b98095); decision 7 (smoothing) was replaced too, decision 13 now reads "setting
     values change only by the controller" (the bench's `generator setting` line prints the values in use) and decision 14's
-    timing lines judge the minimum of 7 back-to-back runs, with the median and the maximum printed.
+    timing lines judge the minimum of 7 back-to-back runs, with the median and the maximum printed. Three more plan
+    decisions changed later and the plan's text no longer holds for them: 28 (the history holds 16 new frames, not 8, so the
+    pair of a moment D late is kept for games up to about 100 new frames a second), 39 (the scenarios judge the bar's
+    positions within 1 pixel; the screen intervals and missed refreshes are printed, not judged, because they depend on the
+    compositor; the hitch is judged as the design states it: D at least the hitch's wait plus 4 ms, and the last picture
+    held, instead of D's growth of at least 30 ms) and 40 (the longer look: the window for the next repeat is 2.5 times the
+    current interval between skips, not a fixed 2.5 s, and the back-off is released after 30 s without a skip; see "Catching
+    up"). Decision 22 (a moment within 1 ms of a real frame shows that frame) is kept.
   - Repeat detection (`src/output/repeat_detector`): each captured picture is compared with the one before on the graphics
     card, in blocks of 8 by 8 pixels (the sum of the absolute brightness differences); it is a repeat when no block's mean
-    difference is above 2 levels of 255 (`kRepeatThresholdLevels`, a starting value, see Known limits). It costs about 0.3 ms
-    per picture and is polled without waiting (provisional history slots, at most 3 pending); `acquire()` took 0.15 to 0.30
+    difference is above 2 levels of 255 (`kRepeatThresholdLevels`, a starting value, see Known limits). It costs about 0.2 ms
+    per picture (the bench: 0.167 ms at best, 0.188 ms median at 1080p; the live run under load: `acquire()` 0.09 ms median,
+    0.25 ms at most) and is polled without waiting (provisional history slots, at most 3 pending); `acquire()` took 0.15 to 0.30
     ms in the scenarios (up to 13 ms when it waited). The live check prints the distribution (`repeat figures:`) in runs
     with Off or Adaptive.
   - The timeline (`src/core/adaptive.h`, `AdaptiveTimeline`): the game's new frames with their capture times (the newest 16
@@ -408,14 +417,22 @@ fail with it. Find the cause before the next plan relies on these checks.
     on the swap chain's frame-latency object), VSync always, and a refresh without a new frame time shows the same picture
     again. Frame times are kept on the refresh grid (`RefreshTime`: a wake up to 1 ms before a grid point counts as that
     refresh); the thread's own lateness is judged at most 4 ms in the self-test and a stall within about -1 to +4.25 ms of a
-    whole refresh cannot be seen by it (the live check's screen line judges what reaches the screen).
+    whole refresh cannot be seen by it. The live check judges the mean interval on the screen, the share of screen times seen
+    and, since fix 1 of Task 9, that at most 1 % of the screen intervals (of the period's first 4096 presents) are more than 0.5
+    ms from one refresh (a refresh shown twice or missed), all against the composition period (see the next bullet).
   - Two monitor rates (found in the UI check on 2026-11-16): on this PC the primary, DISPLAY2, is 1600x1200 at 60 Hz and
     DISPLAY1 (RTK UHD) a custom 1680x1260 mode at 42 Hz. The desktop is composed at 60 Hz, so on DISPLAY1 about 18 of every
     60 composed frames never reach the panel. Everything the owner reads (the Gen figure's rates, the status messages), the
     Auto rule and both audio delays use the panel's rate (`MonitorRefreshHz`); Adaptive's refresh grid uses the desktop's
-    composition period (`CompositionRefreshHz`) and its target is held to the panel's rate. Open, for the controller's live
-    runs: whether x2's audio delay and x2's catch-up and display rules should use the composition period instead of the
-    panel's rate on such a screen (a difference of about 7 ms in x2's audio delay there).
+    composition period (`CompositionRefreshHz`) and its target is held to the panel's rate. Adaptive shows about the panel's
+    number of new frames a second on its faster composition grid, so the motion has the unevenness of one composition period
+    that a windowed present cannot avoid (only a fullscreen present at the panel's own vblank would remove it). The output's
+    display figures (To screen, the screen interval, Jitter, Unseen) come from the composition's statistics and describe when
+    a frame was composed, not when the panel scanned it out, so on such a monitor they read the composition rate and not the
+    panel's; the live check therefore judges its screen lines against the composition rate and prints both. The x2 catch-up
+    and display rule still use the panel's rate. Open: whether x2's audio delay and x2's catch-up and display rules should
+    use the composition period instead of the panel's rate on such a screen (a difference of about 7 ms in x2's audio delay
+    there); the live runs on Display 2 (below) do not settle it.
   - The sound's delay with Adaptive: D plus half a refresh, following D in steps of at least 3 ms (a starting rule; the live
     runs measure what it should be). The Gen figure of the advanced status bar reads "Gen 20 to 60 fps 1.2 ms" (the game's
     real rate, the rate shown, the generator's graphics-card time per made frame; "--" without a time; "Gen --" before a real
@@ -548,8 +565,10 @@ fail with it. Find the cause before the next plan relies on these checks.
     s after the warm-up"), then 2 s more, and the measuring period follows. It then prints the `adaptive:` line (the target,
     the game's real rate, the rate shown, D now and its mean over the period, the generator's graphics-card time and the
     frames made, the frame times with a hitch, the repeats and new frames, the monitor's rate and the composition rate) and
-    judges: one frame shown per monitor refresh (the mean interval on the screen within 0.5 ms of one refresh, at least 99 %
-    of the presents seen); the output dropped no frame in the period; the mean pickup to screen at most the mean D plus 3
+    judges, with a refresh meaning one period of the desktop's composition (the panel's rate where the two agree; both are
+    printed): one frame shown per refresh (the mean interval on the screen within 0.5 ms of one refresh, at least 99 %
+    of the presents seen, and at most 1 % of the screen intervals of the period's first 4096 presents more than 0.5 ms off one
+    refresh, printed as "N of M screen intervals"); the output dropped no frame in the period; the mean pickup to screen at most the mean D plus 3
     refreshes plus 5 ms (printed beside it); the generator at most 8 ms of graphics-card time per made frame, when frames
     were made. These limits are starting values (the plan's decision 43); the controller's live runs replace them, and
     nobody loosens one without them.
@@ -1152,10 +1171,11 @@ How frames are returned:
     measured by the bench.
   - Memory: the history of 16 frames and the generator's textures, about 166 MB at 1080p and 660 MB at 4K (an estimate from
     the textures, not a measurement).
-  - The repeat detection costs about 0.2 ms per picture on the graphics card and is polled without waiting
-    (`acquire()` 0.1 to 0.3 ms; plan 8's first version waited and took up to 13 ms).
+  - The repeat detection costs about 0.2 ms per picture on the graphics card (same figures as in What exists) and is polled
+    without waiting (plan 8's first version waited and took up to 13 ms).
   - The thread's lateness for each refresh is judged at most 4 ms; it cannot see a stall within about -1 to +4.25 ms of a whole
-    refresh; the live check's screen line judges what reaches the screen. In the self-test the screen intervals and
+    refresh; the live check judges the mean screen interval, the share of screen times seen and the share of intervals off one
+    refresh (at most 1 %), and those figures are the composition's (see "Two monitor rates"). In the self-test the screen intervals and
     missed refreshes depend on the compositor and are printed, not judged.
   - Two monitor rates (see "Adaptive frame generation (plan 8)" in What exists): on the 42 Hz screen about 18 of 60 composed
     frames never reach the panel; whether x2's audio delay and its catch-up and display rules should follow the composition
@@ -1171,7 +1191,7 @@ spoken; in fullscreen the status bar is hidden. Steps 1 to 33 are older. Every s
 only step 33 is marked done (the owner did it on 2026-11-15). The state paragraphs at the top name older steps that were
 still open (20, 21 and 27 to 30), and step 32 (the advanced status bar read with NVDA+End) was never tried with a screen
 reader, which the new steps rely on, so it is open too. New: steps 34 to 41 (the screenshots and the scaling filters of
-plan 7). Where a step needs a judgement by eye it says "needs
+plan 7) and steps 42 to 47 (Adaptive frame generation and the compile ahead of plan 8). Where a step needs a judgement by eye it says "needs
 sight"; what can be reported without sight is named in the step (the status bar message, and the advanced status bar read
 with NVDA+End: the Filter figure names the filter in use and its time).
 1. First start: `run.bat`. It creates `yavcu.ini` beside `yavcu.exe` (the log, `yavcu.log`, stays in
@@ -1477,8 +1497,9 @@ or with a smaller capture resolution; the live check's argument list has no scal
 filter still falls back to Lanczos (see Known limits, "Scaling (plan 7)").
 
 ## Live runs of plan 8 (for the controller)
-Not run by the implementers. The controller runs them on the GC573 with the console on (a 20 or 30 fps game in play for the
-first run) and `-Display 1` (the primary), looks at every saved picture, and records the figures in the marked place below.
+The implementers did not run these; the controller did, on 2026-11-16 (figures below). They run on the GC573 with the console
+on (a 20 or 30 fps game in play for the first run) and `-Display 1` (the primary), every saved picture is looked at, and
+the figures go in the marked place below.
 From PowerShell in the repository folder:
 
     scripts\run-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Report build\plan8\live-off-60.txt
@@ -1496,18 +1517,49 @@ the warm-up"). The x2 runs give the plan 6 lines and the `catch-up` lines (how m
 were judged again by the longer look). A slow run with the end to screen near 50 ms is the compositor's 3-refresh state or the
 late frame tap copies described under Known limits (read the `catch-up:` and `pace:` lines before blaming Adaptive).
 
-Open decisions for these runs: the repeat threshold; the Adaptive limits of the live check (plan decision 43: the mean
-interval on the screen within 0.5 ms of a refresh and 99 % of the screen times seen, 0 frames dropped by the output, the mean
-pickup to screen at most the mean D plus 3 refreshes plus 5 ms, the generator at most 8 ms), which are starting values; the
-sound's delay rule with Adaptive (D plus half a refresh); whether x2's audio delay and catch-up should follow the composition
-period on the 42 Hz screen. The check judges the screen line against the panel's rate (`MonitorRefreshHz`) and prints the
-composition rate beside it; on the 42 Hz screen that comparison has not been tried.
+Open decisions for these runs: the Adaptive limits of the live check (plan decision 43: the mean interval on the screen
+within 0.5 ms of a refresh, at least 99 % of the screen times seen, at most 1 % of the screen intervals off one refresh, 0
+frames dropped by the output, the mean pickup to screen at most the mean D plus 3 refreshes plus 5 ms, the generator at most
+8 ms), which are starting values; the sound's delay rule with Adaptive (D plus half a refresh); whether x2's audio delay and
+catch-up should follow the composition period on the 42 Hz screen. The check judges these screen lines against the
+composition rate (`CompositionRefreshHz`, which equals the panel's rate on the 60 Hz primary) and prints both rates; the
+Adaptive lines have not been run on the 42 Hz screen (the Display 2 runs below were Off and x2).
 
 <!-- CONTROLLER: plan 8 live-run figures. For each run: report name, RESULT, the real and shown rates, D (mean), the
 generator's time, pickup to screen, the delay limit line, frames dropped by the output, the catch-up lines, the repeat
 figures, the saved picture looked at (yes/no and what it shows). The threshold decided from the repeat figures. -->
 
-Not run by the implementers.
+Figures of the controller's runs (2026-11-16, reports under `build\plan8\`, GC573, console on: a 16-bit platform game in
+play, the character mostly standing on a branch, pillarboxed 4:3; the controller looked at every saved picture: each is the
+game's picture, with no visible fault in the still frames; no moving picture was judged by eye). These runs were made with
+the live check as committed in ceb7f99 (the screen lines judged against the panel's rate; on the 60 Hz primary they are
+the same as the composition rate); they were not repeated with fix 1's extra line.
+- `live-off-60.txt` (Display 1, the 60 Hz primary, 1080p60, Off, 60 s): PASS; screen interval 16.66 ms; pickup to screen
+  46.74 ms; repeat figures: 3598 pictures compared, 2545 repeats all with a largest block figure of exactly 0, 1053 new frames
+  (1052 above 32 levels, 1 between 16 and 32). The repeat threshold of 2.0 levels is kept: on this card and console the
+  repeats are byte-identical and the new frames are far above it.
+- `live-adaptive-60.txt` (Adaptive, default target, 120 s): PASS; Adaptive started 5.3 s after the warm-up; the game's real
+  rate 28.4 fps, shown 60.0 fps; D 94.2 ms at the end (mean 96.8 ms over the period); generator 2.846 ms per made frame; 6909
+  frames made; 109 frame times with a hitch; screen interval 16.70 ms, 0 missed; pickup to screen 132.83 ms (limit 151.81
+  ms); 0 dropped by the output.
+- `live-adaptive-40.txt` (Adaptive, target 40, 60 s): PASS; real rate 25.9 fps, shown 33.1 fps (below the target of 40:
+  cause not established); D 79.6 ms (mean 95.1 ms); generator 2.882 ms; 25 frame times with a hitch; pickup to screen 142.90
+  ms.
+- `live-always-30.txt` (x2, 1080p30, 120 s): PASS; pickup to screen 54.41 ms (target at most 58 ms); generator 1.79 ms;
+  catch-up: 44 in-between frames left out, 3 did not hold, limit now 10 ms; 2 counted by the longer look.
+- `live-always-30-load.txt` (x2 while two self-tests ran beside it, 120 s): PASS; pickup to screen 54.83 ms; 92 left out, 3
+  did not hold, limit 10 ms; the display rule left 1 out and switched itself off; both self-tests passed
+  (`load-selftest-1.txt`, `-2.txt`; repeat detection's `acquire()` median about 0.09 ms, at most 0.25 ms, under load).
+- On Display 2 (the RTK UHD, 42 Hz panel, desktop composed at 60 Hz): `live-off-30-d2.txt` (Off, 1080p30, 30 s) PASS, pickup
+  to screen 27.06 ms; `live-always-30-d2.txt` (x2, 60 s) PASS (x2's lines are not judged on a monitor that cannot show 60
+  fps), pickup to screen 60.62 ms, screen interval 16.82 ms (the composition rate). The added 33.6 ms (in composition time)
+  does not settle whether x2's audio delay should use the panel's rate (the rule gives 26.8 ms) or the composition rate
+  (19.7 ms): left on the panel's rate, open.
+- Findings: with this game Adaptive's delay is about 86 ms more than Off's (132.8 against 46.7 ms at a 60 fps capture),
+  because D follows the longest wait between the game's new frames in the last 2 seconds (about 90 ms here: the standing
+  character's picture changes irregularly); a still or slowly changing scene raises D toward its 150 ms cap. That is how the
+  design's rule behaves (it never runs out of frames); whether the owner wants a lower delay at the cost of more held
+  pictures is an open question for the owner. Nobody has judged how Adaptive looks.
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
@@ -1519,9 +1571,9 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    with the frame tap's copies late (seen on the evening of the same day on `master` and on the
    branch alike; cause not established) the 4 ms rule leaves out one in-between frame about every second with no lasting
    gain, the self-check
-   does not catch it ("did not hold" stays 0 or 1) and the delay is 52 to 63 ms instead of about 46: fix the
-   self-check (judge over a longer stretch, or back off when skips repeat every second) and measure again under load,
-   with a live trace taken while it happens; the self-test's median lag line fails in some runs for the same reason
+   did not catch it ("did not hold" stayed 0 or 1) and the delay was 52 to 63 ms instead of about 46. The self-check is fixed
+   in plan 8 (it judges over a longer stretch and backs off when skips repeat); left: measure again under load, with a live
+   trace taken while it happens (the plan 8 live run with two self-tests beside it is below, 54.83 ms); the self-test's median lag line fails in some runs for the same reason
    (2 of 5 on the branch, 1 of 6 on `master`). Also left: the compositor's 3-refresh state (the display rule cannot mend it; cause unknown), so if "To screen" in the advanced
    status bar stays near 60 ms with generation, run a live check and read its `catch-up:` line and
    `.pace.csv` (the "end to the screen" figure of the `pace:` line shows the state: 33 ms good, 50

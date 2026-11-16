@@ -89,6 +89,11 @@ public:
 	// Checks: the program's own generator's graphics-card time (OutputStage::setGeneratorTiming). The window turns it on and
 	// off with the advanced status bar, like the scaling timing.
 	void setGeneratorTimingForCheck(bool on);
+	// Checks: the output stage's record of Adaptive's presents (OutputStage::setAdaptiveRecording, at most its first 4096
+	// presents since it was turned on), and from it the intervals between the screen times of two successive presents: how many
+	// there are and how many are more than 0.5 ms from one refresh of refresh_ms (a refresh shown twice or missed).
+	void setAdaptiveRecordingForCheck(bool on);
+	void adaptiveScreenIntervalsForCheck(double refresh_ms, uint64_t *intervals, uint64_t *off_refresh) const;
 	// Checks: why the repeat figures could not be made (OutputStage::repeatError); empty when they could.
 	QString repeatErrorForCheck() const;
 	// Checks: the output stage's pacing trace of the period since display timing was last turned on

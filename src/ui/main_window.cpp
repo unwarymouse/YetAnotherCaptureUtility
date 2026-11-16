@@ -31,6 +31,7 @@
 #include <QVBoxLayout>
 #include <QWindow>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <vector>
 #include "app/capture_choice.h"
@@ -1893,6 +1894,30 @@ void MainWindow::setGeneratorTimingForCheck(bool on)
 {
 	if (stage_)
 		stage_->setGeneratorTiming(on);
+}
+
+void MainWindow::setAdaptiveRecordingForCheck(bool on)
+{
+	if (stage_)
+		stage_->setAdaptiveRecording(on, -1);
+}
+
+void MainWindow::adaptiveScreenIntervalsForCheck(double refresh_ms, uint64_t *intervals, uint64_t *off_refresh) const
+{
+	*intervals = 0;
+	*off_refresh = 0;
+	if (!stage_)
+		return;
+	const OutputStage::AdaptiveRecords records = stage_->adaptiveRecords();
+	const OutputStage::AdaptivePresentRecord *last = nullptr;
+	for (const OutputStage::AdaptivePresentRecord &p : records.presents) {
+		if (last && p.display_ns && last->display_ns) {
+			++*intervals;
+			if (std::fabs((double)(p.display_ns - last->display_ns) / 1e6 - refresh_ms) > 0.5)
+				++*off_refresh;
+		}
+		last = &p;
+	}
 }
 
 QString MainWindow::repeatErrorForCheck() const
