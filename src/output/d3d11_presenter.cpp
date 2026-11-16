@@ -29,6 +29,10 @@ bool Fail(std::string *error, const char *what, HRESULT hr)
 void D3D11Presenter::releaseAll()
 {
 	stopGeneration(); // fg_wanted_ stays: openRing builds the generator again for the new device
+	detector_.release(); // repeat_wanted_ stays: init starts it again for the new device
+	previous_ = OwnTexture{};
+	have_previous_ = false;
+	repeat_compared_ = false;
 	target_.Reset();
 	captured_.Reset();
 	captured_raw_.Reset();
@@ -128,6 +132,8 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 		return false;
 	}
 
+	if (detectionWanted())
+		detector_.start(device_.Get(), context_.Get()); // compiled ahead for the new device
 	if (!createTarget())
 		return fail("Could not create the render target", E_FAIL);
 	return true;
@@ -186,6 +192,12 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 		frame_w_ = ring.width;
 		frame_h_ = ring.height;
 		have_frame_ = false;
+		previous_ = OwnTexture{};
+		have_previous_ = false;
+		if (detectionWanted()) {
+			std::string ignored; // without the copy nothing is compared; the next size tries again
+			ensurePrevious(&ignored);
+		}
 		if (fg_wanted_) {
 			std::string text;
 			if (!buildGeneration(&text)) {
@@ -203,6 +215,14 @@ bool D3D11Presenter::acquire(uint32_t slot)
 		return false;
 	context_->CopyResource(frame_.Get(), ring_[slot].Get());
 	have_frame_ = true;
+	// Repeat detection: this picture against the previous one, then this one kept as the previous one.
+	repeat_compared_ = false;
+	if (detectionWanted() && detector_.ready() && previous_.texture) {
+		if (have_previous_)
+			repeat_compared_ = detector_.compare(frame_view_.Get(), previous_.srv.Get(), frame_w_, frame_h_, &repeat_figures_);
+		context_->CopyResource(previous_.texture.Get(), frame_.Get());
+		have_previous_ = true;
+	}
 	display_frames_ = 1;
 	between_view_.Reset();
 	if (frc_ && frc_->running()) {
@@ -320,6 +340,57 @@ void D3D11Presenter::prepareScaling(ScalingFilter chosen)
 	chain_.prepareAhead(chosen);
 	if (!FilterInfo(chosen).can_shrink)
 		chain_.prepareAhead(ScalingFilter::Lanczos);
+}
+
+void D3D11Presenter::setRepeatDetection(bool on)
+{
+	repeat_wanted_ = on;
+	if (!detectionWanted()) {
+		detector_.release();
+		previous_ = OwnTexture{};
+		have_previous_ = false;
+		repeat_compared_ = false;
+		return;
+	}
+	if (device_) {
+		detector_.start(device_.Get(), context_.Get());
+		std::string ignored; // without the copy nothing is compared
+		ensurePrevious(&ignored);
+	}
+}
+
+bool D3D11Presenter::repeatFigures(BlockDiffFigures *figures)
+{
+	if (!repeat_compared_)
+		return false;
+	*figures = repeat_figures_;
+	return true;
+}
+
+bool D3D11Presenter::ensurePrevious(std::string *error)
+{
+	if (!device_ || !frame_w_)
+		return true; // made when the first ring opens and the frame size is known
+	if (previous_.texture)
+		return true;
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = frame_w_;
+	td.Height = frame_h_;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	HRESULT hr = device_->CreateTexture2D(&td, nullptr, &previous_.texture);
+	if (SUCCEEDED(hr))
+		hr = device_->CreateShaderResourceView(previous_.texture.Get(), nullptr, &previous_.srv);
+	if (FAILED(hr)) {
+		previous_ = OwnTexture{};
+		return Fail(error, "Could not create the copy of the previous picture", hr);
+	}
+	have_previous_ = false;
+	return true;
 }
 
 bool D3D11Presenter::present(const PresentParams &params)

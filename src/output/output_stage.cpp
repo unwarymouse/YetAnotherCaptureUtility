@@ -83,6 +83,7 @@ bool OutputStage::start(void *hwnd, std::string *error)
 	}
 	opened_generation_ = 0;
 	prepared_scaling_ = -1; // the new presenter compiles the chosen filter ahead
+	repeat_figures_applied_ = false; // and is told about the repeat figures again
 	presented_frames_ = {}; // the new swap chain counts its presents from the start
 	{
 		std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -168,6 +169,16 @@ void OutputStage::setScalingTiming(bool on)
 		stats_.restartScalingTime();
 	}
 	requestRedraw();
+}
+
+void OutputStage::setRepeatFigures(bool on)
+{
+	if (on) {
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.restartRepeatFigures();
+	}
+	repeat_figures_ = on;
+	SetEvent(static_cast<HANDLE>(wake_));
 }
 
 void OutputStage::rebuild()
@@ -604,6 +615,13 @@ void OutputStage::run()
 			}
 		}
 
+		// Repeat figures (checks, plan 8): the presenter compares the pictures while they are asked for.
+		const bool repeat_wanted = repeat_figures_;
+		if (repeat_wanted != repeat_figures_applied_ && !needs_rebuild) {
+			presenter_->setRepeatDetection(repeat_wanted);
+			repeat_figures_applied_ = repeat_wanted;
+		}
+
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
 		// frame is counted exactly once: presented, or dropped.
 		FrameMessage message, newest;
@@ -643,6 +661,13 @@ void OutputStage::run()
 				draw = true;
 			else
 				addDropped(1);
+		}
+		if (new_frame && repeat_figures_applied_) {
+			BlockDiffFigures figures;
+			if (presenter_->repeatFigures(&figures)) {
+				std::lock_guard<std::mutex> lock(stats_mutex_);
+				stats_.onRepeatFigures(figures);
+			}
 		}
 
 		fg_on_ = presenter_->frameGenerationOn();

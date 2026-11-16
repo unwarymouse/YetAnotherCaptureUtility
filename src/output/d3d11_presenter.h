@@ -11,6 +11,7 @@
 #include <vector>
 #include "output/amf_frc.h"
 #include "output/presenter.h"
+#include "output/repeat_detector.h"
 #include "output/scaling_chain.h"
 
 namespace yavcu {
@@ -40,12 +41,30 @@ public:
 	bool takeScalingTime(ScalingFilter *filter, double *ms) override { return chain_.takeGpuTime(filter, ms); }
 	bool takeScalingFailure(ScalingFilter *filter, std::string *text) override;
 	void prepareScaling(ScalingFilter chosen) override;
+	void setRepeatDetection(bool on) override;
+	bool repeatFigures(BlockDiffFigures *figures) override;
 
 private:
 	void releaseAll();
 	bool createTarget();
 	bool buildGeneration(std::string *error);
 	void stopGeneration();
+
+	// A texture of the presenter's own with its view.
+	struct OwnTexture {
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+	};
+	// Repeat detection (plan 8): wanted by a check, survives a rebuild of the device.
+	bool detectionWanted() const { return repeat_wanted_; }
+	// The copy of the previous picture, at the frame's size (made when detection is wanted and the size is known).
+	bool ensurePrevious(std::string *error);
+	RepeatDetector detector_;
+	OwnTexture previous_;
+	bool have_previous_ = false;
+	bool repeat_wanted_ = false;
+	bool repeat_compared_ = false;
+	BlockDiffFigures repeat_figures_;
 
 	std::unique_ptr<AmfFrc> frc_;
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 3> fg_inputs_; // copies the converter reads

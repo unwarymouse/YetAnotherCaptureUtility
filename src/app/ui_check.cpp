@@ -16,6 +16,7 @@
 #include "app/check_harness.h"
 #include "app/foreground_watch.h"
 #include "app/ui_check_sections.h"
+#include "core/adaptive.h"
 #include "core/capture_text.h"
 #include "core/check_rules.h"
 #include "core/clock.h"
@@ -45,6 +46,23 @@ QString FailedFilters(uint32_t mask)
 		if (mask & yavcu::ScalingBit(yavcu::FilterAt(i)))
 			names << QString::fromLatin1(yavcu::FilterInfo(yavcu::FilterAt(i)).name);
 	return names.isEmpty() ? QStringLiteral("none") : names.join(QStringLiteral(", "));
+}
+
+// The live check's distribution of the repeat figures (plan 8): from it the controller sets the noise threshold on the
+// owner's console (repeats should sit at 0 or near it, the game's new frames above the threshold).
+QString RepeatFiguresLine(const StatsSnapshot &s)
+{
+	QStringList repeats, news;
+	for (int i = 0; i < kRepeatBins; ++i) {
+		repeats << QStringLiteral("%1: %2").arg(QString::fromLatin1(RepeatBinName(i))).arg(s.repeat_bins[(size_t)i]);
+		news << QStringLiteral("%1: %2").arg(QString::fromLatin1(RepeatBinName(i))).arg(s.new_bins[(size_t)i]);
+	}
+	return QStringLiteral("repeat figures: %1 pictures compared; each picture's largest block difference as a mean of its pixels "
+			      "in levels of 255; repeats: %2; new frames: %3; the threshold is %4 levels (a block counts as changed "
+			      "above it)")
+		.arg(s.repeat_compared)
+		.arg(repeats.join(QStringLiteral(", ")), news.join(QStringLiteral(", ")))
+		.arg(kRepeatThresholdLevels, 0, 'f', 1);
 }
 
 // Live, with a requested rate: the enabled rate of the chosen resolution closest to fps.
@@ -142,6 +160,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	RunFor(2000); // warm up
 	window.setDisplayTimingForCheck(true); // the display figures cover the period that starts here
 	window.setScalingTimingForCheck(true); // the scaling line below prints the time
+	// The repeat figures of the period (plan 8), in live runs with frame generation Off or Adaptive (with x2 the comparison
+	// would change its timing).
+	const bool repeat_figures = options.live && (options.framegen == yavcu::FrameGenMode::Off ||
+						     options.framegen == yavcu::FrameGenMode::Adaptive);
+	if (repeat_figures)
+		window.setRepeatFiguresForCheck(true);
 	const uint64_t period_start_ns = NowNs();
 	const StatsSnapshot before = window.stats();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
@@ -151,6 +175,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const StatsSnapshot after = window.stats();
 	window.setDisplayTimingForCheck(false);
 	window.setScalingTimingForCheck(false);
+	if (repeat_figures)
+		window.setRepeatFiguresForCheck(false);
 	// The pacing trace of the period (a later section may turn display timing on again, which clears it).
 	const std::vector<PaceRecord> pace_trace = options.live ? window.paceTrace() : std::vector<PaceRecord>();
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
@@ -202,6 +228,10 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(after.scaling_ms, 0, 'f', 3)
 			     .arg(after.scaling_timed)
 			     .arg(FailedFilters(after.scaling_failed)));
+		if (repeat_figures)
+			Line(RepeatFiguresLine(after));
+		else
+			Line(QStringLiteral("repeat figures: not measured (with x2 frame generation the comparison would change its timing)"));
 	}
 	if (!options.live)
 		Check(tap_skipped == 0, "the frame tap skipped no frame in the measuring period");

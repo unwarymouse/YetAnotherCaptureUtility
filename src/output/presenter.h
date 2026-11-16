@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "core/crop.h"
+#include "core/adaptive.h"
 #include "core/frame_message.h"
 #include "core/scaling.h"
 
@@ -115,6 +116,15 @@ public:
 	// Lanczos's, for a filter that only enlarges) on a worker thread and returns at once; until they are ready the presents
 	// draw Bilinear. Called when a filter is chosen and after every build of the output. The default does nothing.
 	virtual void prepareScaling(ScalingFilter chosen) { (void)chosen; }
+	// Repeat detection (plan 8), output thread: while it is on (or while Adaptive runs, Task 6), each acquire() compares the
+	// new picture with the one acquired before it on the graphics card; repeatFigures gives the figures of the last acquire()
+	// (false when nothing was compared: the first picture, a new size, detection off or not built yet). The defaults detect nothing.
+	virtual void setRepeatDetection(bool on) { (void)on; }
+	virtual bool repeatFigures(BlockDiffFigures *figures)
+	{
+		(void)figures;
+		return false;
+	}
 	virtual const char *apiName() const = 0;
 };
 

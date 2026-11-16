@@ -1816,6 +1816,12 @@ void MainWindow::setScalingTimingForCheck(bool on)
 		stage_->setScalingTiming(on);
 }
 
+void MainWindow::setRepeatFiguresForCheck(bool on)
+{
+	if (stage_)
+		stage_->setRepeatFigures(on);
+}
+
 std::vector<PaceRecord> MainWindow::paceTrace() const
 {
 	return stage_ ? stage_->paceTrace() : std::vector<PaceRecord>();

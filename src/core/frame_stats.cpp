@@ -144,6 +144,25 @@ void FrameStats::onScalingFailed(ScalingFilter filter)
 	scaling_failed_ |= ScalingBit(filter);
 }
 
+void FrameStats::onRepeatFigures(const BlockDiffFigures &figures)
+{
+	if (figures.blocks == 0)
+		return;
+	++repeat_compared_;
+	const size_t bin = (size_t)RepeatBin(figures.largest);
+	if (IsRepeat(figures))
+		++repeat_bins_[bin];
+	else
+		++new_bins_[bin];
+}
+
+void FrameStats::restartRepeatFigures()
+{
+	repeat_compared_ = 0;
+	repeat_bins_ = {};
+	new_bins_ = {};
+}
+
 StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 {
 	StatsSnapshot s;
@@ -178,6 +197,9 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.scaling_ms = timed_in_use ? scaling_ms_.mean() : 0.0;
 	s.scaling_timed = timed_in_use ? scaling_timed_ : 0;
 	s.scaling_failed = scaling_failed_;
+	s.repeat_compared = repeat_compared_;
+	s.repeat_bins = repeat_bins_;
+	s.new_bins = new_bins_;
 	if (!count_)
 		return s;
 

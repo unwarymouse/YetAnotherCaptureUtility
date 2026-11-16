@@ -499,3 +499,26 @@ TEST(frame_stats_scaling_failures_are_a_mask)
 	stats.onScalingFailed(yavcu::ScalingFilter::Nis);
 	CHECK_EQ(stats.snapshot(1'000'000'000ull).scaling_failed, (1u << 7) | (1u << 10));
 }
+
+TEST(frame_stats_repeat_figures_are_counted_in_bins_apart_for_repeats_and_new_frames)
+{
+	FrameStats stats;
+	stats.onRepeatFigures(yavcu::BlockDiffFigures{100, 0, 0});    // a repeat, bin 0
+	stats.onRepeatFigures(yavcu::BlockDiffFigures{100, 100, 0});  // a repeat at 1.6 levels, bin 4 (at most 2)
+	stats.onRepeatFigures(yavcu::BlockDiffFigures{100, 1600, 3}); // a new frame at 25 levels, bin 8 (at most 32)
+	stats.onRepeatFigures(yavcu::BlockDiffFigures{0, 0, 0});      // nothing compared: not counted
+	const StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.repeat_compared, 3u);
+	CHECK_EQ(s.repeat_bins[0], 1u);
+	CHECK_EQ(s.repeat_bins[4], 1u);
+	CHECK_EQ(s.new_bins[8], 1u);
+	uint64_t total = 0;
+	for (int i = 0; i < yavcu::kRepeatBins; ++i)
+		total += s.repeat_bins[(size_t)i] + s.new_bins[(size_t)i];
+	CHECK_EQ(total, 3u);
+	stats.restartRepeatFigures();
+	const StatsSnapshot r = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(r.repeat_compared, 0u);
+	CHECK_EQ(r.repeat_bins[0], 0u);
+	CHECK_EQ(r.new_bins[8], 0u);
+}

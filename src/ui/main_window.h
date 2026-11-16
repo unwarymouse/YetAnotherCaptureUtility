@@ -84,6 +84,8 @@ public:
 	// Checks: turns the scaling timing on or off (OutputStage::setScalingTiming). The window turns it on and off
 	// with the advanced status bar; a check that prints or judges the scaling time turns it on itself.
 	void setScalingTimingForCheck(bool on);
+	// Checks: the repeat figures of the output stage (OutputStage::setRepeatFigures): each picture compared with the one before.
+	void setRepeatFiguresForCheck(bool on);
 	// Checks: the output stage's pacing trace of the period since display timing was last turned on
 	// (OutputStage::paceTrace).
 	std::vector<yavcu::PaceRecord> paceTrace() const;

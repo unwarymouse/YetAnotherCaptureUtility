@@ -16,6 +16,8 @@
 #include "app/selftest_common.h"
 #include "core/adaptive.h"
 #include "output/frame_generator.h"
+#include "output/output_stage.h"
+#include "output/repeat_detector.h"
 #include "output/amf_frc.h"
 
 using Microsoft::WRL::ComPtr;
@@ -93,7 +95,7 @@ std::vector<uint8_t> PatternCanvas(uint32_t w, uint32_t h, uint32_t seed, double
 }
 
 // The kW x kH part of a canvas kCanvasW pixels wide whose top left corner is (x0, y0).
-std::vector<uint8_t> Crop(const std::vector<uint8_t> &canvas, uint32_t x0, uint32_t y0)
+std::vector<uint8_t> CropCanvas(const std::vector<uint8_t> &canvas, uint32_t x0, uint32_t y0)
 {
 	std::vector<uint8_t> out((size_t)kW * kH * 4);
 	for (uint32_t y = 0; y < kH; ++y)
@@ -104,7 +106,7 @@ std::vector<uint8_t> Crop(const std::vector<uint8_t> &canvas, uint32_t x0, uint3
 // The pan's frame at the shift (sx, sy) from A.
 std::vector<uint8_t> PanFrame(const std::vector<uint8_t> &canvas, int sx, int sy)
 {
-	return Crop(canvas, (uint32_t)(32 - sx), (uint32_t)(16 - sy));
+	return CropCanvas(canvas, (uint32_t)(32 - sx), (uint32_t)(16 - sy));
 }
 
 // The still box drawn over a frame.
@@ -1112,6 +1114,31 @@ void CheckMotionField(GenBench &bench, const Scenes &s)
 	      "both motion fields of a 1920x1080 pair take at most 3 ms of graphics-card time (the least of 7 runs)");
 }
 
+// A copy of a kW x kH picture with the w x h rectangle at (x, y) brightened by `add` in blue, green and red (at most 255).
+std::vector<uint8_t> Brightened(std::vector<uint8_t> picture, int x, int y, int w, int h, int add)
+{
+	for (int py = y; py < y + h; ++py)
+		for (int px = x; px < x + w; ++px)
+			for (int c = 0; c < 3; ++c) {
+				uint8_t &v = picture[((size_t)py * kW + (size_t)px) * 4 + (size_t)c];
+				v = (uint8_t)std::min(255, (int)v + add);
+			}
+	return picture;
+}
+
+// A copy with one level of noise on every pixel: blue, green and red each 1 up or down, by a fixed pattern.
+std::vector<uint8_t> Noisy(std::vector<uint8_t> picture)
+{
+	for (uint32_t y = 0; y < kH; ++y)
+		for (uint32_t x = 0; x < kW; ++x)
+			for (uint32_t c = 0; c < 3; ++c) {
+				uint8_t &v = picture[((size_t)y * kW + x) * 4 + c];
+				const bool up = (Hash((int)x, (int)y, 900u + c) & 1u) != 0;
+				v = (uint8_t)(up ? std::min(255, v + 1) : std::max(0, v - 1));
+			}
+	return picture;
+}
+
 } // namespace
 
 void CheckGeneratorBench()
@@ -1163,6 +1190,93 @@ void CheckGeneratorBench()
 		      GeneratorSetting::kMedianKeepMargin, GeneratorSetting::kSameMotion, GeneratorSetting::kMedianKeepMargin,
 		      GeneratorSetting::kOccludedNeighbours, (double)GeneratorSetting::kAgreeLevels);
 	Line(setting);
+}
+
+void CheckRepeatBench(OutputStage &stage)
+{
+	Line("repeat detection: still pictures at 1920x1080 on a device of its own");
+	ComPtr<ID3D11Device> device;
+	ComPtr<ID3D11DeviceContext> context;
+	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+	bool ready = SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
+						 2, D3D11_SDK_VERSION, &device, nullptr, &context));
+	RepeatDetector detector;
+	if (ready) {
+		detector.start(device.Get(), context.Get());
+		const ULONGLONG start = GetTickCount64();
+		while (!detector.ready() && detector.error().empty() && GetTickCount64() - start < 10000)
+			Sleep(5);
+		ready = detector.ready();
+	}
+	if (!ready)
+		Line("repeat detection bench: " + (detector.error().empty() ? std::string("no device, or not built within 10 s") : detector.error()));
+	Check(ready, "the repeat detection's shader is compiled ahead");
+	if (ready) {
+		auto upload = [&](const std::vector<uint8_t> &bgra, BenchFrame *frame) {
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = kW;
+			td.Height = kH;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			const D3D11_SUBRESOURCE_DATA data = {bgra.data(), kW * 4, 0};
+			return SUCCEEDED(device->CreateTexture2D(&td, &data, &frame->texture)) &&
+			       SUCCEEDED(device->CreateShaderResourceView(frame->texture.Get(), nullptr, &frame->srv));
+		};
+		const std::vector<uint8_t> base = CropCanvas(PatternCanvas(kCanvasW, kCanvasH, 5, 40.0, 175.0), 32, 16);
+		BenchFrame a, same, patch, cursor, noise;
+		const bool made = upload(base, &a) && upload(base, &same) && upload(Brightened(base, 1000, 496, 4, 4, 100), &patch) &&
+				  upload(Brightened(base, 300, 200, 2, 2, 40), &cursor) && upload(Noisy(base), &noise);
+		Check(made, "the repeat detection bench's pictures are made");
+		if (made) {
+			struct Case {
+				const char *name;
+				BenchFrame *picture;
+			};
+			const Case cases[] = {{"the same picture", &same}, {"one 4 by 4 patch brighter by 100", &patch},
+					      {"a cursor of 2 by 2 pixels brighter by 40", &cursor}, {"one level of noise on every pixel", &noise}};
+			BlockDiffFigures figures[4];
+			bool compared[4] = {};
+			char line[320];
+			for (int i = 0; i < 4; ++i) {
+				const ULONGLONG before = GetTickCount64();
+				compared[i] = detector.compare(cases[i].picture->srv.Get(), a.srv.Get(), kW, kH, &figures[i]);
+				std::snprintf(line, sizeof(line), "repeat detection, %s: %u blocks, the largest block figure %u (a mean of %.2f "
+					      "levels), %u changed blocks: %s; %llu ms with the read-back", cases[i].name, figures[i].blocks,
+					      figures[i].largest, figures[i].largest / 64.0, figures[i].changed,
+					      IsRepeat(figures[i]) ? "a repeat" : "a new frame", (unsigned long long)(GetTickCount64() - before));
+				Line(line);
+			}
+			Check(compared[0] && figures[0].blocks == 240u * 135u && figures[0].largest == 0 && IsRepeat(figures[0]),
+			      "identical pictures read as a repeat (no block differs)");
+			Check(compared[1] && !IsRepeat(figures[1]) && figures[1].changed == 1,
+			      "a picture with one changed 4 by 4 patch reads as a new frame, with one changed block");
+			Check(compared[2] && !IsRepeat(figures[2]), "a change of 2 by 2 pixels by 40 levels (a cursor) reads as a new frame");
+			Check(compared[3] && IsRepeat(figures[3]), "one level of noise on every pixel reads as a repeat");
+		}
+	}
+	detector.release();
+
+	// On the output stage: the 30 fps pattern moves its bar in every picture, so every picture compared is a new frame.
+	stage.setRepeatFigures(true);
+	PumpFor(1500);
+	const StatsSnapshot s = stage.stats();
+	stage.setRepeatFigures(false);
+	uint64_t repeats = 0, news = 0;
+	for (int i = 0; i < kRepeatBins; ++i) {
+		repeats += s.repeat_bins[(size_t)i];
+		news += s.new_bins[(size_t)i];
+	}
+	char line[200];
+	std::snprintf(line, sizeof(line), "repeat detection on the output stage, 1.5 s of the moving 30 fps pattern: %llu pictures "
+		      "compared, %llu repeats, %llu new frames", (unsigned long long)s.repeat_compared, (unsigned long long)repeats,
+		      (unsigned long long)news);
+	Line(line);
+	Check(s.repeat_compared >= 30 && repeats == 0 && news == s.repeat_compared,
+	      "on the output stage every picture of the moving test pattern reads as a new frame");
 }
 
 } // namespace yavcu

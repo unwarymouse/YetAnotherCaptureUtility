@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include "core/adaptive.h"
 #include "core/scaling.h"
 
 namespace yavcu {
@@ -45,6 +46,12 @@ struct StatsSnapshot {
 	double scaling_ms = 0.0;
 	uint64_t scaling_timed = 0;
 	uint32_t scaling_failed = 0;
+	// Repeat detection (plan 8, core/adaptive.h), while it is asked for or Adaptive runs: the pictures compared since the
+	// counts last started, and each picture's largest block figure in the bins of RepeatBin, apart for repeats and new frames
+	// (IsRepeat with the threshold in use).
+	uint64_t repeat_compared = 0;
+	std::array<uint64_t, kRepeatBins> repeat_bins{};
+	std::array<uint64_t, kRepeatBins> new_bins{};
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -82,6 +89,10 @@ public:
 	void onScalingTime(ScalingFilter filter, double gpu_ms);
 	void restartScalingTime(); // forgets the measured times (the scaling timing was switched on or off)
 	void onScalingFailed(ScalingFilter filter);
+	// Repeat detection: one captured picture's block-difference figures (nothing is counted when nothing was compared), and
+	// the counts started again (OutputStage::setRepeatFigures).
+	void onRepeatFigures(const BlockDiffFigures &figures);
+	void restartRepeatFigures();
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
 private:
@@ -140,6 +151,9 @@ private:
 	uint64_t scaling_timed_ = 0;
 	Samples scaling_ms_;
 	uint32_t scaling_failed_ = 0;
+	uint64_t repeat_compared_ = 0;
+	std::array<uint64_t, kRepeatBins> repeat_bins_{};
+	std::array<uint64_t, kRepeatBins> new_bins_{};
 };
 
 } // namespace yavcu

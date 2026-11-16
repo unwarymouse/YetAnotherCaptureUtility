@@ -53,6 +53,9 @@ public:
 	// query, allocates nothing for timing, and stats() has no time ("--" in the texts). The filter in use, the fallback
 	// flag and the failed filters are reported either way. From any thread; changing it starts the measured figures again.
 	void setScalingTiming(bool on);
+	// Checks (plan 8): the presenter compares each picture with the one before it (repeat detection) and stats() counts the
+	// figures (StatsSnapshot::repeat_*). From any thread; turning it on starts the counts again.
+	void setRepeatFigures(bool on);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
 	// Frame generation (x2), asked for from any thread and applied by the output thread. Active only while
@@ -159,6 +162,8 @@ private:
 	ScalingChoice scaling_; // under scaling_mutex_
 	std::atomic<int> scaling_fail_for_check_{-1};
 	std::atomic<bool> scaling_timing_{false};
+	std::atomic<bool> repeat_figures_{false};
+	bool repeat_figures_applied_ = false; // output thread: what the presenter was last told
 	std::atomic<bool> fg_wanted_{false};
 	std::atomic<bool> fg_on_{false};
 	std::atomic<uint32_t> fg_request_{0}; // counts setFrameGeneration calls

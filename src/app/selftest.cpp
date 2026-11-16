@@ -763,6 +763,9 @@ int RunSelfTest(const std::string &report_path)
 	// The program's own frame generator on still frames, on a device of its own (selftest_framegen.cpp).
 	CheckGeneratorBench();
 
+	// Repeat detection (selftest_framegen.cpp): still pictures, then the output stage on the 30 fps pattern.
+	CheckRepeatBench(stage);
+
 	// Frame generation on the 30 fps pattern for 3 seconds, on display times. Whether the
 	// generator can run depends on the graphics driver, so only the pickup to the screen is judged here, and
 	// only where it runs; the UI and live checks judge the rest.
