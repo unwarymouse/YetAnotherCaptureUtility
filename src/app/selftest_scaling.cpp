@@ -712,10 +712,12 @@ void CheckSoftEdge(Bench &bench, ScalingFilter filter, bool judged)
 
 // SGSR on the soft-edge frame at twice the size: its picture differs more from plain Bilinear's at sharpness 100 than
 // at 0. The measure is the mean absolute difference of the red, green and blue channels over every output pixel.
-// SGSR's output is the bilinear sample plus a clamped correction scaled by its edge sharpness (the app's 0 to 100 is
-// 1.0 to 2.0), so the setting scales the correction added to Bilinear; on a monotone edge it does not make the
-// steepest step larger, which is why the steepest step is only printed for SGSR. This is the owner's decision of
-// 2026-11-15.
+// SGSR's output is the bilinear sample plus a correction; only the sharpened term inside that correction is scaled
+// by its edge sharpness (the app's 0 to 100 is 1.0 to 2.0), so the correction is not zero at sharpness 0 and most of
+// the difference from Bilinear at 0 is SGSR's own reconstruction; the setting changes the rest. On a monotone edge it
+// does not make the steepest step larger, which is why the steepest step is only printed for SGSR. The line is a
+// regression test with no margin: it fails if the setting does not reach the shader or works the wrong way round.
+// This is the owner's decision of 2026-11-15.
 void CheckSgsrDiffersFromBilinear(Bench &bench)
 {
 	Picture bilinear, soft, sharp;

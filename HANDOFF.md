@@ -464,7 +464,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   be saved and left the file unchanged. The check cannot exercise Display 2 on a one-screen machine.
   The settings file is read at the start; the first save comes about 500 ms later, so an
   unwritable folder is reported then.
-- Plan 7 branch, the last `.\build.bat` (the re-review fixes on top of e59350e, 2026-11-15; log
+- Plan 7 branch, an earlier `.\build.bat` (the re-review fixes on top of e59350e, 2026-11-15; log
   `.superpowers\sdd\final-fix-plan-7-build3.log`, in an ignored folder): no compiler warning at /W4 (this build compiled the
   files changed since e59350e); 5 entries, 2 passed and 3 failed: `unit` passed (265 tests) and `frc` passed; `engine` FAILED on its sound-device line, as before; `selftest` FAILED on the SGSR soft-edge line only (299 checks passed, 49 s); `ui` FAILED on the frame-tap line only (392 passed, 132 s).
 - Plan 7 branch, the build of e59350e (the final-review fix pass, 2026-11-15; log
@@ -621,8 +621,10 @@ how any filter looks.
     to judge it on the soft edge. Bilinear + CAS (16 against 15) and AMD FSR 1 (30 against 19) are also printed
     on the soft edge, not judged. SGSR's steepest step does not grow (17 at 100 against 18 at 0), so it is printed and
     not judged; on the hard-edged pattern its sum of squared steps falls (14290 to 12834). Its parameter does reach
-    the shader (1.0 at 0, 2.0 at 100; 4800 bytes differ; steps differ by up to 5 levels) but scales its edge
-    correction, which is added to the bilinear sample, and does not make the steepest step larger. The owner decided
+    the shader (1.0 at 0, 2.0 at 100; 4800 bytes differ; steps differ by up to 5 levels) but scales only the
+    sharpened term inside the correction SGSR adds to the bilinear sample (the correction is not zero at 0, so most
+    of SGSR's difference from Bilinear at 0 is its own reconstruction), and does not make the steepest step larger.
+    The owner decided
     on 2026-11-15 ("Differs more from Bilinear") that SGSR is judged on the soft-edge frame (Fit, 100 %, 1280x720) by
     the mean absolute difference of the red, green and blue channels over every output pixel between SGSR's picture
     and plain Bilinear's: larger at sharpness 100 than at 0. In the build of that commit: 0.032 at 100 against 0.027
