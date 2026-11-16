@@ -25,7 +25,10 @@ constexpr uint32_t kStatsBackChecked = 44; // backward: the same (48, 52)
 constexpr uint32_t kStatsNoise = 56;       // the pair's noise cost (cs_noise_pick)
 constexpr uint32_t kStatsWords = 16;       // 64 bytes
 constexpr uint32_t kNoCount = 0xffffffffu; // a smoothing whose level is not counted (the shaders' kNoCount)
-constexpr uint32_t kNoiseBins = 128;       // the noise measurement's histogram (the shaders' kNoiseBins)
+constexpr uint32_t kNoiseWords = 32 + 32 * 128; // the noise measurement's histograms (the shaders' kNoiseWords)
+constexpr uint32_t kRepairCandidates = 18; // the vectors the check's repair tries for a block (cs_repair)
+constexpr uint32_t kCandidateVectors = 9;  // the vectors cs_layers offers a pixel (the shaders' kCandidateVectors)
+constexpr uint32_t kAlternates = kCandidateVectors + 1; // alternate entries a block (cs_layers; the shaders' kAlternates)
 static_assert(kStatsNoise + 4 <= kStatsWords * 4, "the stats hold the noise cost");
 
 // The warp ranks a covered or uncovered sample as (kSameMotion + 1) times its class (0 to 2) plus a distance of at most
@@ -72,7 +75,9 @@ struct FrameGenerator::Constants {
 	float agree_noise;
 	float noise_factor;
 	float exact_fraction;
-	uint32_t padding[3]; // a constant buffer is a whole number of 16 byte rows
+	uint32_t repair_candidates;
+	uint32_t layer_candidates;
+	float window_factor; // the last of the buffer's 16 byte rows
 };
 
 void FrameGenerator::start(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -111,7 +116,8 @@ void FrameGenerator::buildShaders()
 	const Kernel kernels[] = {{"cs_luma", &luma_cs_}, {"cs_down", &down_cs_}, {"cs_search", &search_cs_},
 				  {"cs_refine", &refine_cs_}, {"cs_smooth", &smooth_cs_}, {"cs_noise_vote", &noise_vote_cs_},
 				  {"cs_noise_pick", &noise_pick_cs_}, {"cs_repair", &repair_cs_}, {"cs_answer", &answer_cs_},
-				  {"cs_fill", &fill_cs_}, {"cs_splat", &splat_cs_}, {"cs_warp", &warp_cs_}};
+				  {"cs_fill", &fill_cs_}, {"cs_layers", &layers_cs_}, {"cs_layer_check", &layer_check_cs_},
+				  {"cs_splat", &splat_cs_}, {"cs_warp", &warp_cs_}};
 	std::string text;
 	for (const Kernel &k : kernels) {
 		ComPtr<ID3DBlob> blob;
@@ -166,11 +172,11 @@ void FrameGenerator::buildShaders()
 	if (SUCCEEDED(hr))
 		hr = device_->CreateUnorderedAccessView(stats_.Get(), &uav, &stats_uav_);
 	D3D11_BUFFER_DESC nb = sb;
-	nb.ByteWidth = kNoiseBins * 4;
+	nb.ByteWidth = kNoiseWords * 4;
 	nb.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
 	if (SUCCEEDED(hr))
 		hr = device_->CreateBuffer(&nb, nullptr, &noise_bins_);
-	uav.Buffer.NumElements = kNoiseBins;
+	uav.Buffer.NumElements = kNoiseWords;
 	if (SUCCEEDED(hr))
 		hr = device_->CreateUnorderedAccessView(noise_bins_.Get(), &uav, &noise_bins_uav_);
 	if (FAILED(hr)) {
@@ -193,7 +199,8 @@ void FrameGenerator::release()
 		for (Texture &t : *levels)
 			t = Texture{};
 	for (Texture *texture : {&field_repaired_, &field_back_repaired_, &field_checked_, &field_back_checked_, &field_final_,
-				 &field_back_final_, &keys_t_, &keys_back_t_, &output_})
+				 &field_back_final_, &layers_matched_, &layers_back_matched_, &layers_, &layers_back_, &alternates_,
+				 &alternates_back_, &keys_t_, &keys_back_t_, &output_})
 		*texture = Texture{};
 	for (Timing &t : timing_)
 		t = Timing{};
@@ -202,6 +209,8 @@ void FrameGenerator::release()
 	timing_serial_ = time_serial_ = taken_serial_ = 0;
 	warp_cs_.Reset();
 	splat_cs_.Reset();
+	layer_check_cs_.Reset();
+	layers_cs_.Reset();
 	fill_cs_.Reset();
 	answer_cs_.Reset();
 	repair_cs_.Reset();
@@ -281,7 +290,13 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 			       &field_back_final_})
 		if (!makeTexture(field, b.w, b.h, DXGI_FORMAT_R32G32B32A32_SINT, error))
 			return false;
-	if (!makeTexture(&keys_t_, b.w, b.h, DXGI_FORMAT_R32_UINT, error) ||
+	if (!makeTexture(&layers_matched_, width, height, DXGI_FORMAT_R8_UINT, error) ||
+	    !makeTexture(&layers_back_matched_, width, height, DXGI_FORMAT_R8_UINT, error) ||
+	    !makeTexture(&layers_, width, height, DXGI_FORMAT_R8_UINT, error) ||
+	    !makeTexture(&layers_back_, width, height, DXGI_FORMAT_R8_UINT, error) ||
+	    !makeTexture(&alternates_, b.w * kAlternates, b.h, DXGI_FORMAT_R32G32B32A32_SINT, error) ||
+	    !makeTexture(&alternates_back_, b.w * kAlternates, b.h, DXGI_FORMAT_R32G32B32A32_SINT, error) ||
+	    !makeTexture(&keys_t_, b.w, b.h, DXGI_FORMAT_R32_UINT, error) ||
 	    !makeTexture(&keys_back_t_, b.w, b.h, DXGI_FORMAT_R32_UINT, error) ||
 	    !makeTexture(&output_, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, error))
 		return false;
@@ -326,6 +341,9 @@ FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 	c.agree_noise = GeneratorSetting::kAgreeNoise;
 	c.noise_factor = GeneratorSetting::kNoiseFactor;
 	c.exact_fraction = GeneratorSetting::kExactFraction;
+	c.repair_candidates = kRepairCandidates;
+	c.layer_candidates = kCandidateVectors;
+	c.window_factor = GeneratorSetting::kWindowFactor;
 	return c;
 }
 
@@ -342,13 +360,13 @@ void FrameGenerator::dispatch(ID3D11ComputeShader *shader, const Constants &cons
 	context_->CSSetShader(shader, nullptr, 0);
 	context_->CSSetConstantBuffers(0, 1, constants_.GetAddressOf());
 	context_->CSSetSamplers(0, 1, linear_clamp_.GetAddressOf());
-	context_->CSSetShaderResources(0, 10, bind.srv);
-	context_->CSSetUnorderedAccessViews(0, 6, bind.uav, nullptr);
+	context_->CSSetShaderResources(0, kShaderInputs, bind.srv);
+	context_->CSSetUnorderedAccessViews(0, kShaderOutputs, bind.uav, nullptr);
 	context_->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
-	ID3D11ShaderResourceView *no_srv[10] = {};
-	ID3D11UnorderedAccessView *no_uav[6] = {};
-	context_->CSSetShaderResources(0, 10, no_srv);
-	context_->CSSetUnorderedAccessViews(0, 6, no_uav, nullptr);
+	ID3D11ShaderResourceView *no_srv[kShaderInputs] = {};
+	ID3D11UnorderedAccessView *no_uav[kShaderOutputs] = {};
+	context_->CSSetShaderResources(0, kShaderInputs, no_srv);
+	context_->CSSetUnorderedAccessViews(0, kShaderOutputs, no_uav, nullptr);
 	context_->CSSetShader(nullptr, nullptr, 0);
 }
 
@@ -395,6 +413,12 @@ bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderReso
 		   kStatsBackChecked);
 	checkField(fill_cs_.Get(), luma_a_[0], luma_b_[0], field_checked_, field_back_checked_, field_final_, kStatsChecked);
 	checkField(fill_cs_.Get(), luma_b_[0], luma_a_[0], field_back_checked_, field_checked_, field_back_final_, kStatsBackChecked);
+	// The layer of each pixel of A in the forward field and of B in the backward field (the blocks that straddle two motions),
+	// then their forward-backward check.
+	layerField(luma_a_[0], luma_b_[0], field_final_, layers_matched_, alternates_);
+	layerField(luma_b_[0], luma_a_[0], field_back_final_, layers_back_matched_, alternates_back_);
+	checkLayers(layers_matched_, alternates_, field_back_final_, layers_back_matched_, alternates_back_, layers_);
+	checkLayers(layers_back_matched_, alternates_back_, field_final_, layers_matched_, alternates_, layers_back_);
 	motion_key_ = pair_key;
 	return true;
 }
@@ -457,18 +481,47 @@ void FrameGenerator::smoothLevel(int level, const Texture &from, const Texture &
 
 void FrameGenerator::measureNoise()
 {
-	// The histogram of the costs of the forward blocks the backward field answers (both smoothed), then its median.
+	// The forward blocks the backward field answers (both smoothed) by their flatness, with histograms of their costs; then
+	// the median cost of the flattest of them.
 	const UINT zero[4] = {0, 0, 0, 0};
 	context_->ClearUnorderedAccessViewUint(noise_bins_uav_.Get(), zero);
 	Bind vote;
+	vote.srv[2] = luma_a_[0].srv.Get();
+	vote.srv[3] = luma_b_[0].srv.Get();
 	vote.srv[4] = field_smoothed_[0].srv.Get();
 	vote.srv[9] = field_back_smoothed_[0].srv.Get();
 	vote.uav[5] = noise_bins_uav_.Get();
-	dispatch(noise_vote_cs_.Get(), levelConstants(0), vote, blocks_[0].w, blocks_[0].h);
+	dispatch(noise_vote_cs_.Get(), levelConstants(0), vote, (blocks_[0].w + 1) / 2, (blocks_[0].h + 1) / 2); // every other block
 	Bind pick;
 	pick.uav[3] = stats_uav_.Get();
 	pick.uav[5] = noise_bins_uav_.Get();
 	dispatch(noise_pick_cs_.Get(), levelConstants(0), pick, 1, 1);
+}
+
+void FrameGenerator::layerField(const Texture &from_luma, const Texture &to_luma, const Texture &field, const Texture &layers,
+				const Texture &alternates)
+{
+	Bind bind;
+	bind.srv[2] = from_luma.srv.Get();
+	bind.srv[3] = to_luma.srv.Get();
+	bind.srv[4] = field.srv.Get();
+	bind.uav[1] = alternates.uav.Get();
+	bind.uav[3] = stats_uav_.Get();
+	bind.uav[6] = layers.uav.Get();
+	dispatch(layers_cs_.Get(), levelConstants(0), bind, width_, height_);
+}
+
+void FrameGenerator::checkLayers(const Texture &layers, const Texture &alternates, const Texture &other, const Texture &other_layers,
+				 const Texture &other_alternates, const Texture &checked)
+{
+	Bind bind;
+	bind.srv[9] = other.srv.Get();
+	bind.srv[10] = layers.srv.Get();
+	bind.srv[11] = alternates.srv.Get();
+	bind.srv[12] = other_layers.srv.Get();
+	bind.srv[13] = other_alternates.srv.Get();
+	bind.uav[6] = checked.uav.Get();
+	dispatch(layer_check_cs_.Get(), levelConstants(0), bind, width_, height_);
 }
 
 void FrameGenerator::checkField(ID3D11ComputeShader *shader, const Texture &from_luma, const Texture &to_luma, const Texture &own,
@@ -634,6 +687,10 @@ bool FrameGenerator::makeFrame(ID3D11ShaderResourceView *a, ID3D11ShaderResource
 		bind.srv[7] = keys_back_t_.srv.Get();
 		bind.srv[8] = stats_srv_.Get();
 		bind.srv[9] = field_back_final_.srv.Get();
+		bind.srv[10] = layers_.srv.Get();
+		bind.srv[11] = alternates_.srv.Get();
+		bind.srv[12] = layers_back_.srv.Get();
+		bind.srv[13] = alternates_back_.srv.Get();
 		bind.uav[4] = output_.uav.Get();
 		dispatch(warp_cs_.Get(), c, bind, width_, height_);
 	}

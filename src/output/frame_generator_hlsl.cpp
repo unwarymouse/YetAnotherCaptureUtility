@@ -35,30 +35,41 @@ cbuffer GenData : register(b0) // "Pass" is a reserved word of HLSL; this buffer
 	float agree_noise;   // ...or by at most this times the pair's noise per pixel (its noise cost / 64), at most agree
 	float noise_factor;  // repair, answer: a block matches badly only above this times the pair's noise cost (PairNoise; a
 			     // quarter of a block matches well within a quarter of it)
-	float exact_fraction; // repair: a quarter of a block matches exactly within this fraction of its own variation
-	uint3 padding;
+	float exact_fraction; // repair, layers: a quarter of a block matches exactly within this fraction of its own variation
+	// The number of passes of two loops, in the constants rather than in the shader text: the compiler takes many times as long
+	// over a loop whose count it knows.
+	uint repair_candidates; // repair: the vectors a block tries (kRepairCandidates)
+	uint layer_candidates;  // layers: the vectors a pixel tries (kCandidateVectors)
+	float window_factor;    // layers: a pixel's 3 by 3 window matches within this many times its share of BadFloor
 };
 // A field (forward: A's blocks, vectors from A to B; backward: B's blocks, vectors from B to A) holds per block: xy the
 // vector, z its mean-removed sum (bits 0 to 15) and, in a checked or finished field, the forward-backward check (bits 16 and
 // 17), w the brightness change (the matched block's mean minus the block's own, a float's bits).
 Texture2D<float4> frame_a : register(t0);   // luma: the frame; warp: A
 Texture2D<float4> frame_b : register(t1);   // warp: B
-Texture2D<float> luma_a : register(t2);     // down: the larger level; search, refine, smooth, repair, answer, fill: the brightness of the frame the field starts from
-Texture2D<float> luma_b : register(t3);     // search, refine, smooth, repair, answer, fill: the brightness of the frame the field goes to
+Texture2D<float> luma_a : register(t2);     // down: the larger level; search, refine, smooth, noise_vote, repair, answer, fill, layers: the
+					    // brightness of the frame the field starts from
+Texture2D<float> luma_b : register(t3);     // search, refine, smooth, repair, answer, fill, layers: the brightness of the frame the field goes to
 Texture2D<int4> field_in : register(t4);    // refine: the smaller level's smoothed field; smooth: the level's field as matched (or smoothed once);
-					    // repair: this direction's smoothed field; answer: its repaired field; fill: its checked field
+					    // noise_vote: the forward field smoothed; repair: this direction's smoothed field; answer: its repaired
+					    // field; fill: its checked field; layers: its finished field
 Texture2D<int4> field_final : register(t5); // splat: the field whose blocks move; warp: the finished forward field
 Texture2D<uint> keys_t : register(t6);      // warp: where A's blocks are at t (a block key per cell; none: kNoBlock)
 Texture2D<uint> keys_back : register(t7);   // warp: where B's blocks are at t
 ByteAddressBuffer stats_in : register(t8);  // warp: the counts (kStats...)
-Texture2D<int4> field_other : register(t9); // repair: the other direction's field (smoothed or repaired); answer: its repaired field;
-					    // warp: the finished backward field
+Texture2D<int4> field_other : register(t9); // noise_vote: the backward field smoothed; repair: the other direction's field (smoothed or
+					    // repaired); answer: its repaired field; warp: the finished backward field
+Texture2D<uint> layers_t : register(t10);          // warp: the forward field's layer of each pixel of A (cs_layers)
+Texture2D<int4> alternates_t : register(t11);      // warp: the forward field's alternate entries (cs_layers)
+Texture2D<uint> layers_back : register(t12);       // warp: the backward field's layer of each pixel of B
+Texture2D<int4> alternates_back : register(t13);   // warp: the backward field's alternate entries
 RWTexture2D<float> luma_out : register(u0);
-RWTexture2D<int4> field_out : register(u1);
+RWTexture2D<int4> field_out : register(u1);        // layers: the alternate entries, kAlternates a block
 RWTexture2D<uint> keys_out : register(u2);
 RWByteAddressBuffer stats_out : register(u3);
 RWTexture2D<unorm float4> color_out : register(u4);
-RWByteAddressBuffer noise_bins : register(u5); // noise_vote, noise_pick: kNoiseBins counts of consistent blocks' costs
+RWByteAddressBuffer noise_bins : register(u5); // noise_vote, noise_pick: the histograms of the noise measurement (kNoiseWords counts)
+RWTexture2D<uint> layer_out : register(u6);        // layers: the layer of each pixel
 SamplerState linear_clamp : register(s0);
 
 static const uint kNoBlock = 0xffffffff;
@@ -73,10 +84,14 @@ static const uint kStatsCut = 16;
 static const uint kStatsBackCut = 24;
 static const uint kStatsChecked = 32;
 static const uint kStatsNoise = 56;
-// The pair's noise: a histogram of the costs of the forward blocks the backward field answers, kNoiseBins bins of
-// kNoiseBinWidth (the last one holds everything above).
+// The pair's noise: the forward blocks the backward field answers, counted by their own variation in kFlatnessBins bins half
+// an octave wide (FlatnessBin; the first kFlatnessBins words), and for each of those bins a histogram of their costs, kNoiseBins
+// bins of kNoiseBinWidth (the last one holds everything above). The noise is taken from the flattest kFlatShare of them.
+static const uint kFlatnessBins = 32;
 static const uint kNoiseBins = 128;
 static const uint kNoiseBinWidth = 8;
+static const uint kNoiseWords = kFlatnessBins + kFlatnessBins * kNoiseBins; // frame_generator.cpp has the same number
+static const float kFlatShare = 0.25;
 // A field's check of a block.
 static const uint kConsistent = 0;   // the other direction's field moves the content back with the same motion
 static const uint kInconsistent = 1; // it does not; the block keeps its own vector
@@ -128,8 +143,9 @@ uint BlockVariation(int2 origin)
 	return (uint)(s + 0.5);
 }
 
-// The least cost of a bad match in a pair whose true matches cost about `noise` (the pair's noise cost, PairNoise; at most 8
-// for a picture without grain): poor_floor, or noise_factor times the noise when that is more.
+// The least cost of a bad match in a pair whose true matches cost about `noise` (the pair's noise cost, PairNoise: what a true
+// match costs apart from motion that is not a whole pixel; on the bench 4 for pictures without grain moving whole pixels, 11 to
+// 12 for them moving half pixels): poor_floor, or noise_factor times the noise when that is more.
 float BadFloor(uint noise)
 {
 	return max((float)poor_floor, noise_factor * (float)noise);
@@ -369,50 +385,131 @@ uint UnansweredAround(uint2 block)
 	return count;
 }
 
-// The pair's noise, first pass: each forward block of the smoothed field (field_in) that the backward field (field_other)
-// answers counts its mean-removed sum in the histogram (kNoiseBins bins of kNoiseBinWidth).
-[numthreads(8, 8, 1)]
-void cs_noise_vote(uint3 id : SV_DispatchThreadID)
+// A block's flatness bin for the noise measurement: half an octave of its own variation a bin (0: below 1.7; 8: 57 to 81; 16:
+// 931 to 1316), at most kFlatnessBins - 1.
+uint FlatnessBin(uint variation)
 {
+	return min((uint)(2.0 * log2(1.0 + (float)variation / 4.0)), kFlatnessBins - 1u);
+}
+
+// What the match of the 8 by 8 block at `origin` of luma_a with v costs once motion that is not a whole pixel is allowed for
+// (the noise measurement): luma_b's block at origin + v against luma_a's block moved by each of nine offsets of a half pixel or
+// none, across and down (luma_a mixed bilinearly), mean-removed; the least of the nine, each first scaled by sqrt(2 / (1 + w)),
+// w the sum of the squares of the mix's weights (1 with no offset, a half with an offset one way, a quarter with both), so
+// that grain, which the mix of luma_a lessens, costs alike at every offset. Two passes over the block: the sums (luma_b's and
+// luma_a's moved by each whole pixel up to one each way), then the nine sums of differences.
+float HalfPixelCost(int2 origin, int2 v)
+{
+	int2 last = int2(size) - 1;
+	float sum_b = 0.0;
+	float sum_a[9] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+	[loop] for (int i = 0; i < 64; ++i) {
+		int2 p = min(origin + int2(i % 8, i / 8), last);
+		sum_b += luma_b.Load(int3(clamp(p + v, int2(0, 0), last), 0));
+		[unroll] for (int k = 0; k < 9; ++k)
+			sum_a[k] += luma_a.Load(int3(clamp(p + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), last), 0));
+	}
+	// Offset s (ox, oy in half pixels, -1 to 1) mixes the whole shifts (0 or ox, 0 or oy) evenly.
+	float mean_d[9];
+	[unroll] for (int s = 0; s < 9; ++s) {
+		int ox = s % 3 - 1;
+		int oy = s / 3 - 1;
+		float a = (sum_a[4] + sum_a[4 + ox] + sum_a[4 + 3 * oy] + sum_a[4 + ox + 3 * oy]) * 0.25;
+		mean_d[s] = (sum_b - a) / 64.0;
+	}
+	float cost[9] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+	[loop] for (int j = 0; j < 64; ++j) {
+		int2 p = min(origin + int2(j % 8, j / 8), last);
+		float b = luma_b.Load(int3(clamp(p + v, int2(0, 0), last), 0));
+		float n[9];
+		[unroll] for (int k = 0; k < 9; ++k)
+			n[k] = luma_a.Load(int3(clamp(p + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), last), 0));
+		[unroll] for (int s = 0; s < 9; ++s) {
+			int ox = s % 3 - 1;
+			int oy = s / 3 - 1;
+			float a = (n[4] + n[4 + ox] + n[4 + 3 * oy] + n[4 + ox + 3 * oy]) * 0.25;
+			cost[s] += abs(b - a - mean_d[s]);
+		}
+	}
+	float best = 1e30;
+	[unroll] for (int t = 0; t < 9; ++t) {
+		int axes = (t % 3 != 1 ? 1 : 0) + (t / 3 != 1 ? 1 : 0); // offsets of a half pixel: 0, 1 or 2
+		float weights = axes == 0 ? 1.0 : (axes == 1 ? 0.5 : 0.25);
+		best = min(best, cost[t] * sqrt(2.0 / (1.0 + weights)));
+	}
+	return best;
+}
+
+// The pair's noise, first pass, over a quarter of the blocks (every other block across and down: plenty for a median, a quarter
+// of the work): each forward block of the smoothed field (field_in; luma_a and luma_b: A's brightness and B's) that the
+// backward field (field_other) answers is counted in its flatness bin, and its cost with motion that is not a whole pixel
+// allowed for (HalfPixelCost) in that bin's histogram of costs. One thread a block of the quarter.
+[numthreads(8, 8, 1)]
+void cs_noise_vote(uint3 thread : SV_DispatchThreadID)
+{
+	uint2 id = thread.xy * 2u;
 	if (id.x >= full_blocks.x || id.y >= full_blocks.y)
 		return;
 	int4 f = field_in.Load(int3(id.xy, 0));
 	if (!Answered(id.xy, f.xy))
 		return;
+	int2 origin = int2(id.xy) * 8;
+	uint flatness = FlatnessBin(BlockVariation(origin));
+	uint cost = (uint)(HalfPixelCost(origin, f.xy) + 0.5);
 	uint ignored;
-	noise_bins.InterlockedAdd(min(FieldCost(f) / kNoiseBinWidth, kNoiseBins - 1u) * 4u, 1u, ignored);
+	noise_bins.InterlockedAdd(flatness * 4u, 1u, ignored);
+	noise_bins.InterlockedAdd((kFlatnessBins + flatness * kNoiseBins + min(cost / kNoiseBinWidth, kNoiseBins - 1u)) * 4u, 1u,
+				  ignored);
 }
 
-// The pair's noise, second pass (one thread): the median of those costs (placed inside its bin in proportion to the count
-// before it) into the stats at kStatsNoise: what a true match costs in this pair. At most kNoiseBinWidth for pictures without
-// grain, whose true matches cost nothing (at least half of them in the first bin); about the grain's own cost with grain;
-// more for motion that is not a whole pixel (bilinear detail does not match whole-pixel blocks).
-[numthreads(8, 8, 1)]
-void cs_noise_pick(uint3 id : SV_DispatchThreadID)
+// The pair's noise, second pass (one group, a thread per cost bin): the flattest blocks are those of the flatness bins up to
+// the one that brings their count to kFlatShare of all (so a little more than that share); the median of their costs (placed
+// inside its bin in proportion to the count before it) goes into the stats at kStatsNoise: what a true match costs in this pair
+// apart from motion that is not a whole pixel. Grain costs every block alike, flat or not; motion that is not a whole pixel
+// (bilinear detail does not match whole-pixel blocks) is mostly allowed for by HalfPixelCost, and what it leaves grows with
+// a block's detail, least in the flattest blocks. So the figure is about the grain's own cost with grain, and near nothing for
+// pictures without grain, moving by whole pixels or not (on the bench 4 and 11 to 12).
+groupshared uint gs_noise_counts[kNoiseBins];
+
+[numthreads(128, 1, 1)]
+void cs_noise_pick(uint3 id : SV_GroupThreadID)
 {
-	if (id.x != 0 || id.y != 0)
-		return;
 	uint total = 0;
-	[loop] for (uint i = 0; i < kNoiseBins; ++i)
-		total += noise_bins.Load(i * 4u);
-	float half_count = (float)total * 0.5;
+	[loop] for (uint f = 0; f < kFlatnessBins; ++f)
+		total += noise_bins.Load(f * 4u);
+	uint last = 0;
+	uint flat = 0;
+	[loop] for (uint g = 0; g < kFlatnessBins; ++g) {
+		last = g;
+		flat += noise_bins.Load(g * 4u);
+		if ((float)flat >= kFlatShare * (float)total)
+			break;
+	}
+	uint count = 0;
+	[loop] for (uint h = 0; h <= last; ++h)
+		count += noise_bins.Load((kFlatnessBins + h * kNoiseBins + id.x) * 4u);
+	gs_noise_counts[id.x] = count;
+	GroupMemoryBarrierWithGroupSync();
+	if (id.x != 0)
+		return;
+	float half_count = (float)flat * 0.5;
 	uint seen = 0;
 	float noise = 0.0;
 	[loop] for (uint k = 0; k < kNoiseBins; ++k) {
-		uint count = noise_bins.Load(k * 4u);
-		if ((float)(seen + count) >= half_count && count > 0) {
-			noise = ((float)k + (half_count - (float)seen) / (float)count) * (float)kNoiseBinWidth;
+		uint in_bin = gs_noise_counts[k];
+		if ((float)(seen + in_bin) >= half_count && in_bin > 0) {
+			noise = ((float)k + (half_count - (float)seen) / (float)in_bin) * (float)kNoiseBinWidth;
 			break;
 		}
-		seen += count;
+		seen += in_bin;
 	}
-	stats_out.Store(kStatsNoise, total > 0 ? (uint)noise : 0u);
+	stats_out.Store(kStatsNoise, flat > 0 ? (uint)noise : 0u);
 }
 
 // Which 4 by 4 quarters of the block at `origin` match with v (bit k: quarter k, left to right, top to bottom): the quarter's
-// mean-removed sum (its own means taken off) at most `floor_cost`, or at most `fraction` of the quarter's own variation. A
-// block that straddles two motions matches one of them only in part.
-uint QuarterMask(int2 origin, int2 v, float fraction, float floor_cost)
+// mean-removed sum (its own means taken off) at most `floor_cost`, or at most `fraction` of the quarter's own variation, in a
+// quarter whose own variation is above `least_variation`. A block that straddles two motions matches one of them only in part.
+uint QuarterMask(int2 origin, int2 v, float fraction, float floor_cost, float least_variation)
 {
 	int2 last = int2(size) - 1;
 	uint mask = 0;
@@ -437,7 +534,7 @@ uint QuarterMask(int2 origin, int2 v, float fraction, float floor_cost)
 			cost += abs(d[j] - mean_d);
 			variation += abs(a[j] - mean_a);
 		}
-		if (cost <= max(floor_cost, fraction * variation))
+		if (variation > least_variation && cost <= max(floor_cost, fraction * variation))
 			mask |= 1u << k;
 	}
 	return mask;
@@ -448,22 +545,34 @@ uint QuarterMask(int2 origin, int2 v, float fraction, float floor_cost)
 // content has no match matches nowhere.
 bool PartlyMatches(int2 origin, int2 v, uint noise)
 {
-	return QuarterMask(origin, v, part_fraction, BadFloor(noise) / 4.0) != 0;
+	return QuarterMask(origin, v, part_fraction, BadFloor(noise) / 4.0, -1.0) != 0;
 }
 
-// How many quarters of the block match exactly with v: within exact_fraction of the quarter's variation, or within a quarter
-// of noise_factor times the pair's noise cost (no floor for pictures without grain): the part of a straddling block that
-// moves with v. Two flat quarters of unrelated content can match within a level by chance, never exactly.
+// The least own variation of a quarter that can match exactly: a quarter of BadFloor (the variation of a quarter with some
+// detail, above what grain alone gives it). A flat quarter matches any flat place of the other frame "exactly", whatever
+// its content.
+float ExactLeastVariation(uint noise)
+{
+	return BadFloor(noise) / 4.0;
+}
+
+// How many quarters of the block match exactly with v: quarters with detail (ExactLeastVariation) whose cost is within
+// exact_fraction of the quarter's variation, or within a quarter of noise_factor times the pair's noise cost (no floor for
+// pictures without grain): the part of a straddling block that moves with v. Two quarters of unrelated content with detail
+// can match within a level by chance, never exactly.
 uint ExactParts(int2 origin, int2 v, uint noise)
 {
-	return countbits(QuarterMask(origin, v, exact_fraction, noise_factor * (float)noise / 4.0));
+	return countbits(QuarterMask(origin, v, exact_fraction, noise_factor * (float)noise / 4.0, ExactLeastVariation(noise)));
 }
 
 // The forward-backward check, first stage, one direction: the repair. A block of the smoothed field (field_in; luma_a and
 // luma_b: the brightness of the frame it starts from and of the one it goes to) whose vector the other direction's field
 // (field_other: the backward field smoothed, for the forward repair; the forward field repaired, for the backward one) does
-// not answer takes the best of its eight neighbours' vectors and zero that the other field answers and that the block
-// matches with well (not badly) or, outside an occluded area, nearly as well as with its own vector (within
+// not answer takes the best of its eight neighbours' vectors, zero, and the other field's vectors at the block's place and
+// around it reversed (the motion of the content the other frame shows there: the vectors the smaller levels hand on at an
+// object's edge or over a smooth area may all be wrong while the other field has the object's), each tried once, that the
+// other field answers and that the block matches with well (not badly) or, outside an occluded area, nearly as well as with
+// its own vector (within
 // median_keep_margin; inside an occluded area, where at least occluded_neighbours of its neighbours are not answered, its
 // own match is one won by chance). So a block at the corner or edge of a moving object (a block that straddles two motions
 // matches neither well), given a wrong prediction by the smaller levels, gets its neighbours' motion back, and so does a
@@ -495,11 +604,20 @@ void cs_repair(uint3 id : SV_DispatchThreadID)
 		int2 best_v = int2(0, 0);
 		uint best_cost = 0xffffffffu;
 		float best_change = 0.0;
-		[loop] for (int i = 0; i < 9; ++i) {
-			int2 v = int2(0, 0); // i = 4: zero in place of the block's own vector
-			if (i != 4)
-				v = field_in.Load(int3(clamp(int2(id.xy) + int2(i % 3 - 1, i / 3 - 1), int2(0, 0), int2(full_blocks) - 1), 0)).xy;
-			if (!Answered(id.xy, v))
+		// The candidates: the 8 neighbours' vectors and zero (in place of the block's own vector, i = 4), then the other
+		// direction's vectors reversed at the block's place and around it; each tried once.
+		int2 candidates[18];
+		[unroll] for (int j = 0; j < 9; ++j) {
+			int2 n = clamp(int2(id.xy) + int2(j % 3 - 1, j / 3 - 1), int2(0, 0), int2(full_blocks) - 1);
+			candidates[j] = j == 4 ? int2(0, 0) : field_in.Load(int3(n, 0)).xy;
+			candidates[9 + j] = -field_other.Load(int3(n, 0)).xy;
+		}
+		[loop] for (int i = 0; i < (int)repair_candidates; ++i) {
+			int2 v = candidates[i];
+			bool tried = false;
+			[loop] for (int k = 0; k < i; ++k)
+				tried = tried || all(candidates[k] == v);
+			if (tried || !Answered(id.xy, v))
 				continue;
 			float change;
 			uint c = BlockCost(origin, v, change);
@@ -631,12 +749,17 @@ uint WindowMode(int2 block, int stride, out int2 mode)
 // motions of the picture each keep their own background, and nothing flips between pairs.
 int2 LocalFill(int2 block)
 {
-	int2 fill;
-	if (WindowMode(block, fill_stride, fill) > 0)
-		return fill;
-	if (WindowMode(block, 2 * fill_stride, fill) > 0)
-		return fill;
-	return int2(0, 0);
+	int2 fill = int2(0, 0);
+	int stride = fill_stride;
+	[loop] for (int square = 0; square < 2; ++square) { // one copy of WindowMode: the compiler takes long over each
+		int2 mode;
+		if (WindowMode(block, stride, mode) > 0) {
+			fill = mode;
+			break;
+		}
+		stride *= 2;
+	}
+	return fill;
 }
 
 // The forward-backward check, third stage, one direction: the fill. Each block of the checked field (field_in) with no true
@@ -660,6 +783,247 @@ void cs_fill(uint3 id : SV_DispatchThreadID)
 		stats_out.InterlockedAdd(stats_offset + 4, 1u, ignored);
 	}
 	field_out[id.xy] = int4(f.xy, (int)(cost | (check << 16)), f.w);
+}
+
+// The layer of a pixel (cs_layers), and where the warp finds its entry (PixelEntry): kLayerBlock, or 1 + one of the block's
+// kCandidateVectors candidates (alternate entry 0 to kCandidateVectors - 1), or kLayerFilled (the last alternate entry).
+static const uint kLayerBlock = 0;         // the block's own entry as it is (a block that does not straddle two motions)
+static const int kCandidateVectors = 9;    // the block's own vector and its 8 neighbours' (kSteps)
+static const uint kLayerFilled = 1 + kCandidateVectors; // none fits: content the other frame does not show (the fill vector)
+static const int kAlternates = kCandidateVectors + 1;   // alternate entries a block (cs_layers' field_out is that many times as
+							 // wide as the grid)
+
+// How badly the 3 by 3 window around `pixel` of luma_a matches luma_b moved by the vector v, the brightness change `change`
+// taken off: the sum of the absolute differences of its 9 brightnesses from luma_b sampled bilinearly at the places v takes them
+// to, moved together by the best of nine offsets (a half pixel or none, across and down), so that content whose motion is
+// within half a pixel of v matches too. `plain` gets the sum with no offset.
+float WindowMismatch(int2 pixel, int2 v, float change, out float plain)
+{
+	int2 last = int2(full_size) - 1;
+	float b[25]; // luma_b's 5 by 5 around pixel + v
+	[unroll] for (int i = 0; i < 25; ++i)
+		b[i] = luma_b.Load(int3(clamp(pixel + v + int2(i % 5 - 2, i / 5 - 2), int2(0, 0), last), 0));
+	float a[9];
+	[unroll] for (int k = 0; k < 9; ++k)
+		a[k] = luma_a.Load(int3(clamp(pixel + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), last), 0)) + change;
+	float best = 1e30;
+	plain = 0.0;
+	[unroll] for (int s = 0; s < 9; ++s) {
+		// The offset in half pixels, -1 to 1 each way; a sample at window position k lies between b's columns c0 and c0 + 1
+		// (rows r0 and r0 + 1), each weighted a half for an offset, or at c0 (r0) alone for none.
+		int ox = s % 3 - 1;
+		int oy = s / 3 - 1;
+		float sum = 0.0;
+		[unroll] for (int k = 0; k < 9; ++k) {
+			int c0 = 2 + k % 3 - 1 + (ox < 0 ? -1 : 0);
+			int r0 = 2 + k / 3 - 1 + (oy < 0 ? -1 : 0);
+			float wx = ox != 0 ? 0.5 : 0.0;
+			float wy = oy != 0 ? 0.5 : 0.0;
+			float top = lerp(b[r0 * 5 + c0], b[r0 * 5 + min(c0 + 1, 4)], wx);
+			float bottom = lerp(b[min(r0 + 1, 4) * 5 + c0], b[min(r0 + 1, 4) * 5 + min(c0 + 1, 4)], wx);
+			sum += abs(a[k] - lerp(top, bottom, wy));
+		}
+		best = min(best, sum);
+		if (s == 4)
+			plain = sum;
+	}
+	return best;
+}
+
+groupshared int4 gs_entries[kCandidateVectors]; // the block's own entry (0) and its 8 neighbours' (1 to 8; kSteps)
+groupshared uint gs_inside[kCandidateVectors];  // whether that block lies inside the grid
+groupshared uint gs_well;                       // the quarters the block's own vector matches well
+groupshared int2 gs_fill;                       // the block's fill vector
+groupshared float gs_a[64];                     // the block's brightnesses
+groupshared float gs_d[kCandidateVectors * 64]; // their differences with each candidate vector
+groupshared float gs_quarter_change[kCandidateVectors * 4]; // each candidate's brightness change in each quarter
+groupshared uint gs_quarter_exact[kCandidateVectors * 4];   // whether it matches that quarter exactly
+
+// The layer of each pixel of a finished field's frame (one group a block, one thread a pixel; field_in: the finished field;
+// luma_a and luma_b: the brightness of the frame it starts from and of the one it goes to), so that the warp can tell where a
+// pixel's content is seen by the motion of the pixel, not of its block. A block straddling an object's edge off the block grid
+// holds two motions, and covered or uncovered content as well, under one vector (the object's, the background's, or a
+// compromise). A block that borders a block of another motion (not within same_motion) and whose own vector does not match all
+// four of its quarters well (PartlyMatches' rule) offers each of its pixels its own vector and every other vector of its 8
+// neighbours (each vector once, from the entry that the check found most consistent: consistent, then inconsistent, then
+// filled; then the one whose match costs least); a pixel takes the one under which the 3 by 3 window around it matches best
+// (WindowMismatch; on a tie the least plain sum, then the first), if that is at most window_factor times the window's share of
+// BadFloor (9 of its 64 pixels); when none matches that well, the block's fill vector (LocalFill) marked filled: content the
+// other frame does not show there (cs_layer_check then checks each pixel's vector against the other frame). A vector's
+// brightness change is that of the neighbour of the same motion whose match costs least (a block of one motion, as a rule; a
+// block straddling an edge has a brightness change of neither part); for the block's own vector when no neighbour has its
+// motion, that of the block's quarters it matches exactly (within exact_fraction of the quarter's variation or a quarter of
+// noise_factor times the pair's noise cost), else its entry's own. Into field_out the block's kAlternates entries; into
+// layer_out each pixel's layer (kLayerBlock for every pixel of any other block).
+[numthreads(8, 8, 1)]
+void cs_layers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex)
+{
+	int2 block = int2(group.xy);
+	int2 origin = block * 8;
+	int2 pixel = origin + int2(local.xy);
+	int2 last = int2(full_size) - 1;
+	uint noise = PairNoise();
+	if (index < (uint)kCandidateVectors) {
+		int2 n = index == 0 ? block : block + kSteps[index - 1];
+		gs_inside[index] = (all(n >= 0) && all(n < int2(full_blocks))) ? 1u : 0u;
+		gs_entries[index] = field_in.Load(int3(clamp(n, int2(0, 0), int2(full_blocks) - 1), 0));
+	}
+	GroupMemoryBarrierWithGroupSync();
+	int4 own = gs_entries[0];
+	bool edge = false;
+	[unroll] for (int e = 1; e < kCandidateVectors; ++e)
+		edge = edge || (gs_inside[e] != 0u && !SameMotion(gs_entries[e].xy, own.xy));
+	if (!edge) { // the same for every thread of the group, so no thread waits at a barrier below for one that has returned
+		if (all(pixel <= last))
+			layer_out[pixel] = kLayerBlock;
+		return;
+	}
+	if (index == 9)
+		gs_well = QuarterMask(origin, own.xy, part_fraction, BadFloor(noise) / 4.0, -1.0);
+	else if (index == 10)
+		gs_fill = LocalFill(block);
+	// Which entries offer their vector: inside the grid, and no other entry of the same vector found more consistent (or as
+	// consistent with a match that costs less, or as much and earlier). Each entry's brightness change: that of the neighbour of
+	// the same motion whose match costs least (a block of one motion, as a rule); none for the block's own vector when no
+	// neighbour has its motion.
+	bool offers[kCandidateVectors];
+	float neighbour_change[kCandidateVectors];
+	bool have_change[kCandidateVectors];
+	[unroll] for (int c = 0; c < kCandidateVectors; ++c) {
+		bool first = gs_inside[c] != 0u;
+		uint least = 0xffffffffu;
+		neighbour_change[c] = 0.0;
+		have_change[c] = false;
+		[unroll] for (int o = 0; o < kCandidateVectors; ++o) {
+			uint check_o = FieldCheck(gs_entries[o]);
+			uint check_c = FieldCheck(gs_entries[c]);
+			uint cost_o = FieldCost(gs_entries[o]);
+			uint cost_c = FieldCost(gs_entries[c]);
+			bool better = check_o < check_c || (check_o == check_c && (cost_o < cost_c || (cost_o == cost_c && o < c)));
+			first = first && !(o != c && gs_inside[o] != 0u && all(gs_entries[o].xy == gs_entries[c].xy) && better);
+			if (o > 0 && gs_inside[o] != 0u && SameMotion(gs_entries[o].xy, gs_entries[c].xy) && cost_o < least) {
+				least = cost_o;
+				neighbour_change[c] = FieldChange(gs_entries[o]);
+				have_change[c] = true;
+			}
+		}
+		offers[c] = first;
+	}
+	GroupMemoryBarrierWithGroupSync();
+	if (gs_well == 15u) { // the own vector matches every quarter well: not a block that straddles two motions (every thread)
+		if (all(pixel <= last))
+			layer_out[pixel] = kLayerBlock;
+		return;
+	}
+	float a = luma_a.Load(int3(min(pixel, last), 0));
+	gs_a[index] = a;
+	[unroll] for (int d = 0; d < kCandidateVectors; ++d)
+		gs_d[d * 64 + index] = luma_b.Load(int3(clamp(pixel + gs_entries[d].xy, int2(0, 0), last), 0)) - a;
+	GroupMemoryBarrierWithGroupSync();
+	if (index < (uint)kCandidateVectors * 4u) {
+		int k = (int)index % 4;
+		int base = (int)index / 4 * 64;
+		float sum_a = 0.0;
+		float sum_d = 0.0;
+		[unroll] for (int i = 0; i < 16; ++i) {
+			int p = ((k / 2) * 4 + i / 4) * 8 + (k % 2) * 4 + i % 4;
+			sum_a += gs_a[p];
+			sum_d += gs_d[base + p];
+		}
+		float mean_a = sum_a / 16.0;
+		float mean_d = sum_d / 16.0;
+		float cost = 0.0;
+		float variation = 0.0;
+		[unroll] for (int j = 0; j < 16; ++j) {
+			int p = ((k / 2) * 4 + j / 4) * 8 + (k % 2) * 4 + j % 4;
+			cost += abs(gs_d[base + p] - mean_d);
+			variation += abs(gs_a[p] - mean_a);
+		}
+		gs_quarter_change[index] = mean_d;
+		gs_quarter_exact[index] = cost <= max(noise_factor * (float)noise / 4.0, exact_fraction * variation) ? 1u : 0u;
+	}
+	GroupMemoryBarrierWithGroupSync();
+	if (any(pixel > last))
+		return;
+	float limit = window_factor * 9.0 * BadFloor(noise) / 64.0;
+	float changes[kCandidateVectors];
+	uint layer = kLayerFilled;
+	float best = 1e30;
+	float best_plain = 1e30;
+	[loop] for (int v = 0; v < (int)layer_candidates; ++v) {
+		float sum = 0.0;
+		uint exact = 0;
+		[unroll] for (int q = 0; q < 4; ++q) {
+			sum += gs_quarter_exact[v * 4 + q] != 0u ? gs_quarter_change[v * 4 + q] : 0.0;
+			exact += gs_quarter_exact[v * 4 + q];
+		}
+		changes[v] = have_change[v] ? neighbour_change[v] : (exact > 0 ? sum / (float)exact : FieldChange(own));
+		if (!offers[v])
+			continue;
+		float plain;
+		float mismatch = WindowMismatch(pixel, gs_entries[v].xy, changes[v], plain);
+		if (mismatch <= limit && (mismatch < best || (mismatch == best && plain < best_plain))) {
+			best = mismatch;
+			best_plain = plain;
+			layer = 1u + (uint)v;
+		}
+	}
+	layer_out[pixel] = layer;
+	if (index == 0) {
+		int x = block.x * kAlternates;
+		[unroll] for (int w = 0; w < kCandidateVectors; ++w)
+			field_out[int2(x + w, block.y)] = int4(gs_entries[w].xy, gs_entries[w].z, asint(changes[w]));
+		field_out[int2(x + kCandidateVectors, block.y)] = int4(gs_fill, (int)(kFilled << 16), asint(0.0));
+	}
+}
+
+// The entry of a finished field (`layers` and `alternates`: its pixels' layers and its blocks' alternate entries, cs_layers)
+// under a position of its frame, clamped to the frame, and whether the position is inside it: the entry of the pixel's layer
+// (the block's own entry for kLayerBlock).
+int4 PixelEntry(Texture2D<int4> field, Texture2D<uint> layers, Texture2D<int4> alternates, float2 q, out bool inside)
+{
+	inside = all(q >= 0.0) && all(q < float2(full_size));
+	int2 block = clamp(int2(floor(q / 8.0)), int2(0, 0), int2(full_blocks) - 1);
+	uint layer = layers.Load(int3(clamp(int2(floor(q)), int2(0, 0), int2(full_size) - 1), 0));
+	int4 entry;
+	if (layer == kLayerBlock)
+		entry = field.Load(int3(block, 0));
+	else
+		entry = alternates.Load(int3(block.x * kAlternates + (int)layer - 1, block.y, 0));
+	return entry;
+}
+
+// The forward-backward check of the pixels cs_layers gave a vector (one thread a pixel; layers_t and alternates_t: this
+// direction's layers as cs_layers made them and its alternate entries; field_other, layers_back and alternates_back: the
+// other direction's finished field, its layers as cs_layers made them and its alternate entries), into layer_out. A pixel
+// whose vector v takes it inside the other frame, where neither the other direction's entry under that place nor the entry a
+// pixel across or down from it moves back with v (within same_motion), is content the other frame does not show there: it is
+// filled (a 3 by 3 window of content that one frame covers can match some neighbour's vector by chance, most easily on a
+// smooth area, but the other frame's pixels there do not move back with it). Every other pixel keeps its layer.
+static const int2 kCross[5] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+
+[numthreads(8, 8, 1)]
+void cs_layer_check(uint3 id : SV_DispatchThreadID)
+{
+	if (id.x >= full_size.x || id.y >= full_size.y)
+		return;
+	uint layer = layers_t.Load(int3(id.xy, 0));
+	if (layer == kLayerBlock || layer == kLayerFilled) {
+		layer_out[id.xy] = layer;
+		return;
+	}
+	int2 block = int2(id.xy) / 8;
+	int2 v = alternates_t.Load(int3(block.x * kAlternates + (int)layer - 1, block.y, 0)).xy;
+	float2 q = float2(id.xy) + 0.5 + float2(v);
+	bool answered = false;
+	bool inside = false;
+	[unroll] for (int i = 0; i < 5; ++i) {
+		bool in_frame;
+		int4 back = PixelEntry(field_other, layers_back, alternates_back, q + float2(kCross[i]), in_frame);
+		inside = inside || (i == 0 && in_frame);
+		answered = answered || (in_frame && SameMotion(back.xy, -v));
+	}
+	layer_out[id.xy] = (inside && !answered) ? kLayerFilled : layer;
 }
 )";
 
@@ -705,11 +1069,16 @@ float3 SampleAt(Texture2D<float4> tex, float2 p)
 	return tex.SampleLevel(linear_clamp, p / float2(full_size), 0).rgb;
 }
 
-// The finished field's block under a position of its frame (clamped to the grid), and whether the position is inside it.
-int4 FieldUnder(Texture2D<int4> field, float2 q, out bool inside)
+
+// The finished forward field's entry under a position of A (PixelEntry), and the finished backward field's under one of B.
+int4 ForwardUnder(float2 q, out bool inside)
 {
-	inside = all(q >= 0.0) && all(q < float2(full_size));
-	return field.Load(int3(clamp(int2(floor(q / 8.0)), int2(0, 0), int2(full_blocks) - 1), 0));
+	return PixelEntry(field_final, layers_t, alternates_t, q, inside);
+}
+
+int4 BackwardUnder(float2 q, out bool inside)
+{
+	return PixelEntry(field_other, layers_back, alternates_back, q, inside);
 }
 
 // The cells whose splatted blocks offer a pixel their vectors: its own, the four beside it, then the four at its corners.
@@ -731,8 +1100,9 @@ bool SceneCut()
 
 // A pixel's candidate vector i (from A to B; cs_warp), kCandidates of them: first the A blocks at t at its cell and the
 // eight cells around it (kCells; the forward splat); then the B blocks there (the backward splat), reversed; then zero; then
-// the vectors of A's block and of B's block (reversed) under the pixel itself (the fill vector of a block with no true match
-// is the motion of the background around it, so the content under p offers it there). The corner cells matter beside an
+// the vectors of A's entry and of B's entry (reversed) under the pixel itself (PixelEntry: the fill vector of a block with no
+// true match is the motion of the background around it, so the content under p offers it there, and a pixel of a block that
+// straddles two motions offers its own). The corner cells matter beside an
 // object's corner, where a block that straddles the object's edge carries the background's vector and the nearest block of
 // the object lands diagonally. False for an empty cell.
 bool CandidateVector(int i, float2 p, int2 cell, out int2 v)
@@ -747,16 +1117,16 @@ bool CandidateVector(int i, float2 p, int2 cell, out int2 v)
 		return have;
 	}
 	if (i == 2 * kCellCount + 1)
-		v = FieldUnder(field_final, p, inside).xy;
+		v = ForwardUnder(p, inside).xy;
 	else if (i == 2 * kCellCount + 2)
-		v = -FieldUnder(field_other, p, inside).xy;
+		v = -BackwardUnder(p, inside).xy;
 	return true;
 }
 
 // The best agreement (in levels of 255, red, green and blue in sum, the moving content's brightness change taken off) between
 // a sample `seen` of one frame at q and content of the other frame that some candidate vector w other than v moves onto q:
-// from_a, B's sample `seen` at q against A at q - w, where A's block there moves with w; otherwise A's sample `seen` at q
-// against B at q + w, where B's block there moves back with w. 1e30 when no candidate gives one.
+// from_a, B's sample `seen` at q against A at q - w, where A's entry there (PixelEntry) moves with w; otherwise A's sample
+// `seen` at q against B at q + w, where B's entry there moves back with w. 1e30 when no candidate gives one.
 float OtherMotionAgreement(float2 p, int2 cell, int2 v, float2 q, float3 seen, bool from_a)
 {
 	float best = 1e30;
@@ -767,14 +1137,14 @@ float OtherMotionAgreement(float2 p, int2 cell, int2 v, float2 q, float3 seen, b
 		bool inside;
 		if (from_a) {
 			float2 r = q - float2(w);
-			int4 f = FieldUnder(field_final, r, inside);
+			int4 f = ForwardUnder(r, inside);
 			if (!inside || !SameMotion(f.xy, w))
 				continue;
 			float3 d = abs(seen - SampleAt(frame_a, r) - FieldChange(f) / 255.0);
 			best = min(best, (d.r + d.g + d.b) * 255.0);
 		} else {
 			float2 r = q + float2(w);
-			int4 f = FieldUnder(field_other, r, inside);
+			int4 f = BackwardUnder(r, inside);
 			if (!inside || !SameMotion(f.xy, -w))
 				continue;
 			float3 d = abs(SampleAt(frame_b, r) - seen + FieldChange(f) / 255.0);
@@ -786,8 +1156,9 @@ float OtherMotionAgreement(float2 p, int2 cell, int2 v, float2 q, float3 seen, b
 
 // The picture at t. On a scene cut, A as it is. Otherwise each pixel p tries its candidate vectors (CandidateVector). For a
 // vector v it takes a sample of A at p - t v and one of B at p + (1 - t) v, and asks where the content they show is seen: in
-// A when the finished forward field moves A's block under the sample with v (within same_motion), in B when the finished
-// backward field moves B's block under its sample back with v (a sample outside the frame is seen nowhere). Then:
+// A when the finished forward field's entry under the sample (PixelEntry: the pixel's own in a block that straddles two
+// motions, its block's elsewhere) moves with v (within same_motion), in B when the finished backward field's entry under
+// its sample moves back with v (a sample outside the frame is seen nowhere). Then:
 // - seen in both (neither block filled): the two samples are compared once the brightness change is taken off (the change
 //   of A's block, or of B's), and those that agree best are mixed by t, so a fade comes out as A plus t times the change;
 // - covered, seen in A only: A's sample alone, with the vector of the A block that is there. Ranked: A's block filled (its
@@ -838,8 +1209,8 @@ void cs_warp(uint3 id : SV_DispatchThreadID)
 		float2 qa = p - t * float2(v);
 		float2 qb = p + (1.0 - t) * float2(v);
 		bool in_a, in_b;
-		int4 fa = FieldUnder(field_final, qa, in_a);
-		int4 fb = FieldUnder(field_other, qb, in_b);
+		int4 fa = ForwardUnder(qa, in_a);
+		int4 fb = BackwardUnder(qb, in_b);
 		bool seen_a = in_a && SameMotion(fa.xy, v);
 		bool seen_b = in_b && SameMotion(fb.xy, -v);
 		bool filled_a = seen_a && FieldCheck(fa) == kFilled;

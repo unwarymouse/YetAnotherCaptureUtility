@@ -32,11 +32,16 @@ struct GeneratorSetting {
 	static constexpr uint32_t kPoorFloor = 64;
 	static constexpr float kPoorFraction = 0.5f;
 	// Grain makes even a true match cost about the grain, and puts the grain into a block's variation too, so with grain
-	// almost every block of a flat picture would match badly. The pair's noise cost is therefore measured: the median
-	// mean-removed sum of the forward blocks the backward field answers (at most 8 for pictures without grain, whose true
-	// matches cost nothing). At the frame's size (the forward-backward check and its figures) a block matches badly only above
-	// kNoiseFactor times that cost (kPoorFloor when that is more, kCutBlockSad whatever the block when that is more again), and
-	// a quarter matches well within a quarter of that. With grain the true matches of 8 by 8 blocks cost the noise cost
+	// almost every block of a flat picture would match badly. The pair's noise cost is therefore measured: what a true match
+	// costs in the pair apart from motion that is not a whole pixel. Of the forward blocks the backward field answers (every
+	// other block across and down), each block's mean-removed sum is taken against A moved by the best of nine offsets of a
+	// half pixel or none (A mixed bilinearly, the sum scaled so that grain costs alike at every offset), and the noise cost
+	// is the median of these sums over the flattest quarter of those blocks (the least own variation). Grain costs every block
+	// alike; what motion that is not a whole pixel leaves grows with a block's detail and mostly goes with the half-pixel
+	// offset. On the bench: 4 for pictures without grain moving whole pixels, 11 to 12 for them moving half pixels, 117 to 122
+	// with grain of up to 4 levels in every channel (other grain in A and B). At the frame's size (the forward-backward check
+	// and its figures) a block matches badly only above kNoiseFactor times that cost (kPoorFloor when that is more,
+	// kCutBlockSad whatever the block when that is more again), and a quarter matches well within a quarter of that. With grain the true matches of 8 by 8 blocks cost the noise cost
 	// within about a tenth, while a chance match over a low-contrast background costs only about half as much again, so the
 	// factor is close to 1.
 	static constexpr float kNoiseFactor = 1.25f;
@@ -69,13 +74,23 @@ struct GeneratorSetting {
 	// other field does not answer, and matches well in none of its four 4 by 4 quarters: within 0.25 of the quarter's own
 	// variation (or a quarter of kPoorFloor). A block straddling an object's edge matches its part exactly and stays.
 	static constexpr float kPartFraction = 0.25f;
-	// The check's repair also gives a block a neighbour's vector (or zero) that the other field answers and that matches at
-	// least two of its 4 by 4 quarters exactly, and more of them than its own vector does: within 0.1 of the quarter's own
-	// variation (with grain, within a quarter of kNoiseFactor times the pair's noise cost). A block straddling an object's edge
+	// The check's repair also gives a block a neighbour's vector (or zero, or a vector of the other field's blocks at its place
+	// and around it, reversed) that the other field answers and that matches at least two of its 4 by 4 quarters exactly, and
+	// more of them than its own vector does: within 0.1 of the quarter's own variation (with grain, within a quarter of
+	// kNoiseFactor times the pair's noise cost). A block straddling an object's edge
 	// with two rows of a contrasted background costs more with the object's vector than with a compromise vector, but matches
-	// the object's part exactly with it; two flat quarters of unrelated content match within a level by chance, not within a
-	// tenth of their variation.
+	// the object's part exactly with it; two quarters of unrelated content with detail match within a level by chance, not
+	// within a tenth of their variation, and a quarter counts only when its own variation is above a quarter of the bad floor
+	// (a flat quarter matches any flat place of the other frame).
 	static constexpr float kExactFraction = 0.1f;
+	// A block that straddles two motions (it borders a block of another motion and its own vector does not match all four of
+	// its quarters well) gives each of its pixels a vector of its own, which the frame's test of where content is seen uses in
+	// place of the block's: the vector among the block's own and its 8 neighbours' under which the 3 by 3 window around the
+	// pixel matches (a half pixel of motion allowed for) within kWindowFactor times the window's share of the bad floor (9 / 64
+	// of kPoorFloor, or of kNoiseFactor times the noise cost when that is more), and that the other frame's pixels there move
+	// back with; else the block's fill vector, as content the other frame does not show. A window of 9 pixels spreads more
+	// around its noise than a block of 64, hence twice the share.
+	static constexpr float kWindowFactor = 2.0f;
 	// Every level's field is smoothed before the next larger level refines it; the smaller levels (all but the frame's
 	// size) twice, so that a flat area is filled from its border two blocks deep.
 	static constexpr int kSmallLevelPasses = 2;
@@ -192,10 +207,12 @@ private:
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
 		Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uav;
 	};
-	// What one dispatch reads (t0 to t9) and writes (u0 to u5).
+	// What one dispatch reads (t0 to t13) and writes (u0 to u6).
+	static constexpr UINT kShaderInputs = 14;
+	static constexpr UINT kShaderOutputs = 7;
 	struct Bind {
-		ID3D11ShaderResourceView *srv[10] = {};
-		ID3D11UnorderedAccessView *uav[6] = {};
+		ID3D11ShaderResourceView *srv[kShaderInputs] = {};
+		ID3D11UnorderedAccessView *uav[kShaderOutputs] = {};
 	};
 	using Levels = std::array<Texture, GeneratorSetting::kLevels>;
 	struct Extent {
@@ -216,6 +233,15 @@ private:
 	void motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed, uint32_t cut_offset);
 	// The pair's noise cost into the stats (the shaders' kStatsNoise), from the smoothed fields of the frame's size.
 	void measureNoise();
+	// The layer of each pixel of one direction's finished field `field` (cs_layers; `from_luma`, `to_luma`: the brightness of
+	// the frame it starts from and of the one it goes to) into `layers`, and its blocks' alternate entries into `alternates`.
+	void layerField(const Texture &from_luma, const Texture &to_luma, const Texture &field, const Texture &layers,
+			const Texture &alternates);
+	// The forward-backward check of one direction's pixel layers (cs_layer_check: `layers` and `alternates` as layerField made
+	// them, against the other direction's finished field `other`, its layers `other_layers` and alternates `other_alternates`)
+	// into `checked`.
+	void checkLayers(const Texture &layers, const Texture &alternates, const Texture &other, const Texture &other_layers,
+			 const Texture &other_alternates, const Texture &checked);
 	void smoothLevel(int level, const Texture &from, const Texture &to, const Texture &matched, const Texture &smoothed,
 			 uint32_t stats_offset);
 	// One stage of the forward-backward check (`shader`: the repair, the answer or the fill) of one direction's field `own`
@@ -256,6 +282,8 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> repair_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> answer_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> fill_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> layers_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> layer_check_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> splat_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> warp_cs_;
 	Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
@@ -263,7 +291,7 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11Buffer> stats_; // raw: the counts (frame_generator.cpp, kStats...)
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stats_srv_;
 	Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> stats_uav_;
-	Microsoft::WRL::ComPtr<ID3D11Buffer> noise_bins_; // raw: the histogram of the noise measurement (kNoiseBins counts)
+	Microsoft::WRL::ComPtr<ID3D11Buffer> noise_bins_; // raw: the histograms of the noise measurement (kNoiseWords counts)
 	Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> noise_bins_uav_;
 	// Made by resize().
 	Levels luma_a_;
@@ -279,6 +307,12 @@ private:
 	Texture field_back_checked_;  // the backward field after it
 	Texture field_final_;       // the forward field, finished: checked against the backward field
 	Texture field_back_final_;  // the backward field, finished
+	Texture layers_matched_;      // R8_UINT, the frame's size: the forward field's layer of each pixel of A (cs_layers)
+	Texture layers_back_matched_; // the backward field's layer of each pixel of B
+	Texture layers_;            // the same after their forward-backward check (cs_layer_check): what the warp reads
+	Texture layers_back_;
+	Texture alternates_;        // the forward field's alternate entries, ten a block (a grid ten times as wide)
+	Texture alternates_back_;   // the backward field's
 	Texture keys_t_;      // R32_UINT, a cell per block: A's blocks at the frame's t
 	Texture keys_back_t_; // the same for B's blocks
 	Texture output_;      // R8G8B8A8_UNORM, the frame's size
