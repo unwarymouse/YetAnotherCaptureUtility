@@ -35,10 +35,11 @@ constexpr int kBarW = 40;
 // the task that builds it; Integer shrinks through Lanczos.
 const std::vector<ScalingFilter> kEnlarge = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
 					     ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
-					     ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr};
+					     ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr,
+					     ScalingFilter::Anime4K};
 const std::vector<ScalingFilter> kShrink = {ScalingFilter::Bilinear, ScalingFilter::Nearest, ScalingFilter::Integer,
 					    ScalingFilter::SharpBilinear, ScalingFilter::Lanczos, ScalingFilter::BilinearCas,
-					    ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr};
+					    ScalingFilter::Fsr1, ScalingFilter::Nis, ScalingFilter::Sgsr, ScalingFilter::Anime4K};
 
 ScalingChoice Choice(ScalingFilter filter, ScaleMode mode = ScaleMode::Fit, int percent = 100, int sharpness = 0)
 {
@@ -783,6 +784,55 @@ void CheckNisBeyondTwice(Bench &bench)
 	Check(own_colour, "NVIDIA Image Scaling 3x, the centre of the upper half has the pattern's own colour (B 64, G 128, R 192, each within 3)");
 }
 
+// Anime4K and xBR are hand ports that cannot be compared with their authors' shaders here (the design), so their
+// properties are checked at 1280x720, exactly twice the pattern: the plan doubles the source and then uses Lanczos,
+// the picture is not blank, its edges across the bar have more contrast than Bilinear's, its top, left and right
+// borders keep the background colour (within 12 per channel: no wrong colours at the picture's borders), and the
+// same input gives the same picture twice.
+void CheckFixedFactor(Bench &bench, ScalingFilter filter)
+{
+	const std::string name = FilterInfo(filter).name;
+	Picture first, second, bilinear;
+	ScalingPlan plan, bilinear_plan;
+	std::string error;
+	const bool drawn = bench.draw(Choice(filter), Size{1280, 720}, &first, &plan, &error) &&
+			   bench.draw(Choice(filter), Size{1280, 720}, &second, &plan, &error) &&
+			   bench.draw(Choice(ScalingFilter::Bilinear), Size{1280, 720}, &bilinear, &bilinear_plan, &error);
+	if (!drawn)
+		Line("bench " + name + ": " + error);
+	const bool doubled = plan.passes.size() == 4 && plan.passes[0].kind == PassKind::CopySource &&
+			     plan.passes[1].output == (Size{1280, 720}) && plan.passes[2].kind == PassKind::LanczosH &&
+			     plan.passes[3].kind == PassKind::LanczosV;
+	Check(drawn && doubled, name + " at 1280x720 first makes exactly twice the source, then uses Lanczos to the target");
+	ExpectNotBlack(first, 640, 180, name + " 2x, the centre of the upper half");
+	int worst = 0;
+	if (drawn) {
+		auto border = [&](uint32_t x, uint32_t y) {
+			const uint8_t *p = first.at(x, y);
+			worst = std::max({worst, std::abs(p[0] - 64), std::abs(p[1] - 128), std::abs(p[2] - 192)});
+		};
+		for (uint32_t x = 0; x < first.width; ++x)
+			border(x, 0);
+		for (uint32_t y = 0; y < first.height; ++y) {
+			border(0, y);
+			border(first.width - 1, y);
+		}
+	}
+	const long long energy = drawn ? EdgeEnergy(first, 540) : 0;
+	const long long bilinear_energy = drawn ? EdgeEnergy(bilinear, 540) : 0;
+	const size_t repeat_differ = drawn ? CountDifferent(first, second) : 0;
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "bench %s 1280x720: edge energy of row 540 %lld (Bilinear %lld); largest border difference from the "
+		      "background %d; %zu bytes differ between two draws",
+		      name.c_str(), energy, bilinear_energy, worst, repeat_differ);
+	Line(line);
+	Check(drawn && energy > bilinear_energy, name + " has sharper edges across the bar than Bilinear");
+	Check(drawn && worst <= 12, name + " keeps the background colour along the top, left and right borders (within 12)");
+	Check(drawn && repeat_differ == 0, name + " draws the same picture twice from the same input");
+	PrintTime(bench, (name + " 1280x720").c_str());
+}
+
 void CheckBench(Bench &bench)
 {
 	Picture now, old;
@@ -959,6 +1009,11 @@ void CheckBench(Bench &bench)
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Nis, 400, 1, false);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Nis, 350, 1, false);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Nis, 300, 1, false);
+	CheckFixedFactor(bench, ScalingFilter::Anime4K);
+	CheckFallbackEqualsLanczos(bench, ScalingFilter::Anime4K);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Anime4K, 400, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Anime4K, 350, 1);
+	CheckCutOffEqualsWhole(bench, ScalingFilter::Anime4K, 300, 1, false);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and

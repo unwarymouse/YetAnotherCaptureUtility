@@ -1,0 +1,8 @@
+Taken from: https://github.com/bloc97/Anime4K
+Commit: 7684e9586f8dcc738af08a1cdceb024cc184f426
+Fetched: 2026-11-15 by scripts\fetch-scaling-shaders.ps1 -Set anime4k
+Files (path in the repository -> name here, SHA-256 as downloaded):
+  glsl/Upscale/Anime4K_Upscale_CNN_x2_M.glsl -> Anime4K_Upscale_CNN_x2_M.glsl  sha256 716e02098a68f0d648761f2b96b4dd139e1cb09b174bb369fca3aa34328fff7e
+  LICENSE -> LICENSE  sha256 5bad448b737378e3d0c977ad0d0521fa37ad279a7e76ea9a31d9257eeb6953f5
+Licence: MIT. Each file keeps its own notice. Compatible with YAVCU's GPL-2.0-or-later.
+Changes: none. Anime4K_Upscale_CNN_x2_M.glsl is the original (an mpv user shader), kept for comparison and not built. Anime4K_Upscale_CNN_x2_M.hlsl beside it is the hand port to HLSL that yavcu.exe compiles at run time; every weight and bias in it is copied unchanged, and it keeps the original licence.

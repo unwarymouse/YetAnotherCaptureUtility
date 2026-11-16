@@ -57,6 +57,15 @@ $Sets = @{
             @{ Path = 'LICENSE'; Name = 'LICENSE'; Sha256 = 'bc496633d3db8c6ca1362216ec382d361b69c7d5518acd6bbfd91503febfb3ef'; Markers = @('Redistribution and use in source and binary forms', 'Qualcomm Innovation Center') }
         )
     }
+    'anime4k' = @{
+        Folder = 'anime4k'; Repository = 'bloc97/Anime4K'
+        Commit = '7684e9586f8dcc738af08a1cdceb024cc184f426'; Licence = 'MIT'
+        Use = 'Anime4K_Upscale_CNN_x2_M.glsl is the original (an mpv user shader), kept for comparison and not built. Anime4K_Upscale_CNN_x2_M.hlsl beside it is the hand port to HLSL that yavcu.exe compiles at run time; every weight and bias in it is copied unchanged, and it keeps the original licence.'
+        Files = @(
+            @{ Path = 'glsl/Upscale/Anime4K_Upscale_CNN_x2_M.glsl'; Name = 'Anime4K_Upscale_CNN_x2_M.glsl'; Sha256 = '716e02098a68f0d648761f2b96b4dd139e1cb09b174bb369fca3aa34328fff7e'; Markers = @('Permission is hereby granted, free of charge', 'bloc97') },
+            @{ Path = 'LICENSE'; Name = 'LICENSE'; Sha256 = '5bad448b737378e3d0c977ad0d0521fa37ad279a7e76ea9a31d9257eeb6953f5'; Markers = @('Permission is hereby granted, free of charge', 'bloc97') }
+        )
+    }
 }
 if (-not $Sets.ContainsKey($Set)) {
     Write-Host "Unknown set '$Set'. Known sets: $(($Sets.Keys | Sort-Object) -join ', ')."

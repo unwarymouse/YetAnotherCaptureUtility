@@ -57,7 +57,8 @@ set(YAVCU_SCALING_SHADER_FILES
   "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/ffx_cas.h"
   "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling/NIS_Main.hlsl"
   "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling/NIS_Scaler.h"
-  "${CMAKE_SOURCE_DIR}/third_party/snapdragon-gsr/sgsr1_mobile.h")
+  "${CMAKE_SOURCE_DIR}/third_party/snapdragon-gsr/sgsr1_mobile.h"
+  "${CMAKE_SOURCE_DIR}/third_party/anime4k/Anime4K_Upscale_CNN_x2_M.hlsl")
 configure_file(app/scaling_shaders.rc.in "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" PROPERTIES
   OBJECT_DEPENDS "${YAVCU_SCALING_SHADER_FILES}")
@@ -105,4 +106,8 @@ add_custom_command(TARGET yavcu POST_BUILD
           "${YAVCU_DIST}/bin/64bit/third-party-licences/nvidia-image-scaling.txt"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/snapdragon-gsr/LICENSE"
           "${YAVCU_DIST}/bin/64bit/third-party-licences/snapdragon-gsr.txt"
+  VERBATIM)
+add_custom_command(TARGET yavcu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/anime4k/LICENSE"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/anime4k.txt"
   VERBATIM)
