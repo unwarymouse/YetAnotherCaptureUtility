@@ -677,8 +677,8 @@ std::string EdgeValues(const Picture &p, uint32_t y)
 
 // Sharpness 0 and 100 on the soft-edge frame at twice the size: the steepest step across the edge (row 360, the
 // largest absolute step between neighbouring output pixels of the green channel) is larger at 100 than at 0 by at
-// least 2 levels. This is the measure of NVIDIA Image Scaling and SGSR, whose sharpening does not show on a hard
-// step; for the other two sharpening filters it is printed and not judged.
+// least 2 levels. This is the measure of NVIDIA Image Scaling, whose sharpening does not show on a hard step; for
+// the other sharpening filters it is printed and not judged (SGSR has a measure of its own, below).
 void CheckSoftEdge(Bench &bench, ScalingFilter filter, bool judged)
 {
 	const std::string name = FilterInfo(filter).name;
@@ -708,6 +708,46 @@ void CheckSoftEdge(Bench &bench, ScalingFilter filter, bool judged)
 	Line(line);
 	if (judged)
 		Check(drawn && steepest100 >= steepest0 + 2, text.substr(std::string("bench: ").size()) + ", by at least 2 levels");
+}
+
+// SGSR on the soft-edge frame at twice the size: its picture differs more from plain Bilinear's at sharpness 100 than
+// at 0. The measure is the mean absolute difference of the red, green and blue channels over every output pixel.
+// SGSR's output is the bilinear sample plus a clamped correction scaled by its edge sharpness (the app's 0 to 100 is
+// 1.0 to 2.0), so the setting scales the correction added to Bilinear; on a monotone edge it does not make the
+// steepest step larger, which is why the steepest step is only printed for SGSR. This is the owner's decision of
+// 2026-11-15.
+void CheckSgsrDiffersFromBilinear(Bench &bench)
+{
+	Picture bilinear, soft, sharp;
+	ScalingPlan plan;
+	std::string error;
+	bench.useSoftEdgeFrame(true);
+	const bool drawn = bench.draw(Choice(ScalingFilter::Bilinear, ScaleMode::Fit, 100, 0), Size{1280, 720}, &bilinear, &plan, &error) &&
+			   bench.draw(Choice(ScalingFilter::Sgsr, ScaleMode::Fit, 100, 0), Size{1280, 720}, &soft, &plan, &error) &&
+			   bench.draw(Choice(ScalingFilter::Sgsr, ScaleMode::Fit, 100, 100), Size{1280, 720}, &sharp, &plan, &error);
+	bench.useSoftEdgeFrame(false);
+	if (!drawn)
+		Line("bench: SGSR on a soft edge: " + error);
+	const bool same_size = drawn && bilinear.width == soft.width && bilinear.height == soft.height &&
+			       bilinear.width == sharp.width && bilinear.height == sharp.height;
+	double mean0 = 0.0, mean100 = 0.0;
+	if (same_size) {
+		long long total0 = 0, total100 = 0;
+		for (size_t i = 0; i + 3 < bilinear.bgra.size(); i += 4)
+			for (size_t c = 0; c < 3; ++c) {
+				total0 += std::abs((int)soft.bgra[i + c] - (int)bilinear.bgra[i + c]);
+				total100 += std::abs((int)sharp.bgra[i + c] - (int)bilinear.bgra[i + c]);
+			}
+		const double samples = (double)bilinear.width * bilinear.height * 3.0;
+		mean0 = (double)total0 / samples;
+		mean100 = (double)total100 / samples;
+	}
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "bench: SGSR on a soft edge: the picture differs more from Bilinear at sharpness 100 than at 0 (mean difference %.3f against %.3f of 255)",
+		      mean100, mean0);
+	Line(line);
+	Check(same_size && mean100 > mean0, std::string(line).substr(std::string("bench: ").size()));
 }
 
 // The same still frame, cropped (left 60, top 20, right 80, bottom 40) and at Custom `percent`, drawn twice: into a
@@ -1149,7 +1189,8 @@ void CheckBench(Bench &bench)
 	CheckSharpness(bench, ScalingFilter::Nis, "its sharpening is switched off at a hard step");
 	CheckSoftEdge(bench, ScalingFilter::Nis, true);
 	CheckSharpness(bench, ScalingFilter::Sgsr, "it steepens the middle of a hard step, which lowers this sum");
-	CheckSoftEdge(bench, ScalingFilter::Sgsr, true);
+	CheckSoftEdge(bench, ScalingFilter::Sgsr, false);
+	CheckSgsrDiffersFromBilinear(bench);
 	CheckNisBeyondTwice(bench);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Nis);
 	CheckFallbackEqualsLanczos(bench, ScalingFilter::Sgsr);

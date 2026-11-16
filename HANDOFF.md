@@ -66,11 +66,11 @@ seen by anyone: the checks only record the text.
 Plan 7 (scaling filters and the custom scale factor) is built on the branch `plan-7-scaling-filters`, not
 merged: Video > Scaling with eleven filters, Sharpness... and Scale Factor..., and the advanced status
 bar's twelfth figure Filter. The same branch holds the screenshots (View > Take Screenshot, File >
-Settings...). On the last build of the final-review fix pass (2026-11-15, log `.superpowers\sdd\final-fix-plan-7-build3.log`
-in an ignored folder; the figures of the earlier Task 9 build, 288 self-test checks, are out of date): no compiler warning
-(this build compiled the files changed since e59350e; the build that compiled e59350e's code, `final-fix-plan-7-build1.log`,
-had 45 compile lines and no warning);
-265 unit tests and `frc` pass; `selftest` passes except the SGSR line below (299 checks passed, 1 failed in the build's run);
+Settings...). On the last build (2026-11-15, the SGSR measure commit, log `.superpowers\sdd\sgsr-measure-build.log` in an
+ignored folder; older figures, such as the 288 self-test checks of the Task 9 build, are out of date): no compiler warning
+(only the self-test file changed since the final-review fix pass; it was compiled, without a warning, by the two incremental
+builds before this full run, so the log shows no compile lines);
+265 unit tests and `frc` pass; `selftest` passes (300 checks passed, 0 failed in the build's run, 50 s);
 `ui` passes except the known frame-tap line (392 passed, 1 failed in the build's run);
 `engine` fails on its sound-device line as before.
 The implementers did not run the live runs with filters or the first-run check; the controller made the live runs on
@@ -79,10 +79,11 @@ enlarges, and both fell back to Lanczos in every run; Integer, AMD FSR 1, NVIDIA
 live at all). The design's live-check requirement "with frame generation and Anime4K: no frame dropped by the output and
 the delay lines of plan 6 still pass" was NOT met: the two live runs with Anime4K and xBR chosen ran Lanczos (on this
 PC's screens the picture of a 1080p capture is always shrunk in "Fit the window"; see Known limits, "Scaling (plan 7)").
-The checks are numeric and no person has judged how any filter looks. How SGSR is to
-be judged is with the owner and NOT decided: ctest `selftest` fails on the one line "SGSR on a soft edge: the
-steepest step is larger at sharpness 100 than at 0" (17 at 100 against 18 at 0, a still frame with a soft edge)
-in every run until it is. The frame generation line "the median lag of the source frames is below the catch-up's
+The checks are numeric and no person has judged how any filter looks. SGSR's measure was decided by the owner on
+2026-11-15 ("Differs more from Bilinear"): on the soft-edge frame, the mean absolute difference (red, green and blue
+of every output pixel at 1280x720) of SGSR's picture from plain Bilinear's must be larger at Sharpness 100 than at 0;
+in the build of that commit it is 0.032 against 0.027 of 255, and the line passes. SGSR's steepest step (17 at 100
+against 18 at 0) is only printed. The frame generation line "the median lag of the source frames is below the catch-up's
 own current small-lag limit" also fails in some runs, on `master` as well: on 2026-11-15 it failed in 2 of 5 runs
 on the branch (lag medians 8.01 and 5.60 ms) and in 1 of 6 on `master` (7.88 ms); too few runs to call a
 difference; see "Catching up". What is not verified is listed under Known limits, "Scaling (plan 7)".
@@ -598,7 +599,7 @@ how any filter looks.
   Sharpness 100"): the sum of squared steps along row 540 on the hard-edged pattern (the hard-edge energy) for Bilinear +
   CAS and AMD FSR 1; the steepest step of the green channel across a soft edge (a second still frame, 50 to 205 over
   about 5 source pixels, larger at 100 than at 0 by at least 2 levels) for NVIDIA Image Scaling, whose own code switches
-  its sharpening off at a hard step; SGSR's measure is undecided (its soft-edge line fails, see below). Decision 26,
+  its sharpening off at a hard step; SGSR's measure was decided by the owner on 2026-11-15: the mean difference of its soft-edge picture from Bilinear's, larger at 100 than at 0 (see below). Decision 26,
   the xBR source: `xbr-lv2-standalone.slang` as planned, but the port leaves out the original's `* 1.0001` on the sampling
   position (commit 0c2b56b, reasons under "Third-party code" above).
 - Self-test, the scaling section (the self-test takes about 44 to 47 s now; after the final-review fix pass it also has
@@ -618,10 +619,15 @@ how any filter looks.
     pass; its sharpening is reduced at a hard step by the vendor's own code (read in it), so on the hard-edged
     pattern its row is the same at 0 and 100 (15522 both; 36 bytes differ), and the owner decided on 2026-11-15
     to judge it on the soft edge. Bilinear + CAS (16 against 15) and AMD FSR 1 (30 against 19) are also printed
-    on the soft edge, not judged. SGSR FAILS the soft-edge line: 17 at 100 against 18 at 0, and it needs 2
-    more; on the hard-edged pattern its sum of squared steps falls (14290 to 12834). Its parameter does reach
+    on the soft edge, not judged. SGSR's steepest step does not grow (17 at 100 against 18 at 0), so it is printed and
+    not judged; on the hard-edged pattern its sum of squared steps falls (14290 to 12834). Its parameter does reach
     the shader (1.0 at 0, 2.0 at 100; 4800 bytes differ; steps differ by up to 5 levels) but scales its edge
-    correction and does not make the steepest step larger. The owner has not decided how SGSR is judged.
+    correction, which is added to the bilinear sample, and does not make the steepest step larger. The owner decided
+    on 2026-11-15 ("Differs more from Bilinear") that SGSR is judged on the soft-edge frame (Fit, 100 %, 1280x720) by
+    the mean absolute difference of the red, green and blue channels over every output pixel between SGSR's picture
+    and plain Bilinear's: larger at sharpness 100 than at 0. In the build of that commit: 0.032 at 100 against 0.027
+    at 0 of 255, pass (with both SGSR pictures drawn at sharpness 0 the line failed, 0.027 against 0.027). That both
+    pictures differ is the existing line "SGSR: sharpness 0 and 100 give different pictures" (4800 bytes differ).
   - Cut-off edges (Custom above the window, the picture compared with the same part of a whole picture): at 400 %
     and 350 % within 1 of 255, judged, for AMD FSR 1, Bilinear + CAS, SGSR, Anime4K and xBR. At 300 % printed, not
     judged: AMD FSR 1 differs by 32 and SGSR by 93 of 255 at a few pixels of one sharp corner (at a scale of
@@ -911,9 +917,11 @@ How frames are returned:
     this PC's card only); the real message boxes of the two scaling notices (the checks only record the
     text, and the queued opening from a timer was not exercised by any check); a screen reader on the Scaling
     submenu, on the two dialogs and on the disabled Sharpness entry.
-  - Open, with the owner: how SGSR's sharpness is judged. The self-test's line "SGSR on a soft edge: the steepest
-    step is larger at sharpness 100 than at 0" fails (17 against 18 of 255); until it is decided, ctest
-    `selftest` fails on that line in every run.
+  - Decided by the owner on 2026-11-15: SGSR's sharpness is judged by "Differs more from Bilinear". The self-test's
+    line "SGSR on a soft edge: the picture differs more from Bilinear at sharpness 100 than at 0" passes (mean
+    difference 0.032 against 0.027 of 255); the steepest-step line for SGSR (17 against 18 of 255) is printed, not
+    judged. The figures are small (about a thirtieth of a level of 255 over the whole picture, most of which is flat);
+    whether the setting looks right needs sight (owner step 36).
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
@@ -1077,7 +1085,7 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     status bar shows "Sharpness 100 for AMD FSR 1"; Esc cancels. Do the same for 0 and 50, and for each of the four
     filters that have the setting (Bilinear + CAS, AMD FSR 1, NVIDIA Image Scaling, SGSR). Without sight, report the
     status bar message each time and the Filter figure (NVDA+End). Whether the picture changes the way the number says
-    needs sight, or a sighted helper; for SGSR especially, since its self-test line fails. Choose Nearest: Sharpness... is
+    needs sight, or a sighted helper; for SGSR especially, whose self-test line only shows that the picture moves further from Bilinear's at 100 than at 0. Choose Nearest: Sharpness... is
     disabled (the arrow keys skip it or a screen reader says it is unavailable: report which, and whether anything says why).
     Both themes need sight.
 37. Scale Factor: first choose Bilinear (Alt+D, S, B), so that the 50 % below does not use up the box of step 38. Alt+D, S,
