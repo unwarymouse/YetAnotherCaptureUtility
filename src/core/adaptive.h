@@ -160,8 +160,10 @@ private:
 		int64_t arrival = 0;
 		int64_t wait = 0;
 	};
-	static constexpr std::size_t kPictureRing = 256;
-	static constexpr std::size_t kWaitRing = 64;
+	// Each ring holds everything of its 2 second window at the highest rate the program accepts (240 a second: 480 entries);
+	// the windows themselves are pruned by time.
+	static constexpr std::size_t kPictureRing = 512;
+	static constexpr std::size_t kWaitRing = 512;
 	static constexpr std::size_t kRateRing = 512;
 	const Kept &keptAt(std::size_t i) const { return kept_[(kept_first_ + i) % kAdaptiveHistory]; } // 0: the oldest
 

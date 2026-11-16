@@ -353,6 +353,8 @@ TEST(adaptive_below_10_new_frames_a_second_only_real_frames_are_shown)
 	for (const auto &s : sim.shows)
 		CHECK(s.second.kind != AdaptiveKind::Between);
 	CHECK_EQ(sim.timeline.hitches(), 0u);
+	for (size_t i = 1; i < sim.shows.size(); ++i)
+		CHECK(sim.shows[i].second.moment_ns >= sim.shows[i - 1].second.moment_ns);
 }
 
 TEST(adaptive_a_still_picture_shows_only_real_frames)
@@ -365,6 +367,8 @@ TEST(adaptive_a_still_picture_shows_only_real_frames)
 		CHECK(s.kind == AdaptiveKind::Real);
 		CHECK(!s.generating);
 	}
+	for (size_t i = 1; i < sim.shows.size(); ++i)
+		CHECK(sim.shows[i].second.moment_ns >= sim.shows[i - 1].second.moment_ns); // also across the switch to real frames only
 }
 
 TEST(adaptive_a_moment_within_1_ms_of_a_real_frame_shows_that_frame)
@@ -440,4 +444,79 @@ TEST(adaptive_clock_offset_follows_a_smaller_latency_by_2_ms_a_second)
 	CHECK(sim.timeline.offsetNs() >= 7'900'000 && sim.timeline.offsetNs() <= 8'100'000);
 	sim.runUntil(kStart + 180 * kP + 4 * kSecond);
 	CHECK_EQ(sim.timeline.offsetNs(), (int64_t)(5 * kMs));
+}
+
+TEST(adaptive_the_longest_wait_counts_for_the_full_2_seconds_at_60_new_frames_a_second)
+{
+	Sim sim;
+	sim.is_new = [](uint64_t k) { return k != 120; }; // 60 new frames a second; picture 120 is a repeat: one 33 ms wait
+	sim.runUntil(kStart + 119 * kP + 10 * kMs);
+	CHECK(sim.timeline.delayNs() >= 20'660'000 && sim.timeline.delayNs() <= 20'680'000); // 16.67 ms wait plus 4 ms
+	const uint64_t late_arrival = kStart + 121 * kP + 5 * kMs;
+	sim.runUntil(late_arrival + kP);
+	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000); // 33.33 ms wait plus 4 ms, at once
+	sim.runUntil(late_arrival + 1900 * kMs); // 64 new frames later (the old wait ring's size) and still within 2 seconds
+	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000);
+	sim.runUntil(late_arrival + 2500 * kMs); // 0.5 s after it left the window: 5 ms of shrinking
+	CHECK(sim.timeline.delayNs() >= 31'800'000 && sim.timeline.delayNs() <= 32'900'000);
+	sim.runUntil(late_arrival + 6 * kSecond);
+	CHECK(sim.timeline.delayNs() >= 20'660'000 && sim.timeline.delayNs() <= 20'680'000);
+}
+
+TEST(adaptive_the_smallest_offset_counts_for_the_full_2_seconds_at_240_pictures_a_second)
+{
+	AdaptiveTimeline timeline;
+	constexpr uint64_t kStep = kSecond / 240;
+	// Pictures at 240 a second, arriving 10 ms after their capture, except the one at 1 second: 5 ms.
+	for (uint64_t k = 0; k <= 600; ++k) { // 2.5 seconds
+		const uint64_t capture = kStart + k * kStep;
+		timeline.onPicture(capture, capture + 3 * kMs, capture + (k == 240 ? 5 : 10) * kMs);
+	}
+	// 1.5 seconds after that picture it is still in the last 2 seconds (480 pictures, more than the old ring of 256).
+	CHECK_EQ(timeline.offsetNs(), (int64_t)(5 * kMs));
+}
+
+TEST(adaptive_timeline_with_a_jittering_arrival_keeps_the_later_frame_of_a_pair_present)
+{
+	Sim sim;
+	sim.arrival_delay = [](uint64_t k) { return (5 + (k * 7) % 9) * kMs; }; // 5 to 13 ms late; the new frames 5, 8 or 11 ms
+	sim.runUntil(kStart + 4 * kSecond);
+	CHECK(sim.timeline.offsetNs() == (int64_t)(5 * kMs)); // the smallest arrival delay
+	// The longest wait: the game's gap (50 ms) plus the largest lateness above the smallest (6 ms), plus the 4 ms allowance.
+	CHECK(sim.timeline.delayNs() >= 59'990'000 && sim.timeline.delayNs() <= 60'010'000);
+	const std::vector<AdaptiveShow> shows = sim.from(kStart + 2 * kSecond);
+	CHECK(shows.size() > 100);
+	for (size_t i = 0; i < shows.size(); ++i) {
+		CHECK(shows[i].kind == AdaptiveKind::Between);
+		CHECK(!shows[i].hitch);
+		if (i == 0)
+			continue;
+		CHECK(shows[i].moment_ns >= shows[i - 1].moment_ns);
+		CHECK_EQ(shows[i].moment_ns - shows[i - 1].moment_ns, kP); // one refresh of the game's time per refresh
+	}
+	for (size_t i = 1; i < sim.shows.size(); ++i)
+		if (sim.shows[i].second.kind != AdaptiveKind::Nothing && sim.shows[i - 1].second.kind != AdaptiveKind::Nothing)
+			CHECK(sim.shows[i].second.moment_ns >= sim.shows[i - 1].second.moment_ns);
+}
+
+TEST(adaptive_the_moment_never_goes_back_across_the_switches_to_real_frames_only_and_back)
+{
+	Sim sim;
+	// 20 new frames a second for 3 seconds, 7.5 for 3 seconds (below 10: real frames only), then 20 again.
+	sim.is_new = [](uint64_t k) { return k < 180 ? k % 3 == 0 : k < 360 ? k % 8 == 0 : k % 3 == 0; };
+	sim.runUntil(kStart + 9 * kSecond);
+	bool between_first = false, only_real_middle = true, between_last = false;
+	for (size_t i = 0; i < sim.shows.size(); ++i) {
+		const uint64_t at = sim.shows[i].first - kStart;
+		const AdaptiveShow &s = sim.shows[i].second;
+		if (i > 0 && s.kind != AdaptiveKind::Nothing && sim.shows[i - 1].second.kind != AdaptiveKind::Nothing)
+			CHECK(s.moment_ns >= sim.shows[i - 1].second.moment_ns);
+		if (at > 2 * kSecond && at < 3 * kSecond)
+			between_first = between_first || s.kind == AdaptiveKind::Between;
+		if (at > 4500 * kMs && at < 6 * kSecond)
+			only_real_middle = only_real_middle && s.kind == AdaptiveKind::Real;
+		if (at > 8 * kSecond)
+			between_last = between_last || s.kind == AdaptiveKind::Between;
+	}
+	CHECK(between_first && only_real_middle && between_last);
 }
