@@ -1,9 +1,18 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 6 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5 and 6 are merged too, and their branches are gone). The paragraphs
-below about those plans were written before the merge and say "built on the branch ... not merged"; read that as
-"merged into `master` since". Only plan 7 (below) is still on its own branch, `plan-7-scaling-filters`.
+State: `master` holds plans 1 to 7 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6 and 7 are merged too, and their branches are gone; plan 7
+was merged on 2026-11-15 at 2c607b6, by the owner's choice, as a fast-forward). The paragraphs below about those plans
+were written before the merge and say "built on the branch ... not merged"; read that as "merged into `master` since".
+Next, asked for by the owner: plan 8, more frame generation (adaptive and target frame rates, multipliers above 2),
+starting with a brainstorm and its own design.
+
+Merged `master`, 2026-11-15 (2c607b6, full `.\build.bat`, log `.superpowers\sdd\plan-7-merged-master-build.log` in an
+ignored folder): `unit` (265 tests) and `frc` pass; `engine` fails on its sound-device line; `ui` fails on the
+frame-tap line only; `selftest` fails on the frame generation median lag line only (the SGSR line passes, 0.032
+against 0.027). The self-test was run twice more: one run failed the same lag line, one passed in full. So the lag
+line failed in 2 of 3 runs on the merged build, the PC being used by other programs at the same time (a guess, as in "Live runs
+of plan 7"); it failed on `master` before plan 7 as well (1 of 6 runs); a follow-up for plan 8.
 
 Plan 2a (settings in `yavcu.ini`, preferred display) was built on the
 branch `plan-2a-ini-display`: its first-run check passed on 2026-11-14 with runs 1 to 5
@@ -63,8 +72,8 @@ announcement events; the console was off, so the pictures of that run are the ca
 screen). The real message box, and its wait while another box of the program is open, have not been
 seen by anyone: the checks only record the text.
 
-Plan 7 (scaling filters and the custom scale factor) is built on the branch `plan-7-scaling-filters`, not
-merged: Video > Scaling with eleven filters, Sharpness... and Scale Factor..., and the advanced status
+Plan 7 (scaling filters and the custom scale factor) was built on the branch `plan-7-scaling-filters` and merged
+into `master` on 2026-11-15: Video > Scaling with eleven filters, Sharpness... and Scale Factor..., and the advanced status
 bar's twelfth figure Filter. The same branch holds the screenshots (View > Take Screenshot, File >
 Settings...). On the last build (2026-11-15, the SGSR measure commit, log `.superpowers\sdd\sgsr-measure-build.log` in an
 ignored folder; older figures, such as the 288 self-test checks of the Task 9 build, are out of date): no compiler warning
