@@ -6,6 +6,9 @@
 #   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always [-Display 0|1|2]]] [-Report path]
 #       -Display: the screen of the check's window: 0 Windows chooses (it differs from run to run),
 #       1 the primary, 2 the next one. Timing figures depend on the screen's refresh rate.
+#   ... -Mode live ... -FrameGen off|auto|always -Display 0|1|2 [-Filter <filter>]
+#       -Filter: the window's scaling filter by its yavcu.ini value (bilinear, nearest, integer, sharp_bilinear,
+#       lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k, xbr); needs -Display (the program takes them in order).
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -18,7 +21,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen or -Display), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display or -Filter), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -29,6 +32,7 @@ param(
     [int]$Fps = 0,
     [string]$FrameGen = '',
     [int]$Display = 0,
+    [string]$Filter = '',
     [string]$Report = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -64,6 +68,16 @@ if ($displayGiven -and (@(0, 1, 2) -notcontains $Display)) {
 }
 if ($frameGenGiven -and -not $fpsGiven) {
     Write-Host "-FrameGen needs -Fps as well (the program takes them in that order). The check was not started."
+    exit 4
+}
+$filterGiven = $PSBoundParameters.ContainsKey('Filter')
+$filters = @('bilinear', 'nearest', 'integer', 'sharp_bilinear', 'lanczos', 'bilinear_cas', 'fsr1', 'nis', 'sgsr', 'anime4k', 'xbr')
+if ($filterGiven -and ($Mode -ne 'live' -or -not $displayGiven)) {
+    Write-Host "-Filter applies to the live mode only and needs -Fps, -FrameGen and -Display as well (the program takes them in that order). The check was not started."
+    exit 4
+}
+if ($filterGiven -and ($filters -notcontains $Filter.ToLower())) {
+    Write-Host "-Filter must be one of $($filters -join ', '). The check was not started."
     exit 4
 }
 
@@ -112,11 +126,11 @@ function Quote([string]$text) {
     [void]$out.Append('\' * ($slashes * 2))
     return '"' + $out.ToString() + '"'
 }
-# The mode's own duration in seconds: the self-test about 20, the UI check about 60, the first-run
+# The mode's own duration in seconds: the self-test about 45 (plan 7's scaling section included), the UI check about 60, the first-run
 # check two runs of 8 seconds plus their start and stop, the live check its measuring time plus its
 # warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {
-    'selftest' { $arguments = @('--selftest', $Report); $duration = 30 }
+    'selftest' { $arguments = @('--selftest', $Report); $duration = 60 }
     'ui' { $arguments = @('--ui-check', $Report); $duration = 90 }
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)
@@ -124,6 +138,7 @@ switch ($Mode) {
         if ($fpsGiven) { $arguments += [string]$Fps }
         if ($frameGenGiven) { $arguments += $FrameGen.ToLower() }
         if ($displayGiven) { $arguments += [string]$Display }
+        if ($filterGiven) { $arguments += $Filter.ToLower() }
         $duration = $Seconds + 90
     }
     'first-run' {

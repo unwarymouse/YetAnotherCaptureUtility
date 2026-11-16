@@ -2,6 +2,7 @@
 #pragma once
 #include <QString>
 #include "core/framegen.h"
+#include "core/scaling.h"
 
 namespace yavcu {
 class Engine;
@@ -20,6 +21,8 @@ struct UiCheckOptions {
 	// Live only: the window's preferred display (Settings::preferred_display): 0 automatic (Windows
 	// chooses the screen, which differs from run to run), 1 the primary, 2 the next one.
 	int display = 0;
+	// Live only: the window's scaling filter (Settings::scaling); Bilinear, the default, when not given.
+	yavcu::ScalingFilter scaling = yavcu::ScalingFilter::Bilinear;
 };
 
 // Opens the real main window, lets it run, and checks what it shows. Uses a

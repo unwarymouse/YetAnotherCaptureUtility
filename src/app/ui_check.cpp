@@ -22,6 +22,7 @@
 #include "core/framegen.h"
 #include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
+#include "core/scaling.h"
 #include "core/settings.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -35,6 +36,16 @@ using check::RectText;
 using check::RunFor;
 
 namespace {
+
+// The names of the filters in a mask of StatsSnapshot::scaling_failed; "none" for an empty one.
+QString FailedFilters(uint32_t mask)
+{
+	QStringList names;
+	for (int i = 0; i < yavcu::kScalingFilterCount; ++i)
+		if (mask & yavcu::ScalingBit(yavcu::FilterAt(i)))
+			names << QString::fromLatin1(yavcu::FilterInfo(yavcu::FilterAt(i)).name);
+	return names.isEmpty() ? QStringLiteral("none") : names.join(QStringLiteral(", "));
+}
 
 // Live, with a requested rate: the enabled rate of the chosen resolution closest to fps.
 void ChooseRate(Engine &engine, int fps, Settings *settings)
@@ -119,8 +130,10 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	settings.framegen_mode = options.live ? options.framegen : yavcu::FrameGenMode::Off;
-	if (options.live)
+	if (options.live) {
 		settings.preferred_display = options.display;
+		settings.scaling = options.scaling;
+	}
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
 	ApplyTheme(settings.dark_mode);
 	// Never take the keyboard focus from the owner.
@@ -180,6 +193,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(after.added_delay_ms, 0, 'f', 2)
 			     .arg(after.generate_ms, 0, 'f', 2)
 			     .arg(after.fps, 0, 'f', 2));
+		Line(QStringLiteral("scaling: chosen %1, in use %2 (fallback to Lanczos: %3), %4 ms per present on the graphics card "
+				    "(%5 presents measured), filters that could not be built: %6")
+			     .arg(QString::fromLatin1(yavcu::FilterInfo(options.scaling).name),
+				  QString::fromLatin1(yavcu::FilterInfo(after.scaling_filter).name), check::YesNo(after.scaling_fell_back))
+			     .arg(after.scaling_ms, 0, 'f', 3)
+			     .arg(after.scaling_timed)
+			     .arg(FailedFilters(after.scaling_failed)));
 	}
 	if (!options.live)
 		Check(tap_skipped == 0, "the frame tap skipped no frame in the measuring period");

@@ -14,6 +14,7 @@
 #include "app/selftest.h"
 #include "app/ui_check.h"
 #include "app/viewer.h"
+#include "core/scaling.h"
 #include "core/settings.h"
 #include "engine/engine.h"
 #include "ui/theme.h"
@@ -43,7 +44,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always] [display 0|1|2]\n"
+			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always] [display 0|1|2] [scaling filter]\n"
 			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
@@ -139,7 +140,7 @@ int main(int argc, char **argv)
 	const bool viewer = argc == 1;
 	const bool selftest = mode == "--selftest" && argc == 3;
 	const bool ui_check = mode == "--ui-check" && argc == 3;
-	const bool live_check = mode == "--live-check" && argc >= 4 && argc <= 8;
+	const bool live_check = mode == "--live-check" && argc >= 4 && argc <= 9;
 	const bool first_run_check = mode == "--first-run-check" && (argc == 3 || argc == 4);
 	if (!viewer && !selftest && !ui_check && !live_check && !first_run_check) {
 		PrintUsage();
@@ -177,7 +178,7 @@ int main(int argc, char **argv)
 	}
 	// The check window's preferred display, as in the settings: 0 automatic, 1 the primary, 2 the next.
 	int display = 0;
-	if (live_check && argc == 8) {
+	if (live_check && argc >= 8) {
 		const std::string text = argv[7];
 		if (text != "0" && text != "1" && text != "2") {
 			std::fprintf(stderr, "The display value %s is not 0 (automatic), 1 (primary) or 2 (the next one).\n", argv[7]);
@@ -185,6 +186,15 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		display = text[0] - '0';
+	}
+	// The check window's scaling filter, by its yavcu.ini value (core/scaling.h); Bilinear when not given.
+	yavcu::ScalingFilter scaling = yavcu::ScalingFilter::Bilinear;
+	if (live_check && argc == 9 && !yavcu::ParseScalingFilter(argv[8], &scaling)) {
+		std::fprintf(stderr, "The scaling filter %s is not one of bilinear, nearest, integer, sharp_bilinear, lanczos, "
+				     "bilinear_cas, fsr1, nis, sgsr, anime4k or xbr.\n",
+			     argv[8]);
+		PrintUsage();
+		return 2;
 	}
 
 	// Resolve the report path before the working directory changes.
@@ -250,6 +260,7 @@ int main(int argc, char **argv)
 	options.fps = fps;
 	options.framegen = framegen;
 	options.display = display;
+	options.scaling = scaling;
 	const int result = RunUiCheck(engine, options);
 	engine.stop();
 	if (live_check) {
