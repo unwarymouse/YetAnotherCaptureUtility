@@ -378,13 +378,15 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 						      {Qt::Key_PageUp, Qt::NoModifier},
 						      {Qt::Key_Delete, Qt::NoModifier},
 						      {Qt::Key_Backspace, Qt::NoModifier},
+						      {Qt::Key(0x0416), Qt::NoModifier}, // a Cyrillic capital letter ZHE
+						      {Qt::Key_Backtab, Qt::ShiftModifier}, // Shift+Tab
 						      {Qt::Key_Menu, Qt::NoModifier},
 						      {Qt::Key_F10, Qt::ShiftModifier},
 						      {Qt::Key_Escape, Qt::ControlModifier},
 						      {Qt::Key_Escape, Qt::ControlModifier | Qt::ShiftModifier},
 						      {Qt::Key_F6, Qt::NoModifier}});
-			Check(run.accepted && run.key == QStringLiteral("F6") && run.shown_after.size() == 15,
-			      "a letter, a digit, an arrow key, Home, Page Up, Delete, Backspace (without Ctrl or Alt), the Applications key, Shift+F10, "
+			Check(run.accepted && run.key == QStringLiteral("F6") && run.shown_after.size() == 17,
+			      "a letter (also of another alphabet), a digit, an arrow key, Home, Page Up, Delete, Backspace (without Ctrl or Alt), Shift+Tab, the Applications key, Shift+F10, "
 			      "Ctrl+Esc and Ctrl+Shift+Esc are not taken as the key: the box ignores them and waits for the next one");
 		}
 		// With Ctrl or Alt those keys are fine (the next lines put F6 back).

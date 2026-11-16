@@ -1874,6 +1874,14 @@ void MainWindow::queueOlderNotices()
 	});
 }
 
+void MainWindow::openSaveFailureBox()
+{
+	// The one place that opens the box and sets its flags: it is shown once per run.
+	save_failure_pending_ = false;
+	save_failure_shown_ = true;
+	QMessageBox::warning(this, tr("Settings not saved"), saveFailureNoticeText());
+}
+
 void MainWindow::showOlderNotice()
 {
 	// Another box or dialog is open, or the menu is in use: the notice waits and the next poll queues this again. A closing
@@ -1881,9 +1889,7 @@ void MainWindow::showOlderNotice()
 	if (closing_ || noticeMustWait())
 		return;
 	if (save_failure_pending_) {
-		save_failure_pending_ = false;
-		save_failure_shown_ = true;
-		QMessageBox::warning(this, tr("Settings not saved"), saveFailureNoticeText());
+		openSaveFailureBox();
 	} else if (framegen_notice_pending_) {
 		framegen_notice_pending_ = false;
 		settings_.framegen_vsync_notice_shown = true;
@@ -1924,9 +1930,7 @@ void MainWindow::showSaveFailureNoticeOnce()
 		// is open.
 		if (QApplication::activeModalWidget())
 			return;
-		save_failure_pending_ = false;
-		save_failure_shown_ = true;
-		QMessageBox::warning(this, tr("Settings not saved"), saveFailureNoticeText());
+		openSaveFailureBox();
 		return;
 	}
 	if (save_failure_pending_)

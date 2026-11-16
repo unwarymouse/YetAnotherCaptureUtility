@@ -53,8 +53,11 @@ A caveat the user must know is shown once as a message box instead: "The setting
 (once per run, when yavcu.ini cannot be written) and the frame generation and VSync notice. In a check's
 window the text is recorded (`noticesForCheck()`) and no box opens. Both boxes are posted, never opened from inside a
 slot, and wait while a menu of the window or another box is open, as the scaling and screenshot boxes do (changed in
-the final-review fix pass of plan 7; the texts and the once-only rules are as before; the window closing opens a waiting
-"settings not saved" box at once unless another box is open; the real boxes have not been seen by anyone). The first-run check's line for the
+the final-review fix pass of plan 7; the texts and the once-only rules are as before; when the window closes, a waiting
+"settings not saved" box opens at once only if the save made at close fails too (and no other box is open; if that save
+works, the waiting box is dropped), and a waiting frame generation notice is dropped; the real boxes have not been seen by
+anyone; one helper, `MainWindow::openSaveFailureBox`, opens the settings-not-saved box and sets its once-only flags). The
+first-run check's line for the
 first of these (run 5, read-only `yavcu.ini`) passed on build da62c0d (2026-11-15, 49 checks, 0 failed, 0
 announcement events; the console was off, so the pictures of that run are the card's "No Signal"
 screen). The real message box, and its wait while another box of the program is open, have not been
@@ -63,12 +66,12 @@ seen by anyone: the checks only record the text.
 Plan 7 (scaling filters and the custom scale factor) is built on the branch `plan-7-scaling-filters`, not
 merged: Video > Scaling with eleven filters, Sharpness... and Scale Factor..., and the advanced status
 bar's twelfth figure Filter. The same branch holds the screenshots (View > Take Screenshot, File >
-Settings...). On the last build of the final-review fix pass (2026-11-15, log `.superpowers\sdd\final-fix-plan-7-build2.log`
-in an ignored folder; the figures of the earlier Task 9 build, 288 self-test checks, are out of date): no compiler warning;
-264 unit tests and `frc` pass; `selftest` passes except the SGSR line below (299 checks passed, 1 failed, in each of
-three reruns; in the build's own run it also failed the frame generation median lag line and "about 180 frames are handed
-off in 3 seconds at 60 fps", the second with 31 late copies and 27 upstream gaps in that run, while other programs were
-using this PC); `ui` passes except the known frame-tap line (392 passed, 1 failed in the build's run);
+Settings...). On the last build of the final-review fix pass (2026-11-15, log `.superpowers\sdd\final-fix-plan-7-build3.log`
+in an ignored folder; the figures of the earlier Task 9 build, 288 self-test checks, are out of date): no compiler warning
+(this build compiled the files changed since e59350e; the build that compiled e59350e's code, `final-fix-plan-7-build1.log`,
+had 45 compile lines and no warning);
+265 unit tests and `frc` pass; `selftest` passes except the SGSR line below (299 checks passed, 1 failed in the build's run);
+`ui` passes except the known frame-tap line (392 passed, 1 failed in the build's run);
 `engine` fails on its sound-device line as before.
 The implementers did not run the live runs with filters or the first-run check; the controller made the live runs on
 the evening of 2026-11-15 (section "Live runs of plan 7": only Anime4K and xBR were run live with a filter that only
@@ -154,12 +157,16 @@ fail with it. Find the cause before the next plan relies on these checks.
     final-review fix pass of plan 7: without Ctrl or Alt (Shift alone does not count) no letter, digit, arrow key, Home,
     End, Page Up, Page Down, Insert, Delete or Backspace (they move through the menu bar and the window; with the menu bar
     in its keyboard mode they would fire the screenshot instead of moving across the menus); never the Applications
-    (context menu) key; never Shift+F10; never Ctrl+Esc or Ctrl+Shift+Esc (Windows takes them first). Before that pass:
-    Alt+F4, Alt+Space, Alt+Tab, Alt+Esc and any key with the Windows key held. Function keys alone stay allowed (F10, F11
-    and F12 are the defaults). The digits are recognised by the key Qt reports, so the shifted digit keys of a US keyboard
-    (! @ # $ % ^ & * ( )) count as digits; on other layouts the shifted symbols differ and are not all caught. The UI
-    check has one line for a sample of these keys in the Change... box, one for Ctrl+Left taken, and one for a `yavcu.ini`
-    with "Right", "Shift+F10" and "Ctrl+Esc" (each reads as its default, with a log warning).
+    (context menu) key; never Shift+F10; never Ctrl+Esc or Ctrl+Shift+Esc (Windows takes them first). Added by the
+    re-review fixes: never Shift+Tab (it moves the focus backwards; Ctrl+Tab and Ctrl+Shift+Tab stay allowed), and a letter
+    or digit of any alphabet counts like A to Z and 0 to 9 (any key Qt reports below 0x01000000 that `QChar` calls a letter
+    or a number, so Cyrillic or Greek letters alone are refused too; this mapping is in `key_capture_dialog.cpp` and no unit
+    test reaches it, so the UI check's sample has a Cyrillic letter). Before that pass: Alt+F4, Alt+Space, Alt+Tab, Alt+Esc
+    and any key with the Windows key held. Function keys alone stay allowed (F10, F11 and F12 are the defaults). The
+    shifted digit keys of a US keyboard (! @ # $ % ^ & * ( )) count as digits (listed by name); on other layouts the shifted
+    symbols differ and are not all caught. The UI check has one line for a sample of these keys in the Change... box, one
+    for Ctrl+Left taken, and one for a `yavcu.ini` with "Right", "Shift+F10" and "Ctrl+Esc" (each reads as its default, with
+    a log warning).
   - F10: the program used it for an action before plan 5, and it is Take Screenshot (Both) now. The UI check shows through Qt's
     events that pressing it triggers the action once and leaves no menu active; what Windows itself does with a real F10 press
     (it activates the menu bar of a window that has a native one) is for the owner to say (step 34).
@@ -182,7 +189,10 @@ fail with it. Find the cause before the next plan relies on these checks.
     final-review fix pass, also with plain Bilinear. The checks that print or judge the time switch it on themselves (the
     self-test's scaling section, the live check's `scaling:` line, the UI check's Filter figure lines); the unit test and the
     self-test lines for it are `frame_stats_scaling_restart_forgets_the_time_and_keeps_the_filter` and the self-test's
-    "scaling timing off / on" lines. Changing it starts the measured figures again. The bar wraps onto more lines in a narrow window and takes its height from the picture
+    "scaling timing off / on" lines. Changing it starts the measured figures again, and a time that a present measured
+    just before the switch went off is not added afterwards (the output thread checks the switch under the statistics
+    lock; the race itself is too short to catch with a check, so there is no test for it).
+    The bar wraps onto more lines in a narrow window and takes its height from the picture
     area; each field has the width of its widest text, so the figures do not move. Hidden in fullscreen,
     like the status bar; messages "Advanced status bar on" / "off". For a screen reader the figures are
     part of the status bar's accessible name (after the current message, separated by commas, in the
@@ -453,12 +463,16 @@ fail with it. Find the cause before the next plan relies on these checks.
   be saved and left the file unchanged. The check cannot exercise Display 2 on a one-screen machine.
   The settings file is read at the start; the first save comes about 500 ms later, so an
   unwritable folder is reported then.
-- Plan 7 branch, the last `.\build.bat` (the final-review fix pass, 2026-11-15; log
-  `.superpowers\sdd\final-fix-plan-7-build2.log`, in an ignored folder): no compiler warning at /W4; 5 entries, 2 passed and
+- Plan 7 branch, the last `.\build.bat` (the re-review fixes on top of e59350e, 2026-11-15; log
+  `.superpowers\sdd\final-fix-plan-7-build3.log`, in an ignored folder): no compiler warning at /W4 (this build compiled the
+  files changed since e59350e); 5 entries, 2 passed and 3 failed: `unit` passed (265 tests) and `frc` passed; `engine` FAILED on its sound-device line, as before; `selftest` FAILED on the SGSR soft-edge line only (299 checks passed, 49 s); `ui` FAILED on the frame-tap line only (392 passed, 132 s).
+- Plan 7 branch, the build of e59350e (the final-review fix pass, 2026-11-15; log
+  `.superpowers\sdd\final-fix-plan-7-build2.log`, in an ignored folder; that log compiled no file, because
+  `final-fix-plan-7-build1.log` had compiled the same code: 45 compile lines, no warning): 5 entries, 2 passed and
   3 failed. `unit` passed (264 tests) and `frc` passed. `engine` FAILED on its sound-device line, as before. `selftest`
   FAILED (53 s in that run) on the SGSR soft-edge line, on the frame generation median lag line and on "about 180 frames
   are handed off in 3 seconds at 60 fps" (165 handed off; that run had 31 late copies and 27 upstream gaps and a generator
-  time of 3.30 ms, while other programs were using this PC); three reruns of `selftest` (`.superpowers\sdd\final-fix-plan-7-selftest-rerun1..3.txt`)
+  time of 3.30 ms; the frame tap's copies were late, and other programs using this PC is a guess, not confirmed); three reruns of `selftest` (`.superpowers\sdd\final-fix-plan-7-selftest-rerun1..3.txt`)
   failed only on the SGSR line (299 checks passed, 1 failed, each time). `ui` FAILED (133 s) on one line only, "the frame
   tap skipped no frame during the check" (392 checks passed). The ui reruns are listed in the report of the pass,
   `.superpowers\sdd\final-fix-plan-7-report.md`.
@@ -903,9 +917,11 @@ How frames are returned:
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
-spoken; in fullscreen the status bar is hidden. Steps 1 to 33 are older (step 33 was done by the owner on 2026-11-15;
-the state paragraphs at the top say which of the others were still open: 20, 21 and 27 to 30). Still open and new:
-steps 34 to 41 (the screenshots and the scaling filters of plan 7). Where a step needs a judgement by eye it says "needs
+spoken; in fullscreen the status bar is hidden. Steps 1 to 33 are older. Every step that is not marked done is open;
+only step 33 is marked done (the owner did it on 2026-11-15). The state paragraphs at the top name older steps that were
+still open (20, 21 and 27 to 30), and step 32 (the advanced status bar read with NVDA+End) was never tried with a screen
+reader, which the new steps rely on, so it is open too. New: steps 34 to 41 (the screenshots and the scaling filters of
+plan 7). Where a step needs a judgement by eye it says "needs
 sight"; what can be reported without sight is named in the step (the status bar message, and the advanced status bar read
 with NVDA+End: the Filter figure names the filter in use and its time).
 1. First start: `run.bat`. It creates `yavcu.ini` beside `yavcu.exe` (the log, `yavcu.log`, stays in
@@ -1015,8 +1031,10 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     a screenshot can be read without sight: select the file, press Alt+Enter (Properties), open the Details tab and read
     Width and Height. Report the size of one raw and one processed file: the raw ones are the capture's full size (1920 x
     1080 for a 1080p capture), the processed ones the picture area's size as the window drew it. Press F11 twice within a
-    second: the second file ends `_raw_2.jpg`. Switch Video > Crop on (Alt+D, C) and take both with F10: the raw one
-    keeps the full size (read it from Details); the processed one is the picture area's size and shows the crop in the picture. How a
+    second: the second file ends `_raw_2.jpg`. Switch a crop on: Alt+D, C opens the Crop dialog; Alt+L, type 256, Alt+R,
+    type 256, Enter (the status bar shows "Crop top 0, bottom 0, left 256, right 256"); take both with F10: the raw one
+    keeps the full size (read it from Details); the processed one is the picture area's size and shows the crop in the
+    picture. Then reset the crop: Alt+D, C, Alt+S, Enter ("Crop off"). How a
     screenshot looks (whether the crop is right, the picture sharp) needs sight, or a sighted helper. Say what F10 does
     besides taking the two files: whether any menu is highlighted or opened; with a screen reader running, report
     whatever it says about the menu bar when F10 is pressed. Then File > Settings... (Alt+F, T): the dialog reads
@@ -1025,11 +1043,14 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     happens), then F6; OK; F6 now takes the raw screenshot and the status bar said "Key for Take Screenshot (Raw): F6".
     Open the dialog again, Change... and press Ctrl+D: the box says "Ctrl+D is already used by Capture Device." and stays;
     Esc closes it. Keys that are never taken: in Change..., press a letter, then a digit, then an arrow key, then
-    Delete, then the Applications key (the context menu key), then Shift+F10: each is ignored, the box stays open and
-    says nothing, and the field keeps its key; then press Ctrl+Left: it is taken ("Ctrl+Left"). Report what each of
-    these did, and what the screen reader said. (Do not press Ctrl+Esc here: Windows opens the Start menu.) Reset to
-    Defaults, OK: F11 is the raw key again, and the status bar names all three keys ("Screenshot keys: Raw F11,
-    Processed F12, Both F10"). Restart the program: the keys are kept. Try a screenshot in fullscreen (Alt+Enter, F12,
+    Delete, then the Applications key (the context menu key), then Shift+F10, then Shift+Tab (and, if your keyboard has
+    another alphabet, a letter of it): each is ignored, the box stays open and says nothing, and the field keeps its key;
+    then press Ctrl+Left: it is taken ("Ctrl+Left"). Report what each of these did, and what the screen reader said. (Do
+    not press Ctrl+Esc here: Windows opens the Start menu.) Now change a second key: Change... on the second row
+    (Processed), press F7, then OK: two keys changed at once, so the status bar shows one message that names all three,
+    "Screenshot keys: Raw Ctrl+Left, Processed F7, Both F10". Open the dialog again, Reset to Defaults, OK: again two keys
+    change, and the status bar shows "Screenshot keys: Raw F11, Processed F12, Both F10" (a single changed key shows
+    "Key for <action>: <key>" instead, as after the first OK). Report both messages. Restart the program: the keys are kept. Try a screenshot in fullscreen (Alt+Enter, F12,
     Alt+Enter): the file is there; nothing is said, the status bar is hidden. Make the folder fail: close the program,
     rename the folder (in a command prompt in the folder of `yavcu.exe`: `ren screenshots screenshots-old`), make an empty
     file with the folder's name (`type nul > screenshots`), start the program and press F11: a box titled "Screenshot"
@@ -1044,7 +1065,8 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     step 38 is the step that expects it. Now Alt+D, S opens Scaling; arrow through the eleven filters, then Sharpness...
     and Scale Factor... (the arrow keys skip the separator); the letters B, N, I, S, L, C, F, V, G, A, X choose a filter
     directly, and H and T open the two dialogs (Sharpness... and Scale Factor...). Choose each filter in turn; the status bar
-    shows "Scaling: <name>" (for example "Scaling: AMD FSR 1"). Turn the advanced status bar on (Alt+V, A) and press
+    shows "Scaling: <name>" (for example "Scaling: AMD FSR 1"). Turn the advanced status bar on (Alt+V, A, but only if View > Advanced
+    Status Bar is not ticked yet: the key toggles it; the status bar says "Advanced status bar on" when it turns on) and press
     NVDA+End: the Filter figure reads the filter in use and its time, for example "Filter FSR 1 0.4 ms"; for Integer, AMD
     FSR 1, NVIDIA Image Scaling, SGSR, Anime4K and xBR it must name the chosen filter, not Lanczos. Report, for each
     filter, the Filter figure's text and any message box. Which filters look best, and what looks wrong (blur, ringing,
@@ -1070,7 +1092,9 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     reads; the picture's edges being cut off needs sight); 50: "Scale factor 50 %" and the Scale figure (a smaller picture
     with black around it needs sight); 100: the cropped picture at its own size (the capture's size minus any crop);
     Fit the window: "Scale factor: fit the window". View > Zoom still works as before.
-38. Integer with Custom 50 % (Alt+D, S, I; then Scale Factor Custom 50 %): the first time, and only once for the whole
+38. Integer shrunk (Alt+D, S, I). Step 37 left Scale Factor at "Fit the window", and on this PC's screens "Fit the window"
+    already shrinks a 1080p picture, so the box below appears as soon as Integer is chosen (within a second); on a screen
+    larger than the capture, use Scale Factor Custom 50 % to get it. The first time, and only once for the whole
     program, a message box titled "Scaling filter" says that the filter only enlarges and Lanczos is used; Enter closes
     it; it does not come back (if it appeared earlier, in steps 35 to 37, say so: that would be a fault of those steps, not
     of the box). The Filter figure (NVDA+End, advanced status bar on) shows Lanczos while the menu keeps Integer ticked
@@ -1087,7 +1111,8 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     Filter figure is read with the status bar (step 32).
 41. The cost of the filters that only enlarge, at a 1080p capture (not measured yet: in "Fit the window" every one of them
     falls back to Lanczos on this PC's screens, and the live runs ran Lanczos). With the console on: turn the advanced
-    status bar on first (Alt+V, A; it is hidden in fullscreen, so do not use Alt+Enter for this step). Set Video > Scaling >
+    status bar on first (Alt+V, A, but only if View > Advanced Status Bar is not ticked yet: the key toggles it; the status
+    bar says "Advanced status bar on" when it turns on; it is hidden in fullscreen, so do not use Alt+Enter for this step). Set Video > Scaling >
     Scale Factor... > Custom 200 % (Alt+D, S, T, Alt+C, Alt+P, type 200, Enter); the picture is then larger than the
     capture whatever the window's size, and cut off at the edges. Choose each of Anime4K (Alt+D, S, A), xBR (X), AMD FSR 1
     (F), NVIDIA Image Scaling (V) and SGSR (G), wait a few seconds, press NVDA+End and report the Filter figure: it must
@@ -1138,7 +1163,7 @@ everywhere in this file: it covers the seven runs with generation, 52.12 to 62.8
   showed a game in play in the evening (mean brightness 45.3 to 45.6) and a title screen in the morning (63.1), so the
   picture and its motion differed. The generator's time per frame (the `frame generation:` line of each report) was
   1.79 to 2.28 ms in the seven evening runs with generation (1.79 and 1.87 on `master`; 1.92 to 2.28 on the branch) against
-  1.41 to 1.70 ms in the morning's console-on runs of plan 6 (2.06 ms in `mister-auto-1`, the run before the display rule
+  1.41 to 1.70 ms in the morning's console-on runs of plan 6 (2.06 ms in `mister-auto-1`; that run and `mister-always-1`, 1.57 ms, were made before the display rule
   was built). Whether other programs were using the graphics card is a guess, not confirmed (other Claude sessions were
   running on this PC); the late copies, the content and the generator time all differ, and which of them matters, if any,
   is not known. What the catch-up does in that state is described under Known limits, "Frame generation with late

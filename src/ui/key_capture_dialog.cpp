@@ -75,9 +75,15 @@ yavcu::KeyClass ClassOf(int key)
 	default:
 		break;
 	}
-	// A to Z, and the Latin-1 letters (Qt gives them their Unicode value; the multiplication and division signs are no letters).
-	if ((key >= Qt::Key_A && key <= Qt::Key_Z) || (key >= 0xC0 && key <= 0xFF && key != 0xD7 && key != 0xF7))
-		return yavcu::KeyClass::Letter;
+	// A key below 0x01000000 is a printable character (Qt gives a letter or a digit of any alphabet its Unicode value, A to Z
+	// and Latin-1 letters, Cyrillic and Greek letters and so on): a letter, or another digit or number.
+	if (key > 0 && key < 0x01000000) {
+		const char32_t character = static_cast<char32_t>(key);
+		if (QChar::isLetter(character))
+			return yavcu::KeyClass::Letter;
+		if (QChar::isLetterOrNumber(character))
+			return yavcu::KeyClass::Digit;
+	}
 	return yavcu::KeyClass::Other;
 }
 

@@ -28,8 +28,11 @@ bool ShortcutAccepted(const KeyPress &press)
 		// Ctrl+Shift+Esc, which Windows takes first (the Start menu, Task Manager), so only Shift+Esc is left.
 		return !press.alt && !press.ctrl && press.shift;
 	case KeyClass::Tab:
+		// Alone it keeps working a dialog; with Alt it is Alt+Tab, which Windows uses; with Shift alone it is the key that
+		// moves the focus backwards, which a keyboard user presses by habit.
+		return !press.alt && press.ctrl;
 	case KeyClass::Space:
-		// Alone they keep working a dialog; with Alt they are Alt+Tab and Alt+Space, which Windows uses.
+		// Alone it keeps working a dialog; with Alt it is Alt+Space, which Windows uses.
 		return !press.alt && (press.ctrl || press.shift);
 	case KeyClass::Letter:
 	case KeyClass::Digit:

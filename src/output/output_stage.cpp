@@ -755,7 +755,8 @@ void OutputStage::run()
 				const bool timed = params.scaling_timing && presenter_->takeScalingTime(&timed_filter, &gpu_ms);
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				stats_.onScalingUsed(presenter_->scalingFilterUsed(), presenter_->scalingFellBack());
-				if (timed)
+				// Not when the timing was switched off meanwhile: setScalingTiming(false) has forgotten the times already.
+				if (timed && scaling_timing_)
 					stats_.onScalingTime(timed_filter, gpu_ms);
 			}
 			// Recorded before the poll below: a frame shown in between is matched with its pickup time.

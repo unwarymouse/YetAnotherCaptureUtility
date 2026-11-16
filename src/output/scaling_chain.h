@@ -16,8 +16,9 @@ namespace yavcu {
 // and immediate context. A filter's shaders are compiled the first time the filter is prepared (Bilinear's, the
 // presenter's shader before plan 7, at init); the textures between passes are kept and made again when a size
 // changes. The graphics card's time of each draw is measured with timestamp queries and read back a few presents
-// later, never waited for, and only while the timing is switched on (setTiming). Output thread only, like the presenter. The definitions are in scaling_chain.cpp and,
-// per group of filters, scaling_amd.cpp, scaling_nis_sgsr.cpp, scaling_anime4k.cpp and scaling_xbr.cpp.
+// later, never waited for, and only while the timing is switched on (setTiming). Output thread only, like the presenter.
+// The definitions are in scaling_chain.cpp and, per group of filters, scaling_amd.cpp, scaling_nis_sgsr.cpp,
+// scaling_anime4k.cpp and scaling_xbr.cpp.
 class ScalingChain {
 public:
 	ScalingChain() = default;

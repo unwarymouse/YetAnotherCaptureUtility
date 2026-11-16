@@ -230,6 +230,7 @@ private:
 	// the box, and the poll posts it again while a box is still waiting for a moment when none may open.
 	void queueOlderNotices();
 	void showOlderNotice();
+	void openSaveFailureBox(); // opens the settings-not-saved box and sets its once-only flags
 	static QString frameGenVsyncNoticeText();
 	static QString saveFailureNoticeText();
 	void rebuildOutputDevices(QMenu *menu);

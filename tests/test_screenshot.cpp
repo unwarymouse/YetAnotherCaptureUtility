@@ -41,11 +41,11 @@ TEST(screenshot_shortcut_rule_refuses_the_dialog_keys_alone)
 		press.key = key;
 		CHECK(!ShortcutAccepted(press));
 		// With Ctrl or Shift each is a shortcut that does not take a key away from a dialog (Esc is the exception: see
-		// the rule for the keys Windows takes first).
+		// the rule for the keys Windows takes first; Shift+Tab is the other: it moves the focus backwards).
 		KeyPress with_ctrl = press, with_shift = press;
 		with_ctrl.ctrl = true;
 		with_shift.shift = true;
-		CHECK(ShortcutAccepted(with_shift));
+		CHECK_EQ(ShortcutAccepted(with_shift), key != KeyClass::Tab);
 		CHECK_EQ(ShortcutAccepted(with_ctrl), key != KeyClass::Escape);
 	}
 	// Alt+Enter is fine (it is Fullscreen's, and the conflict rule refuses it for that reason).
@@ -53,6 +53,21 @@ TEST(screenshot_shortcut_rule_refuses_the_dialog_keys_alone)
 	alt_enter.key = KeyClass::Enter;
 	alt_enter.alt = true;
 	CHECK(ShortcutAccepted(alt_enter));
+}
+
+TEST(screenshot_shortcut_rule_never_accepts_shift_tab)
+{
+	// Shift+Tab moves the focus backwards, a key the owner presses by habit; Ctrl+Tab and Ctrl+Shift+Tab stay allowed.
+	KeyPress shift_tab;
+	shift_tab.key = KeyClass::Tab;
+	shift_tab.shift = true;
+	CHECK(!ShortcutAccepted(shift_tab));
+	KeyPress ctrl_tab = shift_tab;
+	ctrl_tab.shift = false;
+	ctrl_tab.ctrl = true;
+	CHECK(ShortcutAccepted(ctrl_tab));
+	ctrl_tab.shift = true;
+	CHECK(ShortcutAccepted(ctrl_tab));
 }
 
 TEST(screenshot_shortcut_rule_refuses_the_keys_windows_uses_for_windows)

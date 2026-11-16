@@ -36,7 +36,7 @@ struct KeyPress {
 // Alt+Tab, Alt+Esc, and Ctrl+Esc and Ctrl+Shift+Esc, which Windows takes first); any key with the Windows key held; a
 // letter, a digit, an arrow key, Home, End, Page Up, Page Down, Insert, Delete or Backspace without Ctrl or Alt (Shift alone
 // does not count: these keys move through the menu bar and the window); the Applications key; and Shift+F10 (both open the
-// context menu). A function key alone is accepted.
+// context menu); and Shift+Tab (it moves the focus backwards). A function key alone is accepted.
 bool ShortcutAccepted(const KeyPress &press);
 
 // A key in use: its portable text and the title of the entry that has it.

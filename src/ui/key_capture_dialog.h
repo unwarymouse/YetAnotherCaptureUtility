@@ -11,10 +11,10 @@ class QLabel;
 // press, with its Ctrl, Shift and Alt, becomes the key if the rule for shortcut keys accepts it (core/screenshot.h) and
 // no other entry has it. A key that is not accepted is ignored (Esc, Tab, Enter and Space alone keep working the dialog,
 // and Esc closes it; Alt+F4 closes it too; Alt+Space, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and any key with the
-// Windows key held are ignored, as Windows uses them; so are a letter, a digit, an arrow key, Home, End, Page Up, Page Down,
-// Insert, Delete and Backspace without Ctrl or Alt, the Applications key and Shift+F10, which move through the window or open
-// its context menu); a key that another entry has is refused and the box says so and stays open. The box has no
-// control that takes keys.
+// Windows key held are ignored, as Windows uses them; so are a letter (of any alphabet), a digit, an arrow key, Home,
+// End, Page Up, Page Down, Insert, Delete and Backspace without Ctrl or Alt, Shift+Tab, the Applications key and
+// Shift+F10, which move through the window or open its context menu); a key that another entry has is refused and the
+// box says so and stays open. The box has no control that takes keys.
 class KeyCaptureDialog : public QDialog {
 	Q_OBJECT
 public:
