@@ -36,7 +36,8 @@ PaceSkipReason PaceCatchUp::onFrameLag(uint64_t lag_ns, uint64_t now_ns)
 	}
 	if (looking_) {
 		if (lag_ns < limit_ns_) {
-			looking_ = false; // the skip held
+			looking_ = false; // the skip held, as far as the four lags show (the longer look may judge it again)
+			last_held_ = true;
 		} else if (++looked_ >= kBehindFrames) {
 			looking_ = false; // four lags in a row at the limit or above: the skip did not hold
 			++wasted_;
@@ -51,13 +52,24 @@ PaceSkipReason PaceCatchUp::onFrameLag(uint64_t lag_ns, uint64_t now_ns)
 		++behind_;
 	if (behind_ < kBehindFrames)
 		return PaceSkipReason::None;
-	if (have_true_ && (now_ns < last_true_ns_ || now_ns - last_true_ns_ < kBehindIntervalNs))
+	if (have_true_ && (now_ns < last_true_ns_ || now_ns - last_true_ns_ < interval_ns_))
 		return PaceSkipReason::None; // too soon after the last one: the lags stay remembered
+	// The longer look: a skip that held, followed by this one within kRepeatWindowNs, did not hold after all.
+	bool repeated = false;
+	if (have_true_ && last_held_ && now_ns - last_true_ns_ < kRepeatWindowNs) {
+		repeated = true;
+		++wasted_;
+		++repeated_;
+		interval_ns_ = std::min(interval_ns_ * 2, kMaxBehindIntervalNs);
+	}
 	behind_ = 0;
 	have_true_ = true;
 	last_true_ns_ = now_ns;
+	last_held_ = false;
 	looking_ = true;
 	looked_ = 0;
+	if (repeated)
+		limit_ns_ = std::min(limit_ns_ + kLimitStepNs, kFarBehindNs); // for the frames after this skip
 	return PaceSkipReason::LagSteady;
 }
 
@@ -131,6 +143,8 @@ void PaceCatchUp::reset()
 	last_true_ns_ = 0;
 	looking_ = false;
 	looked_ = 0;
+	last_held_ = false;
+	interval_ns_ = kBehindIntervalNs;
 	legs_high_ = 0;
 	have_display_true_ = false;
 	last_display_true_ns_ = 0;

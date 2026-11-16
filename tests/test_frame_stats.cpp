@@ -594,3 +594,12 @@ TEST(frame_stats_adaptive_delay_mean_restarts_with_the_display_figures)
 	stats.onAdaptivePresent(5'033'333'334ull, 4'933'333'334ull, true, true, 54'000'000ull);
 	CHECK_NEAR(stats.snapshot(5'100'000'000ull).adaptive_delay_mean_ms, 54.0, 1e-9);
 }
+
+TEST(frame_stats_carry_the_catch_ups_repeated_skips_across_a_display_restart)
+{
+	FrameStats stats;
+	stats.setCatchUpRepeated(3);
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).generation_skips_repeated, 3u);
+	stats.restartDisplay();
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).generation_skips_repeated, 3u);
+}

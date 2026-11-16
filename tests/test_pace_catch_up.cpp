@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "check.h"
+#include <cstdio>
 #include "core/pace_catch_up.h"
 
 using namespace yavcu;
@@ -600,4 +601,59 @@ TEST(catch_up_lag_is_never_below_zero)
 	CHECK_EQ(PaceLagNs(1000 * kMs, 1000 * kMs, 1000 * kMs, 1000 * kMs), 0u);
 	// Acquired before popped (clock oddity): no processing time is taken off, no wrap.
 	CHECK_EQ(PaceLagNs(1000 * kMs, 1010 * kMs, 1005 * kMs, 1004 * kMs), 10 * kMs);
+}
+
+TEST(catch_up_backs_off_when_its_skips_repeat_every_second)
+{
+	// Graphics-card load (2026-11-15): the lag stays above the limit (6 ms); a skip helps for one frame (2 ms), then the lag
+	// comes back. The rule fired every 1.03 s with no lasting gain, and its look said "held" each time.
+	Run r;
+	bool just_skipped = false;
+	int skips = 0;
+	uint64_t last_skip_ns = 0;
+	const uint64_t start = r.now;
+	while (r.now < start + 10 * kSecond) {
+		const uint64_t at = r.now;
+		const bool skip = r.frame(just_skipped ? 2 * kMs : 6 * kMs);
+		just_skipped = skip;
+		if (skip) {
+			++skips;
+			last_skip_ns = at;
+		}
+	}
+	std::printf("    the pattern: %d skips in 10 s, the last at %.2f s, %llu did not hold, limit %.0f ms\n", skips,
+		    (double)(last_skip_ns - start) / 1e9, (unsigned long long)r.catch_up.wastedSkips(),
+		    (double)r.catch_up.limitNs() / 1e6);
+	CHECK(skips <= 3);
+	CHECK(r.catch_up.wastedSkips() >= 2u);
+	CHECK(r.catch_up.limitNs() > 6 * kMs);
+	CHECK(last_skip_ns < start + 5 * kSecond); // it stopped leaving frames out
+}
+
+TEST(catch_up_the_longer_look_counts_doubles_the_time_and_reset_undoes_it)
+{
+	Run r;
+	const uint64_t first = Fire(r, 5 * kMs);
+	CHECK(!r.frame(kMs)); // the look: held
+	CHECK_EQ(r.catch_up.intervalNs(), kSecond);
+	r.now = first + kSecond;
+	for (int i = 0; i < 3; ++i)
+		CHECK(!r.frame(7 * kMs));
+	CHECK(r.frame(7 * kMs)); // made: and the held skip before it, 1.1 s ago, did not hold after all
+	CHECK_EQ(r.catch_up.repeatedSkips(), 1u);
+	CHECK_EQ(r.catch_up.wastedSkips(), 1u);
+	CHECK_EQ(r.catch_up.limitNs(), 6 * kMs);
+	CHECK_EQ(r.catch_up.intervalNs(), 2 * kSecond);
+	// A skip that held and is not followed within 2.5 s stays held.
+	CHECK(!r.frame(kMs));
+	r.now += 3 * kSecond;
+	for (int i = 0; i < 3; ++i)
+		CHECK(!r.frame(7 * kMs));
+	CHECK(r.frame(7 * kMs));
+	CHECK_EQ(r.catch_up.repeatedSkips(), 1u);
+	CHECK_EQ(r.catch_up.wastedSkips(), 1u);
+	r.catch_up.reset();
+	CHECK_EQ(r.catch_up.intervalNs(), kSecond);
+	CHECK_EQ(r.catch_up.limitNs(), 4 * kMs);
+	CHECK_EQ(r.catch_up.repeatedSkips(), 1u); // a running count
 }

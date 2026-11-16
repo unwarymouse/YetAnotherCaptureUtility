@@ -823,6 +823,11 @@ int RunSelfTest(const std::string &report_path)
 							   fg_before.generation_skips_display_wasted),
 				      (double)fg_after.catch_up_display_limit_ns / 1e6, display_state);
 			Line(line);
+			std::snprintf(line, sizeof(line),
+				      "catch-up, the longer look: %llu skips that held were followed by another within 2.5 s and counted as "
+				      "not held, since frame generation was switched on",
+				      (unsigned long long)(fg_after.generation_skips_repeated - fg_before.generation_skips_repeated));
+			Line(line);
 			// Pickup to the screen is printed only: its mean over 3 seconds is one point of the sawtooth that
 			// the drift between the source and the monitor draws (2 to 3 refreshes plus the generator's work).
 			std::snprintf(line, sizeof(line), "pickup to screen with frame generation %.2f ms (printed, not judged)",
@@ -845,6 +850,12 @@ int RunSelfTest(const std::string &report_path)
 					      pace.two.lag_median_ns < (int64_t)fg_after.catch_up_limit_ns,
 				      "with frame generation the median lag of the source frames is below the catch-up's own "
 				      "current small-lag limit (no standing backlog; the limit is the rule's, not a fixed bound)");
+				std::snprintf(line, sizeof(line),
+					      "backlog against the starting limit: the median lag %.2f ms, the starting small-lag limit %.2f ms "
+					      "(printed, not judged: the line above judges against the rule's own limit, which rises when its "
+					      "skips do not hold)",
+					      lag_ms, (double)PaceCatchUp::kBehindNs / 1e6);
+				Line(line);
 				// The compositor's side: from a real present's end to the screen, 2 refreshes normally, 3 when it
 				// holds a frame more (measured with the console on, 2026-11-15). Seen again in the self-test on
 				// the same day: the display rule left one in-between frame out, that did not help, and the rule

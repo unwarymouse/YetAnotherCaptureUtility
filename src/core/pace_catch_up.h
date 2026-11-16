@@ -45,6 +45,16 @@ public:
 	static constexpr uint32_t kBehindFrames = 4;
 	static constexpr uint64_t kBehindIntervalNs = 1'000'000'000;
 
+	// The longer look (plan 8). Under graphics-card load (2026-11-15) the small-lag rule fired about once a second, the four
+	// lags after each skip held for a moment (so the look said "held"), and the lag came back within the second: one
+	// in-between frame left out every second with no lasting gain, and the self-check did not see it. So a skip that the look
+	// judged as held, followed by another small-lag skip within kRepeatWindowNs, did not hold after all: it counts in
+	// wastedSkips() and repeatedSkips(), the limit rises by kLimitStepNs (up to kFarBehindNs) for the frames after the second
+	// skip, and the shortest time between two small-lag skips doubles (from kBehindIntervalNs up to kMaxBehindIntervalNs).
+	// The second skip itself is made. reset() puts the time back to kBehindIntervalNs.
+	static constexpr uint64_t kRepeatWindowNs = 2'500'000'000;
+	static constexpr uint64_t kMaxBehindIntervalNs = 16'000'000'000;
+
 	// The display rule. With the console on (a moving MiSTer picture, 2026-11-15, 60 Hz) the time from the end
 	// of a real present to the screen, 33.0 ms (2 refreshes; min 32.1, max 33.3 over three console-off runs),
 	// changed in one run to 49.6 ms (3 refreshes) at some record and stayed there (in another run it was
@@ -68,9 +78,10 @@ public:
 	// Called once per source frame that has an in-between frame to show, with the frame's lag and the time (the
 	// NowNs() clock) the frame's first wait ended. True: leave the in-between frame out this time. After a true
 	// the remembered lags are cleared. The 12 ms rule is not limited; the small-lag rule returns true again only
-	// kBehindIntervalNs after its last true (a time before it counts as too soon), while the lags go on being
-	// remembered. After a true of the small-lag rule the next kBehindFrames lags are looked at (the 12 ms
-	// frames are not among them and do not end the look): all at or above the limit raise it.
+	// intervalNs() after its last true (kBehindIntervalNs, doubled by the longer look; a time before it counts as
+	// too soon), while the lags go on being remembered. After a true of the small-lag rule the next kBehindFrames
+	// lags are looked at (the 12 ms frames are not among them and do not end the look): all at or above the limit
+	// raise it.
 	// *reason (if given) says which rule returned true (None for false). If a lag rule and the display rule
 	// would both fire for one frame, it is one skip and the reason is the lag rule's.
 	bool onFrame(uint64_t lag_ns, uint64_t now_ns, PaceSkipReason *reason = nullptr);
@@ -81,6 +92,10 @@ public:
 	// The small-lag limit now, and the running count of skips that did not hold (not cleared by reset()).
 	uint64_t limitNs() const { return limit_ns_; }
 	uint64_t wastedSkips() const { return wasted_; }
+	// Skips that held by the look and were judged again as not held by the longer look (a running count, also in
+	// wastedSkips(); not cleared by reset()), and the shortest time between two small-lag skips now.
+	uint64_t repeatedSkips() const { return repeated_; }
+	uint64_t intervalNs() const { return interval_ns_; }
 
 	// The display rule (see the comment at the constants): a real present reached the screen leg_ns after
 	// its present call ended (present_end_ns, the NowNs() clock of onFrame's now_ns); period_ns is the
@@ -110,6 +125,9 @@ private:
 	uint64_t last_true_ns_ = 0;   // when (now_ns), if have_true_
 	bool looking_ = false;        // a skip of the small-lag rule is being looked at
 	uint32_t looked_ = 0;         // lags seen since that skip (all at or above the limit so far)
+	bool last_held_ = false;                    // the small-lag rule's last skip was judged held by its look
+	uint64_t interval_ns_ = kBehindIntervalNs;  // the shortest time between two small-lag skips now
+	uint64_t repeated_ = 0;                     // running count of the longer look's judgements
 
 	// The display rule.
 	PaceSkipReason onFrameLag(uint64_t lag_ns, uint64_t now_ns); // the two lag rules

@@ -31,6 +31,7 @@ struct StatsSnapshot {
 	uint64_t display_missed = 0;      // presents in between whose display time was never seen
 	uint64_t pace_timeouts = 0;       // waits before a present that ran into their time limit (the swap chain was not ready)
 	uint64_t generation_skips_wasted = 0; // skips that did not hold (PaceCatchUp::wastedSkips)
+	uint64_t generation_skips_repeated = 0; // of them, skips that held by the look and not over 2.5 s (PaceCatchUp::repeatedSkips)
 	uint64_t catch_up_limit_ns = 0;       // the catch-up's small-lag limit now (0 until the output thread runs)
 	uint64_t generation_skips_display = 0;        // of generation_skips, those made by the display rule
 	uint64_t generation_skips_display_wasted = 0; // display-rule skips that did not hold
@@ -88,6 +89,7 @@ public:
 	// The catch-up's own figures, as the output thread last saw them: skips that did not hold (a running
 	// count) and the small-lag limit now. Not changed by restartDisplay().
 	void setCatchUp(uint64_t wasted_skips, uint64_t limit_ns);
+	void setCatchUpRepeated(uint64_t repeated); // PaceCatchUp::repeatedSkips; not changed by restartDisplay()
 	// The same for the display rule: skips that did not hold (running count) and its limit now.
 	void setDisplayCatchUp(uint64_t wasted_skips, uint64_t limit_ns, uint64_t off_since_ns);
 	// A present reached the screen. present_count is the swap chain's running count of that present,
@@ -157,6 +159,7 @@ private:
 	uint64_t catch_up_display_limit_ns_ = 0;
 	uint64_t catch_up_display_off_since_ns_ = 0;
 	uint64_t generation_skips_wasted_ = 0;
+	uint64_t generation_skips_repeated_ = 0;
 	uint64_t catch_up_limit_ns_ = 0;
 	uint64_t last_generated_ns_ = 0; // 0: none waiting for its real frame
 	// Display times since the last restartDisplay(): running sums, in milliseconds.

@@ -339,16 +339,18 @@ void OutputStage::publishCatchUp(bool force)
 	if (!force && catch_up_.wastedSkips() == published_wasted_ && catch_up_.limitNs() == published_limit_ns_ &&
 	    catch_up_.displayWastedSkips() == published_display_wasted_ &&
 	    catch_up_.displayLimitNs() == published_display_limit_ns_ &&
-	    catch_up_.displayOffSinceNs() == published_display_off_since_ns_)
+	    catch_up_.displayOffSinceNs() == published_display_off_since_ns_ && catch_up_.repeatedSkips() == published_repeated_)
 		return;
 	published_wasted_ = catch_up_.wastedSkips();
 	published_limit_ns_ = catch_up_.limitNs();
 	published_display_wasted_ = catch_up_.displayWastedSkips();
 	published_display_limit_ns_ = catch_up_.displayLimitNs();
 	published_display_off_since_ns_ = catch_up_.displayOffSinceNs();
+	published_repeated_ = catch_up_.repeatedSkips();
 	std::lock_guard<std::mutex> lock(stats_mutex_);
 	stats_.setCatchUp(published_wasted_, published_limit_ns_);
 	stats_.setDisplayCatchUp(published_display_wasted_, published_display_limit_ns_, published_display_off_since_ns_);
+	stats_.setCatchUpRepeated(published_repeated_);
 }
 
 // The monitor's refresh rate of the window, from MonitorRefreshHz: it asks Windows for the monitor and its
