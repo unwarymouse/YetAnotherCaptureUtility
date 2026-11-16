@@ -298,6 +298,9 @@ void ScalingChain::release()
 {
 	ahead_.cancelAndWait(); // no job may write what is released below
 	textures_.clear();
+	for (Texture &t : copy_textures_)
+		t = Texture{};
+	outputs_.clear();
 	for (Texture &t : anime4k_textures_)
 		t = Texture{};
 	nis_output_ = Texture{};
@@ -498,6 +501,7 @@ bool ScalingChain::ensureTexture(Texture *t, Size size, DXGI_FORMAT format, bool
 	}
 	t->size = size;
 	t->format = format;
+	++textures_made_;
 	return true;
 }
 
@@ -642,9 +646,12 @@ bool ScalingChain::draw(ID3D11ShaderResourceView *frame, Size frame_size, const 
 	const size_t count = plan.passes.size();
 	if (textures_.size() < count - 1)
 		textures_.resize(count - 1);
+	if (outputs_.size() < count - 1)
+		outputs_.resize(count - 1);
 	// Every texture first: a plan that cannot get one draws nothing.
 	for (size_t i = 0; i + 1 < count; ++i) {
 		DXGI_FORMAT format = FormatOf(plan.passes[i].kind);
+		Texture *texture = &textures_[i];
 		if (plan.passes[i].kind == PassKind::CopySource) {
 			// A copy keeps the frame's own format (CopySubresourceRegion needs the same one).
 			ComPtr<ID3D11Texture2D> frame_texture;
@@ -653,22 +660,24 @@ bool ScalingChain::draw(ID3D11ShaderResourceView *frame, Size frame_size, const 
 				frame_texture->GetDesc(&desc);
 				format = desc.Format;
 			}
+			texture = &copyTexture(format);
 		}
-		if (!ensureTexture(&textures_[i], plan.passes[i].output, format, false, error)) {
+		if (!ensureTexture(texture, plan.passes[i].output, format, false, error)) {
 			failed_ |= ScalingBit(plan.used);
 			return false;
 		}
+		outputs_[i] = texture;
 	}
 	Timing *timing = beginTiming(plan.used);
 	bool ok = true;
 	for (size_t i = 0; i < count && ok; ++i) {
 		const bool last = i + 1 == count;
 		PassIo io;
-		io.input = i == 0 ? frame : textures_[i - 1].srv.Get();
-		io.input_resource = i == 0 ? frame_resource.Get() : textures_[i - 1].texture.Get();
-		io.input_size = i == 0 ? frame_size : textures_[i - 1].size;
-		io.output = last ? target : textures_[i].rtv.Get();
-		io.output_resource = last ? nullptr : textures_[i].texture.Get();
+		io.input = i == 0 ? frame : outputs_[i - 1]->srv.Get();
+		io.input_resource = i == 0 ? frame_resource.Get() : outputs_[i - 1]->texture.Get();
+		io.input_size = i == 0 ? frame_size : outputs_[i - 1]->size;
+		io.output = last ? target : outputs_[i]->rtv.Get();
+		io.output_resource = last ? nullptr : outputs_[i]->texture.Get();
 		io.viewport = last ? plan.visible : Rect{0, 0, plan.passes[i].output.w, plan.passes[i].output.h};
 		ok = runPass(plan, plan.passes[i], io, error);
 	}
@@ -676,6 +685,24 @@ bool ScalingChain::draw(ID3D11ShaderResourceView *frame, Size frame_size, const 
 	if (!ok)
 		failed_ |= ScalingBit(plan.used);
 	return ok;
+}
+
+ScalingChain::Texture &ScalingChain::copyTexture(DXGI_FORMAT format)
+{
+	// One per source format: Adaptive frame generation's source alternates between the real frames (BGRA) and the made ones
+	// (RGBA), which must not make a texture per present. A third format replaces the one used least recently.
+	for (std::size_t i = 0; i < copy_textures_.size(); ++i)
+		if (copy_textures_[i].texture && copy_textures_[i].format == format) {
+			copy_last_ = i;
+			return copy_textures_[i];
+		}
+	for (std::size_t i = 0; i < copy_textures_.size(); ++i)
+		if (!copy_textures_[i].texture) {
+			copy_last_ = i;
+			return copy_textures_[i];
+		}
+	copy_last_ = (copy_last_ + 1) % copy_textures_.size();
+	return copy_textures_[copy_last_];
 }
 
 ScalingChain::Timing *ScalingChain::beginTiming(ScalingFilter filter)

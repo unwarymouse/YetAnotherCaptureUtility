@@ -120,6 +120,9 @@ void RepeatDetector::build()
 	sb.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 	if (SUCCEEDED(hr))
 		hr = device_->CreateBuffer(&sb, nullptr, &staging_);
+	for (ComPtr<ID3D11Buffer> &staging : pending_staging_)
+		if (SUCCEEDED(hr))
+			hr = device_->CreateBuffer(&sb, nullptr, &staging);
 	if (FAILED(hr)) {
 		error_ = HrText("Could not create the repeat detection's shader or buffers", hr);
 		state_ = kFailed;
@@ -131,6 +134,10 @@ void RepeatDetector::build()
 void RepeatDetector::release()
 {
 	ahead_.cancelAndWait();
+	for (ComPtr<ID3D11Buffer> &staging : pending_staging_)
+		staging.Reset();
+	pending_first_ = 0;
+	pending_count_ = 0;
 	staging_.Reset();
 	figures_uav_.Reset();
 	figures_.Reset();
@@ -145,7 +152,57 @@ void RepeatDetector::release()
 bool RepeatDetector::compare(ID3D11ShaderResourceView *current, ID3D11ShaderResourceView *previous, uint32_t width,
 			     uint32_t height, BlockDiffFigures *figures)
 {
-	if (!ready() || !current || !previous || !width || !height)
+	if (pending_count_ || !dispatchInto(current, previous, width, height, staging_.Get()))
+		return false;
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+		return false;
+	const uint32_t *v = static_cast<const uint32_t *>(mapped.pData);
+	figures->blocks = v[0];
+	figures->largest = v[1];
+	figures->changed = v[2];
+	context_->Unmap(staging_.Get(), 0);
+	return true;
+}
+
+bool RepeatDetector::issue(ID3D11ShaderResourceView *current, ID3D11ShaderResourceView *previous, uint32_t width,
+			   uint32_t height)
+{
+	if (pending_count_ >= kMaxPending)
+		return false;
+	ID3D11Buffer *staging = pending_staging_[(pending_first_ + pending_count_) % kMaxPending].Get();
+	if (!dispatchInto(current, previous, width, height, staging))
+		return false;
+	++pending_count_;
+	context_->Flush(); // the graphics card starts on it now, not at the next present
+	return true;
+}
+
+RepeatDetector::Poll RepeatDetector::poll(BlockDiffFigures *figures, bool wait)
+{
+	if (!pending_count_)
+		return Poll::None;
+	ID3D11Buffer *staging = pending_staging_[pending_first_].Get();
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	const HRESULT hr = context_->Map(staging, 0, D3D11_MAP_READ, wait ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+	if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
+		return Poll::Pending;
+	pending_first_ = (pending_first_ + 1) % kMaxPending;
+	--pending_count_;
+	if (FAILED(hr))
+		return Poll::Failed;
+	const uint32_t *v = static_cast<const uint32_t *>(mapped.pData);
+	figures->blocks = v[0];
+	figures->largest = v[1];
+	figures->changed = v[2];
+	context_->Unmap(staging, 0);
+	return Poll::Ready;
+}
+
+bool RepeatDetector::dispatchInto(ID3D11ShaderResourceView *current, ID3D11ShaderResourceView *previous, uint32_t width,
+				  uint32_t height, ID3D11Buffer *staging)
+{
+	if (!ready() || !current || !previous || !width || !height || !staging)
 		return false;
 	const uint32_t constants[4] = {width, height, BlockThreshold(kRepeatThresholdLevels), 0};
 	D3D11_MAPPED_SUBRESOURCE mapped;
@@ -166,14 +223,8 @@ bool RepeatDetector::compare(ID3D11ShaderResourceView *current, ID3D11ShaderReso
 	context_->CSSetShaderResources(0, 2, no_inputs);
 	context_->CSSetUnorderedAccessViews(0, 1, &no_uav, nullptr);
 	context_->CSSetShader(nullptr, nullptr, 0);
-	context_->CopyResource(staging_.Get(), figures_.Get());
-	if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
-		return false;
-	const uint32_t *v = static_cast<const uint32_t *>(mapped.pData);
-	figures->blocks = v[0];
-	figures->largest = v[1];
-	figures->changed = v[2];
-	context_->Unmap(staging_.Get(), 0);
+	// The next dispatch clears and writes the same buffer: the copy before it takes this one's figures (commands run in order).
+	context_->CopyResource(staging, figures_.Get());
 	return true;
 }
 

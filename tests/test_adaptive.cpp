@@ -410,7 +410,7 @@ TEST(adaptive_a_waiting_screenshot_gets_the_next_real_frame)
 	CHECK(after.kind == AdaptiveKind::Real && after.a == shot.a); // held until the timeline catches up
 }
 
-TEST(adaptive_timeline_keeps_the_last_eight_new_frames)
+TEST(adaptive_timeline_keeps_the_last_sixteen_new_frames)
 {
 	Sim sim;
 	sim.runUntil(kStart + 2 * kSecond);
@@ -425,6 +425,19 @@ TEST(adaptive_real_rate_counts_the_new_frames_of_the_last_second)
 	sim.is_new = [](uint64_t k) { return k % 2 == 0; }; // 30 new frames a second
 	sim.runUntil(kStart + 2 * kSecond);
 	CHECK(sim.timeline.realFps() >= 29.0 && sim.timeline.realFps() <= 31.0);
+}
+
+TEST(adaptive_real_rate_counts_only_the_frames_inside_the_last_second)
+{
+	// A 20 fps game whose frame times jitter: the frame twenty frames before the newest came 0.1 ms late, so it lies 999.9 ms
+	// before the newest, just inside the window. The rate reads 20, not 21.
+	AdaptiveTimeline timeline;
+	for (uint64_t k = 0; k <= 40; ++k) {
+		const uint64_t capture = kStart + k * 50 * kMs + (k == 20 ? kMs / 10 : 0);
+		timeline.onPicture(capture, capture + 3 * kMs, capture + 5 * kMs);
+		timeline.onNewFrame(k + 1, capture, capture + 5 * kMs);
+	}
+	CHECK_NEAR(timeline.realFps(), 20.0, 0.05);
 }
 
 TEST(adaptive_pickup_time_of_a_moment_uses_the_smallest_pickup_offset)

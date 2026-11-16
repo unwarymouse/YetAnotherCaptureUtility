@@ -126,11 +126,11 @@ function Quote([string]$text) {
     [void]$out.Append('\' * ($slashes * 2))
     return '"' + $out.ToString() + '"'
 }
-# The mode's own duration in seconds: the self-test about 45 (plan 7's scaling section included), the UI check about 60, the first-run
-# check two runs of 8 seconds plus their start and stop, the live check its measuring time plus its
-# warm-up, restarts, dialog and enumeration steps.
+# The mode's own duration in seconds: the self-test 150 (it takes 100 to 110 with plan 8's generator bench and Adaptive
+# scenarios; the same as ctest's limit), the UI check about 60, the first-run check two runs of 8 seconds plus their start
+# and stop, the live check its measuring time plus its warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {
-    'selftest' { $arguments = @('--selftest', $Report); $duration = 60 }
+    'selftest' { $arguments = @('--selftest', $Report); $duration = 150 }
     'ui' { $arguments = @('--ui-check', $Report); $duration = 90 }
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)

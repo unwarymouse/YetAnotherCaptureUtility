@@ -66,6 +66,8 @@ public:
 	// takeGpuTime has nothing; the queries are made the first time it is turned on (after init), so nothing is
 	// allocated for timing until someone reads the time. Turning it on forgets draws still waiting for their result.
 	void setTiming(bool on);
+	// Checks: the textures the chain has created since it was made (every pass texture, every filter's own). From any thread.
+	uint64_t texturesMade() const { return textures_made_; }
 
 private:
 	// A texture between passes and its views.
@@ -168,7 +170,12 @@ private:
 	std::array<Microsoft::WRL::ComPtr<ID3D11PixelShader>, 9> anime4k_ps_;
 	std::array<Texture, 8> anime4k_textures_; // conv2d_tf, conv2d_1_tf .. conv2d_6_tf, conv2d_last_tf
 	Microsoft::WRL::ComPtr<ID3D11PixelShader> xbr_ps_;
-	std::vector<Texture> textures_; // one per pass output except the last
+	std::vector<Texture> textures_; // one per pass output except the last (a CopySource pass uses copy_textures_)
+	std::array<Texture, 2> copy_textures_; // a CopySource pass's output, one per source format (copyTexture)
+	std::size_t copy_last_ = 0;            // the one used last
+	std::vector<Texture *> outputs_;       // draw(): each pass's output texture
+	Texture &copyTexture(DXGI_FORMAT format);
+	std::atomic<uint64_t> textures_made_{0};
 	// Compile ahead (plan 8): the worker, and what it has done. built_ and failed_ hold ScalingBit of each filter; a job
 	// writes its filter's text into fail_text_ before it sets the filter's bit in failed_. reported_ (calling thread only):
 	// the failures stateOf has passed on.

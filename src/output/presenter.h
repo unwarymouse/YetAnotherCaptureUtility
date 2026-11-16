@@ -125,15 +125,25 @@ public:
 	// Lanczos's, for a filter that only enlarges) on a worker thread and returns at once; until they are ready the presents
 	// draw Bilinear. Called when a filter is chosen and after every build of the output. The default does nothing.
 	virtual void prepareScaling(ScalingFilter chosen) { (void)chosen; }
-	// Repeat detection (plan 8), output thread: while it is on (or while Adaptive runs, Task 6), each acquire() compares the
-	// new picture with the one acquired before it on the graphics card; repeatFigures gives the figures of the last acquire()
-	// (false when nothing was compared: the first picture, a new size, detection off or not built yet). The defaults detect nothing.
+	// Repeat detection (plan 8), output thread: while it is on (or while Adaptive runs, Task 6), each acquire() starts the
+	// comparison of the new picture with the one acquired before it on the graphics card and returns without waiting for it
+	// (at most RepeatDetector::kMaxPending are pending; one more waits for the oldest). takeRepeatResult gives the results
+	// in the order of the acquires, each once it has come back, without waiting: false while the oldest is not back, or none
+	// is left. `picture` counts the successful acquire() calls since the presenter was made (the one it belongs to);
+	// `compared` is false when nothing was compared (the first picture, a new size, detection not built yet), which makes it
+	// a new frame. repeatPending: results not back yet. The defaults detect nothing.
+	struct RepeatResult {
+		uint64_t picture = 0;
+		bool compared = false;
+		BlockDiffFigures figures;
+	};
 	virtual void setRepeatDetection(bool on) { (void)on; }
-	virtual bool repeatFigures(BlockDiffFigures *figures)
+	virtual bool takeRepeatResult(RepeatResult *result)
 	{
-		(void)figures;
+		(void)result;
 		return false;
 	}
+	virtual uint32_t repeatPending() const { return 0; }
 	// Why repeat detection cannot work (its shader or the copy of the previous picture could not be made); empty while it
 	// can, or is not asked for. Output thread.
 	virtual std::string repeatError() const { return std::string(); }
@@ -144,7 +154,9 @@ public:
 	virtual void setAdaptive(bool on) { (void)on; }
 	virtual bool adaptiveReady() const { return false; }
 	virtual uint32_t adaptiveEpoch() const { return 0; }
-	// Keeps the picture of the last acquire() as the game's new frame `id` (slot id % kAdaptiveHistory). False when not ready.
+	// Keeps the picture of the last repeat result taken (takeRepeatResult; its acquire() kept it in a provisional slot of the
+	// history while its result was pending) as the game's new frame `id`; the newest kAdaptiveHistory are kept. False when not
+	// ready or that picture has no slot (it was acquired before Adaptive was ready).
 	virtual bool keepNewFrame(uint64_t id)
 	{
 		(void)id;
@@ -176,6 +188,8 @@ public:
 	}
 	// The waitable object the swap chain signals when it can take a frame (waitForPace waits on it); null without one.
 	virtual void *paceHandle() const { return nullptr; }
+	// Checks: how many textures the scaling chain has created since the presenter was made. From any thread.
+	virtual uint64_t scalingTexturesMade() const { return 0; }
 	virtual const char *apiName() const = 0;
 };
 

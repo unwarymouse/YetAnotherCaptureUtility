@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -140,16 +141,22 @@ public:
 		double delay_ms = 0.0;    // D at this present
 		uint64_t tag = 0;         // the probe's tag; 0: no probe (the same picture again)
 		double probe_x = -1.0;
+		uint32_t present_count = 0; // the swap chain's count of this present (0: unknown)
+		uint64_t display_ns = 0;    // when it reached the screen, while display timing is on (0: not seen)
+		uint32_t pending = 0;       // repeat results not back yet at this present
 	};
 	struct AdaptiveRecords {
 		std::vector<AdaptiveFrameRecord> frames;
 		std::vector<AdaptivePresentRecord> presents;
 		// The time each acquire() of a captured picture took while Adaptive ran, in ms: from the pop to the end of the copy
-		// out of the ring and of the comparison with the previous picture (its read-back wait included).
+		// out of the ring and of the start of the comparison with the previous picture (which is not waited for).
 		std::vector<double> acquire_ms;
 	};
 	void setAdaptiveRecording(bool on, int probe_row);
 	AdaptiveRecords adaptiveRecords() const;
+	// Checks: the textures the presenter's scaling chain has created since it was made (IPresenter::scalingTexturesMade).
+	// From any thread.
+	uint64_t scalingTexturesMade() const { return presenter_->scalingTexturesMade(); }
 
 	// The most recent failure text of init, openRing, resize or present; empty when the last of
 	// these operations succeeded.
@@ -205,7 +212,17 @@ private:
 	void updateGenerationState();                    // fg_on_, the error, Adaptive running or not
 	// Repeat figures; Adaptive's picture (acquire_ns: how long its acquire() took, for the records).
 	void afterAcquire(const FrameMessage &frame, uint64_t acquire_ns);
-	void adaptivePicture(const FrameMessage &frame, const BlockDiffFigures &figures, bool compared);
+	// The pictures acquired while their repeat results are wanted (repeat figures or Adaptive), oldest first, until their
+	// results come back (IPresenter::takeRepeatResult): at most kAwaitingPictures.
+	struct AwaitingPicture {
+		uint64_t serial = 0; // the acquire's number (IPresenter::RepeatResult::picture)
+		uint64_t capture_ns = 0;
+		uint64_t pickup_ns = 0;
+		bool adaptive = false; // acquired while Adaptive ran: counted in `presented` when its result comes
+	};
+	static constexpr std::size_t kAwaitingPictures = 16;
+	void takeRepeatResults(); // every result that has come back, without waiting: the statistics and Adaptive's timeline
+	void adaptivePicture(const AwaitingPicture &picture, const BlockDiffFigures &figures, bool compared);
 	bool adaptivePresent(uint64_t woke_ns, bool display_timing); // false when the present failed
 	void takeScalingResults(const PresentParams &params, bool ok); // a present's scaling failures, filter and time
 	void takeRowProbes();
@@ -253,6 +270,8 @@ private:
 	uint64_t present_serial_ = 0;   // the tag of the last decision's probe
 	uint32_t pictures_since_present_ = 0;
 	uint64_t last_pickup_ns_ = 0;   // the last acquired picture's pickup
+	std::deque<AwaitingPicture> awaiting_;
+	uint64_t acquires_ = 0; // successful acquire() calls since the stage was made (the presenter counts the same)
 	// A frame-latency signal that Adaptive's wait took in the pass Adaptive stopped in, with no present after it: the next
 	// present of the other paths goes without its wait (the object keeps one signal per present; with one lost that wait
 	// would run into its time limit).

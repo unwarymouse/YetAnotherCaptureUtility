@@ -32,12 +32,14 @@ void D3D11Presenter::releaseAll()
 	stopAdaptive();   // adaptive_wanted_ stays: openRing builds it again for the new device
 	// Their device goes: both are released now, a running compile is waited for.
 	generator_.release();
+	generator_started_ = false;
 	generator_release_due_ = false;
 	detector_.release(); // repeat_wanted_ stays: init starts it again for the new device
+	detector_started_ = false;
 	detector_release_due_ = false;
+	abandonComparisons(); // their results went with the device
 	previous_ = OwnTexture{};
 	have_previous_ = false;
-	repeat_compared_ = false;
 	previous_error_.clear();
 	for (Probe &p : probes_)
 		p = Probe{};
@@ -234,14 +236,9 @@ bool D3D11Presenter::acquire(uint32_t slot)
 		return false;
 	context_->CopyResource(frame_.Get(), ring_[slot].Get());
 	have_frame_ = true;
-	// Repeat detection: this picture against the previous one, then this one kept as the previous one.
-	repeat_compared_ = false;
-	if (detectionWanted() && detector_.ready() && previous_.texture) {
-		if (have_previous_)
-			repeat_compared_ = detector_.compare(frame_view_.Get(), previous_.srv.Get(), frame_w_, frame_h_, &repeat_figures_);
-		context_->CopyResource(previous_.texture.Get(), frame_.Get());
-		have_previous_ = true;
-	}
+	++acquired_;
+	if (detectionWanted())
+		queueComparison();
 	display_frames_ = 1;
 	between_view_.Reset();
 	if (frc_ && frc_->running()) {
@@ -369,7 +366,7 @@ void D3D11Presenter::setRepeatDetection(bool on)
 		releaseDetector();
 		previous_ = OwnTexture{};
 		have_previous_ = false;
-		repeat_compared_ = false;
+		abandonComparisons(); // the detector goes
 		return;
 	}
 	if (device_) {
@@ -382,22 +379,26 @@ void D3D11Presenter::startGenerator()
 {
 	generator_release_due_ = false; // wanted again: a release that waited for its compile is off
 	generator_.start(device_.Get(), context_.Get()); // nothing new when started for this device already
+	generator_started_ = true;
 }
 
 void D3D11Presenter::startDetector()
 {
 	detector_release_due_ = false;
 	detector_.start(device_.Get(), context_.Get());
+	detector_started_ = true;
 }
 
-// Neither class tells a running compile apart from no start at all (both read as not built and no error), so in either state
-// the release waits until the shaders are built or have failed: a running compile is not waited for, and one that was never
-// started holds nothing.
+// A release while the shaders are neither built nor failed (they are being compiled) waits until they are: the output thread
+// does not wait for the compiler. One that was never started holds nothing and is left alone.
 void D3D11Presenter::releaseGenerator()
 {
+	generator_release_due_ = false;
+	if (!generator_started_)
+		return;
 	if (generator_.shadersReady() || !generator_.error().empty()) {
 		generator_.release(); // no compile runs: returns at once
-		generator_release_due_ = false;
+		generator_started_ = false;
 	} else {
 		generator_release_due_ = true;
 	}
@@ -405,9 +406,12 @@ void D3D11Presenter::releaseGenerator()
 
 void D3D11Presenter::releaseDetector()
 {
+	detector_release_due_ = false;
+	if (!detector_started_)
+		return;
 	if (detector_.ready() || !detector_.error().empty()) {
 		detector_.release();
-		detector_release_due_ = false;
+		detector_started_ = false;
 	} else {
 		detector_release_due_ = true;
 	}
@@ -417,10 +421,12 @@ void D3D11Presenter::releaseFinishedCompiles()
 {
 	if (generator_release_due_ && (generator_.shadersReady() || !generator_.error().empty())) {
 		generator_.release();
+		generator_started_ = false;
 		generator_release_due_ = false;
 	}
 	if (detector_release_due_ && (detector_.ready() || !detector_.error().empty())) {
 		detector_.release();
+		detector_started_ = false;
 		detector_release_due_ = false;
 	}
 }
@@ -432,12 +438,124 @@ std::string D3D11Presenter::repeatError() const
 	return previous_error_.empty() ? detector_.error() : previous_error_;
 }
 
-bool D3D11Presenter::repeatFigures(BlockDiffFigures *figures)
+void D3D11Presenter::queueComparison()
 {
-	if (!repeat_compared_)
+	freeTakenSlot();
+	PendingPicture p;
+	p.picture = acquired_;
+	// With Adaptive the picture waits for its result in a provisional slot of the history: the next acquire() overwrites the
+	// frame texture before the result is known.
+	if (adaptiveReady()) {
+		p.slot = freeSlot();
+		if (p.slot >= 0) {
+			context_->CopyResource(slots_[(size_t)p.slot].texture.Get(), frame_.Get());
+			slot_state_[(size_t)p.slot] = SlotState::Provisional;
+		}
+	}
+	if (detector_.ready() && previous_.texture) {
+		if (have_previous_) {
+			// At most kMaxPending results are pending: one more waits for the oldest (the graphics card is that far behind).
+			while (detector_.pending() >= RepeatDetector::kMaxPending && waitForOldestComparison()) {
+			}
+			p.issued = detector_.issue(frame_view_.Get(), previous_.srv.Get(), frame_w_, frame_h_);
+		}
+		// The comparison above reads the previous picture before this copy replaces it: commands run in order.
+		context_->CopyResource(previous_.texture.Get(), frame_.Get());
+		have_previous_ = true;
+	}
+	p.done = !p.issued; // nothing compared: a new frame, known at once
+	pending_.push_back(p);
+}
+
+bool D3D11Presenter::waitForOldestComparison()
+{
+	for (PendingPicture &p : pending_) {
+		if (p.done)
+			continue;
+		BlockDiffFigures figures;
+		const RepeatDetector::Poll got = detector_.poll(&figures, true);
+		p.done = true;
+		p.compared = got == RepeatDetector::Poll::Ready;
+		p.figures = figures;
+		return true;
+	}
+	return false;
+}
+
+void D3D11Presenter::abandonComparisons()
+{
+	// Their results are still given (nothing compared), so that every picture acquired is accounted for once.
+	for (PendingPicture &p : pending_) {
+		if (!p.done) {
+			p.done = true;
+			p.compared = false;
+		}
+		p.slot = -1;
+	}
+}
+
+bool D3D11Presenter::takeRepeatResult(RepeatResult *result)
+{
+	freeTakenSlot();
+	if (pending_.empty())
 		return false;
-	*figures = repeat_figures_;
+	PendingPicture &p = pending_.front();
+	if (!p.done) {
+		BlockDiffFigures figures;
+		const RepeatDetector::Poll got = detector_.poll(&figures, false);
+		if (got == RepeatDetector::Poll::Pending)
+			return false;
+		p.done = true;
+		p.compared = got == RepeatDetector::Poll::Ready;
+		p.figures = figures;
+	}
+	result->picture = p.picture;
+	result->compared = p.compared;
+	result->figures = p.figures;
+	taken_slot_ = p.slot; // kept by keepNewFrame, or free again at the next take or acquire
+	pending_.pop_front();
 	return true;
+}
+
+uint32_t D3D11Presenter::repeatPending() const
+{
+	uint32_t n = 0;
+	for (const PendingPicture &p : pending_)
+		if (!p.done)
+			++n;
+	return n;
+}
+
+int D3D11Presenter::freeSlot() const
+{
+	for (std::size_t i = 0; i < kAdaptiveSlots; ++i)
+		if (slot_state_[i] == SlotState::Free && slots_[i].texture && (int)i != taken_slot_)
+			return (int)i;
+	return -1;
+}
+
+int D3D11Presenter::slotOf(uint64_t id) const
+{
+	for (std::size_t i = 0; i < kAdaptiveSlots; ++i)
+		if (slot_state_[i] == SlotState::Kept && slot_ids_[i] == id)
+			return (int)i;
+	return -1;
+}
+
+void D3D11Presenter::freeTakenSlot()
+{
+	if (taken_slot_ >= 0 && slot_state_[(size_t)taken_slot_] == SlotState::Provisional)
+		slot_state_[(size_t)taken_slot_] = SlotState::Free;
+	taken_slot_ = -1;
+}
+
+void D3D11Presenter::clearSlots()
+{
+	slot_state_.fill(SlotState::Free);
+	slot_ids_ = {};
+	taken_slot_ = -1;
+	for (PendingPicture &p : pending_)
+		p.slot = -1;
 }
 
 bool D3D11Presenter::ensurePrevious(std::string *error)
@@ -487,8 +605,11 @@ void D3D11Presenter::setAdaptive(bool on)
 		stopAdaptive();
 		return;
 	}
-	if (adaptive_wanted_)
-		return; // on already
+	// On already, unless its generator or detector could not be built: then asking again builds them again (as a scaling
+	// filter that failed is tried again after a rebuild of the output).
+	const bool failed = !generator_.error().empty() || !detector_.error().empty();
+	if (adaptive_wanted_ && !failed)
+		return;
 	adaptive_wanted_ = true;
 	std::string text;
 	if (!buildAdaptive(&text)) {
@@ -502,6 +623,11 @@ bool D3D11Presenter::buildAdaptive(std::string *error)
 {
 	if (!device_)
 		return true; // built by init() and the first ring
+	// One that failed is released first (no compile runs then), so that start() builds it again.
+	if (!generator_.error().empty())
+		releaseGenerator();
+	if (!detector_.error().empty())
+		releaseDetector();
 	startGenerator();
 	startDetector();
 	if (!frame_w_)
@@ -517,7 +643,8 @@ bool D3D11Presenter::buildAdaptive(std::string *error)
 	td.SampleDesc.Count = 1;
 	td.Usage = D3D11_USAGE_DEFAULT;
 	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-	for (OwnTexture &t : history_) {
+	clearSlots();
+	for (OwnTexture &t : slots_) {
 		t = OwnTexture{};
 		HRESULT hr = device_->CreateTexture2D(&td, nullptr, &t.texture);
 		if (SUCCEEDED(hr))
@@ -525,7 +652,6 @@ bool D3D11Presenter::buildAdaptive(std::string *error)
 		if (FAILED(hr))
 			return Fail(error, "Could not create a texture of the frame history", hr);
 	}
-	history_ids_ = {};
 	adaptive_view_ = nullptr;
 	adaptive_raw_ = nullptr;
 	++adaptive_epoch_;
@@ -535,34 +661,47 @@ bool D3D11Presenter::buildAdaptive(std::string *error)
 void D3D11Presenter::stopAdaptive()
 {
 	releaseGenerator(); // once its compile has ended, when one runs
-	for (OwnTexture &t : history_)
+	clearSlots();
+	for (OwnTexture &t : slots_)
 		t = OwnTexture{};
-	history_ids_ = {};
 	adaptive_view_ = nullptr;
 	adaptive_raw_ = nullptr;
 	if (!detectionWanted()) {
 		releaseDetector();
 		previous_ = OwnTexture{};
 		have_previous_ = false;
-		repeat_compared_ = false;
 		previous_error_.clear();
+		abandonComparisons(); // the detector goes
 	}
 }
 
 bool D3D11Presenter::adaptiveReady() const
 {
-	return adaptive_wanted_ && generator_.ready() && detector_.ready() && history_[0].texture && previous_.texture;
+	return adaptive_wanted_ && generator_.ready() && detector_.ready() && slots_[0].texture && previous_.texture;
 }
 
 bool D3D11Presenter::keepNewFrame(uint64_t id)
 {
-	if (!adaptiveReady() || !have_frame_)
+	if (!adaptiveReady() || taken_slot_ < 0)
 		return false;
-	const size_t slot = (size_t)(id % kAdaptiveHistory);
-	context_->CopyResource(history_[slot].texture.Get(), frame_.Get());
-	history_ids_[slot] = id;
+	const size_t slot = (size_t)taken_slot_;
+	taken_slot_ = -1;
+	slot_state_[slot] = SlotState::Kept;
+	slot_ids_[slot] = id;
+	// The newest kAdaptiveHistory are kept, as in the timeline: the oldest kept frame (the smallest id) leaves.
+	std::size_t kept = 0;
+	int oldest = -1;
+	for (std::size_t i = 0; i < kAdaptiveSlots; ++i) {
+		if (slot_state_[i] != SlotState::Kept)
+			continue;
+		++kept;
+		if (oldest < 0 || slot_ids_[i] < slot_ids_[(size_t)oldest])
+			oldest = (int)i;
+	}
+	if (kept > kAdaptiveHistory)
+		slot_state_[(size_t)oldest] = SlotState::Free;
 	if (probe_row_ >= 0)
-		probeRow(history_[slot].texture.Get(), id | kProbeFrameTag);
+		probeRow(slots_[slot].texture.Get(), id | kProbeFrameTag);
 	return true;
 }
 
@@ -573,18 +712,20 @@ bool D3D11Presenter::prepareAdaptive(const AdaptiveShow &show, uint64_t probe_ta
 	adaptive_raw_ = frame_.Get();
 	bool ok = show.kind == AdaptiveKind::Nothing;
 	ID3D11Texture2D *shown = frame_.Get();
-	const size_t slot_a = (size_t)(show.a % kAdaptiveHistory);
-	const size_t slot_b = (size_t)(show.b % kAdaptiveHistory);
-	if (show.kind != AdaptiveKind::Nothing && adaptiveReady() && history_ids_[slot_a] == show.a && history_ids_[slot_b] == show.b) {
+	const int slot_a = show.kind != AdaptiveKind::Nothing && adaptiveReady() ? slotOf(show.a) : -1;
+	const int slot_b = slot_a >= 0 ? slotOf(show.b) : -1;
+	if (slot_a >= 0 && slot_b >= 0) {
+		const OwnTexture &a = slots_[(size_t)slot_a];
+		const OwnTexture &b = slots_[(size_t)slot_b];
 		if (show.kind == AdaptiveKind::Real) {
-			adaptive_view_ = history_[slot_a].srv.Get();
-			adaptive_raw_ = history_[slot_a].texture.Get();
+			adaptive_view_ = a.srv.Get();
+			adaptive_raw_ = a.texture.Get();
 			shown = adaptive_raw_;
 			ok = true;
 		} else {
 			// One pair of motion fields per pair: the pair's key is the same for every frame made between them.
 			const uint64_t pair_key = (show.a << 32) | (show.b & 0xffffffffull);
-			if (generator_.makeFrame(history_[slot_a].srv.Get(), history_[slot_b].srv.Get(), pair_key, (float)show.t)) {
+			if (generator_.makeFrame(a.srv.Get(), b.srv.Get(), pair_key, (float)show.t)) {
 				adaptive_view_ = generator_.output();
 				adaptive_raw_ = nullptr;
 				shown = generator_.outputTexture();

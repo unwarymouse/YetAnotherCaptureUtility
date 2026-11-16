@@ -207,13 +207,26 @@ double AdaptiveTimeline::realFps() const
 {
 	if (!have_newest_)
 		return 0.0;
+	// A count of the frames in the window reads one too many whenever a frame jitters in just inside its far edge (21 for a
+	// 20 fps game): the rate is the intervals between the first and the last frame inside it instead. While no new frame
+	// comes, the time since the last one counts once it is longer than their mean interval, so a stopped game reads less and
+	// less until its frames leave the window.
 	std::size_t n = 0;
+	int64_t first = 0, last = 0;
 	for (std::size_t i = 0; i < new_count_; ++i) {
 		const int64_t c = new_captures_[i];
-		if (c <= newest_capture_ && newest_capture_ - c < kRateWindowNs)
+		if (c <= newest_capture_ && newest_capture_ - c < kRateWindowNs) {
+			first = n ? std::min(first, c) : c;
+			last = n ? std::max(last, c) : c;
 			++n;
+		}
 	}
-	return (double)n * 1e9 / (double)kRateWindowNs;
+	if (n < 2 || last <= first)
+		return (double)n * 1e9 / (double)kRateWindowNs;
+	const int64_t span = last - first;
+	const int64_t mean = span / (int64_t)(n - 1);
+	const int64_t with_wait = newest_capture_ - first - mean; // the wait since the last frame, beyond one mean interval
+	return (double)(n - 1) * 1e9 / (double)std::max(span, with_wait);
 }
 
 uint64_t AdaptiveTimeline::pickupOf(uint64_t capture_ns) const

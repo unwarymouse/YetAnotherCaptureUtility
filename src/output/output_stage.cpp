@@ -273,6 +273,16 @@ void OutputStage::pollDisplayed(bool statistics)
 	}
 	if (!statistics)
 		return;
+	if (adaptive_recording_) {
+		// Checks: the screen time of an Adaptive present that was recorded.
+		std::lock_guard<std::mutex> lock(records_mutex_);
+		for (auto it = records_.presents.rbegin(); it != records_.presents.rend() && it - records_.presents.rbegin() < 16;
+		     ++it)
+			if (it->present_count == shown.present_count) {
+				it->display_ns = shown.display_ns;
+				break;
+			}
+	}
 	traceDisplayed(shown.present_count, shown.display_ns);
 	std::lock_guard<std::mutex> lock(stats_mutex_);
 	stats_.onDisplayed(shown.present_count, shown.display_ns, pickup_ns);
@@ -577,17 +587,27 @@ void OutputStage::run()
 		// asks as well, after each wait and each present, because those can block for a refresh. A present
 		// whose time is still not seen is counted in display_missed.
 		// While Adaptive runs (plan 8) the thread presents once per monitor refresh: it also waits on the swap chain's
-		// frame-latency object and presents when that is signalled, and it takes each new frame as it comes, for the
-		// timeline (not to present it on its own). Without that object it presents at every wake-up (Present then waits for
-		// the refresh). Off and x2 wait as before. A signal taken in an earlier pass and not presented yet stands for the
-		// wait on the object (pace_signal_taken_).
+		// frame-latency object, first of the three so that a refresh goes before a picture that came at the same time, and
+		// presents when that is signalled, before it takes the pictures that came meanwhile (the timeline runs D late: a
+		// picture of this moment is not needed for this refresh); it takes each new frame as it comes, for the timeline (not to
+		// present it on its own). Without that object it presents at every wake-up, at least every 2 ms (Present then waits for
+		// the refresh). Off and x2 wait as before. A signal taken in an earlier pass and not presented yet stands for the wait
+		// on the object (pace_signal_taken_). While a repeat comparison's result is pending, the thread looks for it every
+		// millisecond.
 		const bool display_timing = display_timing_;
 		const bool adaptive = adaptive_running_;
 		HANDLE pace = adaptive ? static_cast<HANDLE>(presenter_->paceHandle()) : nullptr;
 		const bool wait_pace = pace && !pace_signal_taken_;
-		HANDLE handles[3] = {static_cast<HANDLE>(source_.frameEvent()), static_cast<HANDLE>(wake_), pace};
-		const DWORD timeout = adaptive ? (wait_pace ? 100 : 0) : (display_timing ? 2 : 100);
-		const DWORD waited = WaitForMultipleObjects(wait_pace ? 3 : 2, handles, FALSE, timeout);
+		HANDLE handles[3] = {};
+		DWORD handle_count = 0;
+		if (wait_pace)
+			handles[handle_count++] = pace;
+		handles[handle_count++] = static_cast<HANDLE>(source_.frameEvent());
+		handles[handle_count++] = static_cast<HANDLE>(wake_);
+		DWORD timeout = adaptive ? (wait_pace ? 100 : (pace ? 0 : 2)) : (display_timing ? 2 : 100);
+		if (presenter_->repeatPending())
+			timeout = std::min<DWORD>(timeout, 1);
+		const DWORD waited = WaitForMultipleObjects(handle_count, handles, FALSE, timeout);
 		if (waited == WAIT_FAILED) {
 			if (!wait_failure_logged && log_)
 				log_("The output thread could not wait for frames (Windows error " +
@@ -598,7 +618,7 @@ void OutputStage::run()
 		if (!running_)
 			break;
 		const uint64_t woke_ns = NowNs();
-		if (wait_pace && waited == WAIT_OBJECT_0 + 2)
+		if (wait_pace && waited == WAIT_OBJECT_0)
 			pace_signal_taken_ = true;
 		const bool refresh_due = adaptive && (!pace || pace_signal_taken_);
 		if (display_timing)
@@ -655,6 +675,15 @@ void OutputStage::run()
 		if (!needs_rebuild)
 			prepareChosenScaling();
 
+		// Adaptive: one present per monitor refresh, whatever came in meanwhile, before the pictures of this pass are taken
+		// (the results that have come back first, without waiting).
+		if (adaptive_running_ && refresh_due && !needs_rebuild) {
+			takeRepeatResults();
+			pace_signal_taken_ = false;
+			if (!adaptivePresent(woke_ns, display_timing))
+				needs_rebuild = true;
+		}
+
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
 		// frame is counted exactly once: presented, or dropped.
 		FrameMessage message, newest;
@@ -699,15 +728,10 @@ void OutputStage::run()
 		updateGenerationState();
 		if (new_frame)
 			afterAcquire(newest, acquired_ns - popped_ns);
+		takeRepeatResults(); // also those of earlier pictures that have come back since
 		takeRowProbes();
 
 		if (adaptive_running_) {
-			// Adaptive: one present per monitor refresh, whatever came in meanwhile.
-			if (refresh_due && !needs_rebuild) {
-				pace_signal_taken_ = false;
-				if (!adaptivePresent(woke_ns, display_timing))
-					needs_rebuild = true;
-			}
 			updateRefreshPeriod(); // after the present: its cost counts as no frame's lag
 			continue;
 		}
@@ -872,8 +896,10 @@ void OutputStage::applyGenerationRequest(bool needs_rebuild)
 		return;
 	fg_applied_request_ = request;
 	const GenerationKind kind = (GenerationKind)fg_kind_.load();
-	if (kind == GenerationKind::Adaptive && applied_kind_ == GenerationKind::Adaptive)
-		return; // only the target changed: the next present uses it
+	// Only the target changed: the next present uses it. After a failure (the reason is passed on as the error) Adaptive is
+	// built again.
+	if (kind == GenerationKind::Adaptive && applied_kind_ == GenerationKind::Adaptive && fg_error_seen_.empty())
+		return;
 	applied_kind_ = kind;
 	fg_error_seen_.clear(); // a repeated identical error is passed on and logged again
 	resetCatchUp();        // frame generation is switched: start again
@@ -975,26 +1001,52 @@ void OutputStage::afterAcquire(const FrameMessage &frame, uint64_t acquire_ns)
 {
 	last_pickup_ns_ = frame.pickup_ns;
 	++pictures_since_present_;
-	BlockDiffFigures figures;
-	const bool compared = presenter_->repeatFigures(&figures);
-	if (compared && (repeat_figures_applied_ || adaptive_running_)) {
-		std::lock_guard<std::mutex> lock(stats_mutex_);
-		stats_.onRepeatFigures(figures);
-	}
-	if (!adaptive_running_)
-		return;
-	if (adaptive_recording_) {
+	++acquires_;
+	if (adaptive_running_ && adaptive_recording_) {
 		std::lock_guard<std::mutex> lock(records_mutex_);
 		if (records_.acquire_ms.size() < kAdaptiveRecords)
 			records_.acquire_ms.push_back((double)acquire_ns / 1e6);
 	}
-	adaptivePicture(frame, figures, compared);
+	// Its repeat result comes later (takeRepeatResults): the picture waits for it.
+	if (!adaptive_running_ && !repeat_figures_applied_)
+		return;
+	if (awaiting_.size() >= kAwaitingPictures)
+		awaiting_.pop_front();
+	awaiting_.push_back(AwaitingPicture{acquires_, frame.capture_ts_ns, frame.pickup_ns, adaptive_running_});
 }
 
-void OutputStage::adaptivePicture(const FrameMessage &frame, const BlockDiffFigures &figures, bool compared)
+void OutputStage::takeRepeatResults()
 {
+	IPresenter::RepeatResult result;
+	while (presenter_->takeRepeatResult(&result)) {
+		// The picture it belongs to (older ones whose results did not come are left out).
+		while (!awaiting_.empty() && awaiting_.front().serial < result.picture)
+			awaiting_.pop_front();
+		if (awaiting_.empty() || awaiting_.front().serial != result.picture)
+			continue;
+		const AwaitingPicture picture = awaiting_.front();
+		awaiting_.pop_front();
+		if (result.compared && (repeat_figures_applied_ || adaptive_running_)) {
+			std::lock_guard<std::mutex> lock(stats_mutex_);
+			stats_.onRepeatFigures(result.figures);
+		}
+		if (!picture.adaptive)
+			continue;
+		if (adaptive_running_) {
+			adaptivePicture(picture, result.figures, result.compared);
+		} else {
+			// Adaptive stopped while its result was pending: counted once all the same (it reached the output).
+			std::lock_guard<std::mutex> lock(stats_mutex_);
+			stats_.onAdaptivePicture(result.compared && IsRepeat(result.figures));
+		}
+	}
+}
+
+void OutputStage::adaptivePicture(const AwaitingPicture &picture, const BlockDiffFigures &figures, bool compared)
+{
+	// Its arrival: now, when its result is known (D measures how late new frames arrive, this included).
 	const uint64_t arrival_ns = NowNs();
-	timeline_.onPicture(frame.capture_ts_ns, frame.pickup_ns, arrival_ns);
+	timeline_.onPicture(picture.capture_ns, picture.pickup_ns, arrival_ns);
 	// A picture with nothing to compare with (the first) is a new frame.
 	const bool repeat = compared && IsRepeat(figures);
 	{
@@ -1006,11 +1058,11 @@ void OutputStage::adaptivePicture(const FrameMessage &frame, const BlockDiffFigu
 	const uint64_t id = adaptive_next_id_++;
 	if (!presenter_->keepNewFrame(id))
 		return;
-	timeline_.onNewFrame(id, frame.capture_ts_ns, arrival_ns);
+	timeline_.onNewFrame(id, picture.capture_ns, arrival_ns);
 	if (adaptive_recording_) {
 		std::lock_guard<std::mutex> lock(records_mutex_);
 		if (records_.frames.size() < kAdaptiveRecords)
-			records_.frames.push_back(AdaptiveFrameRecord{id, frame.capture_ts_ns, -1.0});
+			records_.frames.push_back(AdaptiveFrameRecord{id, picture.capture_ns, -1.0});
 	}
 }
 
@@ -1068,6 +1120,7 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 		show_.kind != AdaptiveKind::Between && capture_requested_ ? capture_what_.load() : (uint8_t)0;
 	params.capture = (capture_taken & kCaptureProcessed) != 0;
 	params.capture_raw = (capture_taken & kCaptureRaw) != 0;
+	const uint32_t pending = presenter_->repeatPending();
 	const uint64_t present_start_ns = NowNs();
 	const bool ok = presenter_->present(params);
 	const uint64_t present_took_ns = NowNs() - present_start_ns;
@@ -1118,6 +1171,8 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 		r.generating = show_.generating;
 		r.delay_ms = (double)timeline_.delayNs() / 1e6;
 		r.tag = tag;
+		r.present_count = presenter_->lastPresentCount();
+		r.pending = pending;
 		std::lock_guard<std::mutex> lock(records_mutex_);
 		if (records_.presents.size() < kAdaptiveRecords)
 			records_.presents.push_back(r);

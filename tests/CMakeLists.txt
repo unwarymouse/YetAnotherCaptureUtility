@@ -34,7 +34,8 @@ set_tests_properties(engine PROPERTIES TIMEOUT 120)
 add_test(NAME selftest
   COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
-set_tests_properties(selftest PROPERTIES TIMEOUT 120)
+# 150 s: plan 8's generator bench and Adaptive scenarios made the self-test take 100 to 110 s (it prints its time).
+set_tests_properties(selftest PROPERTIES TIMEOUT 150)
 add_test(NAME ui
   COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")

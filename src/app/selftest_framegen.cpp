@@ -1803,31 +1803,72 @@ struct AdaptiveFigures {
 	uint64_t hitches = 0;
 	uint64_t checked = 0; // presents whose bar was compared with its place
 	double worst = 0.0;   // the largest distance from that place, pixels
-	uint64_t steps = 0;   // consecutive new pictures whose step was compared
+	// The timing: consecutive presents' frame times and, where display timing saw both, their screen times, against one
+	// refresh (the largest difference, ms).
+	uint64_t frame_pairs = 0;
+	uint64_t frame_off = 0; // intervals more than 0.5 ms from one refresh
+	double worst_frame_ms = 0.0;
+	uint64_t screen_pairs = 0;
+	uint64_t screen_off = 0;
+	double worst_screen_ms = 0.0;
+	// The steps: consecutive new pictures whose bar step was compared with the step their two moments call for.
+	uint64_t steps = 0;
 	double worst_step = 0.0;
 	double delay_before_hitch_ms = -1.0; // D at the last present before the first hitch
 	double delay_after_hitch_ms = -1.0;  // the largest D from the first hitch on
-	// What the output thread pays per captured picture: the time acquire() took (the copy out of the ring and the comparison
-	// with the previous picture, with its read-back wait).
+	// What the output thread pays per captured picture: the time acquire() took (the copy out of the ring and the start of
+	// the comparison with the previous picture, which is not waited for).
 	std::size_t acquires = 0;
 	double acquire_median_ms = 0.0;
 	double acquire_max_ms = 0.0;
+	// Repeat results not back yet at a present: the most, and the presents with at least one.
+	uint32_t pending_max = 0;
+	uint64_t pending_presents = 0;
 };
 
-// The bar's place for a present: its real frames' bar positions (the kept frames' records, by capture time) mixed by the
-// present's t. Pairs across the bar's wrap at the right edge (a jump of more than two steps) are left out. expected_step > 0
-// also compares the step between two consecutive new pictures (with D unchanged between them, within 0.5 ms) with it.
-AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double expected_step)
+// The figures of one scenario's records (refresh_ms: one monitor refresh).
+//
+// The bar's place for a present: its pair's bar positions (the kept frames' records, by capture time) mixed by the present's
+// t. The bar's step from one new picture to the next is compared with the step the two moments shown call for: the bar at
+// a moment is interpolated by capture time between the two kept frames around it (a real frame's moment is its capture
+// time), so the snap to a real frame, D's change and the jitter of the capture times are in the expected step and only the
+// pictures' own error is left; a t that does not follow the capture times is not. Pairs across the bar's wrap at the right
+// edge (a jump of more than two steps) are left out. The timing: consecutive presents must be one refresh apart, on the
+// screen (a missed refresh) and in their frame times (a moment taken late).
+AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refresh_ms)
 {
-	std::map<uint64_t, double> bar_at;
+	std::map<uint64_t, double> bar_at; // every kept frame by capture time; -1 where its row was not read
 	for (const OutputStage::AdaptiveFrameRecord &f : records.frames)
-		if (f.probe_x >= 0.0)
-			bar_at[f.capture_ns] = f.probe_x;
+		bar_at[f.capture_ns] = f.probe_x;
+	auto bar_of_pair = [&](uint64_t capture_ns, double *x) {
+		const auto it = bar_at.find(capture_ns);
+		if (it == bar_at.end() || it->second < 0.0)
+			return false;
+		*x = it->second;
+		return true;
+	};
+	// The bar at moment s, from the two kept frames around it (both read, no wrap between them).
+	auto bar_at_moment = [&](uint64_t s, double *x) {
+		const auto next = bar_at.lower_bound(s);
+		if (next != bar_at.end() && next->first == s) {
+			*x = next->second;
+			return next->second >= 0.0;
+		}
+		if (next == bar_at.end() || next == bar_at.begin())
+			return false;
+		const auto previous = std::prev(next);
+		if (previous->second < 0.0 || next->second < 0.0 || std::fabs(next->second - previous->second) > 2.0 * kGameStep)
+			return false;
+		*x = previous->second + (next->second - previous->second) * (double)(s - previous->first) /
+						 (double)(next->first - previous->first);
+		return true;
+	};
 	AdaptiveFigures a;
 	bool have_previous = false;
 	double previous_x = 0.0;
-	double previous_delay = 0.0;
+	double previous_expected = 0.0;
 	bool hitch_seen = false;
+	const OutputStage::AdaptivePresentRecord *last = nullptr;
 	for (const OutputStage::AdaptivePresentRecord &p : records.presents) {
 		++a.presents;
 		if (p.kind == AdaptiveKind::Between)
@@ -1844,24 +1885,43 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double expe
 			a.delay_after_hitch_ms = std::max(a.delay_after_hitch_ms, p.delay_ms);
 		else
 			a.delay_before_hitch_ms = p.delay_ms;
-		const auto xa = bar_at.find(p.a_capture_ns);
-		const auto xb = bar_at.find(p.b_capture_ns);
-		const bool known = p.kind != AdaptiveKind::Nothing && p.new_picture && p.probe_x >= 0.0 && xa != bar_at.end() &&
-				   xb != bar_at.end() && std::fabs(xb->second - xa->second) <= 2.0 * kGameStep;
-		if (known) {
-			const double expected = xa->second + (xb->second - xa->second) * p.t;
-			a.worst = std::max(a.worst, std::fabs(p.probe_x - expected));
+		a.pending_max = std::max(a.pending_max, p.pending);
+		if (p.pending)
+			++a.pending_presents;
+		if (last) {
+			++a.frame_pairs;
+			const double frame_off = std::fabs((double)(p.frame_ns - last->frame_ns) / 1e6 - refresh_ms);
+			a.worst_frame_ms = std::max(a.worst_frame_ms, frame_off);
+			if (frame_off > 0.5)
+				++a.frame_off;
+			if (p.display_ns && last->display_ns) {
+				++a.screen_pairs;
+				const double screen_off = std::fabs((double)(p.display_ns - last->display_ns) / 1e6 - refresh_ms);
+				a.worst_screen_ms = std::max(a.worst_screen_ms, screen_off);
+				if (screen_off > 0.5)
+					++a.screen_off;
+			}
+		}
+		last = &p;
+		double xa = 0.0, xb = 0.0;
+		const bool shown = p.kind != AdaptiveKind::Nothing && p.new_picture && p.probe_x >= 0.0;
+		if (shown && bar_of_pair(p.a_capture_ns, &xa) && bar_of_pair(p.b_capture_ns, &xb) && std::fabs(xb - xa) <= 2.0 * kGameStep) {
+			a.worst = std::max(a.worst, std::fabs(p.probe_x - (xa + (xb - xa) * p.t)));
 			++a.checked;
+		}
+		double expected = 0.0;
+		const bool known = shown && bar_at_moment(p.moment_ns, &expected);
+		if (known && have_previous) {
 			const double moved = p.probe_x - previous_x;
-			if (expected_step > 0.0 && have_previous && std::fabs(moved) <= 2.0 * kGameStep &&
-			    std::fabs(p.delay_ms - previous_delay) <= 0.5) {
-				a.worst_step = std::max(a.worst_step, std::fabs(moved - expected_step));
+			const double called_for = expected - previous_expected;
+			if (std::fabs(moved) <= 2.0 * kGameStep && std::fabs(called_for) <= 2.0 * kGameStep) {
+				a.worst_step = std::max(a.worst_step, std::fabs(moved - called_for));
 				++a.steps;
 			}
 		}
 		have_previous = known;
 		previous_x = p.probe_x;
-		previous_delay = p.delay_ms;
+		previous_expected = expected;
 	}
 	std::vector<double> acquire = records.acquire_ms;
 	std::sort(acquire.begin(), acquire.end());
@@ -1895,26 +1955,29 @@ bool RunScenario(OutputStage &stage, Engine &engine, const TestPatternMotion &mo
 	return w == kAdaptiveW && h == kAdaptiveH;
 }
 
-// The judged lines of one scenario: game_fps the game's rate; step the bar's expected step between two shown frames (0: not
-// judged); `sized` whether the pattern reported its size.
-void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigures &a, double monitor_hz, double game_fps,
-		   double step, bool sized)
+// The judged lines of one scenario: game_fps the game's rate; `sized` whether the pattern reported its size.
+void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigures &a, double monitor_hz, double game_fps, bool sized)
 {
 	const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
-	char line[700];
+	char line[900];
 	std::snprintf(line, sizeof(line),
 		      "Adaptive, %s: real %.1f fps, shown %.1f fps, D %.1f ms (mean %.1f), generator %.3f ms (%llu timed); %llu "
 		      "presents: %llu made, %llu real, %llu held, %llu hitches; display: interval %.2f ms (one refresh %.2f ms), %llu "
-		      "missed of %llu; bar positions: %llu checked, the largest distance from its place %.2f pixel; steps: %llu "
-		      "compared, the largest difference from %.2f pixels %.2f",
+		      "missed of %llu; timing: %llu frame intervals (%llu off by more than 0.5 ms), the largest difference from one "
+		      "refresh %.2f ms, %llu screen intervals (%llu off), %.2f ms; bar positions: %llu checked, the largest distance from its place %.2f pixel; steps: %llu "
+		      "compared with the steps the moments call for, the largest difference %.2f pixel",
 		      name, s.adaptive_real_fps, s.adaptive_shown_fps, s.adaptive_delay_ms, s.adaptive_delay_mean_ms, s.generator_ms,
 		      (unsigned long long)s.generator_timed, (unsigned long long)a.presents, (unsigned long long)a.made,
 		      (unsigned long long)a.real, (unsigned long long)a.held, (unsigned long long)a.hitches, s.display_interval_ms,
 		      refresh_ms, (unsigned long long)s.display_missed, (unsigned long long)s.displayed,
-		      (unsigned long long)a.checked, a.worst, (unsigned long long)a.steps, step, a.worst_step);
+		      (unsigned long long)a.frame_pairs, (unsigned long long)a.frame_off, a.worst_frame_ms,
+		      (unsigned long long)a.screen_pairs, (unsigned long long)a.screen_off, a.worst_screen_ms,
+		      (unsigned long long)a.checked, a.worst, (unsigned long long)a.steps, a.worst_step);
 	Line(line);
-	std::snprintf(line, sizeof(line), "Adaptive, %s: acquire() with the comparison (printed, not judged): %zu pictures, median "
-		      "%.3f ms, max %.3f ms", name, a.acquires, a.acquire_median_ms, a.acquire_max_ms);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: acquire() (printed, not judged): %zu pictures, median %.3f ms, max %.3f ms; "
+		      "repeat results not back yet at a present: at most %u, at %llu of %llu presents", name, a.acquires,
+		      a.acquire_median_ms, a.acquire_max_ms, a.pending_max, (unsigned long long)a.pending_presents,
+		      (unsigned long long)a.presents);
 	Line(line);
 	std::snprintf(line, sizeof(line), "Adaptive, %s: the game's real rate reads %.0f fps (within 1)", name, game_fps);
 	Check(sized && std::fabs(s.adaptive_real_fps - game_fps) <= 1.0, line);
@@ -1923,16 +1986,78 @@ void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigur
 	Check(sized && refresh_ms > 0.0 && s.displayed >= 30 && std::fabs(s.display_interval_ms - refresh_ms) <= 0.5 &&
 		      s.display_missed * 100 <= s.displayed,
 	      line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: the presents are one refresh apart, on the screen and in their frame "
+		      "times (each interval within 0.5 ms of one refresh)", name);
+	Check(sized && refresh_ms > 0.0 && a.frame_pairs >= 30 && a.screen_pairs >= 30 && a.worst_frame_ms <= 0.5 &&
+		      a.worst_screen_ms <= 0.5,
+	      line);
 	std::snprintf(line, sizeof(line), "Adaptive, %s: frames are made between the game's frames", name);
 	Check(sized && a.made > 0, line);
 	std::snprintf(line, sizeof(line), "Adaptive, %s: the bar is where its real frames and the moment shown put it, within 1 "
 		      "pixel", name);
 	Check(sized && a.checked >= 30 && a.worst <= 1.0, line);
-	if (step > 0.0) {
-		std::snprintf(line, sizeof(line), "Adaptive, %s: the bar moves an even %.0f pixels from one shown frame to the next, "
-			      "within 1 pixel", name, step);
-		Check(sized && a.steps >= 30 && a.worst_step <= 1.0, line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: each step of the bar is the step its two moments call for (the real "
+		      "frames' bar by capture time), within 1 pixel", name);
+	Check(sized && a.steps >= 30 && a.worst_step <= 1.0, line);
+}
+
+// The scaling chain under Adaptive: FSR 1 copies its source first, and Adaptive's source alternates between the real frames
+// (BGRA) and the made ones (RGBA); the chain must make no texture per present for that. The picture is drawn larger (a back
+// buffer of 1920x1080 for the 1280x720 pattern) so that FSR 1 is used, and screenshots asked for meanwhile put real frames
+// between the made ones. Leaves Bilinear and the 640x360 back buffer.
+void CheckAdaptiveScalingTextures(OutputStage &stage)
+{
+	ScalingChoice fsr;
+	fsr.filter = ScalingFilter::Fsr1;
+	stage.resize(1920, 1080);
+	stage.setScaling(fsr);
+	bool used = false;
+	for (int waited = 0; waited < 5000 && !used; waited += 50) {
+		PumpFor(50);
+		used = stage.stats().scaling_filter == ScalingFilter::Fsr1;
 	}
+	// The first presents with the filter are past, a real frame among them (a screenshot asks for one), so that the chain has
+	// drawn both formats before the textures are counted.
+	PumpFor(200);
+	{
+		std::vector<uint8_t> pixels;
+		uint32_t width = 0, height = 0;
+		stage.captureFrame(&pixels, &width, &height, 1000);
+	}
+	PumpFor(200);
+	stage.setAdaptiveRecording(true, -1);
+	const uint64_t made_before = stage.scalingTexturesMade();
+	int captures = 0;
+	for (int i = 0; i < 4; ++i) {
+		PumpFor(350);
+		std::vector<uint8_t> pixels;
+		uint32_t width = 0, height = 0;
+		if (stage.captureFrame(&pixels, &width, &height, 1000))
+			++captures;
+	}
+	PumpFor(300);
+	const uint64_t made_after = stage.scalingTexturesMade();
+	const StatsSnapshot s = stage.stats();
+	const OutputStage::AdaptiveRecords records = stage.adaptiveRecords();
+	stage.setAdaptiveRecording(false, -1);
+	uint64_t made = 0, real = 0;
+	for (const OutputStage::AdaptivePresentRecord &p : records.presents) {
+		if (p.kind == AdaptiveKind::Between)
+			++made;
+		else
+			++real;
+	}
+	char line[400];
+	std::snprintf(line, sizeof(line), "Adaptive with FSR 1 drawing larger: the filter %s, %llu presents (%llu made, %llu real or "
+		      "the newest picture), %d screenshots taken, %llu textures made by the scaling chain in those 2 seconds",
+		      used ? "in use" : "not in use", (unsigned long long)records.presents.size(), (unsigned long long)made,
+		      (unsigned long long)real, captures, (unsigned long long)(made_after - made_before));
+	Line(line);
+	Check(used && s.scaling_filter == ScalingFilter::Fsr1 && made > 0 && real > 0 && made_after == made_before,
+	      "with Adaptive and FSR 1 the scaling chain makes no texture in 2 seconds of steady presents of made and real frames");
+	stage.setScaling(ScalingChoice{});
+	stage.resize(640, 360);
+	PumpFor(300);
 }
 
 } // namespace
@@ -2203,35 +2328,34 @@ void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
 	Line(line);
 	Check(ready_ms >= 0, "Adaptive frame generation starts (its shaders compiled ahead, its textures made) within 10 seconds");
 	if (ready_ms >= 0) {
-		const bool at_60 = std::fabs(monitor_hz - 60.0) <= 60.0 * 0.03;
-		if (!at_60)
-			Line("Adaptive: the monitor is not at 60 Hz, so the even steps are printed, not judged");
+		const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
 		StatsSnapshot s;
 		OutputStage::AdaptiveRecords records;
 		// A 20 fps game: each picture three times. At 60 Hz the bar moves a third of its 24-pixel step per refresh.
 		bool sized = RunScenario(stage, engine, twenty, 3000, &s, &records);
-		AdaptiveFigures a = Analyse(records, at_60 ? kGameStep / 3.0 : 0.0);
-		JudgeScenario("a 20 fps game in the 60 fps pattern", s, a, monitor_hz, 20.0, at_60 ? kGameStep / 3.0 : 0.0, sized);
+		AdaptiveFigures a = Analyse(records, refresh_ms);
+		JudgeScenario("a 20 fps game in the 60 fps pattern", s, a, monitor_hz, 20.0, sized);
 		Check(sized && s.generator_timed > 0 && s.generator_ms <= 8.0,
 		      "with Adaptive the generator takes at most 8 ms of graphics-card time per made frame at 1280x720");
 		// A 30 fps game: each picture twice; half a step per refresh.
 		TestPatternMotion thirty = twenty;
 		thirty.repeats = {2};
 		sized = RunScenario(stage, engine, thirty, 2500, &s, &records);
-		a = Analyse(records, at_60 ? kGameStep / 2.0 : 0.0);
-		JudgeScenario("a 30 fps game in the 60 fps pattern", s, a, monitor_hz, 30.0, at_60 ? kGameStep / 2.0 : 0.0, sized);
-		// Uneven repeats: 2, 3, 2, 3 (24 new frames a second, 33 and 50 ms apart): the positions follow the capture times.
+		a = Analyse(records, refresh_ms);
+		JudgeScenario("a 30 fps game in the 60 fps pattern", s, a, monitor_hz, 30.0, sized);
+		// Uneven repeats: 2, 3, 2, 3 (24 new frames a second, 33 and 50 ms apart): the positions follow the capture times
+		// (the steps against the moments' steps by capture time).
 		TestPatternMotion uneven = twenty;
 		uneven.repeats = {2, 3};
 		sized = RunScenario(stage, engine, uneven, 2500, &s, &records);
-		a = Analyse(records, 0.0);
-		JudgeScenario("uneven repeats (2, 3, 2, 3) in the 60 fps pattern", s, a, monitor_hz, 24.0, 0.0, sized);
+		a = Analyse(records, refresh_ms);
+		JudgeScenario("uneven repeats (2, 3, 2, 3) in the 60 fps pattern", s, a, monitor_hz, 24.0, sized);
 		// A hitch: after 3.5 seconds of the pattern (inside the measured window) nothing comes for 50 ms.
 		TestPatternMotion hitch = twenty;
 		hitch.hitch_after = 210;
 		hitch.hitch_ms = 50;
 		sized = RunScenario(stage, engine, hitch, 3000, &s, &records);
-		a = Analyse(records, 0.0);
+		a = Analyse(records, refresh_ms);
 		std::snprintf(line, sizeof(line), "Adaptive, a hitch of 50 ms in a 20 fps game: %llu frame times with a hitch, %llu held "
 			      "presents, D %.1f ms before it and up to %.1f ms after it", (unsigned long long)a.hitches,
 			      (unsigned long long)a.held, a.delay_before_hitch_ms, a.delay_after_hitch_ms);
@@ -2239,6 +2363,7 @@ void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
 		Check(sized && a.hitches >= 1 && a.held >= 1, "a hitch shows the last real picture again (held presents, a hitch counted)");
 		Check(sized && a.delay_before_hitch_ms >= 0.0 && a.delay_after_hitch_ms >= a.delay_before_hitch_ms + 30.0,
 		      "after a hitch D grows (by at least 30 ms for a hitch of 50 ms)");
+		CheckAdaptiveScalingTextures(stage);
 	}
 	stage.setGeneration(GenerationKind::Off, 0);
 	stage.setGeneratorTiming(false);

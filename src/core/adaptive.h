@@ -91,7 +91,9 @@ double FallingEdge(const uint8_t *row, uint32_t width, int channel, double level
 
 // ---- The timeline --------------------------------------------------------------------------------------------------
 
-constexpr std::size_t kAdaptiveHistory = 8;          // new frames kept (the presenter keeps as many textures)
+// New frames kept (the presenter keeps as many textures): 16, so that the pair of a moment D late is still kept for a game
+// at up to about 100 new frames a second with D at its 150 ms (8 were too few above about 53).
+constexpr std::size_t kAdaptiveHistory = 16;
 constexpr int64_t kAdaptiveWindowNs = 2'000'000'000;  // "recent": the waits D is made from, and the clocks' offset
 constexpr int64_t kRateWindowNs = 1'000'000'000;      // the real rate: the new frames of the last second
 constexpr int64_t kMaxDelayNs = 150'000'000;          // D at most; a longer wait is a stall, not a frame rate
@@ -137,7 +139,10 @@ public:
 	// is shown instead of a frame between (forward, never back).
 	AdaptiveShow decide(uint64_t frame_ns, uint64_t allowance_ns, bool want_real = false);
 	int64_t delayNs() const { return delay_ns_; }
-	double realFps() const; // new frames whose capture time is within the last second of the newest picture's
+	// The new frames whose capture time is within the last second of the newest picture's, as intervals per second between
+	// the first and the last of them (the wait since the last counts once it is longer than their mean interval); with fewer
+	// than two, their count.
+	double realFps() const;
 	bool generating() const { return GeneratesFrames(realFps()); }
 	uint64_t hitches() const { return hitches_; } // frame times at which a hitch was shown, since reset()
 	// The NowNs() time a picture of capture time capture_ns would have been picked up at (the smallest pickup-minus-capture

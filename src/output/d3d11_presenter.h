@@ -6,6 +6,7 @@
 #include <dxgi1_5.h>
 #include <wrl/client.h>
 #include <array>
+#include <deque>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -43,7 +44,8 @@ public:
 	bool takeScalingFailure(ScalingFilter *filter, std::string *text) override;
 	void prepareScaling(ScalingFilter chosen) override;
 	void setRepeatDetection(bool on) override;
-	bool repeatFigures(BlockDiffFigures *figures) override;
+	bool takeRepeatResult(RepeatResult *result) override;
+	uint32_t repeatPending() const override;
 	std::string repeatError() const override;
 	void setAdaptive(bool on) override;
 	bool adaptiveReady() const override;
@@ -55,6 +57,7 @@ public:
 	void setRowProbe(int row) override;
 	bool takeRowProbe(RowProbe *probe) override;
 	void *paceHandle() const override { return waitable_; }
+	uint64_t scalingTexturesMade() const override { return chain_.texturesMade(); }
 
 private:
 	void releaseAll();
@@ -84,9 +87,22 @@ private:
 	OwnTexture previous_;
 	bool have_previous_ = false;
 	bool repeat_wanted_ = false;
-	bool repeat_compared_ = false;
 	std::string previous_error_; // why the copy of the previous picture could not be made
-	BlockDiffFigures repeat_figures_;
+	// The pictures acquired while detection is wanted whose results have not been taken yet, oldest first: each with its
+	// comparison (issued: pending in the detector until done) and, with Adaptive, its provisional slot (-1: none).
+	struct PendingPicture {
+		uint64_t picture = 0;
+		bool issued = false;
+		bool done = false;
+		bool compared = false;
+		BlockDiffFigures figures;
+		int slot = -1;
+	};
+	std::deque<PendingPicture> pending_;
+	uint64_t acquired_ = 0; // successful acquire() calls (RepeatResult::picture)
+	void queueComparison(); // acquire(): the new picture's comparison and provisional slot
+	bool waitForOldestComparison(); // the oldest issued picture done, waiting for its result; false when none is pending
+	void abandonComparisons();      // the detector goes: the pending pictures are done, with nothing compared
 
 	// The generator's and the detector's release() wait for a running compile (the generator's shaders take about 3 s). So
 	// that the output thread never waits for a compiler, a release asked for while one may be compiling happens once its
@@ -97,6 +113,8 @@ private:
 	void releaseGenerator();
 	void releaseDetector();
 	void releaseFinishedCompiles();
+	bool generator_started_ = false; // started since its last release (a release of one never started frees nothing)
+	bool detector_started_ = false;
 	bool generator_release_due_ = false;
 	bool detector_release_due_ = false;
 
@@ -105,8 +123,18 @@ private:
 	void stopAdaptive();
 	void probeRow(ID3D11Texture2D *source, uint64_t tag);
 	FrameGenerator generator_;
-	std::array<OwnTexture, kAdaptiveHistory> history_;
-	std::array<uint64_t, kAdaptiveHistory> history_ids_{};
+	// The history's textures: the kept new frames (at most kAdaptiveHistory, by id), the provisional pictures whose repeat
+	// result is pending, and the picture of the last result taken until keepNewFrame keeps it (or the next take frees it).
+	static constexpr std::size_t kAdaptiveSlots = kAdaptiveHistory + RepeatDetector::kMaxPending + 1;
+	enum class SlotState : uint8_t { Free, Provisional, Kept };
+	std::array<OwnTexture, kAdaptiveSlots> slots_;
+	std::array<SlotState, kAdaptiveSlots> slot_state_{};
+	std::array<uint64_t, kAdaptiveSlots> slot_ids_{}; // the frame id of a kept slot
+	int taken_slot_ = -1;                             // the provisional slot of the last result taken
+	int freeSlot() const;                             // -1 when none
+	int slotOf(uint64_t id) const;                    // the kept slot of frame `id`; -1 when it is not kept
+	void freeTakenSlot();                             // the last result taken was not kept: its slot is free again
+	void clearSlots();                                // every slot free; the pending pictures lose theirs
 	ID3D11ShaderResourceView *adaptive_view_ = nullptr; // not owned: a history view, the generator's output or frame_view_
 	ID3D11Texture2D *adaptive_raw_ = nullptr;           // the real frame it shows (screenshots); null for a made frame
 	bool adaptive_wanted_ = false;                      // survives a rebuild of the device: built again with the first ring
