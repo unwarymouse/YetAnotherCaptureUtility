@@ -366,6 +366,9 @@ void OutputStage::updateRefreshPeriod()
 	next_refresh_check_ns_ = now + 1'000'000'000ull;
 	const double hz = MonitorRefreshHz(hwnd_);
 	const uint64_t period = hz > 0.0 ? (uint64_t)(1e9 / hz + 0.5) : 0;
+	// Adaptive's grid: the desktop's composition period, which paces the presents (see CompositionRefreshHz).
+	const double composition_hz = CompositionRefreshHz();
+	composition_period_ns_ = composition_hz > 0.0 ? (uint64_t)(1e9 / composition_hz + 0.5) : 0;
 	if (period == refresh_period_ns_)
 		return;
 	refresh_period_ns_ = period;
@@ -1077,11 +1080,16 @@ void OutputStage::adaptivePicture(const AwaitingPicture &picture, const BlockDif
 
 bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 {
-	const double hz = refresh_period_ns_ ? 1e9 / (double)refresh_period_ns_ : 0.0;
-	const double fps = EffectiveTargetFps(adaptive_target_fps_, hz);
+	// The target follows the panel's scan-out rate (the monitor's rate the owner sees); the refresh grid follows the rate the
+	// presents are paced at, the desktop's composition (the panel's rate when that is not known). The two differ when the
+	// panel is slower than the composition: frame times then fall on the faster grid, at the target rate.
+	const double monitor_hz = refresh_period_ns_ ? 1e9 / (double)refresh_period_ns_ : 0.0;
+	const uint64_t grid_period_ns = composition_period_ns_ ? composition_period_ns_ : refresh_period_ns_;
+	const double hz = grid_period_ns ? 1e9 / (double)grid_period_ns : 0.0;
+	const double fps = EffectiveTargetFps(adaptive_target_fps_, monitor_hz);
 	// The time of the refresh this present is for, on the grid of the last one (RefreshTime, core/adaptive.h): a wake the
 	// thread took late, or a refresh the compositor signalled late, does not move the moment shown off the refreshes.
-	const uint64_t refresh_ns = RefreshTime(woke_ns, last_refresh_ns_, refresh_period_ns_);
+	const uint64_t refresh_ns = RefreshTime(woke_ns, last_refresh_ns_, grid_period_ns);
 	last_refresh_ns_ = refresh_ns;
 	bool new_slot = false;
 	const uint64_t frame_ns = frame_times_.onRefresh(refresh_ns, fps, hz, &new_slot);

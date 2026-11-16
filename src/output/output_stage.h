@@ -306,6 +306,7 @@ private:
 	uint64_t published_display_off_since_ns_ = 0;
 	uint64_t published_repeated_ = 0;
 	uint64_t refresh_period_ns_ = 0;      // the monitor's refresh period (0: not known); output thread
+	uint64_t composition_period_ns_ = 0;  // the desktop's composition period (0: not known), Adaptive's refresh grid; output thread
 	uint64_t next_refresh_check_ns_ = 0;  // output thread: 0 asks again at once (after a rebuild or resize)
 	void resetCatchUp();   // output thread: catch_up_.reset(), figures passed on
 	void publishCatchUp(bool force = false); // output thread: passes the catch-up's skips that did not hold and limits to the statistics

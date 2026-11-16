@@ -18,6 +18,7 @@
 #include "core/adaptive.h"
 #include "core/settings.h"
 #include "core/status_text.h"
+#include "output/monitor.h"
 #include "ui/main_window.h"
 #include "ui/target_frame_rate_dialog.h"
 
@@ -114,9 +115,11 @@ void CheckAdaptive(MainWindow &window)
 	adaptive->trigger();
 	const double hz = ScreenHz(window);
 	const QString message = QString::fromStdString(AdaptiveMessage(0, hz));
-	Line(QStringLiteral("monitor rate: %1 Hz by the output's source (MonitorRefreshHz), %2 Hz by Qt's screen")
+	Line(QStringLiteral("monitor rate: %1 Hz by the output's source (MonitorRefreshHz), %2 Hz by Qt's screen; the desktop is composed "
+			    "at %3 Hz (CompositionRefreshHz)")
 		     .arg(hz, 0, 'f', 2)
-		     .arg(window.screen() ? window.screen()->refreshRate() : 0.0, 0, 'f', 2));
+		     .arg(window.screen() ? window.screen()->refreshRate() : 0.0, 0, 'f', 2)
+		     .arg(CompositionRefreshHz(), 0, 'f', 2));
 	Line(QStringLiteral("Adaptive chosen: messages \"%1\", Adaptive notices %2")
 		     .arg(window.messagesForCheck().join(QStringLiteral(" | ")))
 		     .arg(NoticesWith(window, notices_before, notice)));
@@ -175,8 +178,8 @@ void CheckAdaptive(MainWindow &window)
 	      "the Gen figure reads \"Gen <real> to <shown> fps <time> ms\" with a measured time (not \"--\"), the real rate being the "
 	      "test pattern's 30 fps (within 2)");
 	Check(m.hasMatch() && m.captured(3).toDouble() > 0.0 && qAbs(m.captured(2).toDouble() - hz) <= hz * 0.03,
-	      QStringLiteral("the Gen figure's shown rate is the monitor's rate of %1 Hz (within 3 %), the default target, and its time "
-			     "is above 0")
+	      QStringLiteral("the Gen figure's shown rate is the effective target, the monitor's rate of %1 Hz at the default target "
+			     "(within 3 %), also when the desktop is composed faster, and its time is above 0")
 		      .arg(hz, 0, 'f', 2));
 	// The sound's delay follows D: with Sync Offset 0 the Audio figure is within 3 ms (the step the delay is changed in) of
 	// D plus half a refresh, and above half a refresh.
