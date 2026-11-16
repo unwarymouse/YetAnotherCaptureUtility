@@ -69,7 +69,7 @@ $Sets = @{
     'xbr' = @{
         Folder = 'xbr'; Repository = 'libretro/slang-shaders'
         Commit = '259ff81f4b8d63800bdaa752e3f05df3e3df3761'; Licence = 'MIT (the header of the file)'
-        Use = 'xbr-lv2-standalone.slang is the original (a libretro shader), kept for comparison and not built. xbr_lv2_2x.hlsl beside it is the hand port to HLSL that yavcu.exe compiles at run time (the parameters at their defaults, drawn at exactly twice the source), and it keeps the original licence.'
+        Use = 'xbr-lv2-standalone.slang is the original (a libretro shader), kept for comparison and not built. xbr_lv2_2x.hlsl beside it is the hand port to HLSL that yavcu.exe compiles at run time (the parameters at their defaults, drawn at exactly twice the source), and it keeps the original licence. One deliberate difference in the port: the vertex stage of the original multiplies TexCoord by 1.0001 (line 146 of the .slang) and the port leaves that factor out; it scales the position in source texels, so for a source wider than about 2500 pixels it moves the right part of the picture into the next texel (a 3840 wide source is wrong on the odd output columns of its right third), and at exactly twice the source it is not needed.'
         Files = @(
             @{ Path = 'edge-smoothing/xbr/shaders/xbr-lv2-standalone.slang'; Name = 'xbr-lv2-standalone.slang'; Sha256 = '8fd8e802bbd25e73c169cccf343acec79d22cf03fe5febcf3633740dffad2255'; Markers = @('Permission is hereby granted, free of charge', 'Hyllian') }
         )

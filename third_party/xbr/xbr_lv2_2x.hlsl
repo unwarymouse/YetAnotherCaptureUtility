@@ -116,7 +116,13 @@ float4 weighted_distance(float4x3 a, float4x3 b, float4x3 c, float4x3 d, float4x
 float4 ps_xbr(float4 svpos : SV_Position) : SV_Target
 {
 	// The original's vertex stage, for this pixel: TexCoord is the pixel's centre in 0..1 of the output.
-	float2 texCoord = svpos.xy * OutputSize.zw * 1.0001;
+	// The one deliberate difference from the original: its vertex stage multiplies TexCoord by 1.0001 (line 146 of the
+	// .slang), which is left out here. That factor scales the position in source texels, so its drift grows with the
+	// source width: the right half of source texel k is drawn at (k + 0.75) * 1.0001, which lies in texel k + 1 from
+	// k = 2500, so a source wider than about 2500 pixels (a 2560 or a 3840 wide one) would read the wrong
+	// neighbourhood in its right part. At exactly twice the source every output pixel's centre is a quarter of a
+	// source pixel from a texel edge, so the factor is not needed.
+	float2 texCoord = svpos.xy * OutputSize.zw;
 	float aa_factor = 2.0 * OutputSize.z * SourceSize.x;
 	float dx = SourceSize.z;
 	float dy = SourceSize.w;

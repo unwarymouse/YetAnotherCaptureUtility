@@ -133,13 +133,44 @@ public:
 	// The frame the next draws read: the test pattern (the default) or the soft-edge frame.
 	void useSoftEdgeFrame(bool soft) { soft_ = soft; }
 
+	// A still frame of its own (any size, BGRA with alpha 255) for the next draws, until useStandardFrame().
+	bool useCustomFrame(Size size, const std::vector<uint8_t> &bgra, std::string *error)
+	{
+		custom_view_.Reset();
+		custom_frame_.Reset();
+		D3D11_TEXTURE2D_DESC td = {};
+		td.Width = (UINT)size.w;
+		td.Height = (UINT)size.h;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		const D3D11_SUBRESOURCE_DATA data = {bgra.data(), (UINT)size.w * 4, 0};
+		HRESULT hr = device_->CreateTexture2D(&td, &data, &custom_frame_);
+		if (SUCCEEDED(hr))
+			hr = device_->CreateShaderResourceView(custom_frame_.Get(), nullptr, &custom_view_);
+		if (FAILED(hr)) {
+			*error = "the bench's own frame could not be made";
+			return false;
+		}
+		custom_size_ = size;
+		custom_ = true;
+		return true;
+	}
+
+	// Back to the test pattern (or the soft-edge frame, when that is chosen).
+	void useStandardFrame() { custom_ = false; }
+
 	// Draws the bench picture with `choice` into an area of area.w x area.h, keep-aspect on, as the presenter does:
 	// cleared to black, then the chain. False (with *error when there is a text) when the filter cannot be
 	// prepared or drawn.
 	bool draw(const ScalingChoice &choice, Size area, Picture *out, ScalingPlan *plan, std::string *error,
 		  const Crop &crop = Crop{})
 	{
-		*plan = PlanScaling(Size{kPatternW, kPatternH}, crop, area, true, choice);
+		const Size frame_size = custom_ ? custom_size_ : Size{kPatternW, kPatternH};
+		*plan = PlanScaling(frame_size, crop, area, true, choice);
 		if (!makeTarget(area)) {
 			*error = "the bench target could not be made";
 			return false;
@@ -151,8 +182,8 @@ public:
 			*error = text.empty() ? std::string(FilterInfo(plan->used).name) + " failed to build before" : text;
 			return false;
 		}
-		if (!chain_.draw(soft_ ? soft_view_.Get() : frame_view_.Get(), Size{kPatternW, kPatternH}, *plan, target_view_.Get(),
-				 &text)) {
+		ID3D11ShaderResourceView *view = custom_ ? custom_view_.Get() : soft_ ? soft_view_.Get() : frame_view_.Get();
+		if (!chain_.draw(view, frame_size, *plan, target_view_.Get(), &text)) {
 			*error = text;
 			return false;
 		}
@@ -360,6 +391,10 @@ private:
 	ComPtr<ID3D11Texture2D> soft_frame_;
 	ComPtr<ID3D11ShaderResourceView> soft_view_;
 	bool soft_ = false;
+	ComPtr<ID3D11Texture2D> custom_frame_;
+	ComPtr<ID3D11ShaderResourceView> custom_view_;
+	Size custom_size_;
+	bool custom_ = false;
 	ComPtr<ID3D11Texture2D> target_;
 	ComPtr<ID3D11RenderTargetView> target_view_;
 	ComPtr<ID3D11Texture2D> staging_;
@@ -796,9 +831,10 @@ void CheckFixedFactor(Bench &bench, ScalingFilter filter)
 	Picture first, second, bilinear;
 	ScalingPlan plan, bilinear_plan;
 	std::string error;
-	const bool drawn = bench.draw(Choice(filter), Size{1280, 720}, &first, &plan, &error) &&
-			   bench.draw(Choice(filter), Size{1280, 720}, &second, &plan, &error) &&
-			   bench.draw(Choice(ScalingFilter::Bilinear), Size{1280, 720}, &bilinear, &bilinear_plan, &error);
+	// The reference first, so that the filter's own draw is the last one and the time printed below is its time.
+	const bool drawn = bench.draw(Choice(ScalingFilter::Bilinear), Size{1280, 720}, &bilinear, &bilinear_plan, &error) &&
+			   bench.draw(Choice(filter), Size{1280, 720}, &first, &plan, &error) &&
+			   bench.draw(Choice(filter), Size{1280, 720}, &second, &plan, &error);
 	if (!drawn)
 		Line("bench " + name + ": " + error);
 	const bool doubled = plan.passes.size() == 4 && plan.passes[0].kind == PassKind::CopySource &&
@@ -832,6 +868,119 @@ void CheckFixedFactor(Bench &bench, ScalingFilter filter)
 	Check(drawn && worst <= 12, name + " keeps the background colour along the top, left and right borders (within 12)");
 	Check(drawn && repeat_differ == 0, name + " draws the same picture twice from the same input");
 	PrintTime(bench, (name + " 1280x720").c_str());
+}
+
+// xBR on a source as wide as the capture card can deliver: vertical stripes 3 source pixels wide in two colours
+// (a period of 6 source pixels, 12 output pixels at twice the size) over a 3840x16 frame, drawn at exactly twice the
+// size. Every output pixel's position is a quarter of a source pixel from a pixel edge, so the picture must be as
+// periodic as the input: a block of output columns near the right edge equals the block a whole number of periods to
+// the left (the shift is 6984 columns, 582 periods). Compared within 1 of 255 and not byte for byte, because the
+// Lanczos step to the target computes its positions in floating point and that may round differently at large x; a
+// wrong source pixel at the right edge differs by about 150.
+void CheckXbrWideSource(Bench &bench)
+{
+	constexpr int kWidth = 3840, kHeight = 16, kStripe = 3;
+	constexpr uint32_t kLeft = 600, kRight = 7584, kBlock = 48, kTop = 8, kBottom = 24;
+	std::vector<uint8_t> pixels((size_t)kWidth * kHeight * 4);
+	for (int y = 0; y < kHeight; ++y)
+		for (int x = 0; x < kWidth; ++x) {
+			const bool dark = (x / kStripe) % 2 == 0;
+			uint8_t *p = &pixels[((size_t)y * kWidth + x) * 4];
+			p[0] = dark ? 64 : 240;
+			p[1] = dark ? 128 : 200;
+			p[2] = dark ? 192 : 40;
+			p[3] = 255;
+		}
+	Picture out;
+	ScalingPlan plan;
+	std::string error;
+	const bool drawn = bench.useCustomFrame(Size{kWidth, kHeight}, pixels, &error) &&
+			   bench.draw(Choice(ScalingFilter::Xbr), Size{2 * kWidth, 2 * kHeight}, &out, &plan, &error);
+	bench.useStandardFrame();
+	if (!drawn)
+		Line("bench xBR on a 3840 wide source: " + error);
+	int worst = 256;
+	size_t differ = 0;
+	bool varied = false;
+	long first_break = -1;
+	if (drawn && out.width == (uint32_t)(2 * kWidth) && out.height == (uint32_t)(2 * kHeight)) {
+		worst = 0;
+		for (uint32_t y = kTop; y < kBottom; ++y)
+			for (uint32_t x = 0; x < kBlock; ++x)
+				for (int c = 0; c < 3; ++c) {
+					const int d = std::abs((int)out.at(kRight + x, y)[c] - (int)out.at(kLeft + x, y)[c]);
+					worst = std::max(worst, d);
+					differ += d > 1 ? 1 : 0;
+				}
+		for (uint32_t x = 1; x < kBlock; ++x)
+			varied = varied || out.at(kLeft + x, 16)[1] != out.at(kLeft, 16)[1];
+		// For the record: the first column of the middle row (from 24 to 24 before the end) that is not the same
+		// colour as the left block's column of the same phase (kLeft is a whole number of periods).
+		for (uint32_t x = 24; x + 24 < out.width && first_break < 0; ++x)
+			for (int c = 0; c < 3; ++c)
+				if (std::abs((int)out.at(x, 16)[c] - (int)out.at(kLeft + x % 12, 16)[c]) > 1) {
+					first_break = (long)x;
+					break;
+				}
+	}
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "bench xBR on a 3840 wide source: output columns %u to %u against %u to %u, rows %u to %u: largest difference %d "
+		      "of 255, %zu values differ by more than 1; first column of the middle row that differs from the left block's pattern: %ld (-1 none)",
+		      kRight, kRight + kBlock - 1, kLeft, kLeft + kBlock - 1, kTop, kBottom - 1, worst, differ, first_break);
+	Line(line);
+	Check(drawn && varied && worst <= 1, "bench: xBR on a 3840 wide source: the right edge repeats the pattern as the left does");
+}
+
+// A staircase edge (a hard edge between two flat grey values, each row's edge one source pixel further right than
+// the row above) at exactly twice the size: point doubling (Nearest) turns it into 2x2 blocks with the same flat
+// values, xBR's edge detection rounds the steps off. Measured: the bytes in which the picture differs from Nearest's,
+// and the output pixels that are neither flat value (within 2 of 255): a shader that returned the centre pixel would
+// have 0 of both. Judged for xBR; Anime4K's figures are printed for the record.
+void CheckDiagonalEdge(Bench &bench, ScalingFilter filter, bool judged)
+{
+	constexpr int kWidth = 640, kHeight = 360, kStart = 100;
+	constexpr int kDark = 40, kLight = 220;
+	std::vector<uint8_t> pixels((size_t)kWidth * kHeight * 4);
+	for (int y = 0; y < kHeight; ++y)
+		for (int x = 0; x < kWidth; ++x) {
+			uint8_t *p = &pixels[((size_t)y * kWidth + x) * 4];
+			p[0] = p[1] = p[2] = x < y + kStart ? kDark : kLight;
+			p[3] = 255;
+		}
+	const std::string name = FilterInfo(filter).name;
+	Picture nearest, picture;
+	ScalingPlan plan;
+	std::string error;
+	const bool drawn = bench.useCustomFrame(Size{kWidth, kHeight}, pixels, &error) &&
+			   bench.draw(Choice(ScalingFilter::Nearest), Size{1280, 720}, &nearest, &plan, &error) &&
+			   bench.draw(Choice(filter), Size{1280, 720}, &picture, &plan, &error);
+	bench.useStandardFrame();
+	if (!drawn)
+		Line("bench " + name + " on a staircase edge: " + error);
+	size_t differ = 0, blended = 0;
+	if (drawn) {
+		differ = CountDifferent(picture, nearest);
+		for (uint32_t y = 0; y < picture.height; ++y)
+			for (uint32_t x = 0; x < picture.width; ++x) {
+				const uint8_t *p = picture.at(x, y);
+				bool flat = false;
+				for (const int value : {kDark, kLight})
+					flat = flat || (std::abs((int)p[0] - value) <= 2 && std::abs((int)p[1] - value) <= 2 &&
+							std::abs((int)p[2] - value) <= 2);
+				blended += flat ? 0 : 1;
+			}
+	}
+	char line[512];
+	std::snprintf(line, sizeof(line),
+		      "bench %s on a staircase edge at 1280x720: %zu bytes differ from Nearest's picture; %zu output pixels are neither "
+		      "of the two flat values%s",
+		      name.c_str(), differ, blended, judged ? "" : " (not judged)");
+	Line(line);
+	if (judged) {
+		Check(drawn && differ > 0, name + " on a staircase edge is not what point doubling gives");
+		Check(drawn && blended > 0, name + " on a staircase edge blends the steps (pixels that are neither flat value)");
+	}
 }
 
 void CheckBench(Bench &bench)
@@ -1020,6 +1169,9 @@ void CheckBench(Bench &bench)
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Xbr, 400, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Xbr, 350, 1);
 	CheckCutOffEqualsWhole(bench, ScalingFilter::Xbr, 300, 1, false);
+	CheckXbrWideSource(bench);
+	CheckDiagonalEdge(bench, ScalingFilter::Xbr, true);
+	CheckDiagonalEdge(bench, ScalingFilter::Anime4K, false);
 }
 
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and
