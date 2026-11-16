@@ -836,3 +836,28 @@ TEST(adaptive_the_timeline_restarts_only_when_the_source_clock_breaks)
 	CHECK(timeline.onPicture(capture + kP, arrival + kP - 2 * kMs, arrival + kP + 2100 * kMs));
 	CHECK_EQ(timeline.offsetNs(), (int64_t)(arrival + 2100 * kMs - capture));
 }
+
+// The period the refresh grid and the catch-up's display rule count in: the desktop's composition period, the panel's when
+// that is not known. A 42 Hz panel composed at 60 Hz gives the composition period (DXGI's frame statistics count in it).
+TEST(adaptive_the_grid_period_is_the_compositions_else_the_panels)
+{
+	constexpr uint64_t k42Hz = 23'809'524ull;
+	CHECK_EQ(GridPeriodNs(kP, k42Hz), kP);   // composed at 60 Hz on a 42 Hz panel
+	CHECK_EQ(GridPeriodNs(kP, kP), kP);
+	CHECK_EQ(GridPeriodNs(0, k42Hz), k42Hz); // the composition's period is not known
+	CHECK_EQ(GridPeriodNs(0, 0), 0u);        // neither is known
+}
+
+// The immediate re-read of the display's periods after two late wakes keeps at least kMinRefreshReReadNs between two reads: under
+// lateness that lasts, the once-a-second limit is not bypassed on every second present.
+TEST(adaptive_an_early_re_read_waits_for_the_floor_since_the_last_read)
+{
+	const uint64_t last_read = 10 * kSecond;
+	// The regular next read, one second after the last: the early request brings it forward to the floor.
+	CHECK_EQ(EarlierRefreshRead(last_read + kSecond, last_read), last_read + kMinRefreshReReadNs);
+	// Already asked for (0: a rebuild or a resize) or due earlier than the floor: left as it is.
+	CHECK_EQ(EarlierRefreshRead(0, last_read), 0u);
+	CHECK_EQ(EarlierRefreshRead(last_read + kMinRefreshReReadNs / 2, last_read), last_read + kMinRefreshReReadNs / 2);
+	CHECK(kMinRefreshReReadNs >= 250 * kMs);
+	CHECK(kMinRefreshReReadNs < kSecond);
+}

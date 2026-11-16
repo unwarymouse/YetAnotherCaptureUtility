@@ -224,6 +224,7 @@ void OutputStage::setAdaptiveRecording(bool on, int probe_row)
 		records_.screen_interval_ms.clear();
 		last_screen_count_ = 0;
 		last_screen_ns_ = 0;
+		first_record_count_ = 0;
 	}
 	probe_row_ = on ? probe_row : -1;
 	adaptive_recording_ = on;
@@ -277,10 +278,14 @@ void OutputStage::pollDisplayed(bool statistics)
 	if (adaptive_recording_) {
 		// Checks: the screen time of an Adaptive present that was recorded.
 		std::lock_guard<std::mutex> lock(records_mutex_);
-		if (last_screen_count_ && shown.present_count == last_screen_count_ + 1 && shown.display_ns > last_screen_ns_)
-			records_.screen_interval_ms.push_back((double)(shown.display_ns - last_screen_ns_) / 1e6);
-		last_screen_count_ = shown.present_count;
-		last_screen_ns_ = shown.display_ns;
+		// Counted from the first recorded present on (the presents still in flight when recording started are not the records'),
+		// so that the count and the records' own pairs agree.
+		if (first_record_count_ && shown.present_count >= first_record_count_) {
+			if (last_screen_count_ && shown.present_count == last_screen_count_ + 1 && shown.display_ns > last_screen_ns_)
+				records_.screen_interval_ms.push_back((double)(shown.display_ns - last_screen_ns_) / 1e6);
+			last_screen_count_ = shown.present_count;
+			last_screen_ns_ = shown.display_ns;
+		}
 		for (auto it = records_.presents.rbegin(); it != records_.presents.rend() && it - records_.presents.rbegin() < 16;
 		     ++it)
 			if (it->present_count == shown.present_count) {
@@ -371,6 +376,7 @@ void OutputStage::updateRefreshPeriod()
 	if (now < next_refresh_check_ns_)
 		return;
 	next_refresh_check_ns_ = now + 1'000'000'000ull;
+	last_refresh_read_ns_ = now;
 	const double hz = MonitorRefreshHz(hwnd_);
 	const uint64_t period = hz > 0.0 ? (uint64_t)(1e9 / hz + 0.5) : 0;
 	// Adaptive's grid: the desktop's composition period, which paces the presents (see CompositionRefreshHz).
@@ -1115,7 +1121,8 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 	late_wakes_ = woke_ns > refresh_ns + kRefreshReanchorNs ? late_wakes_ + 1 : 0;
 	if (late_wakes_ >= 2) {
 		late_wakes_ = 0;
-		next_refresh_check_ns_ = 0;
+		// At once, but not more often than every kMinRefreshReReadNs: lateness that lasts must not bypass the once-a-second limit.
+		next_refresh_check_ns_ = EarlierRefreshRead(next_refresh_check_ns_, last_refresh_read_ns_);
 	}
 	bool new_slot = false;
 	const uint64_t frame_ns = frame_times_.onRefresh(refresh_ns, fps, hz, &new_slot);
@@ -1210,6 +1217,8 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 		r.present_count = presenter_->lastPresentCount();
 		r.pending = pending;
 		std::lock_guard<std::mutex> lock(records_mutex_);
+		if (records_.presents.empty())
+			first_record_count_ = r.present_count;
 		if (records_.presents.size() < kAdaptiveRecords)
 			records_.presents.push_back(r);
 	}

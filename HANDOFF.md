@@ -11,33 +11,38 @@ Frame Rate..., the program's own shader-based generator, repeat detection, compi
 catch-up backing off under graphics-card load. Design `docs/superpowers/specs/2026-11-15-adaptive-frame-generation-design.md`,
 plan `docs/superpowers/plans/2026-11-15-yavcu-plan-8-adaptive-frame-generation.md`. The unit, selftest, ui and frc checks pass
 on the test pattern (the last build's figures in the next paragraph) except the known lines; the live runs are the
-controller's (section "Live runs of plan 8"): under the owner's lower-delay rule the Adaptive run passed on the 60 Hz primary
-with a game that made 19.3 new frames a second (116.86 ms pickup to screen against Off's 46.74 ms, 158 frame times that held the
-picture in 2 minutes); nobody has looked at the moving picture the generator makes, nothing was heard with Adaptive (the sound
-probably leads the picture by 40 to 60 ms: Known limits), and Adaptive has not run on the 42 Hz screen. The final fix pass
-(parts A and B, 2026-11-16) restarts the timeline when the capture source's clock breaks, adds temporal prediction against
-periodic aliases, and brought HANDOFF and the design note up to date. Next: plan 9, Fixed x3 and x4.
+controller's (section "Live runs of plan 8"): the controller's final runs of 2026-11-16 (the build of 186f265, console on, a
+16-bit platform game with the character mostly standing) passed on both screens: on the 60 Hz primary a real rate of 21.0 fps
+shown at 60.0, 114.21 ms pickup to screen (limit 132.46; Off gave 46.74 ms), D 71.8 ms, 0 of 7204 screen intervals off one
+composition refresh, 153 frame times that held the picture since Adaptive started; on the owner's 42 Hz screen (composed at 60
+Hz) a real rate of 15.0 fps shown at 41.7 (the panel's rate), 128.85 ms (limit 135.33), D 72.2 ms, 0 of 7204 off. Both saved
+pictures were looked at: the game, clean. Nobody has looked at the moving picture the generator makes, and nothing was heard
+with Adaptive (the sound probably leads the picture by 40 to 60 ms: Known limits). The final fix pass (parts A, B and C,
+2026-11-16) restarts the timeline when the capture source's clock breaks, adds temporal prediction against periodic aliases,
+and brought HANDOFF and the design note up to date. Next: plan 9, Fixed x3 and x4.
 
-Plan 8's last full `.\build.bat` (the final fix pass, part B, 2026-11-16, log `.superpowers\sdd\final-fix-8-B-build.log` in an
-ignored folder): no compiler warning at /W4; 5 entries, 3 passed and 2 failed. `unit` passed (331 tests, 0 failures) and `frc`
-passed. `engine` FAILED on its sound-device line only ("the log has no failed sound device change and no audio monitor
-warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`). `selftest` PASSED (642 checks passed, 0
-failed, 110.4 s; the report is kept as `.superpowers\sdd\final-fix-8-B-selftest-final.txt`; its figures: the shaders compiled
-ahead in 5969 ms; both motion fields min 1.729 ms of 7 runs, limit 3; both fields and one frame min 2.066 ms, limit 4; the
-edge-dense scene min 2.428 ms, limit 8; one frame from fields already made min 0.967 ms, limit 1; the scenarios' D 55.5 ms
-(20 fps), 39.4 ms (30 fps); the hitch scenario: wait 103.1 ms against a regular 52.2 ms, D 60.4 ms before and after it, 3 frame
-times with a hitch, 2 held presents; the source opened again at the same size: real 20.0 fps, shown 60.0, D 55.4 ms, 149
-presents all made, 0 hitches). `ui` FAILED on one line only, "the frame tap skipped no frame during the check" (21 skipped, 32
-late; 428 checks passed, 1 failed, 155.1 s of its 240 s limit; the report is kept as
-`.superpowers\sdd\final-fix-8-B-ui-final-run1.txt`; the same line failed alone in the pass's two earlier builds, 22 and 23
-frames skipped, and in a rerun of the final build, 26 skipped and 32 late, also that line alone). The `ui` check does not run the live check's
-Adaptive lines (`JudgeAdaptive`), so those are judged only in the controller's live runs; the self-test judges the new screen
-interval count against the records' own. The self-test and `ui` take long (about 110 s and 155 s). Known results that are not
-plan 8's: the sound-device line; the frame-tap line (also on the commit before plan 8). Plan 8's own lines that can fail under
-load from other programs: the self-test's generator bench lines (judged on the minimum of 7 runs), "the frame generator's
-shaders were not ready within 10 s" and Adaptive starting within 10 s; the self-test's median-lag line (see "Catching up");
-and "one frame at t from fields already made" at 0.97 to 0.99 ms of 1 ms in the final fix pass's runs (cause not
-established). Rerun the self-test up to three times before looking further.
+Plan 8's last full `.\build.bat` (the final fix pass, part C, 2026-11-16, log `.superpowers\sdd\final-fix-8-C-build.log` in an
+ignored folder; this pass's build is the one the part C commit holds, on top of 186f265): no compiler warning at /W4; 5 entries,
+3 passed and 2 failed. `unit` passed (333 tests, 0 failures) and `frc` passed. `engine` FAILED on its sound-device line only
+("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to
+initialize: 8889000A`). `selftest` PASSED (647 checks passed, 0 failed, 115.1 s; the report is kept as
+`.superpowers\sdd\final-fix-8-C-selftest-1.txt`, and two more runs, `-2` and `-3`, passed as well; run 1's figures: the shaders
+compiled ahead in 7062 ms; both motion fields min 1.679 ms of 7 runs, limit 3; both fields and one frame min 2.126 ms, limit 4;
+the edge-dense scene min 2.471 ms, limit 8; one frame from fields already made min 0.530 ms (0.537 and 0.540 in runs 2 and 3),
+limit 1; the scenarios' D 55.5 ms (20 fps), 39.0 ms (30 fps); the hitch scenario: wait 105.4 ms against a regular 53.6 ms, D
+62.5 ms before it and up to 62.6 ms after, 3 frame times with a hitch, 2 held presents; the source opened again at the same
+size: real 20.0 fps, shown 60.0, D 55.5 ms, 150 presents all made, 0 hitches; the stage's screen interval count equals the
+records' own in all four scenarios in all three runs: 177 or 178, 147, 147, 147). `ui` FAILED on one line only, "the message fits
+the room the five permanent fields leave, and the capture field gives way to it" (428 checks passed, 1 failed, 283 s for the
+whole ctest run; the check's window opened on the 800x600 primary: that line needs the window on the larger screen, a limit
+of plan 5's status bar, not plan 8's; this time the frame-tap line passed, 0 skipped, 0 late; the report is kept as
+`.superpowers\sdd\final-fix-8-C-ui.txt`). The `ui` check does not run the live check's Adaptive lines (`JudgeAdaptive`), so
+those are judged only in the controller's live runs. The self-test and `ui` take long (about 115 s and 155 s). Known results
+that are not plan 8's: the sound-device line; the frame-tap line (also on the commit before plan 8; it failed in part B's runs
+and passed in this one); "fits the room" whenever the check window opens on the 800x600 primary. Plan 8's own lines that can
+fail under load from other programs: the self-test's generator bench lines (judged on the minimum of 7 runs), "the frame
+generator's shaders were not ready within 10 s" and Adaptive starting within 10 s; the self-test's median-lag line (see
+"Catching up"). Rerun the self-test up to three times before looking further.
 
 Merged `master`, 2026-11-15 (2c607b6, full `.\build.bat`, log `.superpowers\sdd\plan-7-merged-master-build.log` in an
 ignored folder): `unit` (265 tests) and `frc` pass; `engine` fails on its sound-device line; `ui` fails on the
@@ -1187,7 +1192,7 @@ How frames are returned:
   of generator for x2, HDR. Limits of what is built:
   - What ran on the capture card: the controller's live runs (2026-11-16, Display 1, the 60 Hz primary, one 16-bit platform
     game; "Live runs of plan 8"). No person has judged how the generator's pictures look (the bench's checks are numeric, on a
-    bar, a pan, boxes, grain, tiles and a pixel-art scene). Adaptive has never run on the owner's 42 Hz screen. No pacing trace
+    bar, a pan, boxes, grain, tiles and a pixel-art scene). Adaptive ran once on the owner's 42 Hz screen (the final runs). No pacing trace
     was taken with Adaptive (the live check keeps none: 0 records), so neither D over time nor the length of the holds was
     measured live.
   - The repeat threshold (2 levels of 255) is kept: on the owner's console and card the repeats were byte-identical (largest
@@ -1244,15 +1249,18 @@ How frames are returned:
     matched). Motion beyond about 71 pixels per pair of frames at the captured size is not found.
   - The generator's real cost: the bench's scene dense with motion edges (a square of 12 to 16 px with its own vector in every 32
     by 32 cell, 11630 of 32400 blocks straddling two motions) costs a minimum of about 2.4 to 2.5 ms of the 8 ms limit for both
-    fields and a frame at 1080p (2.401 / 2.784 / 4.167 ms min / median / max in the bench run, 2.538 / 3.179 / 4.497 in the final
-    self-test); the old shader measured 2.470 / 2.864 / 4.366 there, so the pass's change to `cs_layers` gained no clear time on
+    fields and a frame at 1080p (2.401 / 2.784 / 4.167 ms min / median / max in part A's bench run, 2.538 / 3.179 / 4.497 in part A's final
+    self-test; 2.428 ms min in part B's final one); the old shader measured 2.470 / 2.864 / 4.366 there, so the pass's change to `cs_layers` gained no clear time on
     that scene. On the stage (1280x720) the frames that compute their pair's fields cost a median of about 2.7 ms and at most
     2.9 to 3.5 ms (4.1 and 4.7 ms in a run under more load) against a mean of 1.2 to 1.6 ms over all made frames: review A's
     inference that the real cost is about twice the bench's holds, and the mean hides it. The stage's and the live check's lines
-    print these new-pair frame times since the final fix pass (printed, not judged); live: the `adaptive:` line's second line.
-  - The self-test line "one frame at t from fields already made" (limit 1 ms) ran at 0.955 to 0.991 ms in the final fix pass's
-    runs (0.977 to 0.980 on the old shader; earlier 0.45 to 0.63 ms); the warp and splat are untouched by that pass and the
-    cause is not established. It is a known risk of a failing self-test line (rerun it; do not loosen the limit).
+    print these new-pair frame times since the final fix pass (printed, not judged); live: the `adaptive:` line's second line, which
+    in the controller's final runs read a median of 4.327 ms and at most 4.757 ms (60 Hz screen), 4.321 and 4.593 ms (42 Hz
+    screen): 2 to 3 times the bench's fields plus one frame, and under the 8 ms limit.
+  - The self-test line "one frame at t from fields already made" (limit 1 ms) ran at 0.955 to 0.991 ms in part A's runs (earlier
+    0.45 to 0.63 ms): the card was idle before it and clocked down. Since part A2 the card is first given eight pairs with their
+    fields (about 20 ms of the generator's work) and the line reads 0.52 to 0.58 ms (six runs of A2 and C: 0.517 to 0.580, 0.530,
+    0.537, 0.540). It stays a known risk of a failing self-test line on a loaded card (rerun it; do not loosen the limit).
   - One noise figure for the whole frame (bars with weaker noise pull it down); the noise figure may run high on a mostly flat
     clean picture moving by a fraction other than a half (unmeasured); a 2-pixel band at a moving object's edges is not
     measured by the bench.
@@ -1261,8 +1269,8 @@ How frames are returned:
     arrival minus the capture time moves more than 2 s from the offset in use (`AdaptiveTimeline::onPicture` returns true; the
     stage clears its own state). Before it, Adaptive stayed stuck on the oldest kept frame, 16 new frames late. Tested in the
     unit tests and the self-test's scenario "a 20 fps game after the source was opened again at the same size": the run
-    without the restart showed 0 frames made, 151 real, 151 hitches; with it, real 20.0 fps, shown 60.0, D 55.8 ms (mean 59.1),
-    150 presents, 145 made, 5 real, 0 held, 0 hitches. The live confirmation (changing the capture rate at the same size with
+    without the restart showed 0 frames made, 151 real, 151 hitches; with it, in part A's run, real 20.0 fps, shown 60.0, D 55.8 ms (mean 59.1),
+    150 presents, 145 made, 5 real, 0 held, 0 hitches (part B's final run: D 55.4 ms, 149 presents, all made, 0 hitches). The live confirmation (changing the capture rate at the same size with
     Adaptive on) was not made.
   - If frame times stop for a long time (a window with no frame-latency signal: minimised, the display asleep) the next
     decision's shrink of D used an unclamped gap and overflowed 64 bits for a gap above about 922 s; the gap is clamped to a minute
@@ -1518,9 +1526,9 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     to ..."). Then Alt+D, G, D chooses Adaptive: the status bar shows "Frame generation adaptive, target 60 fps" (the
     monitor's rate; the message lasts 3 seconds and the first notice box is open during them, so choose Off and then Adaptive
     again to read it); the first time a box titled "Adaptive frame generation" says once that it adds delay (Enter closes it;
-    if this is the first frame generation at all, the box about VSync comes first). The Frame gen field then reads "Frame gen:
-    starting", and "Frame gen: adaptive" once the generator runs. Generation starts about 7 seconds
-    later; until then the status bar's Frame gen field reads "Frame gen: starting" and the Gen figure "Gen off". Turn the advanced status bar on (Alt+V, A, only if View > Advanced
+    if this is the first frame generation at all, the box about VSync comes first). Generation starts about 7 seconds
+    later: until then the status bar's Frame gen field reads "Frame gen: starting" and the Gen figure "Gen off", and
+    "Frame gen: adaptive" once the generator runs. Turn the advanced status bar on (Alt+V, A, only if View > Advanced
     Status Bar is not ticked yet) and press NVDA+End: report the Gen figure (for example "Gen 20 to 60 fps 1.2 ms": the
     game's real rate, the rate shown, the generator's time), the Audio figure and To screen. Whether the motion looks smooth,
     and whether anything smears or ghosts, needs sight, or a sighted helper. Nobody has judged how the generator's pictures
@@ -1539,12 +1547,13 @@ with NVDA+End: the Filter figure names the filter in use and its time).
 44. Lip sync with Adaptive: judge it while the game moves, with speech in the game (during a pause of the game the picture is
     held and the sound leads it by the hold's length, briefly: that is expected, see Known limits). The sound probably leads the
     picture by about 40 to 60 ms with Adaptive, because libobs's audio monitor applies the program's sync offset only beyond a
-    75 ms band (Known limits, "The sound with Adaptive"). Say whether sound and picture fit. Then sweep Audio > Sync Offset...
+    75 ms band (Known limits, "The sound with Adaptive"). Say whether sound and picture fit. Then sweep Audio > Sync Offset... (read the value it has now first and keep it)
     (Alt+A, S; the dialog's field takes -1000 to 1000 ms in steps of 5): try +40, then +60, then +80 ms (set it, close the
     dialog, play for about 10 seconds each) and report the value at which the lip sync is right, whether it changes while
     the game runs (D moves, and with it the automatic part: read the Audio figure with NVDA+End each time and report it), and
-    whether a click, a gap or a drift in the sound is heard when D changes. Put the offset back to 0 afterwards if you do not
-    want to keep it.
+    whether a click, a gap or a drift in the sound is heard when D changes. Put the offset back to the value you read at the start
+    afterwards. The Audio figure is on the advanced status bar: turn it on first (Alt+V, A, if
+    View > Advanced Status Bar is not ticked yet) before reading it.
 45. A still picture or a menu with Adaptive: the Gen figure is expected to read "Gen --" (no new frames) or a real rate below
     10 (no frame is made below 10 new frames a second); when the game moves again it reads the real rate again. Report what
     it reads in both states.
@@ -1602,8 +1611,8 @@ everywhere in this file: it covers the seven runs with generation, 52.12 to 62.8
   running on this PC); the late copies, the content and the generator time all differ, and which of them matters, if any,
   is not known. What the catch-up does in that state is described under Known limits, "Frame generation with late
   frame tap copies": one in-between frame left out about every second with no lasting gain, the self-check does not
-  catch it, the delay is 52 to 63 ms instead of about 46. To be fixed and measured again in the next frame generation
-  plan.
+  catch it, the delay is 52 to 63 ms instead of about 46. Plan 8 made the catch-up back off when its skips repeat and the controller
+  measured it again (54.4 and 54.8 ms, 44 and 92 frames left out in 2 minutes: "Live runs of plan 8" and Known limits).
 - (d) None of the filters that only enlarge could be measured through the live check: the live check's window and,
   as the reports record them, both of the owner's screens are smaller than a 1080p capture (see Known limits, "Scaling
   (plan 7)"), so in "Fit the window" Anime4K and xBR fell back to Lanczos in every live run (the others were not run
@@ -1644,8 +1653,9 @@ From PowerShell in the repository folder:
 and the x2 run once more while the self-test runs twice in another PowerShell window (`scripts\run-check.ps1 -Mode
 selftest`), as plan 6's run "with three self-tests running beside it" did, for the catch-up under load (report
 `build\plan8\live-always-30-load.txt`). The Adaptive run was made again after the owner's decision of 2026-11-16 (the lower
-delay), with the second command above and `-Report build\plan8\live-adaptive-60-p90.txt`. Adaptive has never run on the
-owner's 42 Hz screen; to run it there (the one run still open):
+delay), with the second command above and `-Report build\plan8\live-adaptive-60-p90.txt`. The final runs, after the final fix pass (the
+build of 186f265), were the Adaptive run on the primary (`-Report build\plan8\live-adaptive-60-final.txt`) and the first
+Adaptive run on the owner's 42 Hz screen:
 
     scripts\run-check.ps1 -Mode live -Seconds 120 -Device GC573 -Fps 60 -FrameGen adaptive -Display 2 -Report build\plan8\live-adaptive-60-d2.txt
 
@@ -1696,6 +1706,22 @@ wait); the p90 run is under the owner's rule.
   more. That is a comparison of two runs, not of one game moment: the game made 28.4 new frames a second in the old run and
   19.3 in this one, and D follows the waits between them. There are more holds than under the old rule (158 hitched frame
   times in the run against 109), as the owner's choice of a lower delay implies (Known limits, "What the lower delay costs").
+- `live-adaptive-60-final.txt` (Display 1, the 60 Hz primary, 1080p60, Adaptive, default target, 120 s; the final fix pass's
+  build, 186f265; the same game, the character mostly standing; the saved picture is the game's, clean): PASS; Adaptive
+  started 5.0 s after the warm-up; the game's real rate 21.0 fps, shown 60.0; D 71.8 ms at the end (mean 77.5 ms); generator
+  1.971 ms per made frame (mean); the frames that computed their pair's fields (the line the final fix pass added; the last 64
+  of 2061, printed): median 4.327 ms, at most 4.757 ms; 153 frame times with a hitch since Adaptive started; screen interval
+  16.66 ms, jitter 0.02 ms, 0 of 7204 intervals off one composition refresh (the first live run of the whole-period count);
+  pickup to screen 114.21 ms against a limit of 132.46 ms.
+- `live-adaptive-60-d2.txt` (Display 2, the RTK UHD, a 42 Hz panel composed at 60 Hz, 1080p60, Adaptive, default target, 120 s;
+  the first Adaptive run on that screen; the saved picture is the game's, clean): PASS; Adaptive started 4.9 s after the
+  warm-up; real rate 15.0 fps, shown 41.7 fps (the panel's rate, as intended: the target follows the panel); D 72.2 ms at the
+  end (mean 80.3 ms); generator 2.236 ms per made frame (mean); new-pair frame times median 4.321 ms, at most 4.593 ms; 99 frame
+  times with a hitch since Adaptive started; screen interval 16.66 ms (the composition's, not the panel's 23.8 ms), 0 of 7204
+  off; pickup to screen 128.85 ms against a limit of 135.33 ms.
+- The new-pair frame times (about 4.3 to 4.8 ms, in both runs) confirm the final review's estimate that a new pair costs 2 to 3
+  times the bench's "fields plus one frame" (2.4 to 2.8 ms): they are well over the 2 ms mean over all made frames, and stay
+  under the 8 ms per made frame the live check judges.
 - `live-adaptive-40.txt` (Adaptive, target 40, 60 s, the old rule): PASS; real rate 25.9 fps, shown 33.1 fps against the
   target of 40; D 79.6 ms (mean 95.1 ms); generator 2.882 ms; 25 frame times with a hitch; pickup to screen 142.90 ms. The
   33.1 is most likely a snapshot (the final review's reading, not a measurement): the line prints the presents of a new

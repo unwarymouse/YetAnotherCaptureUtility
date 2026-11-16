@@ -493,19 +493,23 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					     .arg(after.generation_skips_repeated - before.generation_skips_repeated));
 				{
 					// The compositor's side: from a real present's end to the screen, 2 refreshes normally, 3 when
-					// it holds a frame more (measured with the console on, 2026-11-15).
+					// it holds a frame more (measured with the console on, 2026-11-15). Counted in the periods of the
+					// desktop's composition, as the catch-up's display rule does (the screen times are DXGI's frame
+					// statistics, which run on the composition's clock; a 42 Hz panel composed at 60 Hz has 16.67 ms ones).
 					const PaceSummary pace = SummarizePace(pace_trace);
-					const double leg_limit_ms = monitor_hz > 0.0 ? 2.5 * 1000.0 / monitor_hz : 0.0;
+					const double composition_hz = CompositionRefreshHz();
+					const double leg_hz = composition_hz > 0.0 ? composition_hz : monitor_hz;
+					const double leg_limit_ms = leg_hz > 0.0 ? 2.5 * 1000.0 / leg_hz : 0.0;
 					const double leg_ms = (double)pace.two.present_to_display_median_ns / 1e6;
 					if (pace.two.with_display >= 30) {
 						Line(QStringLiteral("present end to screen: the median of %1 real presents is %2 ms; below 2.5 "
-								    "monitor refreshes (%3 ms)")
+								    "refreshes of the desktop's composition (%3 ms)")
 							     .arg(pace.two.with_display)
 							     .arg(leg_ms, 0, 'f', 2)
 							     .arg(leg_limit_ms, 0, 'f', 2));
 						Check(leg_ms < leg_limit_ms,
 						      "with frame generation the median time from a real present's end to the screen is "
-						      "below 2.5 monitor refreshes (the compositor holds no extra frame)");
+						      "below 2.5 refreshes of the desktop's composition (the compositor holds no extra frame)");
 					} else {
 						Line(QStringLiteral("present end to screen is not judged: fewer than 30 real presents have a "
 								    "screen time"));

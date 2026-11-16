@@ -92,7 +92,10 @@ and 42 Hz; the capture card GC573, used at 1080p30 so far and able to deliver 60
   high, and each rise freezes the picture for the size of the rise; (c) after a hold the picture jumps forward by the held
   length, a visible jump and not only a stall; (d) none of it was measured live (no pacing trace with Adaptive). In the first
   live run under this rule (a game of about 19 new frames a second) Adaptive added about 70 ms over Off (116.86 against 46.74
-  ms), with 158 frame times that held the picture in 2 minutes. Separately, the sound with Adaptive probably leads the picture
+  ms), with 158 frame times that held the picture since Adaptive started. The final runs of the pass (2026-11-16, the build of
+  186f265) passed on both screens: 114.21 ms on the 60 Hz primary (real 21.0 fps, shown 60.0) and 128.85 ms on the 42 Hz screen
+  composed at 60 Hz (real 15.0 fps, shown 41.7, the panel's rate), with new pairs costing about 4.3 to 4.8 ms of the 8 ms.
+  Separately, the sound with Adaptive probably leads the picture
   by about 40 to 60 ms, because libobs's audio monitor applies the program's sync offset only beyond a 75 ms band (HANDOFF,
   Known limits); not measured.
   *Final fix pass, 2026-11-16:* the timeline restarts when the capture source's clock breaks (a source opened again at the

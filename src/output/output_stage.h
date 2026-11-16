@@ -210,7 +210,7 @@ private:
 	void updateRefreshPeriod();
 	// The period of the desktop's composition, the clock of the presents and of DXGI's frame statistics (the panel's period when
 	// the composition's is not known; 0: neither is): Adaptive's refresh grid and the catch-up's display rule. Output thread.
-	uint64_t gridPeriodNs() const { return composition_period_ns_ ? composition_period_ns_ : refresh_period_ns_; }
+	uint64_t gridPeriodNs() const { return GridPeriodNs(composition_period_ns_, refresh_period_ns_); }
 	// Output thread, only while display timing is on: the pacing trace (see paceTrace). The newest record is
 	// the one of the source frame being presented.
 	void tracePush(const PaceRecord &record);
@@ -297,6 +297,7 @@ private:
 	std::atomic<bool> adaptive_recording_{false};
 	mutable std::mutex records_mutex_;
 	AdaptiveRecords records_; // under records_mutex_
+	uint32_t first_record_count_ = 0; // the present count of the first recorded present (0: none yet); records_mutex_
 	uint32_t last_screen_count_ = 0;  // the present count of the newest screen time seen while recording (0: none); records_mutex_
 	uint64_t last_screen_ns_ = 0;     // and its time
 	// Output thread: the presenter's count and the pickup time of the last real frames presented, to find
@@ -321,6 +322,7 @@ private:
 	// audio delay of x2; the grid's when the composition period is not known. Output thread.
 	uint64_t refresh_period_ns_ = 0;
 	uint64_t composition_period_ns_ = 0;  // the desktop's composition period (0: not known), Adaptive's refresh grid; output thread
+	uint64_t last_refresh_read_ns_ = 0;   // output thread: when the periods were read last (the floor of an early re-read)
 	uint64_t next_refresh_check_ns_ = 0;  // output thread: 0 asks again at once (after a rebuild or resize)
 	void resetCatchUp();   // output thread: catch_up_.reset(), figures passed on
 	void publishCatchUp(bool force = false); // output thread: passes the catch-up's skips that did not hold and limits to the statistics

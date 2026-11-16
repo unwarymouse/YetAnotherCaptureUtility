@@ -90,6 +90,16 @@ uint64_t RefreshTime(uint64_t wake_ns, uint64_t last_refresh_ns, uint64_t period
 	return on_grid + std::min<uint64_t>(remainder, kRefreshSlewNs);
 }
 
+uint64_t GridPeriodNs(uint64_t composition_period_ns, uint64_t panel_period_ns)
+{
+	return composition_period_ns ? composition_period_ns : panel_period_ns;
+}
+
+uint64_t EarlierRefreshRead(uint64_t next_read_ns, uint64_t last_read_ns)
+{
+	return std::min(next_read_ns, last_read_ns + kMinRefreshReReadNs);
+}
+
 void TargetFrameTimes::reset()
 {
 	*this = TargetFrameTimes();

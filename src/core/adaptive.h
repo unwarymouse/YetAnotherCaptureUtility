@@ -65,6 +65,18 @@ constexpr uint64_t kRefreshEarlyNs = 1'000'000;
 constexpr uint64_t kRefreshReanchorNs = 4'000'000;
 uint64_t RefreshTime(uint64_t wake_ns, uint64_t last_refresh_ns, uint64_t period_ns);
 
+// The period Adaptive's refresh grid and the catch-up's display rule count in: the desktop's composition period (the clock of the
+// presents and of DXGI's frame statistics), the panel's when that is not known, 0 when neither is. A 42 Hz panel composed at
+// 60 Hz gives the composition's.
+uint64_t GridPeriodNs(uint64_t composition_period_ns, uint64_t panel_period_ns);
+
+// The output thread reads the display's periods at most once a second; two late wakes in a row ask for the next read at once,
+// but never sooner than kMinRefreshReReadNs after the last read (lateness that lasts must not bypass the limit at every second
+// present). EarlierRefreshRead gives the time of the next read after such a request: next_read_ns brought forward to the floor,
+// or left as it is when it is due earlier (0: asked for already).
+constexpr uint64_t kMinRefreshReReadNs = 250'000'000;
+uint64_t EarlierRefreshRead(uint64_t next_read_ns, uint64_t last_read_ns);
+
 // The frame times of a target. The output thread calls onRefresh once per monitor refresh (when the swap chain can take a
 // frame) with the time it woke for it. With a target at the monitor's rate (within 0.5 %), or no known rate, every
 // refresh is a frame time of its own: the wake time. Below it the frame times lie on a grid of 1 / effective_fps seconds

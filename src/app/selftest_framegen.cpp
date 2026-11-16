@@ -1692,10 +1692,10 @@ void CheckFrameTiming(GenBench &bench, const Scenes &s)
 	      "frames made with the generator's timing off give no time, while it is off nor once it is on again");
 	// One frame from reused fields: the fields are not computed, so this is the warp and the two splats at t. The set is only
 	// about 4 ms of light work, and the checks before it leave the card idle (and its clock down) for about 140 ms, so the card
-	// is first given about 20 ms of the generator's work (pairs with their fields, back to back; the last pair is key 7's, so
-	// that the timed frames reuse its fields).
-	for (int i = 0; i < 6; ++i)
-		made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), i == 5 ? 7 : 0, 0.5f) && made;
+	// is first given about 20 ms of the generator's work: eight pairs with their fields, back to back, each about 2.1 to 2.6 ms (this
+	// bench's fields plus one frame, minimum and median); the last pair is key 7's, so that the timed frames reuse its fields.
+	for (int i = 0; i < 8; ++i)
+		made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), i == 7 ? 7 : 0, 0.5f) && made;
 	const GenBench::Timing frame = bench.timedRuns([&] { gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 7, 0.5f); }, 1.0);
 	std::snprintf(line, sizeof(line), "generator bench, one frame at t from fields already made: min %.3f ms (median %.3f, max "
 		      "%.3f of %zu) on the graphics card (the limit is 1 ms, judged on the minimum)", frame.min, frame.median, frame.max,
@@ -2496,14 +2496,12 @@ void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigur
 		      (unsigned long long)a.screen_pairs, (unsigned long long)a.screen_off, a.worst_screen_ms);
 	Line(line);
 	// The live check counts the screen intervals as the screen times arrive (OutputStage::AdaptiveRecords::screen_interval_ms),
-	// over the whole period; here the records' own pairs are counted too. The stage counts the screen times of the presents
-	// that were in flight when the recording started as well (about 3 refreshes of them: it was 3 more in each scenario of the
-	// first run), and the records' pairs miss the screen times that had not arrived when they were read, so the two agree
-	// within a few.
+	// over the whole period, from the first recorded present on; here the records' own pairs are counted too. The two are the
+	// same intervals, so the two counts are equal (a screen time is put in both under one lock).
 	std::snprintf(line, sizeof(line), "Adaptive, %s: the stage counted %llu screen intervals as the screen times arrived, the "
-		      "records' presents give %llu (within 5 of each other)", name, (unsigned long long)a.screen_counted,
+		      "records' presents give %llu (equal)", name, (unsigned long long)a.screen_counted,
 		      (unsigned long long)a.screen_pairs);
-	Check(sized && a.screen_pairs >= 30 && a.screen_counted + 5 >= a.screen_pairs && a.screen_counted <= a.screen_pairs + 5, line);
+	Check(sized && a.screen_pairs >= 30 && a.screen_counted == a.screen_pairs, line);
 	std::snprintf(line, sizeof(line), "Adaptive, %s: the presents' frame times are the refreshes' own (each interval within 0.5 "
 		      "ms of a whole number of refreshes, one unless the swap chain signalled a refresh late)", name);
 	Check(sized && refresh_ms > 0.0 && a.frame_pairs >= 30 && a.worst_frame_ms <= 0.5, line);
