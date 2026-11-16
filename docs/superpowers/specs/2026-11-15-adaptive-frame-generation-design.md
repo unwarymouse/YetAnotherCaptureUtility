@@ -20,7 +20,8 @@ and 42 Hz; the capture card GC573, used at 1080p30 so far and able to deliver 60
   choices, "Monitor's refresh rate" (the default) and "Custom", and a number field "Frames per second" from 30 to 240,
   enabled only with Custom. Labels with mnemonics, accessible names that contain the visible labels, tab order in
   visual order, Enter accepts, Esc cancels, both themes, as the existing dialogs.
-- Status bar messages: choosing Adaptive shows "Frame generation adaptive, target 60 fps" (the target in use); the
+- Status bar messages: choosing Adaptive shows "Frame generation adaptive, target 60 fps" (the target chosen: a custom value above a slower
+  monitor's rate is held to that rate by the output, and only the Gen figure shows the rate in use); the
   dialog shows "Target frame rate: monitor's refresh rate (60 fps)" or "Target frame rate: 72 fps".
 - The first time Adaptive is turned on, a message box says once: "Adaptive frame generation adds delay: about one of
   the game's frames. It works best when the capture runs at the console's own rate, usually 60 fps (File > Capture
@@ -82,7 +83,23 @@ and 42 Hz; the capture card GC573, used at 1080p30 so far and able to deliver 60
   cap left out as a stall. D still grows at once when that percentile rises and shrinks slowly. A wait longer than D is
   not covered: the newest real picture is held until the late frame arrives (a short stutter, mostly in idle or slow
   scenes), the shown moment never goes back, and the timeline then goes on from where the moment is. The text above is
-  kept as it was written.
+  kept as it was written, except two sentences that no longer hold: "A hitch ... D grows" (the next bullet) and the Checks
+  line "a hitch holds the last picture and D grows". A hitch now holds the last picture and the moment never goes back, and
+  D stays within the regular wait's range; one hitch does not raise it to cover itself.
+  *What the lower delay costs, recorded 2026-11-16 (Task 10's review and the final review):* (a) the sound runs ahead of the
+  picture during a hold, by the hold's length, because the audio delay follows D and not the held picture; (b) D ratchets near
+  the 90 % edge: it grows at once and shrinks by at most 10 ms a second, so a game with about one long wait in ten keeps D
+  high, and each rise freezes the picture for the size of the rise; (c) after a hold the picture jumps forward by the held
+  length, a visible jump and not only a stall; (d) none of it was measured live (no pacing trace with Adaptive). In the first
+  live run under this rule (a game of about 19 new frames a second) Adaptive added about 70 ms over Off (116.86 against 46.74
+  ms), with 158 frame times that held the picture in 2 minutes. Separately, the sound with Adaptive probably leads the picture
+  by about 40 to 60 ms, because libobs's audio monitor applies the program's sync offset only beyond a 75 ms band (HANDOFF,
+  Known limits); not measured.
+  *Final fix pass, 2026-11-16:* the timeline restarts when the capture source's clock breaks (a source opened again at the
+  same size starts its times from 0 again): a capture time more than 1 ms before the newest, or an arrival minus capture
+  time more than 2 s from the offset in use. The catch-up's display rule (x2) judges its legs against 2.5 periods of the
+  desktop's composition, the clock of DXGI's frame statistics. The generator's motion search starts from the previous pair's
+  vector for the block (temporal prediction), so a periodic scroll that speeds up no longer settles on an alias.
 - **A hitch** (a new frame later than D allows): the last picture is shown again and D grows. Nothing is drawn beyond
   the newest real frame.
 - **The target**: frames are made for every 1/target of a second and each is shown at the next monitor refresh
@@ -103,7 +120,8 @@ and 42 Hz; the capture card GC573, used at 1080p30 so far and able to deliver 60
 - **x2's catch-up under graphics-card load** (found 2026-11-15, plan 7's live runs and lag comparison, on `master`
   before plan 7 too): plan 6's rule leaves an in-between frame out about once a second with no lasting gain while
   other work loads the graphics card, and its self-check says "held". The self-check judges over a longer stretch and
-  the rule backs off when its leave-outs repeat every second; the delay is measured again under load.
+  the rule backs off when its leave-outs repeat every second; the delay under load was measured again on 2026-11-16 (54.83 ms
+  with two self-tests beside the live run; plan 6's quiet-card figure of about 46 ms did not come back).
 - **Compile ahead for the scaling filters**: a chosen scaling filter's shaders are compiled when it is chosen (and
   again after the output is rebuilt), through the same helper, not inside a present. This ends the first-use stall
   measured in plan 7 (about 14 frames, about 470 ms, for NVIDIA Image Scaling; about 100 ms for Anime4K).

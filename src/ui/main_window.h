@@ -90,8 +90,9 @@ public:
 	// off with the advanced status bar, like the scaling timing.
 	void setGeneratorTimingForCheck(bool on);
 	// Checks: the output stage's record of Adaptive's presents (OutputStage::setAdaptiveRecording, at most its first 4096
-	// presents since it was turned on), and from it the intervals between the screen times of two successive presents: how many
-	// there are and how many are more than 0.5 ms from one refresh of refresh_ms (a refresh shown twice or missed).
+	// presents since it was turned on), and the intervals between the screen times of two successive presents, counted as they
+	// arrive over the whole period since it was turned on: how many there are and how many are more than 0.5 ms from one
+	// refresh of refresh_ms (a refresh shown twice or missed).
 	void setAdaptiveRecordingForCheck(bool on);
 	void adaptiveScreenIntervalsForCheck(double refresh_ms, uint64_t *intervals, uint64_t *off_refresh) const;
 	// Checks: why the repeat figures could not be made (OutputStage::repeatError); empty when they could.
@@ -260,7 +261,8 @@ private:
 	// Tells the owner once that the settings could not be saved (a message box); posted and waiting like the one above,
 	// except while the window closes (then it opens at once, unless another box is open).
 	void showSaveFailureNoticeOnce();
-	// The two older boxes (frame generation and VSync; settings not saved): one call is posted behind the code that wanted
+	// The older notices (the frame generation and VSync box, and the settings-not-saved box; the Adaptive notice has its own call
+	// above): one call is posted behind the code that wanted
 	// the box, and the poll posts it again while a box is still waiting for a moment when none may open.
 	void queueOlderNotices();
 	void showOlderNotice();

@@ -677,11 +677,42 @@ TEST(catch_up_the_longer_look_keeps_seeing_repeats_while_the_interval_doubles)
 			last_skip_ns = at;
 		}
 	}
+	// The 40 s run has a margin of 5 s before the first release: the last skip is at 15.18 s (the printed line), the back-off is
+	// released 30 s after the last skip (kReleaseNs), at 45.18 s, so the interval of 16 s and the limit of 12 ms checked below
+	// are still the climbed ones at 40 s. A run past 45 s sees the release and the cycle that follows (the 100 s test below).
 	std::printf("    the pattern at 11 ms: %d skips in 40 s, the last at %.2f s, %llu repeats, interval %.0f s, limit %.0f ms\n",
 		    skips, (double)(last_skip_ns - start) / 1e9, (unsigned long long)r.catch_up.repeatedSkips(),
 		    (double)r.catch_up.intervalNs() / 1e9, (double)r.catch_up.limitNs() / 1e6);
 	CHECK(skips >= 5);
 	CHECK(r.catch_up.repeatedSkips() >= 4u);
+	CHECK_EQ(r.catch_up.intervalNs(), 16 * kSecond);
+	CHECK_EQ(r.catch_up.limitNs(), 12 * kMs);
+}
+
+TEST(catch_up_a_steady_11_ms_lag_over_100_s_leaves_few_frames_out_and_ends_at_16_s_and_12_ms)
+{
+	// The cycle under a lag that stays at 11 ms (a skip helps for one frame): the back-off climbs to 16 s and 12 ms (5 skips by
+	// 15.18 s, as the 40 s test above), the release steps 30 s after the last skip bring it down and the lags climb it again.
+	// Measured (the printed line): 9 skips in 100 s, the last at 91.48 s, 6 repeats, and it ends at 16 s and 12 ms.
+	Run r;
+	bool just_skipped = false;
+	int skips = 0;
+	uint64_t last_skip_ns = 0;
+	const uint64_t start = r.now;
+	while (r.now < start + 100 * kSecond) {
+		const uint64_t at = r.now;
+		const bool skip = r.frame(just_skipped ? 2 * kMs : 11 * kMs);
+		just_skipped = skip;
+		if (skip) {
+			++skips;
+			last_skip_ns = at;
+		}
+	}
+	std::printf("    the pattern at 11 ms: %d skips in 100 s, the last at %.2f s, %llu repeats, interval %.0f s, limit %.0f ms\n",
+		    skips, (double)(last_skip_ns - start) / 1e9, (unsigned long long)r.catch_up.repeatedSkips(),
+		    (double)r.catch_up.intervalNs() / 1e9, (double)r.catch_up.limitNs() / 1e6);
+	CHECK(skips >= 5);
+	CHECK(skips <= 12);
 	CHECK_EQ(r.catch_up.intervalNs(), 16 * kSecond);
 	CHECK_EQ(r.catch_up.limitNs(), 12 * kMs);
 }

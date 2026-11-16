@@ -66,7 +66,7 @@ QString RepeatFiguresLine(const StatsSnapshot &s)
 		.arg(kRepeatThresholdLevels, 0, 'f', 1);
 }
 
-// The live check's Adaptive lines (plan 8). Judged: one frame shown per monitor refresh; no frame dropped by the output; the
+// The live check's Adaptive lines (plan 8). Judged: one frame shown per refresh of the desktop's composition; no frame dropped by the output; the
 // added delay at most D plus one refresh, judged against Off's path (a real frame on the screen 1 to 2 refreshes plus 1 ms
 // after its pickup): the mean pickup to screen (the pickup of the moment each present shows) at most the mean D plus 3
 // refreshes plus 5 ms, the 5 ms for the time from the pickup to the output thread and the generator's own. Starting limits:
@@ -75,7 +75,8 @@ QString RepeatFiguresLine(const StatsSnapshot &s)
 // grid follows it and the screen times come from the swap chain's frame statistics, which count in it. It is the panel's
 // rate (MonitorRefreshHz, which the target is held to) only where the two agree (a 60 Hz panel on a desktop composed at 60 Hz);
 // on a slower panel (42 Hz here) the panel's rate would be the wrong clock. Both are printed. intervals and off_refresh are
-// the screen intervals of the first presents of the period (MainWindow::adaptiveScreenIntervalsForCheck).
+// the screen intervals between successive presents over the whole period (counted as the screen times arrive,
+// MainWindow::adaptiveScreenIntervalsForCheck).
 void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, double panel_hz, quint64 stage_dropped,
 		   int target_fps, uint64_t intervals, uint64_t off_refresh)
 {
@@ -84,8 +85,8 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 	const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
 	const quint64 made = after.generated - before.generated;
 	Line(QStringLiteral("adaptive: target %1, the game's real rate %2 fps, shown %3 fps, D %4 ms (mean %5 ms over the period), "
-			    "generator %6 ms per made frame (%7 measured), %8 frames made in the period, %9 frame times with a hitch, "
-			    "%10 repeats and %11 new frames since Adaptive started; monitor %12 Hz (MonitorRefreshHz), desktop composed "
+			    "generator %6 ms per made frame (%7 measured), %8 frames made in the period, %9 frame times with a hitch since Adaptive "
+			    "started, %10 repeats and %11 new frames since Adaptive started; monitor %12 Hz (MonitorRefreshHz), desktop composed "
 			    "at %13 Hz (CompositionRefreshHz)")
 		     .arg(target_fps > 0 ? QStringLiteral("%1 fps").arg(target_fps) : QStringLiteral("the monitor's refresh rate"))
 		     .arg(after.adaptive_real_fps, 0, 'f', 1)
@@ -110,28 +111,29 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 		     .arg(after.generator_new_pair_timed));
 	Check(refresh_ms > 0.0 && after.displayed > 0 && std::abs(after.display_interval_ms - refresh_ms) <= 0.5 &&
 		      after.display_missed * 100 <= after.displayed,
-	      QStringLiteral("with Adaptive one frame is shown per monitor refresh (the mean interval on the screen %1 ms, within "
+	      QStringLiteral("with Adaptive one frame is shown per refresh of the desktop's composition (the mean interval on the screen %1 ms, within "
 			     "0.5 ms of %2 ms; at least 99 % of the presents seen: %3 of %4 missed)")
 		      .arg(after.display_interval_ms, 0, 'f', 2)
 		      .arg(refresh_ms, 0, 'f', 2)
 		      .arg(after.display_missed)
 		      .arg(after.displayed));
-	Line(QStringLiteral("with Adaptive %1 of %2 screen intervals (of the first presents of the period) are more than 0.5 ms from "
-			    "one refresh of %3 ms (a refresh shown twice or missed)")
+	Line(QStringLiteral("with Adaptive %1 of %2 screen intervals (all the successive presents of the measuring period, counted as "
+			    "their screen times arrived) are more than 0.5 ms from one refresh of the desktop's composition, %3 ms (a "
+			    "refresh shown twice or missed)")
 		     .arg(off_refresh)
 		     .arg(intervals)
 		     .arg(refresh_ms, 0, 'f', 2));
 	Check(intervals > 0 && off_refresh * 100 <= intervals,
-	      "with Adaptive at most 1 % of the screen intervals are more than 0.5 ms from one monitor refresh");
+	      "with Adaptive at most 1 % of the screen intervals are more than 0.5 ms from one refresh of the desktop's composition");
 	Check(stage_dropped == 0, QStringLiteral("with Adaptive the output dropped no frame in the measuring period (%1 dropped)")
 					  .arg(stage_dropped));
 	const double limit_ms = after.adaptive_delay_mean_ms + 3.0 * refresh_ms + 5.0;
-	Line(QStringLiteral("with Adaptive the mean pickup to screen is %1 ms; the limit is the mean D plus 3 monitor refreshes plus "
-			    "5 ms, %2 ms")
+	Line(QStringLiteral("with Adaptive the mean pickup to screen is %1 ms; the limit is the mean D plus 3 refreshes of the desktop's "
+			    "composition plus 5 ms, %2 ms")
 		     .arg(after.display_delay_ms, 0, 'f', 2)
 		     .arg(limit_ms, 0, 'f', 2));
 	Check(after.display_delay_ms > 0.0 && after.display_delay_ms <= limit_ms,
-	      "with Adaptive the added delay is at most D plus one monitor refresh (the mean pickup to screen at most the mean D "
+	      "with Adaptive the added delay is at most D plus one refresh of the desktop's composition (the mean pickup to screen at most the mean D "
 	      "plus 3 refreshes plus 5 ms)");
 	if (made > 0)
 		Check(after.generator_timed > 0 && after.generator_ms <= 8.0,
@@ -258,7 +260,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		window.setRepeatFiguresForCheck(true);
 	const bool adaptive_check = options.live && options.framegen == yavcu::FrameGenMode::Adaptive;
 	if (adaptive_check)
-		window.setAdaptiveRecordingForCheck(true); // the screen intervals of the period's first 4096 presents
+		window.setAdaptiveRecordingForCheck(true); // the screen intervals of the whole period
 	const uint64_t period_start_ns = NowNs();
 	const StatsSnapshot before = window.stats();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
@@ -486,7 +488,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					     .arg((double)after.catch_up_display_limit_ns / 1e6, 0, 'f', 1)
 					     .arg(after.generation_skips_display)
 					     .arg(display_state));
-				Line(QStringLiteral("catch-up, the longer look: %1 skips that held were followed by another within 2.5 s and "
+				Line(QStringLiteral("catch-up, the longer look: %1 skips that held were followed by another within 2.5 times the interval between skips (2.5 s at the starting 1 s) and "
 						    "counted as not held, since the window was made")
 					     .arg(after.generation_skips_repeated - before.generation_skips_repeated));
 				{

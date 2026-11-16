@@ -824,7 +824,7 @@ int RunSelfTest(const std::string &report_path)
 				      (double)fg_after.catch_up_display_limit_ns / 1e6, display_state);
 			Line(line);
 			std::snprintf(line, sizeof(line),
-				      "catch-up, the longer look: %llu skips that held were followed by another within 2.5 s and counted as "
+				      "catch-up, the longer look: %llu skips that held were followed by another within 2.5 times the interval between skips (2.5 s at the starting 1 s) and counted as "
 				      "not held, since frame generation was switched on",
 				      (unsigned long long)(fg_after.generation_skips_repeated - fg_before.generation_skips_repeated));
 			Line(line);

@@ -155,6 +155,10 @@ public:
 		// The time each acquire() of a captured picture took while Adaptive ran, in ms: from the pop to the end of the copy
 		// out of the ring and of the start of the comparison with the previous picture (which is not waited for).
 		std::vector<double> acquire_ms;
+		// The time between the screen times of two successive presents (their present counts one apart), in ms, counted as the
+		// screen times arrive over the whole period since the recording was turned on (not only the first kAdaptiveRecords
+		// presents).
+		std::vector<double> screen_interval_ms;
 	};
 	void setAdaptiveRecording(bool on, int probe_row);
 	AdaptiveRecords adaptiveRecords() const;
@@ -204,6 +208,9 @@ private:
 	// Output thread, at most once a second: the panel's refresh period (the display rule, Adaptive's target) and the desktop's
 	// composition period (Adaptive's refresh grid).
 	void updateRefreshPeriod();
+	// The period of the desktop's composition, the clock of the presents and of DXGI's frame statistics (the panel's period when
+	// the composition's is not known; 0: neither is): Adaptive's refresh grid and the catch-up's display rule. Output thread.
+	uint64_t gridPeriodNs() const { return composition_period_ns_ ? composition_period_ns_ : refresh_period_ns_; }
 	// Output thread, only while display timing is on: the pacing trace (see paceTrace). The newest record is
 	// the one of the source frame being presented.
 	void tracePush(const PaceRecord &record);
@@ -289,6 +296,8 @@ private:
 	std::atomic<bool> adaptive_recording_{false};
 	mutable std::mutex records_mutex_;
 	AdaptiveRecords records_; // under records_mutex_
+	uint32_t last_screen_count_ = 0;  // the present count of the newest screen time seen while recording (0: none); records_mutex_
+	uint64_t last_screen_ns_ = 0;     // and its time
 	// Output thread: the presenter's count and the pickup time of the last real frames presented, to find
 	// the pickup time of a present when its display time arrives (some refreshes later).
 	struct PresentedFrame {
@@ -307,8 +316,8 @@ private:
 	uint64_t published_display_limit_ns_ = 0;
 	uint64_t published_display_off_since_ns_ = 0;
 	uint64_t published_repeated_ = 0;
-	// The panel's refresh period, the scan-out rate the owner sees (MonitorRefreshHz; 0: not known): the catch-up's display
-	// rule and Adaptive's target; Adaptive's grid when the composition period is not known. Output thread.
+	// The panel's refresh period, the scan-out rate the owner sees (MonitorRefreshHz; 0: not known): Adaptive's target and the
+	// audio delay of x2; the grid's when the composition period is not known. Output thread.
 	uint64_t refresh_period_ns_ = 0;
 	uint64_t composition_period_ns_ = 0;  // the desktop's composition period (0: not known), Adaptive's refresh grid; output thread
 	uint64_t next_refresh_check_ns_ = 0;  // output thread: 0 asks again at once (after a rebuild or resize)

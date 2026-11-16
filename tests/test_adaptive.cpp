@@ -396,6 +396,22 @@ TEST(adaptive_delay_grows_as_soon_as_the_percentile_moves_and_shrinks_slowly)
 	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
 }
 
+TEST(adaptive_frame_times_that_stop_for_1000_seconds_give_a_sane_d_not_an_overflow)
+{
+	Sim sim;
+	sim.runUntil(kStart + 3 * kSecond);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
+	// Frame times stop for 1000 s (the shrink multiplied an unclamped gap: 10 ms a second times 1e12 ns overflowed 64 bits and
+	// gave a huge D), then a decision comes: D has shrunk to the 4 ms allowance, no more than it ever was.
+	const uint64_t later = kStart + 3 * kSecond + 1000 * kSecond;
+	sim.timeline.decide(later, (uint64_t)kGeneratorAllowanceNs);
+	CHECK(sim.timeline.delayNs() >= 0 && sim.timeline.delayNs() <= 54'010'000);
+	CHECK(sim.timeline.delayNs() == kGeneratorAllowanceNs);
+	// A gap of a day too.
+	sim.timeline.decide(later + 86'400 * kSecond, (uint64_t)kGeneratorAllowanceNs);
+	CHECK(sim.timeline.delayNs() == kGeneratorAllowanceNs);
+}
+
 TEST(adaptive_one_long_gap_does_not_raise_d_the_last_picture_is_held_and_the_step_returns)
 {
 	Sim sim;

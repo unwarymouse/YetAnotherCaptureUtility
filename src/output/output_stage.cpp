@@ -221,6 +221,9 @@ void OutputStage::setAdaptiveRecording(bool on, int probe_row)
 		records_.frames.clear();
 		records_.presents.clear();
 		records_.acquire_ms.clear();
+		records_.screen_interval_ms.clear();
+		last_screen_count_ = 0;
+		last_screen_ns_ = 0;
 	}
 	probe_row_ = on ? probe_row : -1;
 	adaptive_recording_ = on;
@@ -265,8 +268,8 @@ void OutputStage::pollDisplayed(bool statistics)
 	}
 	// A real present that was recorded reached the screen: the time from its present call's end to the screen is
 	// what the display rule of the catch-up watches (2 refreshes normally).
-	if (present_end_ns && shown.display_ns > present_end_ns && refresh_period_ns_) {
-		catch_up_.onDisplayLeg(shown.display_ns - present_end_ns, present_end_ns, refresh_period_ns_, from_pair);
+	if (present_end_ns && shown.display_ns > present_end_ns && gridPeriodNs()) {
+		catch_up_.onDisplayLeg(shown.display_ns - present_end_ns, present_end_ns, gridPeriodNs(), from_pair);
 		publishCatchUp();
 	}
 	if (!statistics)
@@ -274,6 +277,10 @@ void OutputStage::pollDisplayed(bool statistics)
 	if (adaptive_recording_) {
 		// Checks: the screen time of an Adaptive present that was recorded.
 		std::lock_guard<std::mutex> lock(records_mutex_);
+		if (last_screen_count_ && shown.present_count == last_screen_count_ + 1 && shown.display_ns > last_screen_ns_)
+			records_.screen_interval_ms.push_back((double)(shown.display_ns - last_screen_ns_) / 1e6);
+		last_screen_count_ = shown.present_count;
+		last_screen_ns_ = shown.display_ns;
 		for (auto it = records_.presents.rbegin(); it != records_.presents.rend() && it - records_.presents.rbegin() < 16;
 		     ++it)
 			if (it->present_count == shown.present_count) {
@@ -368,11 +375,14 @@ void OutputStage::updateRefreshPeriod()
 	const uint64_t period = hz > 0.0 ? (uint64_t)(1e9 / hz + 0.5) : 0;
 	// Adaptive's grid: the desktop's composition period, which paces the presents (see CompositionRefreshHz).
 	const double composition_hz = CompositionRefreshHz();
+	const uint64_t grid_before = gridPeriodNs();
 	composition_period_ns_ = composition_hz > 0.0 ? (uint64_t)(1e9 / composition_hz + 0.5) : 0;
-	if (period == refresh_period_ns_)
-		return;
 	refresh_period_ns_ = period;
-	catch_up_.setRefreshPeriod(period);
+	// The display rule's legs come from DXGI's frame statistics, which count in composition time: its limit is 2.5 periods of
+	// the composition, not of the panel (a 42 Hz panel composed at 60 Hz would never reach 2.5 of its own periods).
+	if (gridPeriodNs() == grid_before)
+		return;
+	catch_up_.setRefreshPeriod(gridPeriodNs());
 	publishCatchUp();
 }
 
@@ -1092,7 +1102,7 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 	// presents are paced at, the desktop's composition (the panel's rate when that is not known). The two differ when the
 	// panel is slower than the composition: frame times then fall on the faster grid, at the target rate.
 	const double monitor_hz = refresh_period_ns_ ? 1e9 / (double)refresh_period_ns_ : 0.0;
-	const uint64_t grid_period_ns = composition_period_ns_ ? composition_period_ns_ : refresh_period_ns_;
+	const uint64_t grid_period_ns = gridPeriodNs();
 	const double hz = grid_period_ns ? 1e9 / (double)grid_period_ns : 0.0;
 	const double fps = EffectiveTargetFps(adaptive_target_fps_, monitor_hz);
 	// The time of the refresh this present is for, on the grid of the last one (RefreshTime, core/adaptive.h): a wake the

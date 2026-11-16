@@ -139,8 +139,9 @@ function Quote([string]$text) {
     return '"' + $out.ToString() + '"'
 }
 # The mode's own duration in seconds: the self-test 150 (it takes 100 to 110 with plan 8's generator bench and Adaptive
-# scenarios; the same as ctest's limit), the UI check about 60, the first-run check two runs of 8 seconds plus their start
-# and stop, the live check its measuring time plus its warm-up, restarts, dialog and enumeration steps.
+# scenarios; the same as ctest's limit), the UI check 90 (it takes about 158 s with plan 8's Adaptive section;
+# the limit below is this plus 120 s), the first-run check two runs of 8 seconds plus their start and stop,
+# the live check its measuring time plus its warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {
     'selftest' { $arguments = @('--selftest', $Report); $duration = 150 }
     'ui' { $arguments = @('--ui-check', $Report); $duration = 90 }

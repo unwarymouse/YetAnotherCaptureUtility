@@ -31,7 +31,7 @@ struct StatsSnapshot {
 	uint64_t display_missed = 0;      // presents in between whose display time was never seen
 	uint64_t pace_timeouts = 0;       // waits before a present that ran into their time limit (the swap chain was not ready)
 	uint64_t generation_skips_wasted = 0; // skips that did not hold (PaceCatchUp::wastedSkips)
-	uint64_t generation_skips_repeated = 0; // of them, skips that held by the look and not over 2.5 s (PaceCatchUp::repeatedSkips)
+	uint64_t generation_skips_repeated = 0; // of them, skips that held by the look and not over the longer look's window of 2.5 times the interval between skips (PaceCatchUp::repeatedSkips)
 	uint64_t catch_up_limit_ns = 0;       // the catch-up's small-lag limit now (0 until the output thread runs)
 	uint64_t generation_skips_display = 0;        // of generation_skips, those made by the display rule
 	uint64_t generation_skips_display_wasted = 0; // display-rule skips that did not hold

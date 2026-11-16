@@ -2183,6 +2183,7 @@ struct AdaptiveFigures {
 	uint64_t screen_pairs = 0;
 	uint64_t screen_off = 0;
 	double worst_screen_ms = 0.0;
+	uint64_t screen_counted = 0; // the screen intervals the stage counted as the screen times arrived (the live check's count)
 	// The steps: consecutive new pictures whose bar step was compared with the step their two moments call for.
 	uint64_t steps = 0;
 	double worst_step = 0.0;
@@ -2215,6 +2216,7 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refr
 {
 	std::map<uint64_t, double> bar_at; // every kept frame by capture time; -1 where its row was not read
 	AdaptiveFigures a;
+	a.screen_counted = records.screen_interval_ms.size();
 	std::vector<double> waits;
 	for (const OutputStage::AdaptiveFrameRecord &f : records.frames) {
 		bar_at[f.capture_ns] = f.probe_x;
@@ -2403,6 +2405,15 @@ void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigur
 		      "by the graphics card or the compositor; the live check judges the screen)", name,
 		      (unsigned long long)a.screen_pairs, (unsigned long long)a.screen_off, a.worst_screen_ms);
 	Line(line);
+	// The live check counts the screen intervals as the screen times arrive (OutputStage::AdaptiveRecords::screen_interval_ms),
+	// over the whole period; here the records' own pairs are counted too. The stage counts the screen times of the presents
+	// that were in flight when the recording started as well (about 3 refreshes of them: it was 3 more in each scenario of the
+	// first run), and the records' pairs miss the screen times that had not arrived when they were read, so the two agree
+	// within a few.
+	std::snprintf(line, sizeof(line), "Adaptive, %s: the stage counted %llu screen intervals as the screen times arrived, the "
+		      "records' presents give %llu (within 5 of each other)", name, (unsigned long long)a.screen_counted,
+		      (unsigned long long)a.screen_pairs);
+	Check(sized && a.screen_pairs >= 30 && a.screen_counted + 5 >= a.screen_pairs && a.screen_counted <= a.screen_pairs + 5, line);
 	std::snprintf(line, sizeof(line), "Adaptive, %s: the presents' frame times are the refreshes' own (each interval within 0.5 "
 		      "ms of a whole number of refreshes, one unless the swap chain signalled a refresh late)", name);
 	Check(sized && refresh_ms > 0.0 && a.frame_pairs >= 30 && a.worst_frame_ms <= 0.5, line);

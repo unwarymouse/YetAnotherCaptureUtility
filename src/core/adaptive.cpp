@@ -284,7 +284,10 @@ AdaptiveShow AdaptiveTimeline::decide(uint64_t frame_time_ns, uint64_t allowance
 	if (!have_decided_ || wanted >= delay_ns_) {
 		delay_ns_ = wanted;
 	} else {
-		const int64_t dt = std::max<int64_t>(0, frame_ns - last_decide_ns_);
+		// The gap is held to a minute: that already takes D from its largest to nothing (10 ms a second against 150 ms), and an
+		// unclamped gap of a quarter of an hour or more overflowed the product.
+		constexpr int64_t kLongestGapNs = 60'000'000'000;
+		const int64_t dt = std::clamp<int64_t>(frame_ns - last_decide_ns_, 0, kLongestGapNs);
 		delay_ns_ = std::max(wanted, delay_ns_ - kShrinkNsPerSecond * dt / 1'000'000'000);
 	}
 	have_decided_ = true;

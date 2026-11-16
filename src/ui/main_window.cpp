@@ -1909,14 +1909,10 @@ void MainWindow::adaptiveScreenIntervalsForCheck(double refresh_ms, uint64_t *in
 	if (!stage_)
 		return;
 	const OutputStage::AdaptiveRecords records = stage_->adaptiveRecords();
-	const OutputStage::AdaptivePresentRecord *last = nullptr;
-	for (const OutputStage::AdaptivePresentRecord &p : records.presents) {
-		if (last && p.display_ns && last->display_ns) {
-			++*intervals;
-			if (std::fabs((double)(p.display_ns - last->display_ns) / 1e6 - refresh_ms) > 0.5)
-				++*off_refresh;
-		}
-		last = &p;
+	for (const double interval_ms : records.screen_interval_ms) {
+		++*intervals;
+		if (std::fabs(interval_ms - refresh_ms) > 0.5)
+			++*off_refresh;
 	}
 }
 
