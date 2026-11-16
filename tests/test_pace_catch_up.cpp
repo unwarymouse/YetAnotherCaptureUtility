@@ -644,9 +644,9 @@ TEST(catch_up_the_longer_look_counts_doubles_the_time_and_reset_undoes_it)
 	CHECK_EQ(r.catch_up.wastedSkips(), 1u);
 	CHECK_EQ(r.catch_up.limitNs(), 6 * kMs);
 	CHECK_EQ(r.catch_up.intervalNs(), 2 * kSecond);
-	// A skip that held and is not followed within 2.5 s stays held.
+	// A skip that held and is not followed within 2.5 times the interval (5 s at 2 s) stays held.
 	CHECK(!r.frame(kMs));
-	r.now += 3 * kSecond;
+	r.now += 6 * kSecond;
 	for (int i = 0; i < 3; ++i)
 		CHECK(!r.frame(7 * kMs));
 	CHECK(r.frame(7 * kMs));
@@ -656,4 +656,117 @@ TEST(catch_up_the_longer_look_counts_doubles_the_time_and_reset_undoes_it)
 	CHECK_EQ(r.catch_up.intervalNs(), kSecond);
 	CHECK_EQ(r.catch_up.limitNs(), 4 * kMs);
 	CHECK_EQ(r.catch_up.repeatedSkips(), 1u); // a running count
+}
+
+TEST(catch_up_the_longer_look_keeps_seeing_repeats_while_the_interval_doubles)
+{
+	// The lag stays at 11 ms (under the 12 ms rule); a skip helps for one frame (2 ms), then it comes back. The window of
+	// the longer look is 2.5 times the interval between skips, so the repeats are still seen at 2 s, 4 s and 8 s, the
+	// interval goes on doubling to 16 s, and the limit rises until the 11 ms lags are below it.
+	Run r;
+	bool just_skipped = false;
+	int skips = 0;
+	uint64_t last_skip_ns = 0;
+	const uint64_t start = r.now;
+	while (r.now < start + 40 * kSecond) {
+		const uint64_t at = r.now;
+		const bool skip = r.frame(just_skipped ? 2 * kMs : 11 * kMs);
+		just_skipped = skip;
+		if (skip) {
+			++skips;
+			last_skip_ns = at;
+		}
+	}
+	std::printf("    the pattern at 11 ms: %d skips in 40 s, the last at %.2f s, %llu repeats, interval %.0f s, limit %.0f ms\n",
+		    skips, (double)(last_skip_ns - start) / 1e9, (unsigned long long)r.catch_up.repeatedSkips(),
+		    (double)r.catch_up.intervalNs() / 1e9, (double)r.catch_up.limitNs() / 1e6);
+	CHECK(skips >= 5);
+	CHECK(r.catch_up.repeatedSkips() >= 4u);
+	CHECK_EQ(r.catch_up.intervalNs(), 16 * kSecond);
+	CHECK_EQ(r.catch_up.limitNs(), 12 * kMs);
+}
+
+namespace {
+
+// Two repeats: the limit is 8 ms and the interval 4 s. Returns the time of the second repeat's skip.
+uint64_t BackOff(Run &r)
+{
+	const uint64_t first = Fire(r, 5 * kMs);
+	CHECK(!r.frame(kMs)); // held
+	r.now = first + kSecond;
+	for (int i = 0; i < 3; ++i)
+		CHECK(!r.frame(7 * kMs));
+	CHECK(r.frame(7 * kMs)); // repeat 1: limit 6 ms, interval 2 s
+	CHECK(!r.frame(kMs));    // held
+	r.now += 3 * kSecond;
+	for (int i = 0; i < 3; ++i)
+		CHECK(!r.frame(7 * kMs));
+	const uint64_t second = r.now;
+	CHECK(r.frame(7 * kMs)); // repeat 2 (within 2.5 times 2 s): limit 8 ms, interval 4 s
+	CHECK_EQ(r.catch_up.limitNs(), 8 * kMs);
+	CHECK_EQ(r.catch_up.intervalNs(), 4 * kSecond);
+	return second;
+}
+
+} // namespace
+
+TEST(catch_up_the_back_off_is_released_with_time_and_a_backlog_is_drained_again)
+{
+	Run r;
+	BackOff(r);
+	CHECK(!r.frame(kMs)); // held
+	// 30 s without a skip: one step back (2 ms lower, the interval halved); 30 s more: the starting values.
+	r.now += 31 * kSecond;
+	CHECK(!r.frame(0));
+	CHECK_EQ(r.catch_up.limitNs(), 6 * kMs);
+	CHECK_EQ(r.catch_up.intervalNs(), 2 * kSecond);
+	r.now += 30 * kSecond;
+	CHECK(!r.frame(0));
+	CHECK_EQ(r.catch_up.limitNs(), 4 * kMs);
+	CHECK_EQ(r.catch_up.intervalNs(), kSecond);
+	r.now += 100 * kSecond;
+	CHECK(!r.frame(0)); // no further step below the starting values
+	CHECK_EQ(r.catch_up.limitNs(), 4 * kMs);
+	CHECK_EQ(r.catch_up.intervalNs(), kSecond);
+	// A 5 ms backlog appears: the rule skips again at its starting limit, and the skip drains it.
+	for (int i = 0; i < 3; ++i)
+		CHECK(!r.frame(5 * kMs));
+	CHECK(r.frame(5 * kMs));
+	const uint64_t wasted = r.catch_up.wastedSkips();
+	for (int i = 0; i < 10; ++i)
+		CHECK(!r.frame(kMs));
+	CHECK_EQ(r.catch_up.wastedSkips(), wasted); // the skip held
+	CHECK_EQ(r.catch_up.limitNs(), 4 * kMs);
+}
+
+TEST(catch_up_a_skip_is_blocked_1_5_s_after_a_back_off_to_a_2_s_interval)
+{
+	Run r;
+	const uint64_t first = Fire(r, 5 * kMs);
+	CHECK(!r.frame(kMs)); // held
+	r.now = first + kSecond;
+	for (int i = 0; i < 3; ++i)
+		CHECK(!r.frame(9 * kMs));
+	const uint64_t at = r.now;
+	CHECK(r.frame(9 * kMs)); // repeat: interval 2 s
+	CHECK_EQ(r.catch_up.intervalNs(), 2 * kSecond);
+	// The lags stay at 9 ms (above the limit all the time): no skip before 2 s have passed, the first frame at or
+	// after 2 s is one.
+	while (r.now < at + 2 * kSecond)
+		CHECK(!r.frame(9 * kMs));
+	CHECK(r.frame(9 * kMs));
+}
+
+TEST(catch_up_after_a_reset_skipping_returns_to_the_1_s_interval_and_the_4_ms_limit)
+{
+	Run r;
+	BackOff(r);
+	r.catch_up.reset();
+	CHECK(!r.frame(0));
+	const uint64_t at = Fire(r, 5 * kMs); // 5 ms is above 4 ms, below the 8 ms before the reset
+	CHECK(!r.frame(kMs));                  // held
+	r.now = at + kSecond;                  // 1 s after: the interval is 1 s again
+	for (int i = 0; i < 3; ++i)
+		CHECK(!r.frame(5 * kMs));
+	CHECK(r.frame(5 * kMs));
 }

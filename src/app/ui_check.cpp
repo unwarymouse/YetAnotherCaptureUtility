@@ -379,7 +379,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 					     .arg(display_state));
 				Line(QStringLiteral("catch-up, the longer look: %1 skips that held were followed by another within 2.5 s and "
 						    "counted as not held, since the window was made")
-					     .arg(after.generation_skips_repeated));
+					     .arg(after.generation_skips_repeated - before.generation_skips_repeated));
 				{
 					// The compositor's side: from a real present's end to the screen, 2 refreshes normally, 3 when
 					// it holds a frame more (measured with the console on, 2026-11-15).

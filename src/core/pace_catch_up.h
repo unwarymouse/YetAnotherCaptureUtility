@@ -48,12 +48,18 @@ public:
 	// The longer look (plan 8). Under graphics-card load (2026-11-15) the small-lag rule fired about once a second, the four
 	// lags after each skip held for a moment (so the look said "held"), and the lag came back within the second: one
 	// in-between frame left out every second with no lasting gain, and the self-check did not see it. So a skip that the look
-	// judged as held, followed by another small-lag skip within kRepeatWindowNs, did not hold after all: it counts in
+	// judged as held, followed by another small-lag skip within the window, did not hold after all: it counts in
 	// wastedSkips() and repeatedSkips(), the limit rises by kLimitStepNs (up to kFarBehindNs) for the frames after the second
 	// skip, and the shortest time between two small-lag skips doubles (from kBehindIntervalNs up to kMaxBehindIntervalNs).
-	// The second skip itself is made. reset() puts the time back to kBehindIntervalNs.
-	static constexpr uint64_t kRepeatWindowNs = 2'500'000'000;
+	// The second skip itself is made. The window is kRepeatWindowNs at the starting interval and grows with the interval
+	// (2.5 times the interval between skips now: 5 s at 2 s, 40 s at 16 s), or no skip after the doubling could fall inside
+	// it and the longer look would go blind. The back-off is released with time: after kReleaseNs without a skip of either
+	// lag rule, the interval halves and the limit falls by kLimitStepNs, and again after every further kReleaseNs, down to
+	// kBehindIntervalNs and kBehindNs, so a real backlog later is drained at the starting values. reset() puts both back
+	// at once.
+	static constexpr uint64_t kRepeatWindowNs = 2'500'000'000;  // at the interval kBehindIntervalNs
 	static constexpr uint64_t kMaxBehindIntervalNs = 16'000'000'000;
+	static constexpr uint64_t kReleaseNs = 30'000'000'000;
 
 	// The display rule. With the console on (a moving MiSTer picture, 2026-11-15, 60 Hz) the time from the end
 	// of a real present to the screen, 33.0 ms (2 refreshes; min 32.1, max 33.3 over three console-off runs),
@@ -126,6 +132,8 @@ private:
 	bool looking_ = false;        // a skip of the small-lag rule is being looked at
 	uint32_t looked_ = 0;         // lags seen since that skip (all at or above the limit so far)
 	bool last_held_ = false;                    // the small-lag rule's last skip was judged held by its look
+	bool have_lag_skip_ = false;                // a lag rule skipped, or the back-off was released a step, since the last reset
+	uint64_t lag_skip_ns_ = 0;                  // when (now_ns), if have_lag_skip_: the time kReleaseNs counts from
 	uint64_t interval_ns_ = kBehindIntervalNs;  // the shortest time between two small-lag skips now
 	uint64_t repeated_ = 0;                     // running count of the longer look's judgements
 

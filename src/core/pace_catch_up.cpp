@@ -30,8 +30,17 @@ bool PaceCatchUp::onFrame(uint64_t lag_ns, uint64_t now_ns, PaceSkipReason *reas
 
 PaceSkipReason PaceCatchUp::onFrameLag(uint64_t lag_ns, uint64_t now_ns)
 {
+	// The back-off is released with time: a step after kReleaseNs without a skip, and another after each further kReleaseNs.
+	if (have_lag_skip_ && now_ns >= lag_skip_ns_ && now_ns - lag_skip_ns_ >= kReleaseNs &&
+	    (limit_ns_ > kBehindNs || interval_ns_ > kBehindIntervalNs)) {
+		limit_ns_ = limit_ns_ > kBehindNs + kLimitStepNs ? limit_ns_ - kLimitStepNs : kBehindNs;
+		interval_ns_ = std::max(interval_ns_ / 2, kBehindIntervalNs);
+		lag_skip_ns_ = now_ns;
+	}
 	if (lag_ns >= kFarBehindNs) {
 		behind_ = 0; // not part of a look either way
+		have_lag_skip_ = true;
+		lag_skip_ns_ = now_ns;
 		return PaceSkipReason::LagAtOnce;
 	}
 	if (looking_) {
@@ -54,9 +63,10 @@ PaceSkipReason PaceCatchUp::onFrameLag(uint64_t lag_ns, uint64_t now_ns)
 		return PaceSkipReason::None;
 	if (have_true_ && (now_ns < last_true_ns_ || now_ns - last_true_ns_ < interval_ns_))
 		return PaceSkipReason::None; // too soon after the last one: the lags stay remembered
-	// The longer look: a skip that held, followed by this one within kRepeatWindowNs, did not hold after all.
+	// The longer look: a skip that held, followed by this one within the window (kRepeatWindowNs at the starting interval,
+	// growing with it), did not hold after all.
 	bool repeated = false;
-	if (have_true_ && last_held_ && now_ns - last_true_ns_ < kRepeatWindowNs) {
+	if (have_true_ && last_held_ && now_ns - last_true_ns_ < interval_ns_ / kBehindIntervalNs * kRepeatWindowNs) {
 		repeated = true;
 		++wasted_;
 		++repeated_;
@@ -65,6 +75,8 @@ PaceSkipReason PaceCatchUp::onFrameLag(uint64_t lag_ns, uint64_t now_ns)
 	behind_ = 0;
 	have_true_ = true;
 	last_true_ns_ = now_ns;
+	have_lag_skip_ = true;
+	lag_skip_ns_ = now_ns;
 	last_held_ = false;
 	looking_ = true;
 	looked_ = 0;
@@ -145,6 +157,8 @@ void PaceCatchUp::reset()
 	looked_ = 0;
 	last_held_ = false;
 	interval_ns_ = kBehindIntervalNs;
+	have_lag_skip_ = false;
+	lag_skip_ns_ = 0;
 	legs_high_ = 0;
 	have_display_true_ = false;
 	last_display_true_ns_ = 0;
