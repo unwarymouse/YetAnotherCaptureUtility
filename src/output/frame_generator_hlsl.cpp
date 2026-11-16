@@ -38,8 +38,8 @@ cbuffer GenData : register(b0) // "Pass" is a reserved word of HLSL; this buffer
 	float exact_fraction; // repair, layers: a quarter of a block matches exactly within this fraction of its own variation
 	// The number of passes of two loops, in the constants rather than in the shader text: the compiler takes many times as long
 	// over a loop whose count it knows.
-	uint repair_candidates; // repair: the vectors a block tries (kRepairCandidates)
-	uint layer_candidates;  // layers: the vectors a pixel tries (kCandidateVectors)
+	uint repair_candidates; // repair: the vectors a block tries (kRepairCandidates; at most 18, its array's size)
+	uint layer_candidates;  // layers: the vectors a pixel tries (kCandidateVectors; at most the shader's kCandidateVectors)
 	float window_factor;    // layers: a pixel's 3 by 3 window matches within this many times its share of BadFloor
 };
 // A field (forward: A's blocks, vectors from A to B; backward: B's blocks, vectors from B to A) holds per block: xy the
@@ -84,14 +84,21 @@ static const uint kStatsCut = 16;
 static const uint kStatsBackCut = 24;
 static const uint kStatsChecked = 32;
 static const uint kStatsNoise = 56;
-// The pair's noise: the forward blocks the backward field answers, counted by their own variation in kFlatnessBins bins half
-// an octave wide (FlatnessBin; the first kFlatnessBins words), and for each of those bins a histogram of their costs, kNoiseBins
-// bins of kNoiseBinWidth (the last one holds everything above). The noise is taken from the flattest kFlatShare of them.
+// The pair's noise: the forward blocks the backward field answers that have some variation (kNoiseLeastVariation), counted by
+// their own variation in kFlatnessBins bins half an octave wide (FlatnessBin; the first kFlatnessBins words), and for each of
+// those bins a histogram of their costs, kNoiseBins bins of kNoiseBinWidth (the last one holds everything above). The noise is
+// taken from the flattest kFlatShare of them.
 static const uint kFlatnessBins = 32;
 static const uint kNoiseBins = 128;
 static const uint kNoiseBinWidth = 8;
 static const uint kNoiseWords = kFlatnessBins + kFlatnessBins * kNoiseBins; // frame_generator.cpp has the same number
 static const float kFlatShare = 0.25;
+// The blocks are counted only with an own variation of at least this: a block below it varies by less than an eighth of a
+// level a pixel on average, less than any noise gives (grain of one level up or down in every channel gives about 28), so
+// it says nothing of the grain of the picture beside it. Such blocks are black bars (letterbox or pillarbox, a quarter of
+// the frame for 2.39:1 film in 16:9) or areas crushed to a single level; counted, they would be the flattest share by
+// themselves, and the figure would be that of a picture without grain whatever the picture's grain.
+static const uint kNoiseLeastVariation = 8;
 // A field's check of a block.
 static const uint kConsistent = 0;   // the other direction's field moves the content back with the same motion
 static const uint kInconsistent = 1; // it does not; the block keeps its own vector
@@ -442,8 +449,9 @@ float HalfPixelCost(int2 origin, int2 v)
 
 // The pair's noise, first pass, over a quarter of the blocks (every other block across and down: plenty for a median, a quarter
 // of the work): each forward block of the smoothed field (field_in; luma_a and luma_b: A's brightness and B's) that the
-// backward field (field_other) answers is counted in its flatness bin, and its cost with motion that is not a whole pixel
-// allowed for (HalfPixelCost) in that bin's histogram of costs. One thread a block of the quarter.
+// backward field (field_other) answers and whose own variation is at least kNoiseLeastVariation is counted in its flatness
+// bin, and its cost with motion that is not a whole pixel allowed for (HalfPixelCost) in that bin's histogram of costs. One
+// thread a block of the quarter.
 [numthreads(8, 8, 1)]
 void cs_noise_vote(uint3 thread : SV_DispatchThreadID)
 {
@@ -454,7 +462,10 @@ void cs_noise_vote(uint3 thread : SV_DispatchThreadID)
 	if (!Answered(id.xy, f.xy))
 		return;
 	int2 origin = int2(id.xy) * 8;
-	uint flatness = FlatnessBin(BlockVariation(origin));
+	uint variation = BlockVariation(origin);
+	if (variation < kNoiseLeastVariation)
+		return;
+	uint flatness = FlatnessBin(variation);
 	uint cost = (uint)(HalfPixelCost(origin, f.xy) + 0.5);
 	uint ignored;
 	noise_bins.InterlockedAdd(flatness * 4u, 1u, ignored);
@@ -463,9 +474,10 @@ void cs_noise_vote(uint3 thread : SV_DispatchThreadID)
 }
 
 // The pair's noise, second pass (one group, a thread per cost bin): the flattest blocks are those of the flatness bins up to
-// the one that brings their count to kFlatShare of all (so a little more than that share); the median of their costs (placed
-// inside its bin in proportion to the count before it) goes into the stats at kStatsNoise: what a true match costs in this pair
-// apart from motion that is not a whole pixel. Grain costs every block alike, flat or not; motion that is not a whole pixel
+// the one that brings their count to kFlatShare of all counted (at least that share, more when that bin holds many; none
+// counted, a picture with no variation anywhere: 0); the median of their costs (placed inside its bin in proportion to the
+// count before it) goes into the stats at kStatsNoise: what a true match costs in this pair apart from motion that is not a
+// whole pixel. Grain costs every block alike, flat or not; motion that is not a whole pixel
 // (bilinear detail does not match whole-pixel blocks) is mostly allowed for by HalfPixelCost, and what it leaves grows with
 // a block's detail, least in the flattest blocks. So the figure is about the grain's own cost with grain, and near nothing for
 // pictures without grain, moving by whole pixels or not (on the bench 4 and 11 to 12).
@@ -612,7 +624,8 @@ void cs_repair(uint3 id : SV_DispatchThreadID)
 			candidates[j] = j == 4 ? int2(0, 0) : field_in.Load(int3(n, 0)).xy;
 			candidates[9 + j] = -field_other.Load(int3(n, 0)).xy;
 		}
-		[loop] for (int i = 0; i < (int)repair_candidates; ++i) {
+		// The count from the constants, at most the array's size (an index past a local array's end is undefined).
+		[loop] for (int i = 0; i < (int)min(repair_candidates, 18u); ++i) {
 			int2 v = candidates[i];
 			bool tried = false;
 			[loop] for (int k = 0; k < i; ++k)
@@ -852,9 +865,9 @@ groupshared uint gs_quarter_exact[kCandidateVectors * 4];   // whether it matche
 // other frame does not show there (cs_layer_check then checks each pixel's vector against the other frame). A vector's
 // brightness change is that of the neighbour of the same motion whose match costs least (a block of one motion, as a rule; a
 // block straddling an edge has a brightness change of neither part); for the block's own vector when no neighbour has its
-// motion, that of the block's quarters it matches exactly (within exact_fraction of the quarter's variation or a quarter of
-// noise_factor times the pair's noise cost), else its entry's own. Into field_out the block's kAlternates entries; into
-// layer_out each pixel's layer (kLayerBlock for every pixel of any other block).
+// motion, that of the block's quarters it matches exactly (ExactParts' rule: quarters with detail, within exact_fraction of the
+// quarter's variation or a quarter of noise_factor times the pair's noise cost), else its entry's own. Into field_out the
+// block's kAlternates entries; into layer_out each pixel's layer (kLayerBlock for every pixel of any other block).
 [numthreads(8, 8, 1)]
 void cs_layers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex)
 {
@@ -940,7 +953,9 @@ void cs_layers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint in
 			variation += abs(gs_a[p] - mean_a);
 		}
 		gs_quarter_change[index] = mean_d;
-		gs_quarter_exact[index] = cost <= max(noise_factor * (float)noise / 4.0, exact_fraction * variation) ? 1u : 0u;
+		// ExactParts' rule: a quarter with detail (ExactLeastVariation) within exact_fraction of its variation or the noise's floor.
+		gs_quarter_exact[index] = variation > ExactLeastVariation(noise) &&
+					  cost <= max(noise_factor * (float)noise / 4.0, exact_fraction * variation) ? 1u : 0u;
 	}
 	GroupMemoryBarrierWithGroupSync();
 	if (any(pixel > last))
@@ -950,7 +965,8 @@ void cs_layers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint in
 	uint layer = kLayerFilled;
 	float best = 1e30;
 	float best_plain = 1e30;
-	[loop] for (int v = 0; v < (int)layer_candidates; ++v) {
+	// The count from the constants, at most the arrays' size (an index past a local array's end is undefined).
+	[loop] for (int v = 0; v < (int)min(layer_candidates, (uint)kCandidateVectors); ++v) {
 		float sum = 0.0;
 		uint exact = 0;
 		[unroll] for (int q = 0; q < 4; ++q) {

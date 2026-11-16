@@ -34,16 +34,18 @@ struct GeneratorSetting {
 	// Grain makes even a true match cost about the grain, and puts the grain into a block's variation too, so with grain
 	// almost every block of a flat picture would match badly. The pair's noise cost is therefore measured: what a true match
 	// costs in the pair apart from motion that is not a whole pixel. Of the forward blocks the backward field answers (every
-	// other block across and down), each block's mean-removed sum is taken against A moved by the best of nine offsets of a
-	// half pixel or none (A mixed bilinearly, the sum scaled so that grain costs alike at every offset), and the noise cost
-	// is the median of these sums over the flattest quarter of those blocks (the least own variation). Grain costs every block
-	// alike; what motion that is not a whole pixel leaves grows with a block's detail and mostly goes with the half-pixel
-	// offset. On the bench: 4 for pictures without grain moving whole pixels, 11 to 12 for them moving half pixels, 117 to 122
-	// with grain of up to 4 levels in every channel (other grain in A and B). At the frame's size (the forward-backward check
-	// and its figures) a block matches badly only above kNoiseFactor times that cost (kPoorFloor when that is more,
-	// kCutBlockSad whatever the block when that is more again), and a quarter matches well within a quarter of that. With grain the true matches of 8 by 8 blocks cost the noise cost
-	// within about a tenth, while a chance match over a low-contrast background costs only about half as much again, so the
-	// factor is close to 1.
+	// other block across and down) and that vary at all (an own variation of at least 8: black bars and areas crushed to one
+	// level say nothing of the grain beside them), each block's mean-removed sum is taken against A moved by the best of nine
+	// offsets of a half pixel or none (A mixed bilinearly, the sum scaled so that grain costs alike at every offset), and the
+	// noise cost is the median of these sums over the flattest of those blocks (the least own variation, by bins of half an
+	// octave up to the bin that brings them to a quarter of the blocks or more). Grain costs every block alike; what motion
+	// that is not a whole pixel leaves grows with a block's detail and mostly goes with the half-pixel offset. On the bench: 4
+	// for pictures without grain moving whole pixels, 11 to 12 for them moving half pixels, 117 to 122 with grain of up to 4
+	// levels in every channel (other grain in A and B), the same under letterbox bars over a quarter of the frame. At the
+	// frame's size (the forward-backward check and its figures) a block matches badly only above kNoiseFactor times that cost
+	// (kPoorFloor when that is more, kCutBlockSad whatever the block when that is more again), and a quarter matches well
+	// within a quarter of that. With grain the true matches of 8 by 8 blocks cost the noise cost within about a tenth, while a
+	// chance match over a low-contrast background costs only about half as much again, so the factor is close to 1.
 	static constexpr float kNoiseFactor = 1.25f;
 	// A scene cut: more than 7 tenths of the smallest level's blocks match badly, in the forward field and in the backward
 	// field. A block of the smallest level covers 64 by 64 pixels of the frame, so grain and noise are averaged away there.

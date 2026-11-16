@@ -816,14 +816,48 @@ std::vector<uint8_t> WithGrain(std::vector<uint8_t> picture, int levels, uint32_
 // The grain of the grain scenes: up to 4 levels up or down in every channel.
 constexpr int kGrainLevels = 4;
 
-// A box scene's frames: the pictures a and b as they are, or each with grain of its own (kGrainLevels, a fixed pattern from
-// `seed` in A and another from seed + 10 in B).
-bool UploadPair(GenBench &bench, const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, uint32_t seed, BenchFrame *fa,
-		BenchFrame *fb)
+// Letterbox bars: kLetterboxRows rows of black at the top and at the bottom of the frame, as 2.39:1 film shows in a 16:9 frame
+// (a quarter of the frame).
+constexpr uint32_t kLetterboxRows = 140;
+
+// A copy of a kW x kH picture with the letterbox bars over it: digital black, with no grain.
+std::vector<uint8_t> WithLetterbox(std::vector<uint8_t> picture)
 {
-	if (seed == 0)
-		return bench.upload(a, fa) && bench.upload(b, fb);
-	return bench.upload(WithGrain(a, kGrainLevels, seed), fa) && bench.upload(WithGrain(b, kGrainLevels, seed + 10), fb);
+	for (uint32_t y = 0; y < kH; ++y) {
+		if (y >= kLetterboxRows && y < kH - kLetterboxRows)
+			continue;
+		for (uint32_t x = 0; x < kW; ++x) {
+			uint8_t *p = &picture[((size_t)y * kW + x) * 4];
+			p[0] = p[1] = p[2] = 0;
+			p[3] = 255;
+		}
+	}
+	return picture;
+}
+
+// A box scene's frames: the pictures a and b as they are, or each with grain of its own (kGrainLevels, a fixed pattern from
+// `seed` in A and another from seed + 10 in B); with `letterbox`, the letterbox bars over them after the grain.
+bool UploadPair(GenBench &bench, const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, uint32_t seed, BenchFrame *fa,
+		BenchFrame *fb, bool letterbox = false)
+{
+	std::vector<uint8_t> grain_a = seed == 0 ? a : WithGrain(a, kGrainLevels, seed);
+	std::vector<uint8_t> grain_b = seed == 0 ? b : WithGrain(b, kGrainLevels, seed + 10);
+	if (letterbox) {
+		grain_a = WithLetterbox(std::move(grain_a));
+		grain_b = WithLetterbox(std::move(grain_b));
+	}
+	return bench.upload(grain_a, fa) && bench.upload(grain_b, fb);
+}
+
+// The pair's noise cost of the generator's last pair (printed), judged to be at least `least` and at most `most`; `what` is the
+// check's text.
+void CheckNoiseCost(FrameGenerator &gen, const std::string &scene, uint32_t least, uint32_t most, const std::string &what)
+{
+	FrameGenerator::CheckFigures f;
+	const bool read = gen.readCheckFigures(&f);
+	Line("generator bench, " + scene + ": " + (read ? "the pair's noise cost " + std::to_string(f.noise)
+							 : std::string("the noise cost not read")));
+	Check(read && f.noise >= least && f.noise <= most, what);
 }
 
 void CheckBoxScene(GenBench &bench, const char *scene, const char *box_name, const std::vector<uint8_t> &a,
@@ -859,19 +893,35 @@ BoxMotion OcclusionScene(const std::vector<uint8_t> &background, const std::vect
 // true match. Then the same with independent grain in A and in B, against the pictures without grain (a mean of at most 3
 // levels a region: the grain itself averages about 2). Then the box off the 8-pixel block grid in both frames (kOffGrid: at
 // (+4, +4) and (+3, +5) from a block's corner in A, so at (+5, +6) and (+4, +7) in B), without and with grain: blocks of both
-// frames straddle its edges. Then the box over a low-contrast picture (levels 16 to 40, the dark grain scene of CheckCuts) with
-// grain, where grain costs a true match of the background more than a fixed floor allows.
+// frames straddle its edges; and at (+1, +7) and (+7, +1) (kThinOffGrid: a part of the box only 1 pixel wide or high in some of
+// A's blocks, so at (+2, +1) and (+0, +3) in B). Then the box over a low-contrast picture (levels 16 to 40, the dark grain
+// scene of CheckCuts) with grain, where grain costs a true match of the background more than a fixed floor allows. Then the
+// scene with grain under letterbox bars (kLetterboxRows of black at the top and bottom, a quarter of the frame; the grain of
+// the scene without them): blocks with no variation at all must not pull the pair's noise cost to the value of a picture
+// without grain. The pair's noise cost of the scene with grain is judged with and without the bars (at least
+// kGrainNoiseLeast). Then a box of the low-contrast picture's own levels over it, printed, not judged: a known limit of the
+// motion search.
 struct OffGrid {
 	int dx, dy;
 	const char *name;
 };
 constexpr OffGrid kOffGrid[2] = {{4, 4, "(+4, +4)"}, {3, 5, "(+3, +5)"}};
+constexpr OffGrid kThinOffGrid[2] = {{1, 7, "(+1, +7)"}, {7, 1, "(+7, +1)"}};
+// The pair's noise cost judged: at most kCleanNoiseMost for a picture without grain moving half pixels (it measures about 12),
+// at least kGrainNoiseLeast for one with grain of kGrainLevels (about 120).
+constexpr uint32_t kCleanNoiseMost = 16;
+constexpr uint32_t kGrainNoiseLeast = 60;
+
+std::string RegionText(const RegionFigures &r);
+void PrintBoxScene(GenBench &bench, const char *scene, const char *why, const std::vector<uint8_t> &a,
+		   const std::vector<uint8_t> &b, const BenchFrame &fa, const BenchFrame &fb, uint64_t pair_key, const BoxMotion &m);
 
 void CheckOcclusion(GenBench &bench, const Scenes &s)
 {
 	const std::vector<uint8_t> background = PanFrame(s.pan_canvas, 0, 0);
 	const std::vector<uint8_t> box = PatternCanvas((uint32_t)kOccW, (uint32_t)kOccH, 55, 30.0, 200.0);
 	const std::vector<uint8_t> dim_background = PanFrame(s.dim_canvas, 0, 0);
+	const std::vector<uint8_t> dim_box = PatternCanvas((uint32_t)kOccW, (uint32_t)kOccH, 55, 16.0, 24.0);
 	struct Variant {
 		std::string scene;
 		std::string made;
@@ -879,11 +929,15 @@ void CheckOcclusion(GenBench &bench, const Scenes &s)
 		uint32_t grain;
 		bool dim;
 		uint64_t key;
-		double limit;
+		double limit;               // 0: printed, not judged
+		bool letterbox = false;     // the letterbox bars over both frames (after the grain)
+		bool grain_noise = false;   // the pair's noise cost judged at least kGrainNoiseLeast
+		bool dim_box = false;       // the box of the low-contrast picture's levels too
 	};
 	std::vector<Variant> variants = {
 		{"the occlusion scene", "the occlusion scene's pictures are made", 0, 0, 0, false, 8, 2.0},
-		{"the occlusion scene with grain", "the occlusion scene's pictures with grain are made", 0, 0, 801, false, 20, 3.0}};
+		{"the occlusion scene with grain", "the occlusion scene's pictures with grain are made", 0, 0, 801, false, 20, 3.0, false,
+		 true}};
 	for (int i = 0; i < 2; ++i) {
 		const std::string where = std::string(" off the block grid ") + kOffGrid[i].name;
 		variants.push_back({"the occlusion scene" + where, "the occlusion scene's pictures" + where + " are made", kOffGrid[i].dx,
@@ -891,18 +945,65 @@ void CheckOcclusion(GenBench &bench, const Scenes &s)
 		variants.push_back({"the occlusion scene with grain" + where, "the occlusion scene's pictures with grain" + where +
 				    " are made", kOffGrid[i].dx, kOffGrid[i].dy, 831u + 20u * (uint32_t)i, false, 32u + (uint64_t)i, 3.0});
 	}
+	for (int i = 0; i < 2; ++i) {
+		const std::string where = std::string(" off the block grid ") + kThinOffGrid[i].name;
+		variants.push_back({"the occlusion scene" + where, "the occlusion scene's pictures" + where + " are made",
+				    kThinOffGrid[i].dx, kThinOffGrid[i].dy, 0, false, 40u + 2u * (uint64_t)i, 2.0});
+		variants.push_back({"the occlusion scene with grain" + where, "the occlusion scene's pictures with grain" + where +
+				    " are made", kThinOffGrid[i].dx, kThinOffGrid[i].dy, 951u + 20u * (uint32_t)i, false,
+				    41u + 2u * (uint64_t)i, 3.0});
+	}
 	variants.push_back({"the low-contrast occlusion scene with grain", "the low-contrast occlusion scene's pictures are made", 0,
 			    0, 871, true, 34, 3.0});
+	variants.push_back({"the letterboxed occlusion scene with grain", "the letterboxed occlusion scene's pictures with grain are "
+			    "made", 0, 0, 801, false, 44, 3.0, true, true});
+	variants.push_back({"a low-contrast box over the low-contrast picture with grain", "the low-contrast box's pictures are made",
+			    0, 0, 991, true, 45, 0.0, false, false, true});
 	for (const Variant &v : variants) {
 		std::vector<uint8_t> a, b;
-		const BoxMotion motion = OcclusionScene(v.dim ? dim_background : background, box, kOccX + v.dx, kOccY + v.dy, &a, &b);
+		const BoxMotion motion = OcclusionScene(v.dim ? dim_background : background, v.dim_box ? dim_box : box, kOccX + v.dx,
+							kOccY + v.dy, &a, &b);
+		if (v.letterbox) {
+			a = WithLetterbox(std::move(a));
+			b = WithLetterbox(std::move(b));
+		}
 		BenchFrame fa, fb;
-		const bool uploaded = UploadPair(bench, a, b, v.grain, &fa, &fb);
+		const bool uploaded = UploadPair(bench, a, b, v.grain, &fa, &fb, v.letterbox);
 		Check(uploaded, v.made);
 		if (!uploaded)
 			return;
+		if (v.limit <= 0.0) {
+			PrintBoxScene(bench, v.scene.c_str(), "a known limit of the motion search", a, b, fa, fb, v.key, motion);
+			continue;
+		}
 		CheckBoxScene(bench, v.scene.c_str(), "the moving box", a, b, fa, fb, v.key, motion, v.limit);
+		if (v.grain_noise)
+			CheckNoiseCost(bench.generator(), v.scene, kGrainNoiseLeast, 0xffffffffu, v.scene + ": the pair's noise cost is "
+				       "at least " + std::to_string(kGrainNoiseLeast) + " (the grain's, not the value of a picture without grain)");
 	}
+}
+
+// A box scene's frames at t = 1/3, 1/2 and 3/4 (MeasureBox), printed, not judged (`why`), and the pair's noise cost.
+void PrintBoxScene(GenBench &bench, const char *scene, const char *why, const std::vector<uint8_t> &a,
+		   const std::vector<uint8_t> &b, const BenchFrame &fa, const BenchFrame &fb, uint64_t pair_key, const BoxMotion &m)
+{
+	FrameGenerator &gen = bench.generator();
+	std::vector<uint8_t> out;
+	const double moments[3] = {1.0 / 3.0, 0.5, 0.75};
+	std::string text = std::string("generator bench, ") + scene + " (printed, not judged: " + why + "):";
+	for (const double t : moments) {
+		const bool made = gen.makeFrame(fa.srv.Get(), fb.srv.Get(), pair_key, (float)t) && ReadOutput(bench, &out);
+		char moment[40];
+		std::snprintf(moment, sizeof(moment), " at t = %.3f", t);
+		if (!made) {
+			text += std::string(moment) + " the frame could not be made;";
+			continue;
+		}
+		const BoxFigures f = MeasureBox(out, a, b, m, t);
+		text += std::string(moment) + " inside the box " + RegionText(f.inside) + ", the strip it has left " +
+			RegionText(f.uncovered) + ", the strip it is covering " + RegionText(f.covered) + ";";
+	}
+	Line(text + " " + NoiseText(gen));
 }
 
 // A box scene's frames at t = 1/3, 1/2 and 3/4 (MeasureBox; a and b: the pictures of fa and fb without grain), each region
@@ -977,8 +1078,6 @@ constexpr double kSubPixelBgX = -16.5;
 constexpr double kSubPixelBgY = 8.5;
 constexpr int kLargeBoxW = 320;
 constexpr int kLargeBoxH = 240;
-
-std::string RegionText(const RegionFigures &r);
 
 // The pictures of an object over a background moving (bg_x, bg_y) per pair: A the pan's picture, B its canvas moved by that
 // (bilinear for a motion that is not whole), with a patterned box of w x h pixels at (x, y) in A and moved (kOccVx, kOccVy) in
@@ -1344,7 +1443,8 @@ void CheckCuts(GenBench &bench, const Scenes &s)
 
 // Sub-pixel motion: the pan's picture moving (12.5, 6.5) per pair (B the canvas moved by that, bilinear). At least 9 of 10
 // blocks away from the edges have a vector within 1 pixel of the motion on each axis, and the frame at t = 1/2 away from the
-// edges is within a mean of 2 levels of the canvas moved by (6.25, 3.25), bilinear.
+// edges is within a mean of 2 levels of the canvas moved by (6.25, 3.25), bilinear. The pair's noise cost is at most
+// kCleanNoiseMost, and so it is with the letterbox bars over both frames.
 constexpr double kSubPixelX = 12.5;
 constexpr double kSubPixelY = 6.5;
 
@@ -1383,6 +1483,17 @@ void CheckSubPixel(GenBench &bench, const Scenes &s)
 							   "of the motion");
 	Check(made && frame.mean <= 2.0, "with sub-pixel motion the frame at t = 0.5 is the picture moved by half the motion (mean at "
 					 "most 2 levels)");
+	Check(read && figures.noise <= kCleanNoiseMost, "with sub-pixel motion and no grain the pair's noise cost is at most " +
+							 std::to_string(kCleanNoiseMost));
+	// The same pair under letterbox bars: the noise cost comes from the picture's blocks, still that of a picture without grain.
+	BenchFrame fa_bars, fb_bars;
+	const bool bars_made = bench.upload(WithLetterbox(PanFrame(s.pan_canvas, 0, 0)), &fa_bars) &&
+			       bench.upload(WithLetterbox(b), &fb_bars) && gen.computeMotion(fa_bars.srv.Get(), fb_bars.srv.Get(), 25);
+	Check(bars_made, "the sub-pixel motion's pictures under letterbox bars are made and their fields computed");
+	if (bars_made)
+		CheckNoiseCost(gen, "sub-pixel motion (12.5, 6.5) under letterbox bars of " + std::to_string(kLetterboxRows) +
+				    " rows", 0, kCleanNoiseMost, "with sub-pixel motion and no grain under letterbox bars the pair's noise cost is at "
+				    "most " + std::to_string(kCleanNoiseMost));
 }
 
 // The noisy flat patch: 128 by 128 pixels of levels 100 to 104 (each channel its own pseudo-random level, a different pattern
@@ -1504,10 +1615,13 @@ void MeasurePanMargins(GenBench &bench, const Scenes &s)
 			   [&](int bx, int by) { return bx * 8 - kPanX < 0 || by * 8 - kPanY < 0; }, kPanX, kPanY);
 }
 
-// The timing Task 6's figure uses: with setTiming on, a few frames give a graphics-card time above 0 and below 8 ms. Then,
-// every time taken, frames made with the timing off begin no timestamp query (the generator's count of queries begun does not
-// grow) and give no time, not even once it is on again (nothing measured before a switch is returned after it). Then the cost of one more frame from fields that
-// are already made (what each extra Adaptive frame costs).
+// The timing Task 6's figure uses: with setTiming on, frames give a graphics-card time above 0 and below 8 ms (the least of
+// kTimedFrames frames, each made once the time of the one before it came back: other work on the card only makes a frame
+// slower). Then, every time taken, frames made with the timing off begin no timestamp query (the generator's count of queries
+// begun does not grow) and give no time, not even once it is on again (nothing measured before a switch is returned after
+// it). Then the cost of one more frame from fields that are already made (what each extra Adaptive frame costs).
+constexpr int kTimedFrames = 7;
+
 void CheckFrameTiming(GenBench &bench, const Scenes &s)
 {
 	FrameGenerator &gen = bench.generator();
@@ -1515,17 +1629,24 @@ void CheckFrameTiming(GenBench &bench, const Scenes &s)
 	const uint64_t begun_before = gen.timingQueriesBegun();
 	gen.setTiming(true);
 	bool made = true;
-	for (int i = 0; i < 6; ++i)
+	std::vector<double> times;
+	for (int f = 0; f < kTimedFrames; ++f) {
 		made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 7, 0.5f) && made;
-	const uint64_t begun_on = gen.timingQueriesBegun();
-	bench.context()->Flush();
-	double ms = -1.0;
-	bool taken = false;
-	for (int i = 0; i < 2000 && !taken; ++i) {
-		taken = gen.takeGpuTime(&ms);
-		if (!taken)
-			Sleep(1);
+		bench.context()->Flush();
+		double frame_ms = -1.0;
+		bool frame_taken = false;
+		for (int i = 0; i < 2000 && !frame_taken; ++i) {
+			frame_taken = gen.takeGpuTime(&frame_ms);
+			if (!frame_taken)
+				Sleep(1);
+		}
+		if (frame_taken)
+			times.push_back(frame_ms);
 	}
+	const uint64_t begun_on = gen.timingQueriesBegun();
+	std::sort(times.begin(), times.end());
+	const bool taken = !times.empty();
+	const double ms = taken ? times.front() : -1.0;
 	// Every time of those frames taken: none comes back for 100 ms.
 	double later = -1.0;
 	for (ULONGLONG quiet = GetTickCount64(); GetTickCount64() - quiet < 100;) {
@@ -1546,11 +1667,12 @@ void CheckFrameTiming(GenBench &bench, const Scenes &s)
 	Sleep(20);
 	const bool taken_back_on = gen.takeGpuTime(&after);
 	gen.setTiming(false);
-	std::snprintf(line, sizeof(line), "generator bench, the generator's own timing: on, %s %.3f ms after six frames (%llu timestamp "
-		      "queries begun for them); three frames with the timing off: %llu queries begun, %s while off, %s once it is on "
-		      "again", taken ? "a time of" : "no time came back,", ms, (unsigned long long)(begun_on - begun_before),
-		      (unsigned long long)begun_off, taken_off ? "a time was returned" : "no time",
-		      taken_back_on ? "a time was returned" : "no time");
+	std::snprintf(line, sizeof(line), "generator bench, the generator's own timing: on, %zu times came back of %d frames (the first "
+		      "with its motion fields), min %.3f ms (median %.3f, max %.3f; the limit is 8 ms, judged on the minimum; %llu "
+		      "timestamp queries begun for them); three frames with the timing off: %llu queries begun, %s while off, %s once "
+		      "it is on again", times.size(), kTimedFrames, ms, taken ? times[times.size() / 2] : -1.0,
+		      taken ? times.back() : -1.0, (unsigned long long)(begun_on - begun_before), (unsigned long long)begun_off,
+		      taken_off ? "a time was returned" : "no time", taken_back_on ? "a time was returned" : "no time");
 	Line(line);
 	Check(made && taken && ms > 0.0 && ms < 8.0, "with its timing on, the generator gives a graphics-card time above 0 and below 8 ms");
 	Check(made && begun_on > begun_before && begun_off == 0,
@@ -2125,9 +2247,10 @@ void CheckGeneratorBench()
 		      "A, from the same kernels; a match's cost its mean-removed sum (each block's own mean taken off) plus %.0f per pixel "
 		      "away from the predicted vector; a block matching badly when that sum is above %u, or above %u and above %.2f of the "
 		      "block's own variation (at the frame's size %.2f times the pair's noise cost in place of %u when that is more: the "
-		      "median, over the flattest quarter of the forward blocks the backward field answers, of their sums against A moved "
-		      "by the best of nine half-pixel offsets); a scene cut when more than %u tenths of the "
-		      "smallest level's blocks match badly in the forward field and in the backward field; every level smoothed before "
+		      "median, over the flattest quarter of the forward blocks the backward field answers that vary at all (black bars "
+		      "left out), of their sums against A moved by the best of nine half-pixel offsets); a scene cut when more than %u "
+		      "tenths of the smallest level's blocks match badly in the forward field and in the backward field; every level "
+		      "smoothed before "
 		      "the next refines it (the smaller levels %d times), a block keeping its own vector unless the 3 by 3 median's "
 		      "mean-removed sum is within %u of its own; two vectors the same motion within %d pixels (across plus down); a block "
 		      "whose vector the other field does not move back first takes the best of its neighbours' vectors, zero and the other "
