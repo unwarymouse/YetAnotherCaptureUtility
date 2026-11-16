@@ -45,6 +45,7 @@
 #include "core/screenshot.h"
 #include "core/sound_device.h"
 #include "core/status_text.h"
+#include "output/monitor.h"
 #include "engine/engine.h"
 #include "output/d3d11_presenter.h"
 #include "output/output_stage.h"
@@ -752,7 +753,7 @@ void MainWindow::updateAdvancedStatus(const StatsSnapshot &s, quint64 late)
 {
 	const bool generating = frame_gen_wanted_ && stage_->frameGenerationActive();
 	adv_rate_->setText(QString::fromStdString(CaptureRateText(stage_->captureIntervalNs())));
-	adv_monitor_->setText(QString::fromStdString(MonitorText(screen() ? screen()->refreshRate() : 0.0)));
+	adv_monitor_->setText(QString::fromStdString(MonitorText(monitorHz())));
 	// The drawn picture's width, not the widget's: with Keep Aspect Ratio, a custom scale factor or Integer it differs.
 	const Size cropped = CroppedSize(crop(), (int)source_w_, (int)source_h_);
 	const qreal ratio = video_->devicePixelRatioF();
@@ -895,8 +896,16 @@ QString MainWindow::frameGenerationText() const
 
 double MainWindow::monitorHz() const
 {
-	const QScreen *current = screen();
-	return current ? current->refreshRate() : 0.0;
+	if (!monitor_hz_clock_.isValid() || monitor_hz_clock_.elapsed() >= 1000) {
+		monitor_hz_ = monitorHzForCheck();
+		monitor_hz_clock_.start();
+	}
+	return monitor_hz_;
+}
+
+double MainWindow::monitorHzForCheck() const
+{
+	return video_ ? MonitorRefreshHz(reinterpret_cast<void *>(video_->winId())) : 0.0;
 }
 
 // Called at every poll and when the mode or the target changes: asks the output stage for frame generation when the mode
@@ -977,7 +986,7 @@ void MainWindow::applyAudioDelay(bool force)
 		// x2: one monitor refresh plus 3 ms. Adaptive (plan 8): its delay D plus half a refresh, following D as it changes
 		// (core/adaptive.h; a starting rule that the controller's live measurement replaces).
 		const double hz = monitorHz();
-		automatic = requested_kind_ == GenerationKind::Adaptive ? AdaptiveAudioDelayMs(stage_->stats().adaptive_delay_ms, hz)
+		automatic = requested_kind_ == GenerationKind::Adaptive ? AdaptiveAudioDelayMs(adaptive_delay_ms_, hz)
 									: AutomaticAudioDelayMs(hz);
 	}
 	const int total = std::clamp(automatic + settings_.audio_sync_offset_ms, -1000, 1000);
@@ -1143,6 +1152,7 @@ void MainWindow::poll()
 	}
 
 	const StatsSnapshot s = stage_->stats();
+	adaptive_delay_ms_ = s.adaptive_delay_ms;
 	// Scaling: a filter that could not be built, and the first fallback to Lanczos (both from the output's last
 	// presents). A message box runs its own event loop, so it never opens from inside this poll: it is queued and
 	// opens after the poll has returned (this poll goes on with a snapshot and a clock that would be stale after it).

@@ -254,7 +254,7 @@ void CheckAdvancedStatusBar(MainWindow &window)
 		Check(rate.hasMatch() && qAbs(rate.captured(1).toDouble() - 30.0) <= 0.5, "the third text is \"In <rate> fps\" with the rate within 0.5 of 30");
 		// Monitor: the rounded refresh rate of the screen the window is on.
 		const QRegularExpressionMatch monitor = QRegularExpression(QStringLiteral("^Monitor (\\d+) Hz$")).match(t[3]);
-		const int expected_hz = window.screen() ? qRound(window.screen()->refreshRate()) : 0;
+		const int expected_hz = qRound(window.monitorHzForCheck());
 		Line(QStringLiteral("Monitor: shown \"%1\", the window's screen has %2 Hz").arg(t[3]).arg(expected_hz));
 		Check(monitor.hasMatch() && monitor.captured(1).toInt() == expected_hz,
 		      "the fourth text is \"Monitor <n> Hz\" with n the rounded refresh rate of the window's screen");

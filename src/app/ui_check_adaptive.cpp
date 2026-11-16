@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <climits>
 #include <QAction>
 #include <QActionGroup>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
@@ -38,9 +40,19 @@ int NoticesWith(const MainWindow &window, int from, const QString &text)
 	return n;
 }
 
+// The monitor's rate from the one source the window and the output use (MonitorRefreshHz on the picture window).
 double ScreenHz(const MainWindow &window)
 {
-	return window.screen() ? window.screen()->refreshRate() : 0.0;
+	return window.monitorHzForCheck();
+}
+
+// The advanced status bar's seventh text, the Audio figure, as a number of ms; INT_MIN when it is not that text.
+int AudioFigureMs(const MainWindow &window)
+{
+	const QStringList t = window.advancedStatusTexts();
+	const QRegularExpressionMatch m =
+		QRegularExpression(QStringLiteral("^Audio ([+-]?\\d+) ms$")).match(t.size() == 12 ? t[6] : QString());
+	return m.hasMatch() ? m.captured(1).toInt() : INT_MIN;
 }
 
 // The advanced status bar's sixth text, the Gen figure; empty while the bar is off.
@@ -100,7 +112,11 @@ void CheckAdaptive(MainWindow &window)
 	const QString notice = QString::fromStdString(AdaptiveNoticeText());
 	window.clearMessagesForCheck();
 	adaptive->trigger();
-	const QString message = QString::fromStdString(AdaptiveMessage(0, ScreenHz(window)));
+	const double hz = ScreenHz(window);
+	const QString message = QString::fromStdString(AdaptiveMessage(0, hz));
+	Line(QStringLiteral("monitor rate: %1 Hz by the output's source (MonitorRefreshHz), %2 Hz by Qt's screen")
+		     .arg(hz, 0, 'f', 2)
+		     .arg(window.screen() ? window.screen()->refreshRate() : 0.0, 0, 'f', 2));
 	Line(QStringLiteral("Adaptive chosen: messages \"%1\", Adaptive notices %2")
 		     .arg(window.messagesForCheck().join(QStringLiteral(" | ")))
 		     .arg(NoticesWith(window, notices_before, notice)));
@@ -111,18 +127,40 @@ void CheckAdaptive(MainWindow &window)
 	      "the first Adaptive records the notice \"Adaptive frame generation adds delay: ...\" once and sets its flag");
 
 	// Running on the 30 fps test pattern (every picture new): the generator starts, the field and the Gen figure follow.
+	// (a) While the generator's shaders compile, real frames keep being presented: the longest time the output's count of
+	// presented pictures stood still is judged. (b) Adaptive starts: judged within 30 s (a hang limit), the time printed.
 	int ready_ms = -1;
-	for (int waited = 0; waited <= 8000; waited += 50) {
-		if (window.frameGenerationActive()) {
-			ready_ms = waited;
-			break;
+	qint64 max_gap_ms = 0;
+	{
+		QElapsedTimer clock;
+		clock.start();
+		quint64 counted = window.stats().presented;
+		qint64 changed_ms = 0;
+		for (;;) {
+			const qint64 now = clock.elapsed();
+			const quint64 presented = window.stats().presented;
+			if (presented != counted) {
+				counted = presented;
+				max_gap_ms = qMax(max_gap_ms, now - changed_ms);
+				changed_ms = now;
+			}
+			if (window.frameGenerationActive()) {
+				ready_ms = (int)now;
+				break;
+			}
+			if (now > 30000)
+				break;
+			RunFor(25);
 		}
-		RunFor(50);
+		max_gap_ms = qMax(max_gap_ms, clock.elapsed() - changed_ms);
 	}
-	Line(QStringLiteral("Adaptive active %1 ms after it was chosen (-1: not within 8 s); error \"%2\"")
+	Line(QStringLiteral("Adaptive active %1 ms after it was chosen (-1: not within 30 s); longest time without a present meanwhile "
+			    "%2 ms; error \"%3\"")
 		     .arg(ready_ms)
+		     .arg(max_gap_ms)
 		     .arg(window.frameGenerationError()));
-	Check(ready_ms >= 0, "Adaptive frame generation starts on the test pattern (its shaders compiled ahead) within 8 seconds");
+	Check(max_gap_ms <= 250, "while Adaptive prepares its generator, real frames keep being presented (no gap above 250 ms)");
+	Check(ready_ms >= 0, "Adaptive frame generation starts on the test pattern (its shaders compiled ahead) within 30 seconds");
 	QAction *advanced = window.findChild<QAction *>(QStringLiteral("advancedStatus"));
 	Check(advanced != nullptr, "View > Advanced Status Bar exists");
 	if (advanced)
@@ -132,9 +170,28 @@ void CheckAdaptive(MainWindow &window)
 	const QString gen = GenFigure(window);
 	Line(QStringLiteral("with Adaptive: status field \"%1\", Gen figure \"%2\"").arg(status.size() == 6 ? status[2] : QString(), gen));
 	Check(status.size() == 6 && status[2] == QStringLiteral("Frame gen: adaptive"), "the frame generation field reads \"Frame gen: adaptive\"");
-	const QRegularExpressionMatch m = QRegularExpression(QStringLiteral("^Gen (\\d+) to (\\d+) fps (\\d+\\.\\d ms|--)$")).match(gen);
+	const QRegularExpressionMatch m = QRegularExpression(QStringLiteral("^Gen (\\d+) to (\\d+) fps (\\d+\\.\\d) ms$")).match(gen);
 	Check(m.hasMatch() && m.captured(1).toInt() >= 28 && m.captured(1).toInt() <= 32,
-	      "the Gen figure reads \"Gen <real> to <shown> fps <time>\", the real rate being the test pattern's 30 fps (within 2)");
+	      "the Gen figure reads \"Gen <real> to <shown> fps <time> ms\" with a measured time (not \"--\"), the real rate being the "
+	      "test pattern's 30 fps (within 2)");
+	Check(m.hasMatch() && m.captured(3).toDouble() > 0.0 && qAbs(m.captured(2).toDouble() - hz) <= hz * 0.03,
+	      QStringLiteral("the Gen figure's shown rate is the monitor's rate of %1 Hz (within 3 %), the default target, and its time "
+			     "is above 0")
+		      .arg(hz, 0, 'f', 2));
+	// The sound's delay follows D: with Sync Offset 0 the Audio figure is within 3 ms (the step the delay is changed in) of
+	// D plus half a refresh, and above half a refresh.
+	const int audio_ms = AudioFigureMs(window);
+	const double delay_ms = window.stats().adaptive_delay_ms;
+	const int expected_audio_ms = AdaptiveAudioDelayMs(delay_ms, hz);
+	Line(QStringLiteral("Audio figure %1 ms, Adaptive's rule from D %2 ms and %3 Hz: %4 ms, Sync Offset %5 ms")
+		     .arg(audio_ms)
+		     .arg(delay_ms, 0, 'f', 2)
+		     .arg(hz, 0, 'f', 2)
+		     .arg(expected_audio_ms)
+		     .arg(window.settings().audio_sync_offset_ms));
+	Check(window.settings().audio_sync_offset_ms == 0 && audio_ms != INT_MIN && qAbs(audio_ms - expected_audio_ms) <= 3 &&
+		      audio_ms > 500.0 / hz,
+	      "with Adaptive running, the Audio figure is D plus half a refresh within 3 ms, and above half a refresh");
 	if (advanced)
 		advanced->trigger(); // the bar off again, as the next section expects
 	RunFor(200);
@@ -230,6 +287,14 @@ void CheckAdaptive(MainWindow &window)
 	off->trigger();
 	RunFor(800);
 	window.clearMessagesForCheck();
+	if (advanced)
+		advanced->trigger(); // the bar on for a moment: the Audio figure after Off
+	RunFor(600);
+	Line(QStringLiteral("after Off: Audio figure %1 ms").arg(AudioFigureMs(window)));
+	Check(window.advancedStatusTexts().value(6) == QStringLiteral("Audio 0 ms"), "after Off the Audio figure reads \"Audio 0 ms\"");
+	if (advanced)
+		advanced->trigger();
+	RunFor(200);
 	Check(window.settings().framegen_mode == FrameGenMode::Off && window.settings().framegen_target_fps == 0 &&
 		      !window.frameGenerationActive() && window.statusTexts().size() == 6 &&
 		      window.statusTexts()[2] == QStringLiteral("Frame gen: off"),
@@ -238,25 +303,35 @@ void CheckAdaptive(MainWindow &window)
 
 void CheckAdaptiveRestored(Engine &engine, const Settings &settings, const QString &folder)
 {
-	// A window started with Adaptive and a target saved (as a saved yavcu.ini gives them) ticks Adaptive and keeps the target;
-	// the notice, shown before, is not shown again.
-	Settings with = settings;
-	with.window_geometry.clear();
-	with.framegen_mode = FrameGenMode::Adaptive;
-	with.framegen_target_fps = 90;
-	with.framegen_adaptive_notice_shown = true;
-	MainWindow fifth(engine, with, QString(), folder, true, true);
-	fifth.show();
-	RunFor(800);
-	QAction *adaptive = fifth.findChild<QAction *>(QStringLiteral("frameGen3"));
-	Line(QStringLiteral("window started with Adaptive and a target of 90: entry ticked %1, target %2, notices %3")
-		     .arg(check::YesNo(adaptive && adaptive->isChecked()))
-		     .arg(fifth.settings().framegen_target_fps)
-		     .arg(fifth.noticesForCheck().size()));
-	Check(adaptive && adaptive->isChecked() && fifth.settings().framegen_mode == FrameGenMode::Adaptive &&
-		      fifth.settings().framegen_target_fps == 90 && fifth.noticesForCheck().isEmpty(),
-	      "a window started with Adaptive and a target of 90 saved ticks Adaptive, keeps the target and shows no notice");
-	fifth.close();
+	// A window started with Adaptive and a target saved (as a saved yavcu.ini gives them) ticks Adaptive and keeps the target.
+	// The notice comes from the menu choice only (decision 33): with its flag set, as after it was shown, and with the flag
+	// still clear, as in a settings file that has Adaptive but never showed the notice, no notice is shown and the flag
+	// stays as it was.
+	for (const bool shown : {true, false}) {
+		Settings with = settings;
+		with.window_geometry.clear();
+		with.framegen_mode = FrameGenMode::Adaptive;
+		with.framegen_target_fps = 90;
+		with.framegen_adaptive_notice_shown = shown;
+		MainWindow fifth(engine, with, QString(), folder, true, true);
+		fifth.show();
+		RunFor(800);
+		QAction *adaptive = fifth.findChild<QAction *>(QStringLiteral("frameGen3"));
+		Line(QStringLiteral("window started with Adaptive, a target of 90 and the notice flag %1: entry ticked %2, target %3, "
+				    "notices %4, flag now %5")
+			     .arg(check::YesNo(shown))
+			     .arg(check::YesNo(adaptive && adaptive->isChecked()))
+			     .arg(fifth.settings().framegen_target_fps)
+			     .arg(fifth.noticesForCheck().size())
+			     .arg(check::YesNo(fifth.settings().framegen_adaptive_notice_shown)));
+		Check(adaptive && adaptive->isChecked() && fifth.settings().framegen_mode == FrameGenMode::Adaptive &&
+			      fifth.settings().framegen_target_fps == 90 && fifth.noticesForCheck().isEmpty() &&
+			      fifth.settings().framegen_adaptive_notice_shown == shown,
+		      QStringLiteral("a window started with Adaptive, a target of 90 and the notice flag %1 ticks Adaptive, keeps the "
+				     "target, shows no notice and leaves the flag as it was")
+			      .arg(shown ? QStringLiteral("set") : QStringLiteral("clear")));
+		fifth.close();
+	}
 }
 
 } // namespace uicheck

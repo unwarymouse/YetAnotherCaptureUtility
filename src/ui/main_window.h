@@ -109,6 +109,8 @@ public:
 	// Video > Frame Generation > Target Frame Rate...: what the dialog's OK does (settings, output stage, status bar message,
 	// save), for the checks. 0 is the monitor's refresh rate.
 	void applyTargetFpsForCheck(int target_fps) { applyTargetFps(target_fps); }
+	// Checks: the monitor rate read now, not from the one-second cache (the same source as monitorHz()).
+	double monitorHzForCheck() const;
 	// Checks: the scaling filter (an int value of yavcu::ScalingFilter; -1 none) fails whenever the output builds it,
 	// through the normal failure path (OutputStage::failScalingFilterForCheck). With -1 a filter that has already failed
 	// stays on Bilinear until the output is built again.
@@ -167,7 +169,13 @@ private:
 	void applyFrameGenMode(yavcu::FrameGenMode mode);
 	// Target Frame Rate...'s OK: 0 (the monitor's refresh rate) or 30 to 240.
 	void applyTargetFps(int target_fps);
-	double monitorHz() const; // the refresh rate of the window's screen; 0 when not known
+	// The refresh rate of the monitor the picture window is on, as the output stage reads it (MonitorRefreshHz); 0 when not
+	// known. The one source of the status messages, the Auto rule, both audio delays and the Monitor figure. Read again at
+	// most once a second (it asks Windows for the monitor's display mode).
+	double monitorHz() const;
+	mutable double monitor_hz_ = 0.0;
+	mutable QElapsedTimer monitor_hz_clock_;
+	double adaptive_delay_ms_ = 0.0; // D as the last poll's statistics gave it, for the audio delay
 	bool frame_gen_wanted_ = false;   // the output stage was last asked for frame generation (x2 or Adaptive)
 	yavcu::GenerationKind requested_kind_ = yavcu::GenerationKind::Off; // what the output stage was last asked for
 	int requested_target_ = 0;        // and Adaptive's target with it
