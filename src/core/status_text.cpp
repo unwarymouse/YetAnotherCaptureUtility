@@ -177,6 +177,12 @@ std::string KeyChangedText(const std::string &action, const std::string &key)
 	return "Key for " + action + ": " + (key.empty() ? std::string("None") : key);
 }
 
+std::string KeysChangedText(const std::string &raw, const std::string &processed, const std::string &both)
+{
+	auto key = [](const std::string &text) { return text.empty() ? std::string("None") : text; };
+	return "Screenshot keys: Raw " + key(raw) + ", Processed " + key(processed) + ", Both " + key(both);
+}
+
 std::string KeyInUseText(const std::string &key, const std::string &entry)
 {
 	return key + " is already used by " + entry + ".";

@@ -127,7 +127,10 @@ public:
 			*error = "the bench picture could not be made";
 			return false;
 		}
-		return chain_.init(device_.Get(), context_.Get(), error);
+		if (!chain_.init(device_.Get(), context_.Get(), error))
+			return false;
+		chain_.setTiming(true); // the bench prints and judges the graphics-card times
+		return true;
 	}
 
 	// The frame the next draws read: the test pattern (the default) or the soft-edge frame.
@@ -1217,6 +1220,63 @@ void CheckOnStage(OutputStage &stage, ScalingFilter filter, Size area)
 	Check(made > 0 && s.scaling_timed * 2 > made, at + ": more than half of the presents were timed");
 }
 
+// The switch of the scaling timing (OutputStage::setScalingTiming): off, frames flow and no present is timed, the filter
+// in use is still reported; on, the presents are timed.
+void CheckTimingSwitch(OutputStage &stage)
+{
+	stage.setScaling(Choice(ScalingFilter::Bilinear));
+	stage.resize(1280, 720);
+	stage.setScalingTiming(false);
+	const uint64_t off_before = stage.stats().presented;
+	PumpFor(800);
+	const StatsSnapshot off = stage.stats();
+	char line[256];
+	std::snprintf(line, sizeof(line), "scaling timing off: %llu real frames presented, %llu presents timed, %.3f ms, in use %s",
+		      (unsigned long long)(off.presented - off_before), (unsigned long long)off.scaling_timed, off.scaling_ms,
+		      FilterInfo(off.scaling_filter).name);
+	Line(line);
+	Check(off.presented > off_before, "scaling timing off: frames were presented");
+	Check(off.scaling_timed == 0 && off.scaling_ms == 0.0, "scaling timing off: no present is timed and the statistics report no time");
+	Check(off.scaling_filter == ScalingFilter::Bilinear, "scaling timing off: the filter in use is still reported");
+	stage.setScalingTiming(true);
+	const uint64_t on_before = stage.stats().presented;
+	PumpFor(800);
+	const StatsSnapshot on = stage.stats();
+	std::snprintf(line, sizeof(line), "scaling timing on: %llu real frames presented, %llu presents timed, %.3f ms",
+		      (unsigned long long)(on.presented - on_before), (unsigned long long)on.scaling_timed, on.scaling_ms);
+	Line(line);
+	Check(on.presented > on_before && on.scaling_timed > 0, "scaling timing on: the presents are timed");
+	stage.setScalingTiming(false);
+	PumpFor(200);
+	const StatsSnapshot after = stage.stats();
+	Check(after.scaling_timed == 0 && after.scaling_ms == 0.0, "turning the scaling timing off forgets the measured time");
+}
+
+// A filter made to fail by a check stays on Bilinear when the check hook is cleared, and is drawn again once the output
+// is built again (the chain forgets its failed filters in init()).
+void CheckFailedFilterReturnsAfterRebuild(OutputStage &stage)
+{
+	stage.setScalingTiming(false);
+	stage.setScaling(Choice(ScalingFilter::SharpBilinear));
+	stage.resize(1280, 720);
+	stage.failScalingFilterForCheck((int)ScalingFilter::SharpBilinear);
+	PumpFor(500);
+	const ScalingFilter failing = stage.stats().scaling_filter;
+	stage.failScalingFilterForCheck(-1);
+	PumpFor(500);
+	const ScalingFilter cleared = stage.stats().scaling_filter;
+	stage.rebuild();
+	PumpFor(1500);
+	const ScalingFilter rebuilt = stage.stats().scaling_filter;
+	char line[256];
+	std::snprintf(line, sizeof(line), "a filter made to fail: in use %s, after the hook is cleared %s, after a rebuild %s",
+		      FilterInfo(failing).name, FilterInfo(cleared).name, FilterInfo(rebuilt).name);
+	Line(line);
+	Check(failing == ScalingFilter::Bilinear, "a filter made to fail is replaced by Bilinear");
+	Check(cleared == ScalingFilter::Bilinear, "clearing the check hook does not bring a failed filter back in the same run of the output");
+	Check(rebuilt == ScalingFilter::SharpBilinear, "after the output is built again the chosen filter is built again and is in use");
+}
+
 } // namespace
 
 void CheckScaling(OutputStage &stage)
@@ -1233,6 +1293,8 @@ void CheckScaling(OutputStage &stage)
 
 	Line("scaling on the output stage");
 	stage.setKeepAspect(true);
+	CheckTimingSwitch(stage);
+	stage.setScalingTiming(true); // the checks below judge the time
 	for (const ScalingFilter f : kEnlarge)
 		CheckOnStage(stage, f, Size{1280, 720});
 	for (const ScalingFilter f : kShrink)
@@ -1242,7 +1304,9 @@ void CheckScaling(OutputStage &stage)
 	std::snprintf(line, sizeof(line), "scaling filters that failed to build on the output: mask 0x%x", s.scaling_failed);
 	Line(line);
 	Check(s.scaling_failed == 0, "no scaling filter failed to build on the output");
+	CheckFailedFilterReturnsAfterRebuild(stage);
 	stage.setScaling(ScalingChoice{});
+	stage.setScalingTiming(false);
 	stage.setKeepAspect(false);
 	stage.resize(400, 300);
 	PumpFor(300);

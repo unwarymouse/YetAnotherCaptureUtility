@@ -21,7 +21,9 @@ std::string ScreenshotFileName(int year, int month, int day, int hour, int minut
 			       int serial);
 
 // What a key press is, as far as the rule for shortcut keys needs it.
-enum class KeyClass { Other, Escape, Tab, Enter, Space, F4, Modifier };
+// Letter and Digit are the keys that type; Navigation is an arrow key, Home, End, Page Up, Page Down, Insert, Delete or
+// Backspace; ContextMenu is the Applications key; F10 is kept apart for Shift+F10. A function key is Other.
+enum class KeyClass { Other, Escape, Tab, Enter, Space, F4, F10, Letter, Digit, Navigation, ContextMenu, Modifier };
 struct KeyPress {
 	KeyClass key = KeyClass::Other;
 	bool ctrl = false;
@@ -31,7 +33,10 @@ struct KeyPress {
 };
 // Whether a key press may become the key of an action. Not accepted: a modifier key (Ctrl, Shift, Alt) alone; Esc, Tab,
 // Enter and Space without Ctrl, Shift or Alt (they keep working a dialog); the keys Windows uses for windows (Alt+F4, Alt+Space,
-// Alt+Tab, Alt+Esc); and any key with the Windows key held.
+// Alt+Tab, Alt+Esc, and Ctrl+Esc and Ctrl+Shift+Esc, which Windows takes first); any key with the Windows key held; a
+// letter, a digit, an arrow key, Home, End, Page Up, Page Down, Insert, Delete or Backspace without Ctrl or Alt (Shift alone
+// does not count: these keys move through the menu bar and the window); the Applications key; and Shift+F10 (both open the
+// context menu). A function key alone is accepted.
 bool ShortcutAccepted(const KeyPress &press);
 
 // A key in use: its portable text and the title of the entry that has it.

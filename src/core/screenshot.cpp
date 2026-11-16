@@ -24,10 +24,22 @@ bool ShortcutAccepted(const KeyPress &press)
 	case KeyClass::Modifier:
 		return false;
 	case KeyClass::Escape:
+		// Alone it keeps working a dialog; with Alt it is Alt+Esc, which Windows uses; with Ctrl it is Ctrl+Esc and
+		// Ctrl+Shift+Esc, which Windows takes first (the Start menu, Task Manager), so only Shift+Esc is left.
+		return !press.alt && !press.ctrl && press.shift;
 	case KeyClass::Tab:
 	case KeyClass::Space:
-		// Alone they keep working a dialog; with Alt they are Alt+Esc, Alt+Tab and Alt+Space, which Windows uses.
+		// Alone they keep working a dialog; with Alt they are Alt+Tab and Alt+Space, which Windows uses.
 		return !press.alt && (press.ctrl || press.shift);
+	case KeyClass::Letter:
+	case KeyClass::Digit:
+	case KeyClass::Navigation:
+		// They move through the menu bar and the window, or type: only with Ctrl or Alt (Shift alone does not count).
+		return press.ctrl || press.alt;
+	case KeyClass::ContextMenu:
+		return false; // the Applications key opens the context menu
+	case KeyClass::F10:
+		return !(press.shift && !press.ctrl && !press.alt); // Shift+F10 opens the context menu
 	case KeyClass::Enter:
 		return press.ctrl || press.shift || press.alt;
 	case KeyClass::F4:

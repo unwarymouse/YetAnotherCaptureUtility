@@ -25,6 +25,22 @@ yavcu::KeyClass ClassOf(int key)
 		return yavcu::KeyClass::Space;
 	case Qt::Key_F4:
 		return yavcu::KeyClass::F4;
+	case Qt::Key_F10:
+		return yavcu::KeyClass::F10;
+	case Qt::Key_Menu:
+		return yavcu::KeyClass::ContextMenu;
+	case Qt::Key_Left:
+	case Qt::Key_Right:
+	case Qt::Key_Up:
+	case Qt::Key_Down:
+	case Qt::Key_Home:
+	case Qt::Key_End:
+	case Qt::Key_PageUp:
+	case Qt::Key_PageDown:
+	case Qt::Key_Insert:
+	case Qt::Key_Delete:
+	case Qt::Key_Backspace:
+		return yavcu::KeyClass::Navigation;
 	case Qt::Key_Control:
 	case Qt::Key_Shift:
 	case Qt::Key_Alt:
@@ -42,6 +58,26 @@ yavcu::KeyClass ClassOf(int key)
 	}
 	if (key >= Qt::Key_Dead_Grave && key <= Qt::Key_Dead_Longsolidusoverlay)
 		return yavcu::KeyClass::Modifier;
+	if (key >= Qt::Key_0 && key <= Qt::Key_9)
+		return yavcu::KeyClass::Digit;
+	switch (key) {
+	case Qt::Key_Exclam:
+	case Qt::Key_At:
+	case Qt::Key_NumberSign:
+	case Qt::Key_Dollar:
+	case Qt::Key_Percent:
+	case Qt::Key_AsciiCircum:
+	case Qt::Key_Ampersand:
+	case Qt::Key_Asterisk:
+	case Qt::Key_ParenLeft:
+	case Qt::Key_ParenRight:
+		return yavcu::KeyClass::Digit; // Shift and a digit key on a US keyboard (other layouts differ)
+	default:
+		break;
+	}
+	// A to Z, and the Latin-1 letters (Qt gives them their Unicode value; the multiplication and division signs are no letters).
+	if ((key >= Qt::Key_A && key <= Qt::Key_Z) || (key >= 0xC0 && key <= 0xFF && key != 0xD7 && key != 0xF7))
+		return yavcu::KeyClass::Letter;
 	return yavcu::KeyClass::Other;
 }
 

@@ -330,15 +330,21 @@ bool D3D11Presenter::present(const PresentParams &params)
 		ScalingPlan plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, params.scaling);
 		ID3D11ShaderResourceView *view = params.generated && between_view_ ? between_view_.Get() : frame_view_.Get();
 		chain_.failForCheck(params.scaling_fail_for_check);
+		chain_.setTiming(params.scaling_timing);
 		std::string failure;
 		if (!chain_.prepare(plan.used, &failure)) {
-			// The filter cannot be built: Bilinear is drawn, the setting is kept, the stage logs the reason once.
-			noteScalingFailure(plan.used, failure);
+			// The filter cannot be built: Bilinear is drawn, the setting is kept, the stage logs the reason once (not when the
+			// device was removed or reset: the rebuild that follows builds the filter again).
+			if (!chain_.deviceRemoved())
+				noteScalingFailure(plan.used, failure);
 			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
 		}
 		failure.clear();
 		if (!chain_.draw(view, frame_size, plan, target_.Get(), &failure) && plan.used != ScalingFilter::Bilinear) {
-			noteScalingFailure(plan.used, failure.empty() ? "The filter's draw failed." : failure);
+			// A device that was removed or reset fails every draw: that is no reason to tell the user the filter could
+			// not be started (the present's own failure leads to the rebuild, and the chain tries the filter again).
+			if (!chain_.deviceRemoved())
+				noteScalingFailure(plan.used, failure.empty() ? "The filter's draw failed." : failure);
 			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
 			chain_.draw(view, frame_size, plan, target_.Get(), &failure);
 		}

@@ -133,6 +133,12 @@ void FrameStats::onScalingTime(ScalingFilter filter, double gpu_ms)
 	++scaling_timed_;
 }
 
+void FrameStats::restartScalingTime()
+{
+	scaling_ms_ = Samples{};
+	scaling_timed_ = 0;
+}
+
 void FrameStats::onScalingFailed(ScalingFilter filter)
 {
 	scaling_failed_ |= ScalingBit(filter);

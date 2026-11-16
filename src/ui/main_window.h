@@ -81,6 +81,9 @@ public:
 	// Checks: turns the output stage's display timing on or off (OutputStage::setDisplayTiming); turning
 	// it on starts the display figures of stats() again.
 	void setDisplayTimingForCheck(bool on);
+	// Checks: turns the scaling timing on or off (OutputStage::setScalingTiming). The window turns it on and off
+	// with the advanced status bar; a check that prints or judges the scaling time turns it on itself.
+	void setScalingTimingForCheck(bool on);
 	// Checks: the output stage's pacing trace of the period since display timing was last turned on
 	// (OutputStage::paceTrace).
 	std::vector<yavcu::PaceRecord> paceTrace() const;
@@ -96,8 +99,9 @@ public:
 	// save), for the checks.
 	void applySharpnessForCheck(int sharpness) { applySharpness(sharpness); }
 	void applyScaleFactorForCheck(yavcu::ScaleMode mode, int percent) { applyScaleFactor(mode, percent); }
-	// Checks: the scaling filter (an int value of yavcu::ScalingFilter; -1 none) fails the next time the output builds
-	// it, through the normal failure path (OutputStage::failScalingFilterForCheck).
+	// Checks: the scaling filter (an int value of yavcu::ScalingFilter; -1 none) fails whenever the output builds it,
+	// through the normal failure path (OutputStage::failScalingFilterForCheck). With -1 a filter that has already failed
+	// stays on Bilinear until the output is built again.
 	void failScalingFilterForCheck(int filter);
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
 	// Screenshots (View > Take Screenshot ...) go to a folder beside the program, made on first use. A check's window never
@@ -214,11 +218,20 @@ private:
 	// entry).
 	bool menuInUse() const;
 	void scheduleSave();
-	// Tells the owner once that frame generation always presents with VSync. Called from menu choices only.
+	// Tells the owner once that frame generation always presents with VSync. Called from menu choices only. Like the
+	// scaling and screenshot boxes, it is posted, never opened from inside the slot, and waits while a menu or another box
+	// is open (queueOlderNotices).
 	void showFrameGenVsyncNoticeOnce();
 	void saveNow();
-	// Tells the owner once that the settings could not be saved (a message box).
+	// Tells the owner once that the settings could not be saved (a message box); posted and waiting like the one above,
+	// except while the window closes (then it opens at once, unless another box is open).
 	void showSaveFailureNoticeOnce();
+	// The two older boxes (frame generation and VSync; settings not saved): one call is posted behind the code that wanted
+	// the box, and the poll posts it again while a box is still waiting for a moment when none may open.
+	void queueOlderNotices();
+	void showOlderNotice();
+	static QString frameGenVsyncNoticeText();
+	static QString saveFailureNoticeText();
 	void rebuildOutputDevices(QMenu *menu);
 	void changeVolume(int delta);
 	void applySoundDevice();
@@ -261,6 +274,10 @@ private:
 	QStringList screenshot_failures_;     // failure texts waiting for a message box
 	bool screenshot_failure_queued_ = false;
 	bool scaling_notice_queued_ = false;  // a call of showDueScalingNotices is queued behind the poll
+	bool framegen_notice_pending_ = false; // the frame generation and VSync box waits for a moment when it may open
+	bool save_failure_pending_ = false;    // the settings-not-saved box waits for such a moment
+	bool older_notice_queued_ = false;     // a call of showOlderNotice is queued
+	bool closing_ = false;                 // closeEvent has begun
 	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)
 
 	QLabel *capture_label_ = nullptr;

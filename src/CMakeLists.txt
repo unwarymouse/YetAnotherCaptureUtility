@@ -48,7 +48,10 @@ target_include_directories(yavcu_output PRIVATE "${CMAKE_SOURCE_DIR}/third_party
 yavcu_common(yavcu_output)
 
 # The third-party shader files of the scaling filters, built into yavcu.exe as RCDATA resources (the scaling chain
-# loads them by name). A change of one of these files rebuilds the resources.
+# loads them by name). Under the Visual Studio generator it is MSBuild's own dependency tracking that rebuilds the
+# resources and links yavcu.exe again after a change of one of these files: the resource compiler (rc.exe) reads them
+# as the RCDATA entries of scaling_shaders.rc, and MSBuild lists what it read. The OBJECT_DEPENDS property below
+# is not what does it here (the Visual Studio generator leaves it out of the project; Ninja and Makefile generators use it).
 set(YAVCU_ROOT "${CMAKE_SOURCE_DIR}")
 set(YAVCU_SCALING_SHADER_FILES
   "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-fsr/ffx_a.h"
@@ -101,6 +104,14 @@ add_custom_command(TARGET yavcu POST_BUILD
           "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-fsr.txt"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/LICENSE.txt"
           "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-cas.txt"
+  VERBATIM)
+# AMD's licence files do not carry the second copyright notice (Michal Drobot, MIT licence) that the header ffx_a.h of each
+# FidelityFX set carries at its top; the headers are copied as they are, under a name that says what they are.
+add_custom_command(TARGET yavcu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-fsr/ffx_a.h"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-fsr-ffx_a-header.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fidelityfx-cas/ffx_a.h"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/fidelityfx-cas-ffx_a-header.txt"
   VERBATIM)
 add_custom_command(TARGET yavcu POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling/licence.txt"

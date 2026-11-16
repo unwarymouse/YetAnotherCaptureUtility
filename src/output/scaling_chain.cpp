@@ -256,7 +256,13 @@ bool ScalingChain::init(ID3D11Device *device, ID3D11DeviceContext *context, std:
 	if (FAILED(hr))
 		return fail("Could not create the scaling constant buffers", hr);
 
+	return true;
+}
+
+void ScalingChain::createTimingQueries()
+{
 	// Timing is optional: a slot whose queries cannot be made is never used.
+	timing_queries_made_ = true;
 	for (Timing &t : timing_) {
 		D3D11_QUERY_DESC qd = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
 		ComPtr<ID3D11Query> disjoint, begin, end;
@@ -269,7 +275,22 @@ bool ScalingChain::init(ID3D11Device *device, ID3D11DeviceContext *context, std:
 		t.begin = begin;
 		t.end = end;
 	}
-	return true;
+}
+
+void ScalingChain::setTiming(bool on)
+{
+	if (on == timing_on_)
+		return;
+	if (on) {
+		if (!device_)
+			return; // not built: the next call after init() tries again
+		if (!timing_queries_made_)
+			createTimingQueries();
+		// What was measured before the timing was switched off is not read: it belongs to older draws.
+		for (Timing &t : timing_)
+			t.pending = false;
+	}
+	timing_on_ = on;
 }
 
 void ScalingChain::release()
@@ -304,6 +325,8 @@ void ScalingChain::release()
 	for (Timing &t : timing_)
 		t = Timing{};
 	timing_next_ = 0;
+	timing_on_ = false;
+	timing_queries_made_ = false;
 	timing_serial_ = time_serial_ = taken_serial_ = 0;
 	built_ = failed_ = 0;
 	context_.Reset();
@@ -623,6 +646,8 @@ bool ScalingChain::draw(ID3D11ShaderResourceView *frame, Size frame_size, const 
 
 ScalingChain::Timing *ScalingChain::beginTiming(ScalingFilter filter)
 {
+	if (!timing_on_)
+		return nullptr;
 	pollTiming();
 	// A slot whose queries could not be made is skipped; timing stops only when no slot has queries.
 	for (size_t i = 0; i < timing_.size() && !timing_[timing_next_ % timing_.size()].disjoint; ++i)
@@ -669,7 +694,7 @@ void ScalingChain::pollTiming()
 
 bool ScalingChain::takeGpuTime(ScalingFilter *filter, double *ms)
 {
-	if (!context_)
+	if (!context_ || !timing_on_)
 		return false;
 	pollTiming();
 	if (time_serial_ <= taken_serial_)

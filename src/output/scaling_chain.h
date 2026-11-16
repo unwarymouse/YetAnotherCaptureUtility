@@ -16,7 +16,7 @@ namespace yavcu {
 // and immediate context. A filter's shaders are compiled the first time the filter is prepared (Bilinear's, the
 // presenter's shader before plan 7, at init); the textures between passes are kept and made again when a size
 // changes. The graphics card's time of each draw is measured with timestamp queries and read back a few presents
-// later, never waited for. Output thread only, like the presenter. The definitions are in scaling_chain.cpp and,
+// later, never waited for, and only while the timing is switched on (setTiming). Output thread only, like the presenter. The definitions are in scaling_chain.cpp and,
 // per group of filters, scaling_amd.cpp, scaling_nis_sgsr.cpp, scaling_anime4k.cpp and scaling_xbr.cpp.
 class ScalingChain {
 public:
@@ -26,7 +26,7 @@ public:
 	ScalingChain &operator=(const ScalingChain &) = delete;
 
 	// Builds what every plan needs: the bilinear shader, the samplers, the constant buffers, the vertex shader of
-	// the other passes and the timing queries. False, with *error, when the bilinear path cannot be built (the
+	// the other passes. False, with *error, when the bilinear path cannot be built (the
 	// presenter's init fails then). Forgets which filters failed before.
 	bool init(ID3D11Device *device, ID3D11DeviceContext *context, std::string *error);
 	void release();
@@ -42,9 +42,17 @@ public:
 	// The newest graphics-card time of a draw that has not been taken yet: its filter and its time in ms. False when
 	// no new one has come back.
 	bool takeGpuTime(ScalingFilter *filter, double *ms);
-	// Checks: `filter` (an int value of ScalingFilter; -1 none) fails the next time it is prepared, with the text
-	// "The check made this filter fail to build.", through the normal failure path.
+	// Checks: `filter` (an int value of ScalingFilter; -1 none) fails whenever it is prepared, with the text "The check
+	// made this filter fail to build.", through the normal failure path, until this is called with -1 (the choice
+	// survives init()). With -1 a filter that has already failed stays failed: only init() lets it be prepared again.
 	void failForCheck(int filter);
+	// True when the device was removed or reset (GetDeviceRemovedReason fails): a draw that failed then failed because of
+	// the device, not the filter, and the present's own failure leads to the rebuild.
+	bool deviceRemoved() const { return device_ && FAILED(device_->GetDeviceRemovedReason()); }
+	// Whether the draws are timed (off after init and release). Off, no timestamp query is begun, ended or polled and
+	// takeGpuTime has nothing; the queries are made the first time it is turned on (after init), so nothing is
+	// allocated for timing until someone reads the time. Turning it on forgets draws still waiting for their result.
+	void setTiming(bool on);
 
 private:
 	// A texture between passes and its views.
@@ -90,6 +98,7 @@ private:
 	void unbind(UINT inputs); // clears the shader resources and the render target the last pass bound
 	bool runPass(const ScalingPlan &plan, const ScalingPass &pass, const PassIo &io, std::string *error);
 	void drawBilinear(const ScalingPass &pass, const PassIo &io);
+	void createTimingQueries(); // optional: a slot whose queries cannot be made is never used
 	Timing *beginTiming(ScalingFilter filter);
 	void endTiming(Timing *timing);
 	void pollTiming();
@@ -148,6 +157,8 @@ private:
 	uint32_t built_ = 0;            // ScalingBit of each prepared filter
 	uint32_t failed_ = 0;           // ScalingBit of each filter that failed since init
 	int fail_for_check_ = -1;
+	bool timing_on_ = false;
+	bool timing_queries_made_ = false; // createTimingQueries ran since init
 	std::array<Timing, 4> timing_;
 	std::size_t timing_next_ = 0;
 	uint64_t timing_serial_ = 0;     // the serial of the newest draw that was timed

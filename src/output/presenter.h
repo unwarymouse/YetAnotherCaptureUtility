@@ -22,9 +22,11 @@ struct PresentParams {
 	Crop crop;
 	// Video > Scaling: the chosen filter, scale mode, percentage and that filter's sharpness (core/scaling.h).
 	ScalingChoice scaling;
-	// Checks only: the scaling filter (an int value of ScalingFilter) that is made to fail the next time it is
-	// built (ScalingChain::failForCheck); -1 none.
+	// Checks only: the scaling filter (an int value of ScalingFilter) that is made to fail whenever it is built
+	// (ScalingChain::failForCheck); -1 none. A filter that has already failed stays failed until the chain is built again.
 	int scaling_fail_for_check = -1;
+	// Time the scaling draws on the graphics card (OutputStage::setScalingTiming); off, no timing query is used.
+	bool scaling_timing = false;
 	// Checks only: keep a copy of the back buffer as drawn (after drawing, before Present), for
 	// readBackBuffer.
 	bool capture = false;

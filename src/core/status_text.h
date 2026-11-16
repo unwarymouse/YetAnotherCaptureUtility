@@ -47,6 +47,8 @@ std::string ScreenshotsSavedText(const std::string &raw, const std::string &proc
 std::string NoScreenshotPictureText();                      // "There is no picture to take a screenshot of."
 std::string ScreenshotFailureText(const std::string &name, const std::string &reason); // "The screenshot <name> could not be saved: <reason>"
 std::string KeyChangedText(const std::string &action, const std::string &key);         // "Key for <action>: <key>"; "None" for no key
+// One message for several changed keys, naming all three: "Screenshot keys: Raw F11, Processed F12, Both F10" ("None" for no key).
+std::string KeysChangedText(const std::string &raw, const std::string &processed, const std::string &both);
 std::string KeyInUseText(const std::string &key, const std::string &entry);            // "<key> is already used by <entry>."
 
 } // namespace yavcu

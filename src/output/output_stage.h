@@ -43,9 +43,16 @@ public:
 	void setVsync(bool on);
 	// Video > Scaling (core/scaling.h), from any thread; applied with the next present (a redraw is asked for).
 	void setScaling(const ScalingChoice &choice);
-	// Checks: the scaling filter (an int value of ScalingFilter; -1 none) fails the next time the presenter builds it,
-	// through the normal failure path; it stays failed, also across a rebuild of the output, until this is called with -1.
+	// Checks: the scaling filter (an int value of ScalingFilter; -1 none) fails every time the presenter builds it, through
+	// the normal failure path, also after a rebuild of the output, until this is called with -1. Calling it with -1 only
+	// stops failing filters that are chosen later: a filter that has already failed stays on Bilinear until the output is
+	// built again (rebuild()), which makes the chain try every filter afresh.
 	void failScalingFilterForCheck(int filter);
+	// The graphics-card time of the scaling draws (off by default): while on, the presenter times each present's scaling
+	// draws and stats() has the time (StatsSnapshot::scaling_ms, scaling_timed); off, it begins, ends and polls no timing
+	// query, allocates nothing for timing, and stats() has no time ("--" in the texts). The filter in use, the fallback
+	// flag and the failed filters are reported either way. From any thread; changing it starts the measured figures again.
+	void setScalingTiming(bool on);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
 	// Frame generation (x2), asked for from any thread and applied by the output thread. Active only while
@@ -151,6 +158,7 @@ private:
 	std::mutex scaling_mutex_;
 	ScalingChoice scaling_; // under scaling_mutex_
 	std::atomic<int> scaling_fail_for_check_{-1};
+	std::atomic<bool> scaling_timing_{false};
 	std::atomic<bool> fg_wanted_{false};
 	std::atomic<bool> fg_on_{false};
 	std::atomic<uint32_t> fg_request_{0}; // counts setFrameGeneration calls

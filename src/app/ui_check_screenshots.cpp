@@ -365,6 +365,35 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			      "Alt+Space, Alt+Tab, Alt+Esc and keys with the Windows key held are not taken as the key: the box ignores them and "
 			      "waits for the next one");
 		}
+		// The keys that move through the window or open its context menu, and the keys Windows takes first, are never taken.
+		{
+			const BoxRun run = ChangeKey(dialog, "changeKeyRaw",
+						     {{Qt::Key_A, Qt::NoModifier},
+						      {Qt::Key_F, Qt::ShiftModifier},
+						      {Qt::Key_5, Qt::NoModifier},
+						      {Qt::Key_Exclam, Qt::ShiftModifier},
+						      {Qt::Key_Right, Qt::NoModifier},
+						      {Qt::Key_Down, Qt::ShiftModifier},
+						      {Qt::Key_Home, Qt::NoModifier},
+						      {Qt::Key_PageUp, Qt::NoModifier},
+						      {Qt::Key_Delete, Qt::NoModifier},
+						      {Qt::Key_Backspace, Qt::NoModifier},
+						      {Qt::Key_Menu, Qt::NoModifier},
+						      {Qt::Key_F10, Qt::ShiftModifier},
+						      {Qt::Key_Escape, Qt::ControlModifier},
+						      {Qt::Key_Escape, Qt::ControlModifier | Qt::ShiftModifier},
+						      {Qt::Key_F6, Qt::NoModifier}});
+			Check(run.accepted && run.key == QStringLiteral("F6") && run.shown_after.size() == 15,
+			      "a letter, a digit, an arrow key, Home, Page Up, Delete, Backspace (without Ctrl or Alt), the Applications key, Shift+F10, "
+			      "Ctrl+Esc and Ctrl+Shift+Esc are not taken as the key: the box ignores them and waits for the next one");
+		}
+		// With Ctrl or Alt those keys are fine (the next lines put F6 back).
+		{
+			const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_Left, Qt::ControlModifier}});
+			Check(run.accepted && run.key == QStringLiteral("Ctrl+Left") && dialog.keys().raw == QStringLiteral("Ctrl+Left"),
+			      "Ctrl+Left is taken as the key (an arrow key with Ctrl)");
+			ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F6, Qt::NoModifier}});
+		}
 		// Alt+F4 closes the box, as Esc does, and is not taken as the key.
 		{
 			const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F4, Qt::AltModifier}, {Qt::Key_F7, Qt::NoModifier}});
@@ -378,7 +407,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			Check(!run.accepted && run.key.isEmpty() && dialog.keys().raw == QStringLiteral("F6"),
 			      "Esc closes the Change... box and the key stays as it was");
 		}
-		// A key with a modifier is taken with it; Ctrl+Esc is a key (Esc alone is not).
+		// A key with a modifier is taken with it.
 		{
 			const BoxRun run = ChangeKey(dialog, "changeKeyProcessed", {{Qt::Key_F5, Qt::ControlModifier | Qt::ShiftModifier}});
 			Check(run.accepted && dialog.keys().processed == QStringLiteral("Ctrl+Shift+F5") &&
@@ -468,8 +497,18 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		SettingsDialog without(window.screenshotKeys(), window.shortcutUses(), &window);
 		QLineEdit *none = without.findChild<QLineEdit *>(QStringLiteral("keyRaw"));
 		Check(none && none->text() == QStringLiteral("None"), "a row without a key shows \"None\"");
+		// Several keys changed at once (OK, or Reset to Defaults) give one message that names all three.
+		window.clearMessagesForCheck();
+		window.applyScreenshotKeysForCheck({QStringLiteral("F5"), QStringLiteral("F6"), QStringLiteral("F8")});
+		const QStringList several = window.messagesForCheck();
 		// Back to the defaults for what follows.
+		window.clearMessagesForCheck();
 		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10")});
+		Line(QStringLiteral("messages after three keys changed: %1 | %2")
+			     .arg(several.join(QStringLiteral(" || ")), window.messagesForCheck().join(QStringLiteral(" || "))));
+		Check(several == QStringList({QStringLiteral("Screenshot keys: Raw F5, Processed F6, Both F8")}) &&
+			      window.messagesForCheck() == QStringList({QStringLiteral("Screenshot keys: Raw F11, Processed F12, Both F10")}),
+		      "when OK or Reset to Defaults changes several screenshot keys, one message names all three");
 		Check(raw->shortcut() == QKeySequence(Qt::Key_F11) && window.settings().key_screenshot_raw == QStringLiteral("F11"),
 		      "the keys are back at F11, F12 and F10");
 	}
@@ -804,6 +843,24 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	      "a saved key that is not one key, or not one that may be a key (Esc alone), reads as its default; a key in other case is "
 	      "read as it means");
 	other.close();
+
+	// The keys that are never accepted (a letter or arrow key without Ctrl or Alt, Shift+F10, Ctrl+Esc) read as the defaults too.
+	Settings never = settings;
+	never.window_geometry.clear();
+	never.key_screenshot_raw = QStringLiteral("Right");
+	never.key_screenshot_processed = QStringLiteral("Shift+F10");
+	never.key_screenshot_both = QStringLiteral("Ctrl+Esc");
+	MainWindow never_window(engine, never, QString(), folder, true, true);
+	never_window.show();
+	RunFor(300);
+	Line(QStringLiteral("a window started with the keys \"Right\", \"Shift+F10\" and \"Ctrl+Esc\" has: %1, %2, %3; log: %4")
+		     .arg(never_window.settings().key_screenshot_raw, never_window.settings().key_screenshot_processed,
+			  never_window.settings().key_screenshot_both, never_window.logForCheck().join(QStringLiteral(" | "))));
+	Check(never_window.logForCheck().size() == 3 && never_window.settings().key_screenshot_raw == QStringLiteral("F11") &&
+		      never_window.settings().key_screenshot_processed == QStringLiteral("F12") &&
+		      never_window.settings().key_screenshot_both == QStringLiteral("F10"),
+	      "saved keys that are never accepted (Right alone, Shift+F10, Ctrl+Esc) read as their defaults, each with a log warning");
+	never_window.close();
 
 	// A key that another screenshot action or another shortcut of the window has reads as the default, with a log warning that
 	// names the key and what has it; when the default is taken too, as no key.

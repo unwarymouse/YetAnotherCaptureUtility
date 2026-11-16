@@ -299,10 +299,10 @@ void CheckScaling(MainWindow &window)
 				if (l->buddy() == percent)
 					label = l;
 			Check(fit->text() == QStringLiteral("&Fit the window") && custom->text() == QStringLiteral("&Custom") && label &&
-				      label->text() == QStringLiteral("&Percentage:") && !percent->accessibleName().isEmpty() &&
+				      label->text() == QStringLiteral("&Percentage:") && percent->accessibleName().contains(QStringLiteral("Percentage")) &&
 				      percent->accessibleDescription() == QStringLiteral("Enabled when Custom is chosen."),
-			      "Fit the window, Custom and Percentage have their texts with access keys; the field has an accessible name "
-			      "and the description \"Enabled when Custom is chosen.\"");
+			      "Fit the window, Custom and Percentage have their texts with access keys; the field has an accessible name that "
+			      "contains \"Percentage\" and the description \"Enabled when Custom is chosen.\"");
 			QStringList dialog_keys;
 			Check(label && UniqueKeys({fit->text(), custom->text(), label->text()}, &dialog_keys),
 			      "the Scale Factor dialog's access keys are unique");

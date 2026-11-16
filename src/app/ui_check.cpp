@@ -141,6 +141,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	window.show();
 	RunFor(2000); // warm up
 	window.setDisplayTimingForCheck(true); // the display figures cover the period that starts here
+	window.setScalingTimingForCheck(true); // the scaling line below prints the time
 	const uint64_t period_start_ns = NowNs();
 	const StatsSnapshot before = window.stats();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
@@ -149,6 +150,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
 	window.setDisplayTimingForCheck(false);
+	window.setScalingTimingForCheck(false);
 	// The pacing trace of the period (a later section may turn display timing on again, which clears it).
 	const std::vector<PaceRecord> pace_trace = options.live ? window.paceTrace() : std::vector<PaceRecord>();
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();

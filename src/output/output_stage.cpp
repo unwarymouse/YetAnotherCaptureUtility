@@ -158,6 +158,17 @@ void OutputStage::failScalingFilterForCheck(int filter)
 	requestRedraw();
 }
 
+void OutputStage::setScalingTiming(bool on)
+{
+	if (scaling_timing_.exchange(on) == on)
+		return;
+	{
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.restartScalingTime();
+	}
+	requestRedraw();
+}
+
 void OutputStage::rebuild()
 {
 	rebuild_requested_ = true;
@@ -718,6 +729,7 @@ void OutputStage::run()
 				params.scaling = scaling_;
 			}
 			params.scaling_fail_for_check = scaling_fail_for_check_;
+			params.scaling_timing = scaling_timing_;
 			params.generated = generated;
 			const uint8_t capture_taken = new_frame && !generated && capture_requested_ ? capture_what_.load() : (uint8_t)0;
 			params.capture = (capture_taken & kCaptureProcessed) != 0;
@@ -740,7 +752,7 @@ void OutputStage::run()
 				}
 				ScalingFilter timed_filter = ScalingFilter::Bilinear;
 				double gpu_ms = 0.0;
-				const bool timed = presenter_->takeScalingTime(&timed_filter, &gpu_ms);
+				const bool timed = params.scaling_timing && presenter_->takeScalingTime(&timed_filter, &gpu_ms);
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				stats_.onScalingUsed(presenter_->scalingFilterUsed(), presenter_->scalingFellBack());
 				if (timed)

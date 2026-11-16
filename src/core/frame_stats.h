@@ -80,6 +80,7 @@ public:
 	// again); a filter that could not be built (a running mask, never reset).
 	void onScalingUsed(ScalingFilter used, bool fell_back);
 	void onScalingTime(ScalingFilter filter, double gpu_ms);
+	void restartScalingTime(); // forgets the measured times (the scaling timing was switched on or off)
 	void onScalingFailed(ScalingFilter filter);
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 

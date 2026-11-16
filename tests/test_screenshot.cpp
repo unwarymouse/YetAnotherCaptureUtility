@@ -40,12 +40,13 @@ TEST(screenshot_shortcut_rule_refuses_the_dialog_keys_alone)
 		KeyPress press;
 		press.key = key;
 		CHECK(!ShortcutAccepted(press));
-		// With Ctrl or Shift each is a shortcut that does not take a key away from a dialog.
+		// With Ctrl or Shift each is a shortcut that does not take a key away from a dialog (Esc is the exception: see
+		// the rule for the keys Windows takes first).
 		KeyPress with_ctrl = press, with_shift = press;
 		with_ctrl.ctrl = true;
 		with_shift.shift = true;
-		CHECK(ShortcutAccepted(with_ctrl));
 		CHECK(ShortcutAccepted(with_shift));
+		CHECK_EQ(ShortcutAccepted(with_ctrl), key != KeyClass::Escape);
 	}
 	// Alt+Enter is fine (it is Fullscreen's, and the conflict rule refuses it for that reason).
 	KeyPress alt_enter;
@@ -109,13 +110,87 @@ TEST(screenshot_shortcut_rule_refuses_a_modifier_alone)
 
 TEST(screenshot_shortcut_rule_accepts_other_keys_with_or_without_modifiers)
 {
-	KeyPress press; // F11, a letter, a digit: the class Other
+	KeyPress press; // F11: the class Other (a function key)
 	CHECK(ShortcutAccepted(press));
 	press.ctrl = true;
 	CHECK(ShortcutAccepted(press));
 	press.shift = true;
 	press.alt = true;
 	CHECK(ShortcutAccepted(press));
+}
+
+TEST(screenshot_shortcut_rule_refuses_the_keys_that_move_around_the_window_without_ctrl_or_alt)
+{
+	// Letters, digits, the arrow keys, Home, End, Page Up, Page Down, Insert, Delete and Backspace move through the menu
+	// bar and the picture's window; alone, or with Shift alone, they are never a screenshot key. With Ctrl or Alt they are.
+	for (KeyClass key : {KeyClass::Letter, KeyClass::Digit, KeyClass::Navigation}) {
+		KeyPress press;
+		press.key = key;
+		CHECK(!ShortcutAccepted(press));
+		press.shift = true;
+		CHECK(!ShortcutAccepted(press)); // Shift alone does not count
+		KeyPress with_ctrl, with_alt, with_ctrl_shift;
+		with_ctrl.key = with_alt.key = with_ctrl_shift.key = key;
+		with_ctrl.ctrl = true;
+		with_alt.alt = true;
+		with_ctrl_shift.ctrl = with_ctrl_shift.shift = true;
+		CHECK(ShortcutAccepted(with_ctrl));
+		CHECK(ShortcutAccepted(with_alt));
+		CHECK(ShortcutAccepted(with_ctrl_shift));
+	}
+}
+
+TEST(screenshot_shortcut_rule_never_accepts_the_context_menu_keys)
+{
+	// The Applications key opens the context menu whatever is held with it; so does Shift+F10.
+	for (int bits = 0; bits < 8; ++bits) {
+		KeyPress menu;
+		menu.key = KeyClass::ContextMenu;
+		menu.ctrl = (bits & 1) != 0;
+		menu.shift = (bits & 2) != 0;
+		menu.alt = (bits & 4) != 0;
+		CHECK(!ShortcutAccepted(menu));
+	}
+	KeyPress shift_f10;
+	shift_f10.key = KeyClass::F10;
+	shift_f10.shift = true;
+	CHECK(!ShortcutAccepted(shift_f10));
+	// F10 itself (the default of Take Screenshot (Both)) and F10 with Ctrl or Alt stay allowed.
+	KeyPress f10;
+	f10.key = KeyClass::F10;
+	CHECK(ShortcutAccepted(f10));
+	f10.ctrl = true;
+	CHECK(ShortcutAccepted(f10));
+	f10.shift = true;
+	CHECK(ShortcutAccepted(f10)); // Ctrl+Shift+F10 is not the context menu key
+	KeyPress alt_f10;
+	alt_f10.key = KeyClass::F10;
+	alt_f10.alt = true;
+	CHECK(ShortcutAccepted(alt_f10));
+}
+
+TEST(screenshot_shortcut_rule_never_accepts_the_task_manager_keys)
+{
+	// Windows takes Ctrl+Esc (the Start menu) and Ctrl+Shift+Esc (Task Manager) before the program sees them.
+	KeyPress ctrl_esc;
+	ctrl_esc.key = KeyClass::Escape;
+	ctrl_esc.ctrl = true;
+	CHECK(!ShortcutAccepted(ctrl_esc));
+	ctrl_esc.shift = true;
+	CHECK(!ShortcutAccepted(ctrl_esc));
+	KeyPress shift_esc;
+	shift_esc.key = KeyClass::Escape;
+	shift_esc.shift = true;
+	CHECK(ShortcutAccepted(shift_esc)); // Shift+Esc is nobody's
+}
+
+TEST(screenshot_shortcut_rule_keeps_the_function_keys_alone_allowed)
+{
+	KeyPress f; // F10, F11, F12 and the others: the class Other
+	f.key = KeyClass::Other;
+	CHECK(ShortcutAccepted(f));
+	f.shift = true;
+	CHECK(ShortcutAccepted(f));
 }
 
 TEST(screenshot_key_conflict_names_the_entry_that_has_the_key)

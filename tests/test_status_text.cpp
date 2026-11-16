@@ -188,3 +188,10 @@ TEST(status_text_key_messages)
 	CHECK(yavcu::KeyChangedText("Take Screenshot (Raw)", "") == "Key for Take Screenshot (Raw): None");
 	CHECK(yavcu::KeyInUseText("Ctrl+D", "Capture Device") == "Ctrl+D is already used by Capture Device.");
 }
+
+TEST(status_text_several_changed_keys_are_one_message_naming_all_three)
+{
+	CHECK(yavcu::KeysChangedText("F11", "F12", "F10") == "Screenshot keys: Raw F11, Processed F12, Both F10");
+	CHECK(yavcu::KeysChangedText("Ctrl+F5", "", "Alt+F6") == "Screenshot keys: Raw Ctrl+F5, Processed None, Both Alt+F6");
+	CHECK(yavcu::KeysChangedText("", "", "") == "Screenshot keys: Raw None, Processed None, Both None");
+}

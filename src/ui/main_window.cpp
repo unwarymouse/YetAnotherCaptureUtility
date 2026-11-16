@@ -593,7 +593,11 @@ void MainWindow::buildMenus()
 		QMessageBox::about(this, tr("About"),
 				   tr("Yet Another Video Capture Utility %1\n\n"
 				      "A live viewer for capture cards, built on the OBS Studio engine (libobs).\n\n"
-				      "Licence: GNU General Public License, version 2 or later.")
+				      "Licence: GNU General Public License, version 2 or later.\n\n"
+				      "Contains code from AMD FidelityFX FSR 1 and CAS (MIT licence), NVIDIA Image Scaling (MIT licence), "
+				      "Qualcomm Snapdragon Game Super Resolution (BSD 3-clause licence), Anime4K by bloc97 (MIT licence) "
+				      "and xBR by Hyllian (MIT licence). Their licence texts are in the folder third-party-licences "
+				      "beside the program.")
 					   .arg(QApplication::applicationVersion()));
 	});
 	QAction *log_folder = help->addAction(tr("Open &Log Folder"));
@@ -700,14 +704,17 @@ void MainWindow::startAdvancedCycle()
 	if (!stage_ || isFullScreen())
 		return;
 	stage_->setDisplayTiming(true);
+	stage_->setScalingTiming(true); // the Filter figure shows the scaling time; it is measured only while the bar is shown
 	advanced_timer_.start();
 }
 
 void MainWindow::stopAdvancedCycle()
 {
 	advanced_timer_.stop();
-	if (stage_)
+	if (stage_) {
 		stage_->setDisplayTiming(false);
+		stage_->setScalingTiming(false);
+	}
 	// The figures of the cycle are not shown again when the bar returns before the first new one.
 	adv_to_screen_->setText(QString::fromStdString(ToScreenText(0.0, 0)));
 	adv_jitter_->setText(QString::fromStdString(ScreenJitterText(0.0, 0)));
@@ -1097,6 +1104,8 @@ void MainWindow::poll()
 	// A screenshot that could not be saved waits here for a moment when no box may open; the box is posted, not opened here.
 	if (!screenshot_failures_.isEmpty())
 		queueScreenshotFailures();
+	if (framegen_notice_pending_ || save_failure_pending_)
+		queueOlderNotices();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;
 	if (loss.device_lost || engine_.videoFailed())
@@ -1606,13 +1615,22 @@ void MainWindow::applyScreenshotKeys(const ScreenshotKeys &keys)
 	settings_.key_screenshot_both = keys.both;
 	const QString now[3] = {keys.raw, keys.processed, keys.both};
 	const QString was[3] = {before.raw, before.processed, before.both};
+	int changed = 0, last_changed = 0;
 	for (int i = 0; i < 3; ++i) {
 		screenshot_actions_[i]->setShortcut(now[i].isEmpty() ? QKeySequence()
 								     : QKeySequence::fromString(now[i], QKeySequence::PortableText));
-		if (now[i] != was[i])
-			feedback(QString::fromStdString(yavcu::KeyChangedText(SettingsDialog::ActionName(i).toStdString(),
-									     KeyCaptureDialog::ReadableKey(now[i]).toStdString())));
+		if (now[i] != was[i]) {
+			++changed;
+			last_changed = i;
+		}
 	}
+	// One message: a later one would replace an earlier one on the status bar, so with several changed keys it names all three.
+	auto readable = [&now](int i) { return KeyCaptureDialog::ReadableKey(now[i]).toStdString(); };
+	if (changed > 1)
+		feedback(QString::fromStdString(yavcu::KeysChangedText(readable(0), readable(1), readable(2))));
+	else if (changed == 1)
+		feedback(QString::fromStdString(
+			yavcu::KeyChangedText(SettingsDialog::ActionName(last_changed).toStdString(), readable(last_changed))));
 	// OK saves at once, not with the delay of the other settings.
 	save_timer_.stop();
 	saveNow();
@@ -1792,6 +1810,12 @@ void MainWindow::setDisplayTimingForCheck(bool on)
 		stage_->setDisplayTiming(on);
 }
 
+void MainWindow::setScalingTimingForCheck(bool on)
+{
+	if (stage_)
+		stage_->setScalingTiming(on);
+}
+
 std::vector<PaceRecord> MainWindow::paceTrace() const
 {
 	return stage_ ? stage_->paceTrace() : std::vector<PaceRecord>();
@@ -1810,20 +1834,63 @@ uint64_t MainWindow::captureIntervalNs() const
 	return stage_ok_ ? stage_->captureIntervalNs() : 0;
 }
 
+QString MainWindow::frameGenVsyncNoticeText()
+{
+	return tr("Frame generation always presents with VSync, so that its frames are evenly spaced. "
+		  "While frame generation is on, turning VSync off in the Video menu does not change the picture.\n\n"
+		  "This message is shown once.");
+}
+
+QString MainWindow::saveFailureNoticeText()
+{
+	return tr("The settings could not be saved. Check that the folder with yavcu.ini can be written to.\n\n"
+		  "This message is shown once.");
+}
+
 void MainWindow::showFrameGenVsyncNoticeOnce()
 {
-	if (settings_.framegen_vsync_notice_shown)
+	if (settings_.framegen_vsync_notice_shown || framegen_notice_pending_)
 		return;
-	settings_.framegen_vsync_notice_shown = true;
-	scheduleSave();
-	const QString title = tr("Frame generation and VSync");
-	const QString text = tr("Frame generation always presents with VSync, so that its frames are evenly spaced. "
-				"While frame generation is on, turning VSync off in the Video menu does not change the picture.\n\n"
-				"This message is shown once.");
-	if (checks_only_)
-		notices_for_check_ << text;
-	else
-		QMessageBox::information(this, title, text);
+	if (checks_only_) {
+		settings_.framegen_vsync_notice_shown = true;
+		scheduleSave();
+		notices_for_check_ << frameGenVsyncNoticeText();
+		return;
+	}
+	// Posted: the box runs its own event loop, which a menu action's slot must not start. The setting is set when the
+	// box opens.
+	framegen_notice_pending_ = true;
+	queueOlderNotices();
+}
+
+void MainWindow::queueOlderNotices()
+{
+	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_))
+		return;
+	older_notice_queued_ = true;
+	QTimer::singleShot(0, this, [this] {
+		older_notice_queued_ = false;
+		showOlderNotice();
+	});
+}
+
+void MainWindow::showOlderNotice()
+{
+	// Another box or dialog is open, or the menu is in use: the notice waits and the next poll queues this again. A closing
+	// window opens none (the one for a failed save has been handled by closeEvent's own save).
+	if (closing_ || noticeMustWait())
+		return;
+	if (save_failure_pending_) {
+		save_failure_pending_ = false;
+		save_failure_shown_ = true;
+		QMessageBox::warning(this, tr("Settings not saved"), saveFailureNoticeText());
+	} else if (framegen_notice_pending_) {
+		framegen_notice_pending_ = false;
+		settings_.framegen_vsync_notice_shown = true;
+		scheduleSave();
+		QMessageBox::information(this, tr("Frame generation and VSync"), frameGenVsyncNoticeText());
+	}
+	queueOlderNotices(); // the other one, if it waits, in a box of its own
 }
 
 void MainWindow::scheduleSave()
@@ -1847,28 +1914,36 @@ void MainWindow::showSaveFailureNoticeOnce()
 {
 	if (save_failure_shown_)
 		return;
-	// A box of the program is open already (the Capture Device dialog, another notice): this one waits
-	// for it to close, so that boxes never stack. The next save tries again and comes here.
-	if (!checks_only_ && QApplication::activeModalWidget()) {
-		scheduleSave();
+	if (checks_only_) {
+		save_failure_shown_ = true;
+		notices_for_check_ << saveFailureNoticeText();
 		return;
 	}
-	save_failure_shown_ = true;
-	const QString title = tr("Settings not saved");
-	const QString text = tr("The settings could not be saved. Check that the folder with yavcu.ini can be written to.\n\n"
-				"This message is shown once.");
-	if (checks_only_)
-		notices_for_check_ << text;
-	else
-		QMessageBox::warning(this, title, text);
+	if (closing_) {
+		// The window closes: nothing posted would run, so the box opens now (also one that was waiting), unless another box
+		// is open.
+		if (QApplication::activeModalWidget())
+			return;
+		save_failure_pending_ = false;
+		save_failure_shown_ = true;
+		QMessageBox::warning(this, tr("Settings not saved"), saveFailureNoticeText());
+		return;
+	}
+	if (save_failure_pending_)
+		return;
+	// Posted, and kept waiting while a menu or another box is open, so that boxes never stack and never close a menu.
+	save_failure_pending_ = true;
+	queueOlderNotices();
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+	closing_ = true;
 	poll_timer_.stop();
 	save_timer_.stop();
 	advanced_timer_.stop();
 	stage_->setDisplayTiming(false);
+	stage_->setScalingTiming(false);
 	saveNow();
 	save_timer_.stop(); // saveNow may have waited for an open message box; the window is closing
 	closed_ns_ = NowNs(); // the output stops here: the end of what a check counts

@@ -1,31 +1,35 @@
 # YAVCU handoff
 
-State: plan 1 is merged into `master` (2026-11-14, program at c7d7f90, real-card runs recorded in
-`docs/notes/live-check.md`). Plan 2a (settings in `yavcu.ini`, preferred display) is built on the
-branch `plan-2a-ini-display`, not merged: its first-run check passed on 2026-11-14 with runs 1 to 5
+State: `master` holds plans 1 to 6 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5 and 6 are merged too, and their branches are gone). The paragraphs
+below about those plans were written before the merge and say "built on the branch ... not merged"; read that as
+"merged into `master` since". Only plan 7 (below) is still on its own branch, `plan-7-scaling-filters`.
+
+Plan 2a (settings in `yavcu.ini`, preferred display) was built on the
+branch `plan-2a-ini-display`: its first-run check passed on 2026-11-14 with runs 1 to 5
 and 2 screens connected (`build\plan2a\first-run-final2.txt`, 46 checks, 0 failed). Open: the
 owner's steps 20 and 21, and the `engine` ctest entry, which fails (see "Build and run").
 
-Plan 2b (built-in frame generation, AMD AMF x2) is built on the branch `plan-2b-frame-generation`
-(not merged). Measured on 2026-11-15 on the GC573 at 30 fps, console on, every saved picture looked at
+Plan 2b (built-in frame generation, AMD AMF x2) was built on the branch `plan-2b-frame-generation`.
+Measured on 2026-11-15 on the GC573 at 30 fps, console on, every saved picture looked at
 (reports `build\plan2b\live-*.txt`; details under "Spec targets"): on the 42 Hz layout (RTK UHD
 primary) Off passed (1800 of 1800, delay 1.0 ms) and Always/Auto ran generation (generator 1.9 to 2.1
 ms) but that monitor cannot show 60 fps; on the 60 Hz layout (Paperlike103 primary) Auto met every
 generation figure (60.03 fps, jitter 0.08 ms, generator 2.20 ms, 0 dropped). Plan 3 (pacing and
-display timing) is built on the branch `plan-3-pacing`: on the screen the frames are one refresh
+display timing) was built on the branch `plan-3-pacing`: on the screen the frames are one refresh
 apart. The added delay it left open (32 to 55 ms against a target of 33) is the subject of plan 6.
 
-Plan 6 (the delay of frame generation) is built on the branch `plan-6-frame-generation-delay`. The
+Plan 6 (the delay of frame generation) was built on the branch `plan-6-frame-generation-delay`. The
 cause was a standing backlog in the output thread that only the drift between the card's and the
 monitor's clocks removed; the output now leaves an in-between frame out when a source frame is
 behind. Measured on the morning of 2026-11-15 on the GC573 at 1080p30 on the 60 Hz monitor (reports and traces in
 `build\plan6\`), with the console on (a MiSTer game's title screen; two saved pictures were looked at, the others
 have the same mean brightness): pickup to screen
 45.8 to 47.4 ms with generation in nine runs (Always and Auto, 45 to 240 s; the last two on the
-final build b564da0), 26.1 to 26.5 ms without: about 20 ms added, target 33. The same code measured 52 to 63
-ms with generation on the evening of the same day, when the frame tap's copies were late, which points to
-other programs using the graphics card (not confirmed; see "Live runs of plan 7"): the 46 ms is the morning's figure, not a general
-one. Before the fix a console-off run measured 86.5 ms. Not settled: in
+final build b564da0), 26.1 to 26.5 ms without: about 20 ms added, target 33. On the evening of the same day
+generation measured 52 to 63 ms (seven runs: `master` 52.88 and 53.01 ms, the plan 7 branch 52.12 to 62.89 ms; see "Live
+runs of plan 7"), with the frame tap's copies late in every run; the cause is not established: the 46 ms is the
+morning's figure, not a general one. Before the fix a console-off run measured 86.5 ms. Not settled: in
 the first two console-on runs (before the display rule was built) the compositor held one frame
 more (60.5 and 63.2 ms, both runs FAIL). The state came back in the self-test on 2026-11-15 (two runs
 in a row and several later ones: a real present's end to the screen 49.5 ms instead of 33): the display
@@ -35,7 +39,7 @@ unknown. The owner
 checked step 33 on 2026-11-15 after the merge: the lip sync with generation is good and the To
 screen figure is good (no Sync Offset value was needed), and no stutter was noticed.
 
-Plan 4 (Video menu, crop, VSync) is built on the branch `plan-4-video-menu`, not merged: a top-level
+Plan 4 (Video menu, crop, VSync) was built on the branch `plan-4-video-menu`: a top-level
 Video menu with Frame Generation and Keep Aspect Ratio (moved from View), VSync and Crop.... The
 unit, selftest, ui and frc checks pass on the test pattern. The live check was run on the real card
 with plan 4's build (frame generation off, always and auto, on a MiSTer picture), but the crop and VSync
@@ -47,7 +51,10 @@ fullscreen, where the status bar is hidden); messages already on the capture mes
 repeated anywhere. The check harness only counts announcement events, and the UI check requires 0.
 A caveat the user must know is shown once as a message box instead: "The settings could not be saved."
 (once per run, when yavcu.ini cannot be written) and the frame generation and VSync notice. In a check's
-window the text is recorded (`noticesForCheck()`) and no box opens. The first-run check's line for the
+window the text is recorded (`noticesForCheck()`) and no box opens. Both boxes are posted, never opened from inside a
+slot, and wait while a menu of the window or another box is open, as the scaling and screenshot boxes do (changed in
+the final-review fix pass of plan 7; the texts and the once-only rules are as before; the window closing opens a waiting
+"settings not saved" box at once unless another box is open; the real boxes have not been seen by anyone). The first-run check's line for the
 first of these (run 5, read-only `yavcu.ini`) passed on build da62c0d (2026-11-15, 49 checks, 0 failed, 0
 announcement events; the console was off, so the pictures of that run are the card's "No Signal"
 screen). The real message box, and its wait while another box of the program is open, have not been
@@ -56,12 +63,20 @@ seen by anyone: the checks only record the text.
 Plan 7 (scaling filters and the custom scale factor) is built on the branch `plan-7-scaling-filters`, not
 merged: Video > Scaling with eleven filters, Sharpness... and Scale Factor..., and the advanced status
 bar's twelfth figure Filter. The same branch holds the screenshots (View > Take Screenshot, File >
-Settings...). On the last build of the task (2026-11-15): no compiler warning; 258 unit tests and `frc` pass;
-`selftest` passes except the SGSR line below (288 checks passed, 1 failed); `ui` passes except the known
-frame-tap line (388 passed, 1 failed); `engine` fails on its sound-device line as before. The implementer did not
-run the live runs with filters or the first-run check; the controller made the live runs on the evening of
-2026-11-15 (section "Live runs of plan 7": the filters that only enlarge fell back to Lanczos in every one, so
-they were not measured live). The checks are numeric and no person has judged how any filter looks. How SGSR is to
+Settings...). On the last build of the final-review fix pass (2026-11-15, log `.superpowers\sdd\final-fix-plan-7-build2.log`
+in an ignored folder; the figures of the earlier Task 9 build, 288 self-test checks, are out of date): no compiler warning;
+264 unit tests and `frc` pass; `selftest` passes except the SGSR line below (299 checks passed, 1 failed, in each of
+three reruns; in the build's own run it also failed the frame generation median lag line and "about 180 frames are handed
+off in 3 seconds at 60 fps", the second with 31 late copies and 27 upstream gaps in that run, while other programs were
+using this PC); `ui` passes except the known frame-tap line (392 passed, 1 failed in the build's run);
+`engine` fails on its sound-device line as before.
+The implementers did not run the live runs with filters or the first-run check; the controller made the live runs on
+the evening of 2026-11-15 (section "Live runs of plan 7": only Anime4K and xBR were run live with a filter that only
+enlarges, and both fell back to Lanczos in every run; Integer, AMD FSR 1, NVIDIA Image Scaling and SGSR were not run
+live at all). The design's live-check requirement "with frame generation and Anime4K: no frame dropped by the output and
+the delay lines of plan 6 still pass" was NOT met: the two live runs with Anime4K and xBR chosen ran Lanczos (on this
+PC's screens the picture of a 1080p capture is always shrunk in "Fit the window"; see Known limits, "Scaling (plan 7)").
+The checks are numeric and no person has judged how any filter looks. How SGSR is to
 be judged is with the owner and NOT decided: ctest `selftest` fails on the one line "SGSR on a soft edge: the
 steepest step is larger at sharpness 100 than at 0" (17 at 100 against 18 at 0, a still frame with a soft edge)
 in every run until it is. The frame generation line "the median lag of the source frames is below the catch-up's
@@ -127,11 +142,24 @@ fail with it. Find the cause before the next plan relies on these checks.
     name, the key it has now (a read-only field, "Key for <action>"), and a Change... button; below, Reset to Defaults, OK and
     Cancel. Change... opens a small box, "Press the new key for <action>. Esc cancels."; the next key press, with its Ctrl,
     Shift and Alt, becomes the key. Esc, Tab, Enter and Space alone (and Ctrl, Shift, Alt alone) are ignored by the box (Esc
-    closes it); a key that another entry of the window has (a shortcut, a menu's Alt+letter, another row) is refused with "<key>
-    is already used by <entry>." and the box stays open. OK applies and saves at once, with the status bar message "Key for
-    <action>: <key>"; Cancel changes nothing. The keys are in `yavcu.ini` under `[keys]` (`screenshot_raw`,
-    `screenshot_processed`, `screenshot_both`; Qt's key text such as `F11` or `Ctrl+Shift+F5`; empty means no key; a value that
-    is not one usable key reads as the default and the log says so).
+    closes it; Alt+F4 closes it too); a key that another entry of the window has (a shortcut, a menu's Alt+letter, another row)
+    is refused with "<key> is already used by <entry>." and the box stays open. OK applies and saves at once, with the status
+    bar message "Key for <action>: <key>"; when OK or Reset to Defaults changes more than one key, one message names all
+    three ("Screenshot keys: Raw F11, Processed F12, Both F10"; "None" for no key). Cancel changes nothing. The keys are in
+    `yavcu.ini` under `[keys]` (`screenshot_raw`, `screenshot_processed`, `screenshot_both`; Qt's key text such as `F11` or
+    `Ctrl+Shift+F5`; empty means no key; a value that is not one usable key reads as the default and the log says so; the
+    file's own header comment names the section and its keys).
+  - Keys that are never accepted (the rule is `ShortcutAccepted` in `src/core/screenshot.cpp`, with unit tests; the box and
+    a value from `yavcu.ini` both use it; design `docs/superpowers/specs/2026-11-15-screenshots-design.md`). Added in the
+    final-review fix pass of plan 7: without Ctrl or Alt (Shift alone does not count) no letter, digit, arrow key, Home,
+    End, Page Up, Page Down, Insert, Delete or Backspace (they move through the menu bar and the window; with the menu bar
+    in its keyboard mode they would fire the screenshot instead of moving across the menus); never the Applications
+    (context menu) key; never Shift+F10; never Ctrl+Esc or Ctrl+Shift+Esc (Windows takes them first). Before that pass:
+    Alt+F4, Alt+Space, Alt+Tab, Alt+Esc and any key with the Windows key held. Function keys alone stay allowed (F10, F11
+    and F12 are the defaults). The digits are recognised by the key Qt reports, so the shifted digit keys of a US keyboard
+    (! @ # $ % ^ & * ( )) count as digits; on other layouts the shifted symbols differ and are not all caught. The UI
+    check has one line for a sample of these keys in the Change... box, one for Ctrl+Left taken, and one for a `yavcu.ini`
+    with "Right", "Shift+F10" and "Ctrl+Esc" (each reads as its default, with a log warning).
   - F10: the program used it for an action before plan 5, and it is Take Screenshot (Both) now. The UI check shows through Qt's
     events that pressing it triggers the action once and leaves no menu active; what Windows itself does with a real F10 press
     (it activates the menu bar of a window that has a native one) is for the owner to say (step 34).
@@ -147,7 +175,14 @@ fail with it. Find the cause before the next plan relies on these checks.
     the last 2 seconds (shown "--" until the first of them is ready, at most 2 seconds); the others
     update every poll. The display polling of the output stage runs while the setting is on and the bar is
     shown: it is paused in fullscreen, where the bar is hidden (the setting stays on), and starts again when
-    fullscreen ends. The bar wraps onto more lines in a narrow window and takes its height from the picture
+    fullscreen ends. The scaling timing (the graphics-card time of the scaling draws, `OutputStage::setScalingTiming`) is
+    switched on and off the same way, with the bar: it is off by default and in fullscreen, and while it is off no timing
+    query is begun, ended or polled, nothing is allocated for it and the Filter figure shows "--" for the time (the
+    filter in use, the fallback flag and the failed filters are reported either way). It was always on before the
+    final-review fix pass, also with plain Bilinear. The checks that print or judge the time switch it on themselves (the
+    self-test's scaling section, the live check's `scaling:` line, the UI check's Filter figure lines); the unit test and the
+    self-test lines for it are `frame_stats_scaling_restart_forgets_the_time_and_keeps_the_filter` and the self-test's
+    "scaling timing off / on" lines. Changing it starts the measured figures again. The bar wraps onto more lines in a narrow window and takes its height from the picture
     area; each field has the width of its widest text, so the figures do not move. Hidden in fullscreen,
     like the status bar; messages "Advanced status bar on" / "off". For a screen reader the figures are
     part of the status bar's accessible name (after the current message, separated by commas, in the
@@ -158,7 +193,11 @@ fail with it. Find the cause before the next plan relies on these checks.
   - Video (Alt+D): Frame Generation (submenu), Keep Aspect Ratio, VSync, Crop..., Scaling (submenu) (see
     the next sections).
   - Audio: Output Device, Volume Up (Ctrl+Up), Volume Down (Ctrl+Down), Mute (Ctrl+M).
-  - Help: About.
+  - Help: About. The box names the program and its licence (GPL-2.0-or-later) and, from the final-review fix pass of
+    plan 7, the third-party code: "Contains code from AMD FidelityFX FSR 1 and CAS (MIT licence), NVIDIA Image Scaling (MIT
+    licence), Qualcomm Snapdragon Game Super Resolution (BSD 3-clause licence), Anime4K by bloc97 (MIT licence) and xBR by
+    Hyllian (MIT licence). Their licence texts are in the folder third-party-licences beside the program." (Plain text
+    in the same message box; nothing else about it changed.)
   - Video > Frame Generation (submenu, radio group; it was under View before plan 4): Off, "Auto (x2 when the capture is at most half
     the monitor rate)", Always x2; saved at once and shown on the status bar ("Frame generation off / automatic /
     always x2"). Audio > Sync Offset... (dialog, -1000 to 1000 ms in steps of 5; shows "Sync
@@ -206,20 +245,36 @@ fail with it. Find the cause before the next plan relies on these checks.
   - Scale Factor... ("Fit the window", the default, or "Custom" with 25 to 800 % in steps of 5): shows "Scale factor:
     fit the window" or "Scale factor N %". Custom draws the cropped size times the percentage, centred: black around
     a smaller picture, the edges cut off equally around a larger one. Keep Aspect Ratio has no effect while Custom is
-    on; View > Zoom is unchanged.
+    on; View > Zoom is unchanged. The Percentage field's accessible name is "Percentage, custom scale factor in percent
+    of the captured size" (it contains the visible label; before the final-review fix pass it did not) and its description
+    "Enabled when Custom is chosen."
   - Integer draws the largest whole multiple of the cropped size that fits the picture area (Fit) or does not exceed
     the factor (Custom), centred, black around it. While the picture is drawn smaller than the cropped capture,
     Integer, FSR 1, NIS, SGSR, Anime4K and xBR use Lanczos instead (its kernel widened by the shrink factor, at most
     4 times). The menu keeps the chosen filter ticked and the Filter figure shows Lanczos. The first time this
     happens a message box titled "Scaling filter" says once: "This filter only enlarges the picture. While the
     picture is drawn smaller than the capture, Lanczos is used instead. This message is shown once."
-    (`[scaling] fallback_notice_shown`). Sharp Bilinear while shrinking stays Sharp Bilinear (no fallback).
+    (`[scaling] fallback_notice_shown`; the box comes once for the whole program, not once per filter). Sharp Bilinear
+    while shrinking stays Sharp Bilinear (no fallback).
+  - On this PC's screens (as the reports record them: Paperlike103 731x585 available at scale 1.75, about 1280x1024
+    pixels; RTK UHD 960x720 at scale 1.75, about 1680x1260 pixels) both are smaller than a 1920x1080 capture. So in "Fit the
+    window" the picture of a 1080p capture is always shrunk here, also in fullscreen and at Zoom 200 % (the program keeps
+    the window on its screen), and Integer, AMD FSR 1, NVIDIA Image Scaling, SGSR, Anime4K and xBR always fall back to
+    Lanczos. They run with Video > Scaling > Scale Factor... > Custom at 100 % or more (the target is the cropped size
+    times the percentage whatever the window, so nothing is shrunk; above 100 % the picture is cut off at the edges) or with
+    a smaller capture resolution (for example 1280x720 in File > Capture Device).
   - A filter that cannot be built (a shader that does not compile, a texture that cannot be made): a message box
     titled "Scaling filter not available" says once per run and filter "The scaling filter <name> could not be
     started, so the picture is drawn with Bilinear instead. The log has the details. The setting is kept."; the log
     has the error ("The scaling filter <name> could not be built; Bilinear is used instead. <details>"). Both boxes
     wait while another box or a menu is open. In a check's window the text is recorded (`noticesForCheck()`) and no
-    box opens: the real boxes have not been seen by anyone.
+    box opens: the real boxes have not been seen by anyone. A draw or a build that fails because the graphics device was
+    removed or reset does not raise this box (the present's own failure leads to the rebuild of the output). Every
+    successful build of the output (the chain's `init()`) forgets which filters failed, so the chosen filter is tried
+    again after a rebuild; the window's once-per-run rule for the box stays. The check hook
+    `failScalingFilterForCheck(-1)` only stops failing filters that are chosen later: a filter that has already failed
+    stays on Bilinear until the output is built again (the self-test shows it: a filter made to fail, the hook cleared,
+    still Bilinear, then after a rebuild Sharp Bilinear again).
   - Keys in `yavcu.ini`: `[video] scaling` (bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1,
     nis, sgsr, anime4k, xbr; any case; an unknown value reads as bilinear and the log names it), `[video]
     scale_mode` (fit or custom), `[video] scale_percent` (25 to 800, default 100, kept while the mode is fit; a value
@@ -229,7 +284,8 @@ fail with it. Find the cause before the next plan relies on these checks.
   - Scaling happens at presentation, on real and in-between frames alike (one present path); the frame generator
     still sees the whole captured picture. Only the visible part of a target larger than the picture area is
     computed. The filters work on the 8-bit sRGB picture as captured (no resampling in linear light). The shaders of
-    a filter are compiled the first time it is used.
+    a filter are compiled the first time it is used, on the output thread during a present, and again after every
+    rebuild of the output; the picture stalls meanwhile (see Known limits, "Scaling (plan 7)").
   - What each filter does: Nearest, point sampling. Sharp Bilinear: hard pixel edges at the largest whole multiple
     not above the scale (per axis), blended bilinearly for the rest. Lanczos: two passes, 3 lobes. Bilinear + CAS:
     bilinear to the target, then AMD CAS. AMD FSR 1: EASU to the target, then RCAS. NVIDIA Image Scaling: the NIS
@@ -249,8 +305,13 @@ fail with it. Find the cause before the next plan relies on these checks.
     the position drifts with the source width and, from a source about 2500 pixels wide on, a pixel of the wrong
     source column was read (a 3840-wide check failed with it and passes without it); at exactly 2x the factor is
     not needed. The original's text in `third_party\xbr` is unchanged (its hash is the same). The shader files are built into `yavcu.exe` as resources
-    (`src/app/scaling_shaders.rc.in`) and the licence texts are copied to `dist\bin\64bit\third-party-licences\`
-    after every build (SGSR's licence asks for its notice with binary copies). No code of Magpie or any other
+    (`src/app/scaling_shaders.rc.in`; under the Visual Studio generator MSBuild's own tracking of what the resource
+    compiler reads rebuilds them when a shader file changes, not the CMake property, as the comment in
+    `src/CMakeLists.txt` says) and the licence texts are copied to `dist\bin\64bit\third-party-licences\`
+    after every build (SGSR's licence asks for its notice with binary copies). The two `ffx_a.h` headers of AMD's sets are
+    copied there too, as they are, as `fidelityfx-fsr-ffx_a-header.txt` and `fidelityfx-cas-ffx_a-header.txt`, because each
+    carries a second copyright notice (Michal Drobot, MIT) that AMD's licence files do not; no licence text was written
+    by hand. Help > About names the third-party code and the folder. No code of Magpie or any other
     GPL-3.0 project is used. `scripts\fetch-scaling-shaders.ps1 -Set fsr|cas|nis|sgsr|anime4k|xbr` fetches a set at
     its pinned commit and verifies each file's SHA-256 and licence text again (run it from PowerShell; the files
     are committed, so it is needed only to check them again; exit code 1 means a file was not as expected and must
@@ -332,9 +393,9 @@ fail with it. Find the cause before the next plan relies on these checks.
   second (3 skips in the 3 s window), the lag came back, and "did not hold" stayed 0, so the self-check did not
   catch it and the limit was not raised: about 6 ms more delay and one left-out frame a second in that state.
   Earlier the same day, in builds of the plan's tasks, the line also failed in 3 of 6 self-test runs (4.46 ms
-  against 4.00 ms) and in 3 of 4 runs of the xBR task, while other programs were using the graphics card (that
-  count was not compared with `master`). Not investigated further; see "Frame generation under graphics-card
-  load" under Known limits and "Next plans", item 0.
+  against 4.00 ms) and in 3 of 4 runs of the xBR task, while other programs were probably using the graphics card
+  (not confirmed; that count was not compared with `master`). Not investigated further; see "Frame generation with late
+  frame tap copies" under Known limits and "Next plans", item 0.
 - Pacing trace (plan 6): while display timing is on, the output thread keeps a record per source
   frame (pickup, popped, acquired, and for each present the wait, its end, its count and its screen
   time). The live check writes it as `<report>.pace.csv` and prints `pace:` summary lines; the
@@ -392,8 +453,17 @@ fail with it. Find the cause before the next plan relies on these checks.
   be saved and left the file unchanged. The check cannot exercise Display 2 on a one-screen machine.
   The settings file is read at the start; the first save comes about 500 ms later, so an
   unwritable folder is reported then.
-- Plan 7 branch, the last `.\build.bat` of its Task 9 (2026-11-15; log `.superpowers\sdd\task-9-build.log`, in an
-  ignored folder): no compiler warning at /W4; 5 entries, 2 passed and 3 failed. `unit` passed (258 tests) and `frc`
+- Plan 7 branch, the last `.\build.bat` (the final-review fix pass, 2026-11-15; log
+  `.superpowers\sdd\final-fix-plan-7-build2.log`, in an ignored folder): no compiler warning at /W4; 5 entries, 2 passed and
+  3 failed. `unit` passed (264 tests) and `frc` passed. `engine` FAILED on its sound-device line, as before. `selftest`
+  FAILED (53 s in that run) on the SGSR soft-edge line, on the frame generation median lag line and on "about 180 frames
+  are handed off in 3 seconds at 60 fps" (165 handed off; that run had 31 late copies and 27 upstream gaps and a generator
+  time of 3.30 ms, while other programs were using this PC); three reruns of `selftest` (`.superpowers\sdd\final-fix-plan-7-selftest-rerun1..3.txt`)
+  failed only on the SGSR line (299 checks passed, 1 failed, each time). `ui` FAILED (133 s) on one line only, "the frame
+  tap skipped no frame during the check" (392 checks passed). The ui reruns are listed in the report of the pass,
+  `.superpowers\sdd\final-fix-plan-7-report.md`.
+- Plan 7 branch, the last `.\build.bat` of its Task 9, the older build (2026-11-15; log `.superpowers\sdd\task-9-build.log`, in an
+  ignored folder; the head 0c2b56b had 291 self-test checks passed, `plan-7-ctl-build3.log`): no compiler warning at /W4; 5 entries, 2 passed and 3 failed. `unit` passed (258 tests) and `frc`
   passed. `engine` FAILED on its sound-device line ("the log has no failed sound device change and no audio monitor
   warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, as before). `selftest` FAILED on
   one line only, the SGSR soft-edge line (288 checks passed, 44 s in that run; the self-test takes about 44 to 47 s;
@@ -455,8 +525,10 @@ Generation Off (plan 1):
 
 Built-in frame generation (plan 2b), live runs 2026-11-15, GC573 1080p 30 fps, 60 s, console on (every
 saved picture is the game's picture, none is "No Signal"). Machine layout A: RTK UHD 42 Hz primary
-(Off: `live-off.txt`; Always and Auto were run on it too, but those reports are gone or partly overwritten, so only the older Always report is quoted); layout B: Paperlike103 1872x1404 60 Hz
-primary (reports `live-60hz-*.txt`), RTK UHD 42 Hz secondary. A report's `window on monitor:` line
+(Off: `live-off.txt`; Always and Auto were run on it too, but those reports are gone or partly overwritten, so only the older Always report is quoted); layout B: Paperlike103 60 Hz
+primary (reports `live-60hz-*.txt`; they say 731x585 available at scale 1.75, about 1280x1024 pixels; an earlier version of this
+line said 1872x1404, which no report says, so it may be the panel's native size and not the mode in use), RTK UHD 42 Hz
+secondary (960x720 at scale 1.75). A report's `window on monitor:` line
 says where the window opened; the window did not always open on the primary.
 | Run | Monitor (Hz) | RESULT | presented / generated | output fps | jitter | mean delay | added delay | generator |
 |---|---|---|---|---|---|---|---|---|
@@ -507,7 +579,16 @@ All on this PC on 2026-11-15, on the test pattern (a 640x360 still frame: a flat
 second frame with a soft edge) on a Direct3D 11 device of the self-test's own, no capture card. The figures come
 from the task reports in `.superpowers\sdd` (an ignored folder) and the final build's reports. No person has judged
 how any filter looks.
-- Self-test, the scaling section (the self-test takes about 44 to 47 s now):
+- Plan decisions that changed (also noted at the decisions in
+  `docs/superpowers/plans/2026-11-15-yavcu-plan-7-scaling-filters.md`). Decision 18, the sharpness measure ("higher at
+  Sharpness 100"): the sum of squared steps along row 540 on the hard-edged pattern (the hard-edge energy) for Bilinear +
+  CAS and AMD FSR 1; the steepest step of the green channel across a soft edge (a second still frame, 50 to 205 over
+  about 5 source pixels, larger at 100 than at 0 by at least 2 levels) for NVIDIA Image Scaling, whose own code switches
+  its sharpening off at a hard step; SGSR's measure is undecided (its soft-edge line fails, see below). Decision 26,
+  the xBR source: `xbr-lv2-standalone.slang` as planned, but the port leaves out the original's `* 1.0001` on the sampling
+  position (commit 0c2b56b, reasons under "Third-party code" above).
+- Self-test, the scaling section (the self-test takes about 44 to 47 s now; after the final-review fix pass it also has
+  the lines "scaling timing off / on" and "a filter made to fail ... after a rebuild"):
   - Bilinear: 0 of 3686400 bytes differ from a verbatim copy of the old path at 1280x720, also at 400x300 and with
     a crop.
   - Nearest, Integer (twice the source in 1600x900, black around it) and Custom 50, 100 and 300 %: exact pixel
@@ -600,9 +681,8 @@ How frames are returned:
   by the preference was not checked (owner's step 21).
 - Frame generation: Direct3D 11 only; AMD only (no AMF runtime: a status message and mode off for the
   session); the in-between frame uses `FRC_x2_PRESENT`, profile high. The audio delay moves in steps
-  of 3 ms. Behaviour under
-  graphics-card load from other programs was seen once, by accident, on the evening of 2026-11-15 (next bullet
-  but one); it was not measured on purpose; frame quality on real video is not judged by a check.
+  of 3 ms. Behaviour with late frame tap copies (possibly graphics-card load from other programs, not confirmed) was seen
+  once, by accident, on the evening of 2026-11-15 (next bullet but one); it was not measured on purpose; frame quality on real video is not judged by a check.
 - Frame generation on the 60 Hz monitor, measured on the screen (plan 3, 2026-11-15, GC573 at
   1080p30, window on Paperlike103 at 60 Hz, reports in `build\plan3\`). The card showed its "No
   Signal" screen in every run (the console was off): the timing of the path is measured, the
@@ -638,7 +718,8 @@ How frames are returned:
     presented picture is not blank": its saved picture is black, probably the game between two
     screens (not confirmed). Not measured: another monitor or capture card, Always on a monitor
     below twice the capture rate (the 12 ms rule will leave out most in-between frames there), GPU
-    load from other programs beyond the self-tests (the evening of 2026-11-15 had it, by accident: next bullet but one). Where the source is faster than half the
+    load from other programs beyond the self-tests (the evening of 2026-11-15 may have had it, by accident: next bullet but
+    one; not confirmed). Where the source is faster than half the
     monitor's rate, an in-between frame has to be left out regularly (not seen here: this card is
     slower by 0.57 ms per second). With the console on, the engine picks single frames up 8.3 ms
     off its rhythm now and then (pickup intervals of 25.0 and 41.7 ms in pairs; the card's own
@@ -650,15 +731,16 @@ How frames are returned:
     (a late frame) is never won back (an explanation that fits the figures, not verified in the code; the display line now counts the waits that timed out, which is the first thing to look at). Seen as the pickup-to-present delay: 17 ms (not behind), 30 ms,
     49 ms. An experiment with a maximum latency of 2 and no wait between the two presents was worse
     (75 and 101 ms) and is not built. See next plans, 0.
-- Frame generation under graphics-card load (2026-11-15, evening; section "Live runs of plan 7" has the runs). With the
-  frame tap's copies late (22 to 39 per run, 0 in the morning), which points to other programs using the graphics
-  card (which programs is not confirmed), plan 6's catch-up works badly: about a third to nearly a half of the waits
+- Frame generation with late frame tap copies (2026-11-15, evening; section "Live runs of plan 7" has the runs; the
+  cause is not established, see "What the runs show", (c), there; graphics-card load from other programs is a guess).
+  With the frame tap's copies late (22 to 39 per run, 0 in the morning) plan 6's catch-up works badly: about a third to
+  nearly a half of the waits
   before the in-between frame (32 to 46 % in the seven runs with generation) blocked 1 ms or more, the left-out
   frames had waited a median of 8 to 12 ms (lag 10 to 14 ms), and the frames are left out about 1.03 s apart: the 4
   ms rule fires each time its one-second lock ends, the lag comes back within the second, and the self-check says
   "held" (0 or 1 "did not hold"), so the limit is not raised. In that state one in-between frame is left out about
-  every second with no lasting gain, the self-check does not catch it, and the delay is 52 to 60 ms instead of about
-  46 (62.9 ms in the one run that also had the compositor's extra refresh). This is the weakness the first plan-6
+  every second with no lasting gain, the self-check does not catch it, and the delay is 52 to 63 ms instead of about
+  46 (62.89 ms in the one run that also had the compositor's extra refresh). This is the weakness the first plan-6
   review predicted ("on a heavier setup the rule could fire once a second with no gain"). To be fixed and
   measured again in the next frame generation plan (judge the self-check over a longer stretch, or back off
   when skips repeat every second; a live trace while it happens); it was not measured how it looks or sounds.
@@ -668,8 +750,8 @@ How frames are returned:
   picture's own delay moves by one refresh with the phase between the capture and the monitor, with
   and without generation, and the sound does not follow that. Measured at 60 Hz only; for other monitors the one refresh
   follows from how the pair is presented and the 3 ms is the remainder measured at 60 Hz. Judged
-  good by ear by the owner on 2026-11-15 (step 33, 60 Hz monitor); that judgement was not repeated under the
-  evening's graphics-card load, when generation measured 52 to 63 ms against 26.8 to 27.0 ms without (previous
+  good by ear by the owner on 2026-11-15 (step 33, 60 Hz monitor); that judgement was not repeated in the
+  evening's state (late frame tap copies), when generation measured 52 to 63 ms against 26.8 to 27.0 ms without (previous
   bullet). The converter keeps its history across a capture
   restart at the same size (the first in-between frame after a restart can blend with the old
   stream); Auto reacts slowly after a capture-rate change (the rate is the median of 256 intervals).
@@ -767,20 +849,52 @@ How frames are returned:
     self-test (about 0.2 to 0.9 ms on the output stage). At a 1080p capture about nine times that is expected, and
     at a 4K capture xBR's pass alone is about 14 ms by extrapolation (the review of the xBR task: about 3.4 ms at
     1080p and about 14 ms at 4K), above the 8 ms the self-test allows. Both are estimates, not measurements.
-  - The filters that only enlarge (Integer, AMD FSR 1, NVIDIA Image Scaling, SGSR, Anime4K, xBR) cannot run in the
-    live check: its window (picture area 1148x646) is smaller than the 1080p capture, so they fall back to Lanczos.
-    Of them only Anime4K and xBR were run live (2026-11-15) and both fell back to Lanczos in every live run; Integer,
-    AMD FSR 1, NVIDIA Image Scaling and SGSR were not run live at all. Their cost at a 1080p capture is not measured
-    (owner step 41 asks for it on the 4K display).
-  - The first use of a filter compiles its shaders (Anime4K: nine), which can pause the picture once; the time
-    was not measured. The filters work on the 8-bit sRGB picture.
+  - The filters that only enlarge (Integer, AMD FSR 1, NVIDIA Image Scaling, SGSR, Anime4K, xBR) always fall back to
+    Lanczos on this PC in "Fit the window", with a 1080p capture. The live check's window has a picture area of 1148x646,
+    but that is not only the live check's window: both of the owner's screens, as the reports record them (Paperlike103
+    731x585 available at scale 1.75, about 1280x1024 pixels; RTK UHD 960x720 at scale 1.75, about 1680x1260 pixels), are
+    smaller than a 1920x1080 capture, so the picture of a 1080p capture is always shrunk, also in fullscreen and at Zoom
+    200 %. They run with Scale Factor > Custom at 100 % or more (the picture is then cut off at the edges) or with a
+    smaller capture resolution (for example 1280x720 in File > Capture Device). Of them only Anime4K and xBR were run
+    live (2026-11-15) and both fell back to Lanczos in every live run; Integer, AMD FSR 1, NVIDIA Image Scaling and SGSR
+    were not run live at all. So the design's live-check requirement "with frame generation and Anime4K: no frame dropped
+    by the output and the delay lines of plan 6 still pass" was NOT met: the two live runs with Anime4K and xBR chosen
+    ran Lanczos. Their cost at a 1080p capture is not measured (owner step 41 asks for it with Scale Factor Custom 200 %;
+    only the visible part of the picture is computed, so that figure is for the part the window shows).
+  - The first use of a filter compiles its shaders on the output thread, inside a present, and the picture stalls
+    meanwhile. The self-test report showed it (read by the final review, part A): while NVIDIA Image Scaling's shaders
+    compiled for the first time, about 14 real frames (about 470 ms at 30 fps) were not presented (11 of 11 in the window
+    were timed, against 22 to 25 frames for every other filter); Anime4K, nine shaders, about 3 frames (about 100 ms).
+    It happens again after every rebuild of the output (the compiled shaders are released with it). Known limit; to be
+    fixed with the next frame generation plan (compile ahead of time, or off the output thread). The filters work on the
+    8-bit sRGB picture.
+  - Bilinear + CAS and AMD FSR 1's sharpening pass (RCAS) treat a cut-off edge as the picture's edge: at a cut-off edge
+    (Custom above the window) one row or column has slightly different sharpening. The self-test's cut-off check cannot see
+    it, because on its test pattern every cut edge crosses content that does not change across it (it would pass with all
+    margins 0).
+  - Lanczos shrinking by more than 4 times aliases (the kernel stops widening at 4): for example a 1080p capture in a
+    window under 480 pixels wide.
+  - Anime4K at 100 % with a 4K capture would need about 860 MB of video memory (an estimate from the textures it makes,
+    not a measurement).
+  - A screenshot waits up to 2 seconds for a real frame and encodes and writes the files on the window's thread, so the
+    window does not answer meanwhile; with no signal every press waits the 2 seconds. (Its read-back also waits for the
+    graphics card and copies the whole picture on the output thread.)
+  - A value typed into a dialog's field outside its range is put back to the old value without a message.
+  - Running an older build (master before this plan) rewrites `yavcu.ini` without the new keys (`[video]` scaling keys,
+    `[scaling]`, `[keys]`).
+  - Accessible names (rule: the name contains the visible label). The Scale Factor dialog's Percentage field was
+    brought into line in the final-review fix pass. Found and left as they are: the Sharpness dialog's field is named
+    "Sharpness for <filter>, 0 to 100" while its label reads "Sharpness for <filter> (0 to 100, higher is sharper):" (the
+    name holds the label's first words, not the whole text); the Settings dialog's fields are named "Key for <action>" and
+    their labels read "<action>:", so those contain the label; the Change... buttons are named "Change the key for
+    <action>" and read "Change...", so the name contains the word but not the three dots.
   - With frame generation the passes run twice per source frame (real and in-between). The generator is
     not affected by the filter (it sees the whole captured picture).
   - Not verified, each of these: NVIDIA Image Scaling above 2x (above); the ports of Anime4K and xBR against
     their authors' own output (above); how any filter looks (no person has judged how any filter looks; the checks are
     numeric); the cost of the filters that only enlarge at a 1080p capture (the live runs printed only Bilinear, Bilinear + CAS
-    and the Lanczos that stood in for the others; the self-test times a 640x360 picture); the time of a filter's first use while its shaders compile; other graphics cards
-    (NVIDIA Image Scaling needs a typed store to an R8G8B8A8 texture); the real message boxes of the two scaling notices (the checks only record the
+    and the Lanczos that stood in for the others; the self-test times a 640x360 picture); other graphics cards (the checks ran on
+    this PC's card only); the real message boxes of the two scaling notices (the checks only record the
     text, and the queued opening from a timer was not exercised by any check); a screen reader on the Scaling
     submenu, on the two dialogs and on the disabled Sharpness entry.
   - Open, with the owner: how SGSR's sharpness is judged. The self-test's line "SGSR on a soft edge: the steepest
@@ -789,7 +903,11 @@ How frames are returned:
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
-spoken; in fullscreen the status bar is hidden.
+spoken; in fullscreen the status bar is hidden. Steps 1 to 33 are older (step 33 was done by the owner on 2026-11-15;
+the state paragraphs at the top say which of the others were still open: 20, 21 and 27 to 30). Still open and new:
+steps 34 to 41 (the screenshots and the scaling filters of plan 7). Where a step needs a judgement by eye it says "needs
+sight"; what can be reported without sight is named in the step (the status bar message, and the advanced status bar read
+with NVDA+End: the Filter figure names the filter in use and its time).
 1. First start: `run.bat`. It creates `yavcu.ini` beside `yavcu.exe` (the log, `yavcu.log`, stays in
    `%APPDATA%\YetAnotherVideoCaptureUtility`), chooses the first capture device (the GC573) at 1920x1080 and 30 fps, plays the
    card's sound at once at volume 100 (not muted), opens dark, about 864x559 (logical) near the
@@ -885,66 +1003,97 @@ spoken; in fullscreen the status bar is hidden.
     Always x2, sound playing. Judge whether speech and picture fit; if not, Audio > Sync Offset...
     and say which value fits (the automatic part is now 20 ms at 60 Hz, it was 42). With the
     advanced status bar on, To screen should read about 38 to 55 ms with generation and about 17
-    to 33 ms without, moving slowly (the morning's measurements; on the evening of 2026-11-15, with the graphics
-    card busy, 52 to 63 ms was measured with generation: say what you see and whether other programs are using the
-    graphics card); say if it stays higher. Say also whether you notice a short
+    to 33 ms without, moving slowly (the morning's measurements; on the evening of 2026-11-15, with the frame tap's
+    copies late, 52 to 63 ms was measured with generation: say what you see, what the Late figure reads and whether other
+    programs are using the graphics card); say if it stays higher. (Done by the owner on 2026-11-15: see the state
+    paragraph at the top of this file.) Say also whether you notice a short
     stutter now and then (an in-between frame left out).
 34. Screenshots (asked for on 2026-11-15), with the picture shown: press F11, then F12, then F10, each once. The status
-    bar shows "Screenshot saved: ..._raw.jpg", "Screenshot saved: ..._processed.jpg" and "Screenshots saved: ... and ...". Open the
-    folder `screenshots` beside `yavcu.exe`: four files named with the date, the time and `raw` or `processed` (the F10 pair has
-    the same date and time); the raw ones are the capture's full size, the processed ones the picture area's; open one of each.
-    Press F11 twice within a second: the second file ends `_raw_2.jpg`. Switch Video > Crop on and take both with F10: the raw
-    one is uncropped, the processed one cropped. Say what F10 does besides taking the two files: whether any menu is
-    highlighted or opened (with a screen reader running, whether it says anything about the menu bar). Then File > Settings...
-    (Alt+F, T): the dialog reads "Settings", the group "Screenshot keys", and the first field has the focus; Tab goes
-    through each row's field and Change... button, then Reset to Defaults, OK, Cancel. Change... on the first row, press
-    Tab, Enter and Space (nothing happens), then F6; OK; F6 now takes the raw screenshot and the status bar said "Key for
-    Take Screenshot (Raw): F6". Open the dialog again, Change... and press Ctrl+D: the box says "Ctrl+D is already used by
-    Capture Device." and stays; Esc closes it; Reset to Defaults, OK: F11 is the raw key again. Restart the program: the
-    keys are kept. Try a screenshot in fullscreen (Alt+Enter, F12, Alt+Enter): the file is there; nothing is said, the
-    status bar is hidden. Make the folder fail (make a file named `screenshots` beside `yavcu.exe`) and press F11: a box
-    titled "Screenshot" says which file could not be saved and why; press Enter; press F11 again: the box comes again.
-    With a screen reader, say whether the box and the Settings dialog read sensibly.
-35. Scaling filters (plan 7), with the console on: Alt+D, S opens Scaling; arrow through the eleven filters, then
-    Sharpness... and Scale Factor... (the arrow keys skip the separator); the letters B, N, I, S, L, C, F, V, G, A, X
-    choose a filter directly, and H and T open the two dialogs (Sharpness... and Scale Factor...).
-    Choose AMD FSR 1: the status bar shows "Scaling: AMD FSR 1"; with View > Advanced Status Bar on, the Filter
-    figure shows "Filter FSR 1" and a time. Try each filter on the console's picture, with the window larger
-    than the capture (enlarging) and with Video > Crop... or a small window (shrinking), and say which filters
-    look best and what looks wrong (blur, ringing, blocks, a shifted or flipped picture, colour changes, a pause
-    the first time a filter is used). Nobody has judged how any filter looks yet.
-36. Sharpness: with AMD FSR 1 chosen, Alt+D, S, H opens Sharpness; Tab goes field, OK, Cancel; type 100 and Enter:
-    "Sharpness 100 for AMD FSR 1"; Esc cancels. Try 0, 50 and 100 for each of the four filters that have it
-    (Bilinear + CAS, AMD FSR 1, NVIDIA Image Scaling, SGSR) and say whether the picture changes the way the number
-    says; for SGSR especially, since its self-test line fails. Choose Nearest: Sharpness... is disabled. Both
-    themes.
-37. Scale Factor: Alt+D, S, T opens it. The dialog opens on the choice in effect. "Fit the window" and "Custom" are
+    bar shows "Screenshot saved: ..._raw.jpg", "Screenshot saved: ..._processed.jpg" and "Screenshots saved: ... and ..."
+    (NVDA+End reads it while it shows, 3 seconds). Open the folder `screenshots` beside `yavcu.exe` in Explorer: four
+    files named with the date, the time and `raw` or `processed` (the F10 pair has the same date and time). The size of
+    a screenshot can be read without sight: select the file, press Alt+Enter (Properties), open the Details tab and read
+    Width and Height. Report the size of one raw and one processed file: the raw ones are the capture's full size (1920 x
+    1080 for a 1080p capture), the processed ones the picture area's size as the window drew it. Press F11 twice within a
+    second: the second file ends `_raw_2.jpg`. Switch Video > Crop on (Alt+D, C) and take both with F10: the raw one
+    keeps the full size (read it from Details); the processed one is the picture area's size and shows the crop in the picture. How a
+    screenshot looks (whether the crop is right, the picture sharp) needs sight, or a sighted helper. Say what F10 does
+    besides taking the two files: whether any menu is highlighted or opened; with a screen reader running, report
+    whatever it says about the menu bar when F10 is pressed. Then File > Settings... (Alt+F, T): the dialog reads
+    "Settings", the group "Screenshot keys", and the first field has the focus; Tab goes through each row's field and
+    Change... button, then Reset to Defaults, OK, Cancel. Change... on the first row, press Tab, Enter and Space (nothing
+    happens), then F6; OK; F6 now takes the raw screenshot and the status bar said "Key for Take Screenshot (Raw): F6".
+    Open the dialog again, Change... and press Ctrl+D: the box says "Ctrl+D is already used by Capture Device." and stays;
+    Esc closes it. Keys that are never taken: in Change..., press a letter, then a digit, then an arrow key, then
+    Delete, then the Applications key (the context menu key), then Shift+F10: each is ignored, the box stays open and
+    says nothing, and the field keeps its key; then press Ctrl+Left: it is taken ("Ctrl+Left"). Report what each of
+    these did, and what the screen reader said. (Do not press Ctrl+Esc here: Windows opens the Start menu.) Reset to
+    Defaults, OK: F11 is the raw key again, and the status bar names all three keys ("Screenshot keys: Raw F11,
+    Processed F12, Both F10"). Restart the program: the keys are kept. Try a screenshot in fullscreen (Alt+Enter, F12,
+    Alt+Enter): the file is there; nothing is said, the status bar is hidden. Make the folder fail: close the program,
+    rename the folder (in a command prompt in the folder of `yavcu.exe`: `ren screenshots screenshots-old`), make an empty
+    file with the folder's name (`type nul > screenshots`), start the program and press F11: a box titled "Screenshot"
+    says which file could not be saved and why; press Enter; press F11 again: the box comes again. Afterwards close the
+    program, delete the empty file `screenshots` (`del screenshots`) and rename the folder back (`ren screenshots-old
+    screenshots`). With a screen reader, say whether the box and the Settings dialog read sensibly.
+35. Scaling filters (plan 7), with the console on (1080p). On this PC's screens the picture of a 1080p capture is
+    always shrunk in "Fit the window" (both screens are smaller than 1920x1080), so the six filters that only enlarge
+    would fall back to Lanczos. So first enlarge with a custom factor: Video > Scaling > Scale Factor... (Alt+D, S, T),
+    Alt+C for Custom, Alt+P, type 150, Enter; the status bar shows "Scale factor 150 %" and the picture is cut off at the
+    edges. Do NOT shrink the picture in this step: the fallback box of step 38 appears only once for the whole program, and
+    step 38 is the step that expects it. Now Alt+D, S opens Scaling; arrow through the eleven filters, then Sharpness...
+    and Scale Factor... (the arrow keys skip the separator); the letters B, N, I, S, L, C, F, V, G, A, X choose a filter
+    directly, and H and T open the two dialogs (Sharpness... and Scale Factor...). Choose each filter in turn; the status bar
+    shows "Scaling: <name>" (for example "Scaling: AMD FSR 1"). Turn the advanced status bar on (Alt+V, A) and press
+    NVDA+End: the Filter figure reads the filter in use and its time, for example "Filter FSR 1 0.4 ms"; for Integer, AMD
+    FSR 1, NVIDIA Image Scaling, SGSR, Anime4K and xBR it must name the chosen filter, not Lanczos. Report, for each
+    filter, the Filter figure's text and any message box. Which filters look best, and what looks wrong (blur, ringing,
+    blocks, a shifted or flipped picture, colour changes, a pause the first time a filter is used: about 0.1 to 0.5
+    seconds is expected, see Known limits) needs sight, or a sighted helper. Nobody has judged how any filter looks yet.
+36. Sharpness: with AMD FSR 1 chosen (Scale Factor still Custom 150 %), Alt+D, S, H opens Sharpness; its field is named
+    "Sharpness for AMD FSR 1, 0 to 100"; Tab goes field, OK, Cancel; select the text (Ctrl+A), type 100 and Enter: the
+    status bar shows "Sharpness 100 for AMD FSR 1"; Esc cancels. Do the same for 0 and 50, and for each of the four
+    filters that have the setting (Bilinear + CAS, AMD FSR 1, NVIDIA Image Scaling, SGSR). Without sight, report the
+    status bar message each time and the Filter figure (NVDA+End). Whether the picture changes the way the number says
+    needs sight, or a sighted helper; for SGSR especially, since its self-test line fails. Choose Nearest: Sharpness... is
+    disabled (the arrow keys skip it or a screen reader says it is unavailable: report which, and whether anything says why).
+    Both themes need sight.
+37. Scale Factor: first choose Bilinear (Alt+D, S, B), so that the 50 % below does not use up the box of step 38. Alt+D, S,
+    T opens the dialog. The dialog opens on the choice in effect. "Fit the window" and "Custom" are
     two radio buttons, so Tab is expected to reach only the chosen one, and the arrow keys to move between them. The
-    Percentage field is expected to be skipped while "Fit the window" is chosen (it is disabled and says "Enabled
-    when Custom is chosen."). Alt+F, Alt+C and Alt+P go to the three directly; after them come OK and Cancel. Nobody
-    has tried the Tab order: please say what Tab and the arrow keys actually do. Choose Custom (Alt+C), Alt+P, type
-    300, Enter: the status bar shows "Scale factor 300 %" and the picture's edges are cut off; 50: a smaller picture
-    with black around it; 100: the cropped picture at its own size (the capture's size minus any crop); Fit the
-    window: "Scale factor: fit the window". View > Zoom still works as before.
-38. Integer with Custom 50 % (or a window smaller than the capture): the first time a message box titled "Scaling
-    filter" says that the filter only enlarges and Lanczos is used; Enter closes it; it does not come back. The Filter
-    figure shows Lanczos while the menu keeps Integer ticked. Restart the viewer: filter, factor and sharpness are
-    kept.
-39. With the console on: Video > Frame Generation > Always x2 and Anime4K: judge the picture and whether the motion
-    stays smooth; To screen should read as without Anime4K (about 38 to 55 ms in the morning's measurements, 52 to 63
-    ms in the evening's with a busy graphics card); the Filter figure shows Anime4K and a time (unless the
-    picture is drawn smaller than the capture, when the figure names Lanczos).
+    Percentage field is expected to be skipped while "Fit the window" is chosen (it is disabled and its description says
+    "Enabled when Custom is chosen."; its accessible name is "Percentage, custom scale factor in percent of the captured
+    size"). Alt+F, Alt+C and Alt+P go to the three directly; after them come OK and Cancel. Nobody
+    has tried the Tab order: please say what Tab and the arrow keys actually do, and what the screen reader reads for the
+    field. Choose Custom (Alt+C), Alt+P, type 300, Enter: the status bar shows "Scale factor 300 %" (with the advanced
+    status bar on, the Scale figure, the drawn picture's width against the cropped captured width, shows it: report what it
+    reads; the picture's edges being cut off needs sight); 50: "Scale factor 50 %" and the Scale figure (a smaller picture
+    with black around it needs sight); 100: the cropped picture at its own size (the capture's size minus any crop);
+    Fit the window: "Scale factor: fit the window". View > Zoom still works as before.
+38. Integer with Custom 50 % (Alt+D, S, I; then Scale Factor Custom 50 %): the first time, and only once for the whole
+    program, a message box titled "Scaling filter" says that the filter only enlarges and Lanczos is used; Enter closes
+    it; it does not come back (if it appeared earlier, in steps 35 to 37, say so: that would be a fault of those steps, not
+    of the box). The Filter figure (NVDA+End, advanced status bar on) shows Lanczos while the menu keeps Integer ticked
+    (Alt+D, S: report whether the screen reader says Integer is checked). Restart the viewer: filter, factor and
+    sharpness are kept. To shrink without the factor, make the window small instead; a crop never shrinks the picture.
+39. With the console on: Video > Frame Generation > Always x2, Scale Factor Custom 150 % (without it Anime4K falls back to
+    Lanczos on this PC's screens, and this step is the design's live check of generation with Anime4K) and Anime4K
+    (Alt+D, S, A). Without sight: press NVDA+End and report To screen (it should read as without Anime4K: about 38 to 55
+    ms in the morning's measurements, 52 to 63 ms in the evening's, when the frame tap's copies were late) and the Filter
+    figure ("Filter Anime4K" and a time; if it says Lanczos, say so); say whether the status bar's Dropped figure
+    stays at 0. Judging the picture and whether the motion stays smooth needs sight, or a sighted helper.
 40. With a screen reader: the Scaling submenu (does it say which filter is ticked, and does the disabled
     Sharpness... entry say why it is disabled), both dialogs (labels, the percentage field's state), and whether the
     Filter figure is read with the status bar (step 32).
-41. The cost of the filters that only enlarge, at a 1080p capture (not measured yet: the live check's window is
-    smaller than the capture, so every one of them fell back to Lanczos there). On the 4K display, with the console
-    on: turn the advanced status bar on first (Alt+V, A; it is hidden in fullscreen, so do not use Alt+Enter for this
-    step). Choose the filter (Alt+D, S, then A for Anime4K, X for xBR, F for AMD FSR 1, V for NVIDIA Image Scaling,
-    G for SGSR), make the window as large as the display allows without fullscreen (or use View > Zoom 200 %), so
-    that the picture is drawn larger than the capture, and read the Filter figure. Report the time for each of the
-    five filters (Anime4K, xBR, AMD FSR 1, NVIDIA Image Scaling and SGSR) and, for each, whether "Filter" names the
-    chosen filter and not Lanczos. Anime4K and xBR are the ones expected to cost most (see Known limits, Scaling).
+41. The cost of the filters that only enlarge, at a 1080p capture (not measured yet: in "Fit the window" every one of them
+    falls back to Lanczos on this PC's screens, and the live runs ran Lanczos). With the console on: turn the advanced
+    status bar on first (Alt+V, A; it is hidden in fullscreen, so do not use Alt+Enter for this step). Set Video > Scaling >
+    Scale Factor... > Custom 200 % (Alt+D, S, T, Alt+C, Alt+P, type 200, Enter); the picture is then larger than the
+    capture whatever the window's size, and cut off at the edges. Choose each of Anime4K (Alt+D, S, A), xBR (X), AMD FSR 1
+    (F), NVIDIA Image Scaling (V) and SGSR (G), wait a few seconds, press NVDA+End and report the Filter figure: it must
+    name the chosen filter, not Lanczos, and it gives its time. Only the visible part of the picture is computed, so the
+    time is for the part the window shows. Report the five texts. Anime4K and xBR are the ones expected to cost most (see
+    Known limits, Scaling). This step needs no sight.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -952,8 +1101,8 @@ opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148
 capture). Reports, pace traces and saved pictures are in `build\plan7\` (ignored build output): `live-*.txt` for the
 branch (0c2b56b) and `live-master-*.txt` for `master` (0d4a59a, built and run right after, same conditions), each with
 its `.pace.csv`, `.log` and `.png`. Each run's saved picture has a mean brightness of 45.3 to 45.6 of 255 (the morning's
-had 63.1). The saved picture of one run was looked at by the controller: a game in play on the console (which run is
-not recorded); the others were not looked at. Pickup to screen is the live check's figure for the mean from the
+had 63.1). The saved picture of one run was looked at by the controller: `build\plan7\live-always-bilinear.txt.png`,
+a game in play on the console, a real picture; the others were not looked at. Pickup to screen is the live check's figure for the mean from the
 engine's pickup to the monitor; "left out" is the number of in-between frames the catch-up left out in the run (runs
 of 30, 45 or 60 s); "late" is the number of the frame tap's late copies.
 
@@ -974,23 +1123,37 @@ be timed on the screen. The Bilinear + CAS run was in the compositor's 3-refresh
 49.3 ms (33 ms is the normal figure); in that run too the display rule fired once and did not hold, and switched itself
 off. "Frame tap 0 skipped" and "0 dropped by the output" in every run.
 
-Findings, in the controller's words:
-- (a) This is not a regression of plan 7, and it is not shown to be caused by plan 7: master and the branch behave the
-  same now. In the runs with generation, 31 to 54 in-between frames were left out per run and the pickup to screen was
-  52 to 63 ms, on both.
+What the runs show (the figures are from the reports; the last range, 52 to 63 ms, is the one range for the evening used
+everywhere in this file: it covers the seven runs with generation, 52.12 to 62.89 ms):
+- (a) What was measured with generation on: `master`, 2 runs (53.01 and 52.88 ms; 41 and 53 in-between frames left
+  out); the branch, 5 runs (52.12 to 62.89 ms; 31 to 54 left out). The two runs above 55 ms, 59.82 and 62.89 ms, are both
+  on the branch, the 62.89 ms one with the compositor's extra refresh. The runs were not interleaved (`master` was run
+  after the branch), and two of the branch's runs had Lanczos standing in for Anime4K and xBR. So the slowdown is not shown
+  to be caused by plan 7, and it is not shown that the branch is equal to `master` either. What would settle it:
+  interleaved Always runs with Bilinear, at least five on each build.
 - (b) The capture's timing is not the cause: the pickup intervals are even (0 to 14 odd ones per run), the source is
   33.333 ms and two refreshes 33.314 ms, as in the morning.
-- (c) What is different from the morning: the engine's frame tap has 22 to 39 late copies per run (the morning's runs of the
-  same master code measured 45.8 to 47.4 ms with 0 or 1 left out and 0 late copies). That points to other programs
-  using the graphics card (other Claude sessions were running on this PC; which programs is not confirmed). What the
-  catch-up does in that state is described under Known limits, "Frame generation under graphics-card load": one
-  in-between frame left out about every second with no lasting gain, the self-check does not catch it, the delay is 52
-  to 60 ms instead of about 46. To be fixed and measured again in the next frame generation plan.
-- (d) None of the filters that only enlarge could be measured through the live check on this monitor: its window is
-  smaller than the capture, so Anime4K and xBR fell back to Lanczos in every live run (the others were not run live).
-  Their cost at a 1080p capture is not measured; owner step 41 asks for it on the 4K display. The times above are
-  Bilinear (0.026 to 0.171 ms), Bilinear + CAS (0.076 ms) and Lanczos standing in for the two (0.218 and 0.228 ms),
-  all in a 1148x646 picture area.
+- (c) Observations, not causes. The frame tap's copies were late in every evening run on both builds (22 to 39 per run;
+  0 in the morning's runs of the same `master` code, which measured 45.8 to 47.4 ms with 0 or 1 left out). The console
+  showed a game in play in the evening (mean brightness 45.3 to 45.6) and a title screen in the morning (63.1), so the
+  picture and its motion differed. The generator's time per frame (the `frame generation:` line of each report) was
+  1.79 to 2.28 ms in the seven evening runs with generation (1.79 and 1.87 on `master`; 1.92 to 2.28 on the branch) against
+  1.41 to 1.70 ms in the morning's console-on runs of plan 6 (2.06 ms in `mister-auto-1`, the run before the display rule
+  was built). Whether other programs were using the graphics card is a guess, not confirmed (other Claude sessions were
+  running on this PC); the late copies, the content and the generator time all differ, and which of them matters, if any,
+  is not known. What the catch-up does in that state is described under Known limits, "Frame generation with late
+  frame tap copies": one in-between frame left out about every second with no lasting gain, the self-check does not
+  catch it, the delay is 52 to 63 ms instead of about 46. To be fixed and measured again in the next frame generation
+  plan.
+- (d) None of the filters that only enlarge could be measured through the live check: the live check's window and,
+  as the reports record them, both of the owner's screens are smaller than a 1080p capture (see Known limits, "Scaling
+  (plan 7)"), so in "Fit the window" Anime4K and xBR fell back to Lanczos in every live run (the others were not run
+  live). The design's live-check requirement "with frame generation and Anime4K: no frame dropped and the delay lines
+  pass" was therefore NOT met: the two runs with Anime4K and xBR chosen ran Lanczos (both passed, which says nothing about
+  Anime4K or xBR). Their cost at a
+  1080p capture is not measured; owner step 41 asks for it with Scale Factor Custom 200 %. The times above are Bilinear
+  (0.026 to 0.171 ms), Bilinear + CAS (0.076 ms) and Lanczos standing in for the two (0.218 and 0.228 ms), all in a
+  1148x646 picture area.
 
 Not measured, and not run: AMD FSR 1, NVIDIA Image Scaling, SGSR, Lanczos chosen directly, Integer, Nearest and Sharp
 Bilinear in a live run; the filters' time at a 1080p capture; how any filter looks; the first-run check on this branch.
@@ -998,23 +1161,26 @@ Bilinear in a live run; the filters' time at a 1080p capture; how any filter loo
 How to run the live check with a filter (the console on, `-Display 1`, and look at each saved picture), from
 PowerShell in the repository folder:
 
-    scripts
-un-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 30 -FrameGen always -Display 1 -Filter anime4k -Report build\plan7\live-anime4k.txt
+    scripts\run-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 30 -FrameGen always -Display 1 -Filter anime4k -Report build\plan7\live-anime4k.txt
 
 The report's `scaling:` line says the filter chosen, the one in use ("fallback to Lanczos: yes" when a filter that
 only enlarges was replaced because the picture is drawn smaller than the capture), its graphics-card time per present
 and how many presents were measured, and the filters that could not be built. It is printed, not judged. A slow run
-with the end to screen near 50 ms is the compositor's 3-refresh state or the graphics-card load described above; read
-the `catch-up:` and `pace:` lines and the frame tap's late copies before blaming the filter.
+with the end to screen near 50 ms is the compositor's 3-refresh state, or the evening's state with late frame tap copies
+described above (cause not established); read the `catch-up:` and `pace:` lines and the frame tap's late copies before
+blaming the filter. On this PC's screens a filter that only enlarges runs only with Scale Factor Custom at 100 % or more
+or with a smaller capture resolution; the live check's argument list has no scale factor, so a live run with such a
+filter still falls back to Lanczos (see Known limits, "Scaling (plan 7)").
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
 0. The delay of frame generation: done in plan 6 for a quiet graphics card (about 20 ms added with the console on,
    target 33, measured in the morning of 2026-11-15; see Known limits). Left, for the next frame generation plan:
-   under graphics-card load (the frame tap's copies late, seen on the evening of the same day on `master` and on the
-   branch alike) the 4 ms rule leaves out one in-between frame about every second with no lasting gain, the self-check
-   does not catch it ("did not hold" stays 0 or 1) and the delay is 52 to 60 ms instead of about 46: fix the
+   with the frame tap's copies late (seen on the evening of the same day on `master` and on the
+   branch alike; cause not established) the 4 ms rule leaves out one in-between frame about every second with no lasting
+   gain, the self-check
+   does not catch it ("did not hold" stays 0 or 1) and the delay is 52 to 63 ms instead of about 46: fix the
    self-check (judge over a longer stretch, or back off when skips repeat every second) and measure again under load,
    with a live trace taken while it happens; the self-test's median lag line fails in some runs for the same reason
    (2 of 5 on the branch, 1 of 6 on `master`). Also left: the compositor's 3-refresh state (the display rule cannot mend it; cause unknown), so if "To screen" in the advanced

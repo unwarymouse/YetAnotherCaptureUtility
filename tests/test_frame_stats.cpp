@@ -474,6 +474,23 @@ TEST(frame_stats_scaling_time_is_the_mean_of_the_filter_in_use)
 	CHECK_EQ(stats.snapshot(1'000'000'000ull).scaling_fell_back, true);
 }
 
+TEST(frame_stats_scaling_restart_forgets_the_time_and_keeps_the_filter)
+{
+	yavcu::FrameStats stats;
+	stats.onScalingUsed(yavcu::ScalingFilter::Fsr1, false);
+	stats.onScalingTime(yavcu::ScalingFilter::Fsr1, 0.4);
+	stats.restartScalingTime();
+	yavcu::StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK(s.scaling_filter == yavcu::ScalingFilter::Fsr1);
+	CHECK_EQ(s.scaling_ms, 0.0);
+	CHECK_EQ(s.scaling_timed, 0ull);
+	// A new measurement of the same filter counts from one again.
+	stats.onScalingTime(yavcu::ScalingFilter::Fsr1, 0.5);
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_NEAR(s.scaling_ms, 0.5, 1e-9);
+	CHECK_EQ(s.scaling_timed, 1ull);
+}
+
 TEST(frame_stats_scaling_failures_are_a_mask)
 {
 	yavcu::FrameStats stats;
