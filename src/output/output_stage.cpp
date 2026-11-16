@@ -975,6 +975,7 @@ void OutputStage::updateGenerationState()
 	const uint32_t epoch = presenter_->adaptiveEpoch();
 	if (ready && (!adaptive_running_ || epoch != adaptive_epoch_)) {
 		timeline_.reset();
+		last_new_capture_ns_ = 0;
 		frame_times_.reset();
 		last_refresh_ns_ = 0;
 		have_show_ = false;
@@ -1058,11 +1059,16 @@ void OutputStage::adaptivePicture(const AwaitingPicture &picture, const BlockDif
 	const uint64_t id = adaptive_next_id_++;
 	if (!presenter_->keepNewFrame(id))
 		return;
+	// The wait its arrival makes for D, as the timeline measures it (after the offset was updated by onPicture above).
+	const double wait_ms = last_new_capture_ns_ ? (double)((int64_t)arrival_ns - ((int64_t)last_new_capture_ns_ +
+										      timeline_.offsetNs())) / 1e6
+						    : -1.0;
 	timeline_.onNewFrame(id, picture.capture_ns, arrival_ns);
+	last_new_capture_ns_ = picture.capture_ns;
 	if (adaptive_recording_) {
 		std::lock_guard<std::mutex> lock(records_mutex_);
 		if (records_.frames.size() < kAdaptiveRecords)
-			records_.frames.push_back(AdaptiveFrameRecord{id, picture.capture_ns, -1.0});
+			records_.frames.push_back(AdaptiveFrameRecord{id, picture.capture_ns, -1.0, wait_ms});
 	}
 }
 

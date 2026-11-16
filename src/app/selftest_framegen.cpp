@@ -1806,8 +1806,9 @@ struct AdaptiveFigures {
 	// The timing: consecutive presents' frame times and, where display timing saw both, their screen times, against one
 	// refresh (the largest difference, ms).
 	uint64_t frame_pairs = 0;
-	uint64_t frame_off = 0; // intervals more than 0.5 ms from one refresh
-	double worst_frame_ms = 0.0;
+	uint64_t frame_off = 0;   // frame-time intervals more than 0.5 ms from a whole number of refreshes
+	uint64_t frame_multi = 0; // frame-time intervals of two refreshes or more (the swap chain signalled a refresh late)
+	double worst_frame_ms = 0.0; // the largest distance of a frame-time interval from a whole number of refreshes
 	uint64_t screen_pairs = 0;
 	uint64_t screen_off = 0;
 	double worst_screen_ms = 0.0;
@@ -1816,6 +1817,8 @@ struct AdaptiveFigures {
 	double worst_step = 0.0;
 	double delay_before_hitch_ms = -1.0; // D at the last present before the first hitch
 	double delay_after_hitch_ms = -1.0;  // the largest D from the first hitch on
+	double longest_wait_ms = -1.0;       // the longest wait a new frame's arrival made for D (the hitch's, in its scenario)
+	uint64_t hitches_real = 0;           // presents of a hitch that showed a real frame as it is (the last picture held)
 	// What the output thread pays per captured picture: the time acquire() took (the copy out of the ring and the start of
 	// the comparison with the previous picture, which is not waited for).
 	std::size_t acquires = 0;
@@ -1833,13 +1836,16 @@ struct AdaptiveFigures {
 // a moment is interpolated by capture time between the two kept frames around it (a real frame's moment is its capture
 // time), so the snap to a real frame, D's change and the jitter of the capture times are in the expected step and only the
 // pictures' own error is left; a t that does not follow the capture times is not. Pairs across the bar's wrap at the right
-// edge (a jump of more than two steps) are left out. The timing: consecutive presents must be one refresh apart, on the
-// screen (a missed refresh) and in their frame times (a moment taken late).
+// edge (a jump of more than two steps) are left out. The timing: consecutive presents' frame times lie whole refreshes apart
+// (a moment taken late does not), and their screen times one refresh apart (a missed refresh; printed only).
 AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refresh_ms)
 {
 	std::map<uint64_t, double> bar_at; // every kept frame by capture time; -1 where its row was not read
-	for (const OutputStage::AdaptiveFrameRecord &f : records.frames)
+	AdaptiveFigures a;
+	for (const OutputStage::AdaptiveFrameRecord &f : records.frames) {
 		bar_at[f.capture_ns] = f.probe_x;
+		a.longest_wait_ms = std::max(a.longest_wait_ms, f.wait_ms);
+	}
 	auto bar_of_pair = [&](uint64_t capture_ns, double *x) {
 		const auto it = bar_at.find(capture_ns);
 		if (it == bar_at.end() || it->second < 0.0)
@@ -1863,7 +1869,6 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refr
 						 (double)(next->first - previous->first);
 		return true;
 	};
-	AdaptiveFigures a;
 	bool have_previous = false;
 	double previous_x = 0.0;
 	double previous_expected = 0.0;
@@ -1879,6 +1884,8 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refr
 			++a.held;
 		if (p.hitch) {
 			++a.hitches;
+			if (p.kind == AdaptiveKind::Real)
+				++a.hitches_real;
 			hitch_seen = true;
 		}
 		if (hitch_seen)
@@ -1890,10 +1897,16 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refr
 			++a.pending_presents;
 		if (last) {
 			++a.frame_pairs;
-			const double frame_off = std::fabs((double)(p.frame_ns - last->frame_ns) / 1e6 - refresh_ms);
+			// A frame time is the time of the refresh its present is for: the intervals are whole refreshes, more than one when the
+			// swap chain signalled a refresh late (after a present the compositor held).
+			const double interval = (double)(p.frame_ns - last->frame_ns) / 1e6;
+			const double refreshes = refresh_ms > 0.0 ? std::max(1.0, std::round(interval / refresh_ms)) : 1.0;
+			const double frame_off = std::fabs(interval - refreshes * refresh_ms);
 			a.worst_frame_ms = std::max(a.worst_frame_ms, frame_off);
 			if (frame_off > 0.5)
 				++a.frame_off;
+			if (refreshes >= 2.0)
+				++a.frame_multi;
 			if (p.display_ns && last->display_ns) {
 				++a.screen_pairs;
 				const double screen_off = std::fabs((double)(p.display_ns - last->display_ns) / 1e6 - refresh_ms);
@@ -1963,14 +1976,14 @@ void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigur
 	std::snprintf(line, sizeof(line),
 		      "Adaptive, %s: real %.1f fps, shown %.1f fps, D %.1f ms (mean %.1f), generator %.3f ms (%llu timed); %llu "
 		      "presents: %llu made, %llu real, %llu held, %llu hitches; display: interval %.2f ms (one refresh %.2f ms), %llu "
-		      "missed of %llu; timing: %llu frame intervals (%llu off by more than 0.5 ms), the largest difference from one "
-		      "refresh %.2f ms, %llu screen intervals (%llu off), %.2f ms; bar positions: %llu checked, the largest distance from its place %.2f pixel; steps: %llu "
+		      "missed of %llu; timing: %llu frame intervals (%llu of two refreshes or more, %llu off the refreshes by more than "
+		      "0.5 ms), the largest difference from whole refreshes %.2f ms, %llu screen intervals (%llu off), %.2f ms; bar positions: %llu checked, the largest distance from its place %.2f pixel; steps: %llu "
 		      "compared with the steps the moments call for, the largest difference %.2f pixel",
 		      name, s.adaptive_real_fps, s.adaptive_shown_fps, s.adaptive_delay_ms, s.adaptive_delay_mean_ms, s.generator_ms,
 		      (unsigned long long)s.generator_timed, (unsigned long long)a.presents, (unsigned long long)a.made,
 		      (unsigned long long)a.real, (unsigned long long)a.held, (unsigned long long)a.hitches, s.display_interval_ms,
 		      refresh_ms, (unsigned long long)s.display_missed, (unsigned long long)s.displayed,
-		      (unsigned long long)a.frame_pairs, (unsigned long long)a.frame_off, a.worst_frame_ms,
+		      (unsigned long long)a.frame_pairs, (unsigned long long)a.frame_multi, (unsigned long long)a.frame_off, a.worst_frame_ms,
 		      (unsigned long long)a.screen_pairs, (unsigned long long)a.screen_off, a.worst_screen_ms,
 		      (unsigned long long)a.checked, a.worst, (unsigned long long)a.steps, a.worst_step);
 	Line(line);
@@ -1986,11 +1999,20 @@ void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigur
 	Check(sized && refresh_ms > 0.0 && s.displayed >= 30 && std::fabs(s.display_interval_ms - refresh_ms) <= 0.5 &&
 		      s.display_missed * 100 <= s.displayed,
 	      line);
-	std::snprintf(line, sizeof(line), "Adaptive, %s: the presents are one refresh apart, on the screen and in their frame "
-		      "times (each interval within 0.5 ms of one refresh)", name);
-	Check(sized && refresh_ms > 0.0 && a.frame_pairs >= 30 && a.screen_pairs >= 30 && a.worst_frame_ms <= 0.5 &&
-		      a.worst_screen_ms <= 0.5,
-	      line);
+	// The program's own part is judged: each frame time is the time of the refresh its present is for, so the intervals are
+	// whole refreshes (a thread that took its refresh late, the bug this line found, gave 22.6, 15.7 and 11.7 ms). Whether
+	// each present reached the screen at the next refresh also depends on the graphics card and the compositor (a missed
+	// refresh with the output thread on time was measured on 2026-11-16; after one the swap chain may signal the next refresh
+	// a refresh late, which makes a frame interval of two refreshes), so the screen intervals are printed here and judged by
+	// the live check (the owner's decision of plan 7 for lines that depend on the compositor).
+	std::snprintf(line, sizeof(line), "Adaptive, %s: on the screen %llu intervals between presents, %llu missed refreshes (an "
+		      "interval more than 0.5 ms from one refresh), the largest difference %.2f ms (printed, not judged: a missed refresh "
+		      "by the graphics card or the compositor; the live check judges the screen)", name,
+		      (unsigned long long)a.screen_pairs, (unsigned long long)a.screen_off, a.worst_screen_ms);
+	Line(line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: the presents' frame times are the refreshes' own (each interval within 0.5 "
+		      "ms of a whole number of refreshes, one unless the swap chain signalled a refresh late)", name);
+	Check(sized && refresh_ms > 0.0 && a.frame_pairs >= 30 && a.worst_frame_ms <= 0.5, line);
 	std::snprintf(line, sizeof(line), "Adaptive, %s: frames are made between the game's frames", name);
 	Check(sized && a.made > 0, line);
 	std::snprintf(line, sizeof(line), "Adaptive, %s: the bar is where its real frames and the moment shown put it, within 1 "
@@ -2356,13 +2378,23 @@ void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
 		hitch.hitch_ms = 50;
 		sized = RunScenario(stage, engine, hitch, 3000, &s, &records);
 		a = Analyse(records, refresh_ms);
-		std::snprintf(line, sizeof(line), "Adaptive, a hitch of 50 ms in a 20 fps game: %llu frame times with a hitch, %llu held "
-			      "presents, D %.1f ms before it and up to %.1f ms after it", (unsigned long long)a.hitches,
-			      (unsigned long long)a.held, a.delay_before_hitch_ms, a.delay_after_hitch_ms);
+		// Judged as the design states it: during the hitch the last real picture is shown (held), and after it D is at least
+		// the hitch's wait (the late frame's gap plus its lateness) plus the generator's allowance. This replaces decision 39's
+		// "D grows by at least 30 ms", which depended on D before the hitch (still shrinking from the start of the scenario's
+		// new source: once 81.9 ms, which could not grow by 30 ms).
+		const double allowance_ms = (double)kGeneratorAllowanceNs / 1e6;
+		const double wanted_ms = std::min(a.longest_wait_ms + allowance_ms, (double)kMaxDelayNs / 1e6);
+		std::snprintf(line, sizeof(line), "Adaptive, a hitch of 50 ms in a 20 fps game: %llu frame times with a hitch (%llu showing "
+			      "a real frame as it is), %llu held presents; the hitch's wait %.1f ms, D %.1f ms before it and up to %.1f ms after it "
+			      "(at least the wait plus the %.0f ms allowance: %.1f ms)", (unsigned long long)a.hitches,
+			      (unsigned long long)a.hitches_real, (unsigned long long)a.held, a.longest_wait_ms, a.delay_before_hitch_ms,
+			      a.delay_after_hitch_ms, allowance_ms, wanted_ms);
 		Line(line);
-		Check(sized && a.hitches >= 1 && a.held >= 1, "a hitch shows the last real picture again (held presents, a hitch counted)");
-		Check(sized && a.delay_before_hitch_ms >= 0.0 && a.delay_after_hitch_ms >= a.delay_before_hitch_ms + 30.0,
-		      "after a hitch D grows (by at least 30 ms for a hitch of 50 ms)");
+		Check(sized && a.hitches >= 1 && a.hitches_real == a.hitches,
+		      "a hitch shows the last real picture (every frame time of the hitch shows a real frame as it is)");
+		// The hitch's wait is seen (about 100 ms: the 50 ms gap of the game and the 50 ms hitch, against about 50 ms without it).
+		Check(sized && a.longest_wait_ms > 80.0 && a.delay_after_hitch_ms >= wanted_ms - 1e-6,
+		      "after a hitch D is at least the hitch's wait (the late frame's gap plus its lateness) plus the generator's allowance");
 		CheckAdaptiveScalingTextures(stage);
 	}
 	stage.setGeneration(GenerationKind::Off, 0);

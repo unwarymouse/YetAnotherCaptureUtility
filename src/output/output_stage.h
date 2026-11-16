@@ -124,6 +124,9 @@ public:
 		uint64_t id = 0;
 		uint64_t capture_ns = 0;
 		double probe_x = -1.0;
+		// The wait its arrival makes for D: how long after the previous new frame's moment it arrived (their gap plus its
+		// lateness, as AdaptiveTimeline measures it); -1 for the first new frame since the timeline started.
+		double wait_ms = -1.0;
 	};
 	struct AdaptivePresentRecord {
 		uint64_t present_ns = 0; // NowNs() after the present call
@@ -270,6 +273,7 @@ private:
 	uint64_t present_serial_ = 0;   // the tag of the last decision's probe
 	uint32_t pictures_since_present_ = 0;
 	uint64_t last_pickup_ns_ = 0;   // the last acquired picture's pickup
+	uint64_t last_new_capture_ns_ = 0; // the capture time of the newest frame given to the timeline; 0: none since it started
 	std::deque<AwaitingPicture> awaiting_;
 	uint64_t acquires_ = 0; // successful acquire() calls since the stage was made (the presenter counts the same)
 	// A frame-latency signal that Adaptive's wait took in the pass Adaptive stopped in, with no present after it: the next
