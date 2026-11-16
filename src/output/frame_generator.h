@@ -34,8 +34,8 @@ struct MotionVector {
 };
 
 // The program's own frame generator (plan 8), written for this program. From two real frames A and B (8-bit BGRA textures
-// of the captured size on the presenter's device) it computes one motion field per pair: hierarchical block matching on
-// the brightness, then a smoothing pass (and, from Task 4, the picture at any moment t between them). Compute shaders,
+// of the captured size on the presenter's device) it computes one motion field per pair (hierarchical block matching on
+// the brightness, then a smoothing pass) and, from it, the picture at any moment t between them. Compute shaders,
 // shader model 5, compiled on a worker thread of its own (CompileAhead) when the generator starts, never inside a present.
 // Every other call is made on the thread that owns the device context (the output thread, or the self-test's bench).
 class FrameGenerator {
@@ -66,6 +66,18 @@ public:
 	bool readMotion(std::vector<MotionVector> *field, uint32_t *blocks_w, uint32_t *blocks_h);
 	bool readCutFigures(uint32_t *poor, uint32_t *blocks);
 
+	// The picture at t (0 to 1) between a and b into output(): the pair's motion field first when pair_key is new (or 0),
+	// then the frame. On a scene cut the picture is a as it is. False when not ready.
+	bool makeFrame(ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b, uint64_t pair_key, float t);
+	// The last made frame: an R8G8B8A8 texture of the frame's size (the views read it as red, green, blue).
+	ID3D11ShaderResourceView *output() const { return output_.srv.Get(); }
+	ID3D11Texture2D *outputTexture() const { return output_.texture.Get(); }
+	// The graphics-card time of each makeFrame (its motion field included when it made one), off by default, like the
+	// scaling chain's timing: off, no timestamp query is begun, ended or polled, and the queries are made the first time it is
+	// on. takeGpuTime: the newest time not taken yet, in ms; false when none came back. The switch survives release().
+	void setTiming(bool on);
+	bool takeGpuTime(double *ms);
+
 private:
 	struct Texture {
 		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
@@ -82,6 +94,18 @@ private:
 		uint32_t h = 0;
 	};
 	struct Constants; // the shaders' GenData (frame_generator.cpp)
+	struct Timing {
+		Microsoft::WRL::ComPtr<ID3D11Query> disjoint;
+		Microsoft::WRL::ComPtr<ID3D11Query> begin;
+		Microsoft::WRL::ComPtr<ID3D11Query> end;
+		uint64_t serial = 0;
+		bool pending = false;
+	};
+	// Where A's blocks are at t, into `keys`: one block key per cell (kNoBlock where none lands).
+	void splatInto(const Texture &keys, float t);
+	Timing *beginTiming();
+	void endTiming(Timing *timing);
+	void pollTiming();
 
 	void buildShaders(); // the worker thread's job
 	bool makeTexture(Texture *texture, uint32_t width, uint32_t height, DXGI_FORMAT format, std::string *error);
@@ -103,6 +127,8 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> search_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> refine_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> smooth_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> splat_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> warp_cs_;
 	Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
 	Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_clamp_;
 	Microsoft::WRL::ComPtr<ID3D11Buffer> stats_; // 16 bytes, raw: blocks that match badly, all blocks
@@ -113,6 +139,17 @@ private:
 	std::array<Texture, GeneratorSetting::kLevels> luma_b_;
 	std::array<Texture, GeneratorSetting::kLevels> field_;
 	Texture field_final_;
+	Texture keys_t_;  // R32_UINT, a cell per block: A's blocks at the frame's t
+	Texture keys_b_;  // the same at t = 1 (where A's blocks are in B), once per pair
+	Texture output_;  // R8G8B8A8_UNORM, the frame's size
+	bool timing_on_ = false;
+	bool timing_made_ = false; // the queries were made since the last release()
+	std::array<Timing, 4> timing_;
+	std::size_t timing_next_ = 0;
+	uint64_t timing_serial_ = 0;
+	uint64_t time_serial_ = 0;
+	uint64_t taken_serial_ = 0;
+	double time_ms_ = 0.0;
 	std::array<Extent, GeneratorSetting::kLevels> sizes_{};
 	std::array<Extent, GeneratorSetting::kLevels> blocks_{};
 	uint32_t width_ = 0;

@@ -203,10 +203,138 @@ void cs_smooth(uint3 id : SV_DispatchThreadID)
 }
 )";
 
+// The frame at t: the splat and the warp.
+const char kFrameKernels[] = R"(
+// A block key's vector: the smoothed field's vector of the block the key names, and its sum of differences; false for an
+// empty cell.
+bool KeyVector(uint key, out int2 v, out uint sad)
+{
+	v = int2(0, 0);
+	sad = 0;
+	if (key == kNoBlock)
+		return false;
+	uint index = key & 0xfffffu;
+	int2 block = int2(index % full_blocks.x, index / full_blocks.x);
+	int4 f = field_final.Load(int3(block, 0));
+	v = f.xy;
+	sad = (uint)f.z;
+	return true;
+}
+
+// Where A's blocks are at the moment t (t = 1: where they are in B): each block's centre moves by t of its vector and the
+// block claims the cell under it. Of the blocks that claim one cell, the one whose match is best wins (the content that is
+// still there in B; a block whose content is being covered matches badly). A key is the block's sum of differences (a
+// quarter of it, at most 4095) above its index (20 bits), so the smallest key is the best match.
+[numthreads(8, 8, 1)]
+void cs_splat(uint3 id : SV_DispatchThreadID)
+{
+	if (id.x >= full_blocks.x || id.y >= full_blocks.y)
+		return;
+	int4 f = field_final.Load(int3(id.xy, 0));
+	float2 centre = float2(id.xy) * 8.0 + 4.0 + t * float2(f.xy);
+	int2 cell = int2(floor(centre / 8.0));
+	if (cell.x < 0 || cell.y < 0 || cell.x >= (int)full_blocks.x || cell.y >= (int)full_blocks.y)
+		return;
+	uint key = (min((uint)f.z >> 2, 4095u) << 20) | ((id.y * full_blocks.x + id.x) & 0xfffffu);
+	uint ignored;
+	InterlockedMin(keys_out[uint2(cell)], key, ignored);
+}
+
+// A sample of a frame at a position in pixels (pixel k's centre at k + 0.5): bilinear, clamped at the edges.
+float3 SampleAt(Texture2D<float4> tex, float2 p)
+{
+	return tex.SampleLevel(linear_clamp, p / float2(full_size), 0).rgb;
+}
+
+// A's motion at a position of A: the smoothed vector of the block under it.
+int2 FieldAt(float2 p)
+{
+	int2 b = clamp(int2(floor(p / 8.0)), int2(0, 0), int2(full_blocks) - 1);
+	return field_final.Load(int3(b, 0)).xy;
+}
+
+bool Fits(int2 a, int2 b)
+{
+	return abs(a.x - b.x) + abs(a.y - b.y) <= 2;
+}
+
+// B's side at a position of B: newly visible there (no block of A lands on it), or moved there with v.
+bool FitsInB(float2 p, int2 v)
+{
+	int2 c = clamp(int2(floor(p / 8.0)), int2(0, 0), int2(full_blocks) - 1);
+	int2 w;
+	uint sad;
+	if (!KeyVector(keys_b.Load(int3(c, 0)), w, sad))
+		return true;
+	return Fits(w, v);
+}
+
+static const int2 kCells[5] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+
+// The picture at t. On a scene cut, A as it is. Otherwise each pixel tries the vectors of its cell at t and of the four
+// cells beside it, and zero: a sample of A moved back by t of the vector and a sample of B moved forward by 1 - t of it. The
+// vector whose two samples agree best wins (the first on a tie: the cell's own). Samples that agree are mixed by t. Where
+// they do not (something appears or disappears), the sample that agrees with the motion found wins: A's if A's block there
+// moves with the vector, B's if B's content there is newly visible or moved there with it; otherwise the nearer frame's.
+[numthreads(8, 8, 1)]
+void cs_warp(uint3 id : SV_DispatchThreadID)
+{
+	if (id.x >= full_size.x || id.y >= full_size.y)
+		return;
+	uint poor = stats_in.Load(0);
+	uint all = max(stats_in.Load(4), 1u);
+	if (poor * 10u > all * cut_tenths) {
+		color_out[id.xy] = float4(frame_a.Load(int3(id.xy, 0)).rgb, 1.0);
+		return;
+	}
+	float2 centre = float2(id.xy) + 0.5;
+	int2 cell = int2(id.xy) / 8;
+	float best_error = 1e30;
+	int2 best_v = int2(0, 0);
+	float3 best_a = float3(0.0, 0.0, 0.0);
+	float3 best_b = float3(0.0, 0.0, 0.0);
+	[unroll] for (int i = 0; i < 6; ++i) {
+		int2 v = int2(0, 0);
+		uint sad = 0;
+		bool have = true;
+		if (i < 5) {
+			int2 c = clamp(cell + kCells[i], int2(0, 0), int2(full_blocks) - 1);
+			have = KeyVector(keys_t.Load(int3(c, 0)), v, sad);
+		}
+		if (have) {
+			float3 a = SampleAt(frame_a, centre - t * float2(v));
+			float3 b = SampleAt(frame_b, centre + (1.0 - t) * float2(v));
+			float3 d = abs(a - b);
+			float e = d.r + d.g + d.b;
+			if (e < best_error) {
+				best_error = e;
+				best_v = v;
+				best_a = a;
+				best_b = b;
+			}
+		}
+	}
+	float3 colour;
+	if (best_error * 255.0 <= agree) {
+		colour = lerp(best_a, best_b, t);
+	} else {
+		bool a_fits = Fits(FieldAt(centre - t * float2(best_v)), best_v);
+		bool b_fits = FitsInB(centre + (1.0 - t) * float2(best_v), best_v);
+		if (a_fits && !b_fits)
+			colour = best_a;
+		else if (b_fits && !a_fits)
+			colour = best_b;
+		else
+			colour = t < 0.5 ? best_a : best_b;
+	}
+	color_out[id.xy] = float4(colour, 1.0);
+}
+)";
+
 // The text handed to the compiler: the prelude and every kernel.
 std::string GeneratorSource()
 {
-	return std::string(kGeneratorPrelude) + kMotionKernels;
+	return std::string(kGeneratorPrelude) + kMotionKernels + kFrameKernels;
 }
 
 bool Fail(std::string *error, const char *what, HRESULT hr)
@@ -269,11 +397,9 @@ void FrameGenerator::buildShaders()
 		const char *entry;
 		ComPtr<ID3D11ComputeShader> *shader;
 	};
-	const Kernel kernels[] = {{"cs_luma", &luma_cs_},
-				  {"cs_down", &down_cs_},
-				  {"cs_search", &search_cs_},
-				  {"cs_refine", &refine_cs_},
-				  {"cs_smooth", &smooth_cs_}};
+	const Kernel kernels[] = {{"cs_luma", &luma_cs_},     {"cs_down", &down_cs_},   {"cs_search", &search_cs_},
+				  {"cs_refine", &refine_cs_}, {"cs_smooth", &smooth_cs_}, {"cs_splat", &splat_cs_},
+				  {"cs_warp", &warp_cs_}};
 	std::string text;
 	for (const Kernel &k : kernels) {
 		ComPtr<ID3DBlob> blob;
@@ -346,6 +472,16 @@ void FrameGenerator::release()
 	for (Texture &t : field_)
 		t = Texture{};
 	field_final_ = Texture{};
+	keys_t_ = Texture{};
+	keys_b_ = Texture{};
+	output_ = Texture{};
+	for (Timing &t : timing_)
+		t = Timing{};
+	timing_made_ = false; // timing_on_ stays: a switch, not an object
+	timing_next_ = 0;
+	timing_serial_ = time_serial_ = taken_serial_ = 0;
+	warp_cs_.Reset();
+	splat_cs_.Reset();
 	stats_uav_.Reset();
 	stats_srv_.Reset();
 	stats_.Reset();
@@ -411,6 +547,10 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 		h = (h + 1) / 2;
 	}
 	if (!makeTexture(&field_final_, blocks_[0].w, blocks_[0].h, DXGI_FORMAT_R32G32B32A32_SINT, error))
+		return false;
+	if (!makeTexture(&keys_t_, blocks_[0].w, blocks_[0].h, DXGI_FORMAT_R32_UINT, error) ||
+	    !makeTexture(&keys_b_, blocks_[0].w, blocks_[0].h, DXGI_FORMAT_R32_UINT, error) ||
+	    !makeTexture(&output_, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, error))
 		return false;
 	width_ = width;
 	height_ = height;
@@ -520,6 +660,8 @@ bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderReso
 		bind.uav[3] = stats_uav_.Get();
 		dispatch(smooth_cs_.Get(), levelConstants(0), bind, blocks_[0].w, blocks_[0].h);
 	}
+	// Where A's blocks are in B (the field at t = 1), for the frames' choice where samples disagree.
+	splatInto(keys_b_, 1.0f);
 	motion_key_ = pair_key;
 	return true;
 }
@@ -576,6 +718,122 @@ bool FrameGenerator::readCutFigures(uint32_t *poor, uint32_t *blocks)
 	*poor = v[0];
 	*blocks = v[1];
 	context_->Unmap(staging.Get(), 0);
+	return true;
+}
+
+void FrameGenerator::splatInto(const Texture &keys, float t)
+{
+	const UINT none[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+	context_->ClearUnorderedAccessViewUint(keys.uav.Get(), none);
+	Constants c = levelConstants(0);
+	c.t = t;
+	Bind bind;
+	bind.srv[5] = field_final_.srv.Get();
+	bind.uav[2] = keys.uav.Get();
+	dispatch(splat_cs_.Get(), c, bind, blocks_[0].w, blocks_[0].h);
+}
+
+bool FrameGenerator::makeFrame(ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b, uint64_t pair_key, float t)
+{
+	if (!ready() || !a || !b)
+		return false;
+	Timing *timing = beginTiming();
+	const bool ok = computeMotion(a, b, pair_key);
+	if (ok) {
+		splatInto(keys_t_, t);
+		Constants c = levelConstants(0);
+		c.t = t;
+		Bind bind;
+		bind.srv[0] = a;
+		bind.srv[1] = b;
+		bind.srv[5] = field_final_.srv.Get();
+		bind.srv[6] = keys_t_.srv.Get();
+		bind.srv[7] = keys_b_.srv.Get();
+		bind.srv[8] = stats_srv_.Get();
+		bind.uav[4] = output_.uav.Get();
+		dispatch(warp_cs_.Get(), c, bind, width_, height_);
+	}
+	endTiming(timing);
+	return ok;
+}
+
+void FrameGenerator::setTiming(bool on)
+{
+	if (on == timing_on_)
+		return;
+	timing_on_ = on;
+	for (Timing &t : timing_)
+		t.pending = false; // what was measured before the switch belongs to older frames
+}
+
+FrameGenerator::Timing *FrameGenerator::beginTiming()
+{
+	if (!timing_on_ || !device_)
+		return nullptr;
+	if (!timing_made_) {
+		// Optional: a slot whose queries cannot be made is never used.
+		timing_made_ = true;
+		for (Timing &t : timing_) {
+			D3D11_QUERY_DESC qd = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+			ComPtr<ID3D11Query> disjoint, begin, end;
+			if (FAILED(device_->CreateQuery(&qd, &disjoint)))
+				continue;
+			qd.Query = D3D11_QUERY_TIMESTAMP;
+			if (FAILED(device_->CreateQuery(&qd, &begin)) || FAILED(device_->CreateQuery(&qd, &end)))
+				continue;
+			t.disjoint = disjoint;
+			t.begin = begin;
+			t.end = end;
+		}
+	}
+	pollTiming();
+	Timing &t = timing_[timing_next_ % timing_.size()];
+	if (!t.disjoint || t.pending)
+		return nullptr; // its result has not come back yet: this frame is not timed
+	++timing_next_;
+	t.serial = ++timing_serial_;
+	context_->Begin(t.disjoint.Get());
+	context_->End(t.begin.Get());
+	return &t;
+}
+
+void FrameGenerator::endTiming(Timing *t)
+{
+	if (!t)
+		return;
+	context_->End(t->end.Get());
+	context_->End(t->disjoint.Get());
+	t->pending = true;
+}
+
+void FrameGenerator::pollTiming()
+{
+	for (Timing &t : timing_) {
+		if (!t.pending)
+			continue;
+		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint = {};
+		UINT64 begin = 0, end = 0;
+		if (context_->GetData(t.disjoint.Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+		    context_->GetData(t.begin.Get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+		    context_->GetData(t.end.Get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+			continue;
+		t.pending = false;
+		if (disjoint.Disjoint || disjoint.Frequency == 0 || end < begin || t.serial <= time_serial_)
+			continue;
+		time_serial_ = t.serial;
+		time_ms_ = (double)(end - begin) * 1000.0 / (double)disjoint.Frequency;
+	}
+}
+
+bool FrameGenerator::takeGpuTime(double *ms)
+{
+	if (!timing_on_ || !context_)
+		return false;
+	pollTiming();
+	if (time_serial_ <= taken_serial_)
+		return false;
+	taken_serial_ = time_serial_;
+	*ms = time_ms_;
 	return true;
 }
 

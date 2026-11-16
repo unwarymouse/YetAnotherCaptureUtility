@@ -14,6 +14,7 @@
 #include "app/selftest_common.h"
 #include "core/adaptive.h"
 #include "output/frame_generator.h"
+#include "output/amf_frc.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -240,6 +241,217 @@ bool MakeScenes(GenBench &bench, Scenes *s)
 	       bench.upload(box_b, &s->box_b) && bench.upload(PanFrame(dark, 0, 0), &s->cut_b);
 }
 
+// A 4-byte texture read back row by row (no padding), in its own byte order.
+bool ReadTexture(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Texture2D *texture, std::vector<uint8_t> *pixels,
+		 uint32_t *width, uint32_t *height)
+{
+	if (!texture)
+		return false;
+	D3D11_TEXTURE2D_DESC td = {};
+	texture->GetDesc(&td);
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.BindFlags = 0;
+	td.MiscFlags = 0;
+	td.Usage = D3D11_USAGE_STAGING;
+	td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	ComPtr<ID3D11Texture2D> staging;
+	if (FAILED(device->CreateTexture2D(&td, nullptr, &staging)))
+		return false;
+	context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, texture, 0, nullptr);
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+		return false;
+	const size_t row = (size_t)td.Width * 4;
+	pixels->resize(row * td.Height);
+	for (UINT y = 0; y < td.Height; ++y)
+		std::memcpy(pixels->data() + row * y, static_cast<const uint8_t *>(mapped.pData) + (size_t)mapped.RowPitch * y, row);
+	context->Unmap(staging.Get(), 0);
+	*width = td.Width;
+	*height = td.Height;
+	return true;
+}
+
+// The generator's last made frame as B, G, R, A (it is written as R, G, B, A).
+bool ReadOutput(GenBench &bench, std::vector<uint8_t> *bgra)
+{
+	uint32_t w = 0, h = 0;
+	if (!ReadTexture(bench.device(), bench.context(), bench.generator().outputTexture(), bgra, &w, &h) || w != kW || h != kH)
+		return false;
+	for (size_t i = 0; i < bgra->size(); i += 4)
+		std::swap((*bgra)[i], (*bgra)[i + 2]);
+	return true;
+}
+
+// The bar's two edges in row kBarRow of a kW-wide B, G, R, A picture (green rising and falling through kBarLevel).
+void BarEdges(const std::vector<uint8_t> &bgra, double *left, double *right)
+{
+	const uint8_t *row = &bgra[(size_t)kBarRow * kW * 4];
+	*left = RisingEdge(row, kW, 1, kBarLevel);
+	*right = FallingEdge(row, kW, 1, kBarLevel, *left);
+}
+
+// Pixels of row kBarRow that are neither the background nor the bar (green 140 to 245), more than 2 pixels from both
+// edges: a ghost or a smear. Printed, not judged.
+int MixedPixels(const std::vector<uint8_t> &bgra, double left, double right)
+{
+	int mixed = 0;
+	for (uint32_t x = 0; x < kW; ++x) {
+		const int g = bgra[((size_t)kBarRow * kW + x) * 4 + 1];
+		const double centre = (double)x + 0.5;
+		if (g >= 140 && g <= 245 && std::fabs(centre - left) > 2.0 && std::fabs(centre - right) > 2.0)
+			++mixed;
+	}
+	return mixed;
+}
+
+// The mean (over blue, green and red) and the largest absolute difference between two kW x kH pictures inside [x0, x1) x
+// [y0, y1), leaving out the rectangle `skip` (x, y, x end, y end; all 0: none).
+void Difference(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, int x0, int x1, int y0, int y1, const int skip[4],
+		double *mean, int *largest)
+{
+	double sum = 0.0;
+	size_t count = 0;
+	*largest = 0;
+	for (int y = y0; y < y1; ++y)
+		for (int x = x0; x < x1; ++x) {
+			if (x >= skip[0] && x < skip[2] && y >= skip[1] && y < skip[3])
+				continue;
+			const size_t i = ((size_t)y * kW + (size_t)x) * 4;
+			for (int c = 0; c < 3; ++c) {
+				const int d = std::abs((int)a[i + (size_t)c] - (int)b[i + (size_t)c]);
+				sum += d;
+				*largest = std::max(*largest, d);
+			}
+			++count;
+		}
+	*mean = count ? sum / (3.0 * (double)count) : 256.0;
+}
+
+// The frames at t of the design's checks: the bar at t = 1/3, 1/2 and 3/4 within 1 pixel, the pan as a whole, the still box
+// in its place, a scene cut without a blend; then the time of a motion field and one frame at 1920x1080.
+void CheckFramesAtT(GenBench &bench, const Scenes &s)
+{
+	FrameGenerator &gen = bench.generator();
+	const double moments[3] = {1.0 / 3.0, 0.5, 0.75};
+	const int no_skip[4] = {0, 0, 0, 0};
+	std::vector<uint8_t> out;
+	char line[480];
+	char what[200];
+	// The bar. Its pair's motion field is computed once (key 1) and reused for the three moments.
+	for (const double t : moments) {
+		const bool made = gen.makeFrame(s.bar_a.srv.Get(), s.bar_b.srv.Get(), 1, (float)t) && ReadOutput(bench, &out);
+		double left = -1.0, right = -1.0;
+		if (made)
+			BarEdges(out, &left, &right);
+		const double want_left = kBarX + kBarStep * t;
+		const double want_right = want_left + kBarW;
+		std::snprintf(line, sizeof(line), "generator bench, the bar at t = %.3f: edges at %.2f and %.2f, its place %.2f and %.2f; "
+			      "%d mixed pixels in the row away from the edges", t, left, right, want_left, want_right,
+			      made ? MixedPixels(out, left, right) : -1);
+		Line(line);
+		std::snprintf(what, sizeof(what), "the moving bar is at its place at t = %.3f, within 1 pixel at both edges", t);
+		Check(made && std::fabs(left - want_left) <= 1.0 && std::fabs(right - want_right) <= 1.0, what);
+	}
+	// The pan: the frame at t is the background moved by t of its motion (24 t right, 12 t down: whole pixels at these t).
+	for (const double t : moments) {
+		const int sx = (int)std::lround(kPanX * t);
+		const int sy = (int)std::lround(kPanY * t);
+		const bool made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 3, (float)t) && ReadOutput(bench, &out);
+		double mean = 256.0;
+		int largest = 256;
+		if (made)
+			Difference(out, PanFrame(s.pan_canvas, sx, sy), 64, (int)kW - 64, 64, (int)kH - 64, no_skip, &mean, &largest);
+		std::snprintf(line, sizeof(line), "generator bench, the pan at t = %.3f against the background moved by (%d, %d), away "
+			      "from the edges: mean difference %.3f, largest %d of 255", t, sx, sy, mean, largest);
+		Line(line);
+		std::snprintf(what, sizeof(what), "the panning background moves as a whole at t = %.3f (a mean difference of at most 1 "
+			      "of 255 from the background moved by t)", t);
+		Check(made && mean <= 1.0, what);
+	}
+	// The still box on the pan: inside the box (8 pixels in from its edges) the box as it is; the background 48 pixels or more
+	// away from it moves as a whole.
+	const int around_box[4] = {kBoxX - 48, kBoxY - 48, kBoxX + kBoxW + 48, kBoxY + kBoxH + 48};
+	for (const double t : moments) {
+		const int sx = (int)std::lround(kPanX * t);
+		const int sy = (int)std::lround(kPanY * t);
+		std::vector<uint8_t> reference = PanFrame(s.pan_canvas, sx, sy);
+		PutBox(&reference, s.box);
+		const bool made = gen.makeFrame(s.box_a.srv.Get(), s.box_b.srv.Get(), 4, (float)t) && ReadOutput(bench, &out);
+		double box_mean = 256.0, pan_mean = 256.0;
+		int box_largest = 256, pan_largest = 256;
+		if (made) {
+			Difference(out, reference, kBoxX + 8, kBoxX + kBoxW - 8, kBoxY + 8, kBoxY + kBoxH - 8, no_skip, &box_mean, &box_largest);
+			Difference(out, reference, 64, (int)kW - 64, 64, (int)kH - 64, around_box, &pan_mean, &pan_largest);
+		}
+		std::snprintf(line, sizeof(line), "generator bench, the still box at t = %.3f: inside it mean %.3f, largest %d of 255; "
+			      "the background around it mean %.3f, largest %d", t, box_mean, box_largest, pan_mean, pan_largest);
+		Line(line);
+		std::snprintf(what, sizeof(what), "the still box stays where it is at t = %.3f (inside it every pixel within 2 of 255)", t);
+		Check(made && box_largest <= 2, what);
+		std::snprintf(what, sizeof(what), "around the still box the background moves as a whole at t = %.3f (mean at most 1)", t);
+		Check(made && pan_mean <= 1.0, what);
+	}
+	// A scene cut: B is another, dark picture. The frame at t = 0.5 is A as it is.
+	const bool cut_made = gen.makeFrame(s.pan_a.srv.Get(), s.cut_b.srv.Get(), 2, 0.5f) && ReadOutput(bench, &out);
+	uint32_t poor = 0, blocks = 0;
+	const bool cut_read = cut_made && gen.readCutFigures(&poor, &blocks);
+	const std::vector<uint8_t> a = PanFrame(s.pan_canvas, 0, 0);
+	size_t differing = 0;
+	if (cut_made)
+		for (size_t i = 0; i < a.size(); i += 4)
+			differing += (out[i] != a[i] || out[i + 1] != a[i + 1] || out[i + 2] != a[i + 2]) ? 1 : 0;
+	std::snprintf(line, sizeof(line), "generator bench, a scene cut: %u of %u blocks match badly; the frame at t = 0.5 differs "
+		      "from A in %zu pixels", poor, blocks, differing);
+	Line(line);
+	Check(cut_read && poor * 10u > blocks * 7u && differing == 0,
+	      "a scene cut gives no blended frame: the frame at t = 0.5 is A as it is");
+	// The time of a motion field and one frame at 1920x1080 (the pan: every block has texture).
+	const double ms = bench.timed([&] { gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 0, 0.5f); });
+	std::snprintf(line, sizeof(line), "generator bench, a motion field and one frame of a 1920x1080 pair: %.3f ms on the graphics "
+		      "card (the limit is 4 ms)", ms);
+	Line(line);
+	Check(ms >= 0.0 && ms <= 4.0, "a motion field and one frame of a 1920x1080 pair take at most 4 ms of graphics-card time");
+}
+
+// The same bar through AMD's generator (AmfFrc, as Always x2 uses it) at t = 0.5: both position errors printed side by side,
+// not judged (the design).
+void CompareWithAmd(GenBench &bench, const Scenes &s)
+{
+	FrameGenerator &gen = bench.generator();
+	std::vector<uint8_t> ours;
+	double our_left = -1.0, our_right = -1.0;
+	if (gen.makeFrame(s.bar_a.srv.Get(), s.bar_b.srv.Get(), 1, 0.5f) && ReadOutput(bench, &ours))
+		BarEdges(ours, &our_left, &our_right);
+	const double want_left = kBarX + kBarStep * 0.5;
+	const double want_right = want_left + kBarW;
+	char line[520];
+	AmfFrc frc;
+	std::string error;
+	if (!frc.init(bench.device(), kW, kH, &error)) {
+		std::snprintf(line, sizeof(line), "generator bench, the bar at t = 0.5 (its place %.2f to %.2f): the program's generator "
+			      "%.2f to %.2f (errors %+.2f and %+.2f pixels); AMD's generator did not start, so it is not compared: %s",
+			      want_left, want_right, our_left, our_right, our_left - want_left, our_right - want_right, error.c_str());
+		Line(line);
+		return;
+	}
+	ID3D11Texture2D *between = nullptr;
+	bool ok = frc.process(s.bar_a.texture.Get(), 0, 333333, &between, &error);
+	between = nullptr;
+	ok = ok && frc.process(s.bar_b.texture.Get(), 333333, 333333, &between, &error);
+	double amd_left = -1.0, amd_right = -1.0;
+	std::vector<uint8_t> amd;
+	uint32_t w = 0, h = 0;
+	if (ok && between && ReadTexture(bench.device(), bench.context(), between, &amd, &w, &h) && w == kW && h == kH)
+		BarEdges(amd, &amd_left, &amd_right);
+	frc.shutdown();
+	std::snprintf(line, sizeof(line), "generator bench, the bar at t = 0.5 (its place %.2f to %.2f): the program's generator "
+		      "%.2f to %.2f (errors %+.2f and %+.2f pixels), AMD's generator %.2f to %.2f (errors %+.2f and %+.2f pixels)%s%s",
+		      want_left, want_right, our_left, our_right, our_left - want_left, our_right - want_right, amd_left, amd_right,
+		      amd_left - want_left, amd_right - want_right, ok ? "" : "; AMD's generator failed: ", ok ? "" : error.c_str());
+	Line(line);
+}
+
 // The blocks of `field` (bw blocks a row) in [bx0, bx1) x [by0, by1), leaving out those for which `skip(bx, by)` is true (an
 // empty function: none): how many there are (*total) and how many have the vector (vx, vy); *other gets the first that has not.
 size_t CountVector(const std::vector<MotionVector> &field, uint32_t bw, int bx0, int bx1, int by0, int by1, int vx, int vy,
@@ -354,6 +566,12 @@ void CheckGeneratorBench()
 	if (!made)
 		return;
 	CheckMotionField(bench, scenes);
+	CheckFramesAtT(bench, scenes);
+	CompareWithAmd(bench, scenes);
+	Line("generator bench, the fixed setting (printed): blocks of 8 by 8 pixels, 4 levels, a full search of 8 pixels each way at "
+	     "the smallest level (motion up to about 71 pixels per pair at the frame's size), 4 per pixel away from the predicted "
+	     "vector, a scene cut when more than 7 tenths of the blocks match worse than a mean of 20 levels, two samples agreeing "
+	     "within 24 levels");
 }
 
 } // namespace yavcu
