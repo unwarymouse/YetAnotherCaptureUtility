@@ -550,7 +550,8 @@ fail with it. Find the cause before the next plan relies on these checks.
   rule switches itself off for 5 minutes (a generation switch does not switch it back on), so a
   state it cannot mend costs one left-out frame per 5 minutes. For this the output thread asks for
   the shown present around every wait and present whenever frames are generated (the refresh rate
-  comes from `MonitorRefreshHz`, read once a second after the presents). The rule does not mend the
+  comes from `MonitorRefreshHz`, read once a second after the presents; since plan 8 also at once after a rebuild or resize,
+  and after two late wakes in a row, but not more often than every 250 ms). The rule does not mend the
   state when it comes back: it came back in the self-test on 2026-11-15 (two runs in a row and several
   later ones: a real present's end to the screen 49.5 ms), the rule left one in-between frame out, the
   next times were as high, so the skip did not hold and the rule switched itself off for 5 minutes. So
@@ -929,8 +930,8 @@ plan's tasks measured the same things within the ranges named in the paragraphs 
   and up to 61.6 ms after it (limit 70.3 ms); a second run: wait 103.7 ms, regular 53.1 ms, D 61.5 ms before and up to 61.6
   ms after (limit 72.1 ms). (The old rule: the wait 100.8 ms, D 58.4 ms before it and up to 104.8 ms after it.) Adaptive with AMD FSR 1 drawing larger:
   106 presents (93 made), 4 screenshots, 0 textures made by the scaling chain in the 2 seconds.
-- Not measured, and not run: Adaptive on the 42 Hz panel (it ran on the capture card with a real game on the 60 Hz primary only,
-  "Live runs of plan 8"); the generator at 4K; any of this by eye.
+- Not measured, and not run: the generator at 4K; any of this by eye. (Adaptive on the 42 Hz panel was run live by the
+  controller at the end of the final fix pass: see "Live runs of plan 8", `live-adaptive-60-d2.txt`.)
 
 ## AMD frame rate conversion
 From `docs/notes/frc-probe-results.md` (AMF runtime 1.5.2.0, RX 7900 XTX, synthetic 1920x1080 bar,
@@ -1258,7 +1259,8 @@ How frames are returned:
     in the controller's final runs read a median of 4.327 ms and at most 4.757 ms (60 Hz screen), 4.321 and 4.593 ms (42 Hz
     screen): 2 to 3 times the bench's fields plus one frame, and under the 8 ms limit.
   - The self-test line "one frame at t from fields already made" (limit 1 ms) ran at 0.955 to 0.991 ms in part A's runs (earlier
-    0.45 to 0.63 ms): the card was idle before it and clocked down. Since part A2 the card is first given eight pairs with their
+    0.45 to 0.63 ms), most likely because the card was idle before it and clocked down (an inference: the warm-up below brought
+    it back to the earlier figures). Since part A2 the card is first given eight pairs with their
     fields (about 20 ms of the generator's work) and the line reads 0.52 to 0.58 ms (six runs of A2 and C: 0.517 to 0.580, 0.530,
     0.537, 0.540). It stays a known risk of a failing self-test line on a loaded card (rerun it; do not loosen the limit).
   - One noise figure for the whole frame (bars with weaker noise pull it down); the noise figure may run high on a mostly flat
@@ -1290,8 +1292,9 @@ How frames are returned:
   - Two monitor rates (see "Adaptive frame generation (plan 8)" in What exists): on the 42 Hz screen about 18 of 60 composed
     frames never reach the panel. Since the final fix pass x2's display rule (the catch-up's) judges its legs against 2.5
     composition periods (they are DXGI frame statistics in composition time; the panel's 2.5 periods, 59.5 ms at 42 Hz, were
-    never reachable: the unit tests cover the rule with any period, the stage's choice of period has no test, as it needs the
-    window and DXGI). x2's audio delay stays on the panel's rate (open: about 7 ms of it; the live run's added 33.6 ms is nearer
+    never reachable: the unit tests cover the rule with any period, and the choice of period is the core function
+    `GridPeriodNs` with its own unit test; only reading the two rates on the output thread needs the window and DXGI and has
+    no test). x2's audio delay stays on the panel's rate (open: about 7 ms of it; the live run's added 33.6 ms is nearer
     the panel's rule).
   - Choosing Adaptive starts the generator after its shaders compile, about 7 seconds (the Frame gen field reads "Frame gen:
     starting" and the Gen figure "Gen off" until then, and real frames are shown meanwhile). Turning Adaptive off and on again
@@ -1544,7 +1547,8 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     Display > Display 2) the monitor's rate reads 42 fps and the Gen figure should read "... to 42 fps"; a custom target above
     42 is held to 42, and the status message names the custom value you typed, not the 42 in use (only the Gen figure shows it). Report what the screen reader reads for the
     number field and whether Tab does what is written here.
-44. Lip sync with Adaptive: judge it while the game moves, with speech in the game (during a pause of the game the picture is
+44. Lip sync with Adaptive. First turn the advanced status bar on (Alt+V, A, if View > Advanced Status Bar is not ticked
+    yet): its Audio figure is read below. Judge the lip sync while the game moves, with speech in the game (during a pause of the game the picture is
     held and the sound leads it by the hold's length, briefly: that is expected, see Known limits). The sound probably leads the
     picture by about 40 to 60 ms with Adaptive, because libobs's audio monitor applies the program's sync offset only beyond a
     75 ms band (Known limits, "The sound with Adaptive"). Say whether sound and picture fit. Then sweep Audio > Sync Offset... (read the value it has now first and keep it)
@@ -1552,8 +1556,7 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     dialog, play for about 10 seconds each) and report the value at which the lip sync is right, whether it changes while
     the game runs (D moves, and with it the automatic part: read the Audio figure with NVDA+End each time and report it), and
     whether a click, a gap or a drift in the sound is heard when D changes. Put the offset back to the value you read at the start
-    afterwards. The Audio figure is on the advanced status bar: turn it on first (Alt+V, A, if
-    View > Advanced Status Bar is not ticked yet) before reading it.
+    afterwards.
 45. A still picture or a menu with Adaptive: the Gen figure is expected to read "Gen --" (no new frames) or a real rate below
     10 (no frame is made below 10 new frames a second); when the game moves again it reads the real rate again. Report what
     it reads in both states.
@@ -1783,8 +1786,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    bar, not plan 8's); (4) a frame-tap line for the `ui` check that does not fail on late copies (the known "the frame tap
    skipped no frame during the check" line); (5) a fake-presenter harness for the rebuild race of the compile-ahead and the
    generator; (6) the bench's missing content types: pixel art (printed only), CRT masks, non-rigid sprites, palette cycling;
-   (7) an Adaptive pacing trace in the live check (D over time, the length of the holds, which the lower delay needs), and a
-   live run of Adaptive on the 42 Hz screen; (8) whether x2's audio delay should follow the panel's or the composition rate.
+   (7) an Adaptive pacing trace in the live check (D over time, the length of the holds, which the lower delay needs); (8) whether x2's audio delay should follow the panel's or the composition rate.
 1. Filters windows for video and audio, third-party plugin loading (`%ProgramData%\obs-studio\plugins`
    and the legacy `obs-plugins\64bit` layout), the source saved in OBS's own format. Settle first:
    how the plugins that need the OBS main window are kept out (the safe list) without losing
