@@ -82,6 +82,7 @@ bool OutputStage::start(void *hwnd, std::string *error)
 		return false;
 	}
 	opened_generation_ = 0;
+	prepared_scaling_ = -1; // the new presenter compiles the chosen filter ahead
 	presented_frames_ = {}; // the new swap chain counts its presents from the start
 	{
 		std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -554,6 +555,7 @@ void OutputStage::run()
 				if (ok) {
 					needs_rebuild = false;
 					opened_generation_ = 0; // the new device opens the ring again
+					prepared_scaling_ = -1; // the new device compiles the chosen filter again
 					presented_frames_ = {}; // and its swap chain counts its presents from the start
 					resetCatchUp();         // the lags of the old output say nothing about the new one
 					next_refresh_check_ns_ = 0; // the window may be on another monitor now
@@ -586,6 +588,20 @@ void OutputStage::run()
 			}
 			std::string text;
 			presenter_->setFrameGeneration(fg_wanted_, &text); // the error is read below
+		}
+
+		// Compile ahead (plan 8): the chosen scaling filter's shaders are built on the chain's worker thread when the filter
+		// is chosen and after every build of the output, so that no present waits for a compiler.
+		if (!needs_rebuild) {
+			ScalingFilter chosen = ScalingFilter::Bilinear;
+			{
+				std::lock_guard<std::mutex> lock(scaling_mutex_);
+				chosen = scaling_.filter;
+			}
+			if ((int)chosen != prepared_scaling_) {
+				presenter_->prepareScaling(chosen);
+				prepared_scaling_ = (int)chosen;
+			}
 		}
 
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped

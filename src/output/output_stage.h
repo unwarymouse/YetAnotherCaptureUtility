@@ -205,6 +205,7 @@ private:
 	std::function<void(const std::string &)> log_; // set before start (see setLog)
 	std::string logged_error_; // output thread: the last text passed to log_
 	uint32_t opened_generation_ = 0; // output thread
+	int prepared_scaling_ = -1; // output thread: the filter last passed to IPresenter::prepareScaling; -1 after a build of the output
 
 	// captureFrame: the caller asks under capture_mutex_ and waits on capture_done_event_; the output
 	// thread checks the atomic flag, copies the back buffer, and answers under the mutex. The flag is

@@ -313,6 +313,15 @@ bool D3D11Presenter::takeScalingFailure(ScalingFilter *filter, std::string *text
 	return true;
 }
 
+void D3D11Presenter::prepareScaling(ScalingFilter chosen)
+{
+	// The chosen filter, and Lanczos, which stands in for a filter that only enlarges while the picture is drawn smaller
+	// than the capture (Anime4K and xBR use it for their last step too).
+	chain_.prepareAhead(chosen);
+	if (!FilterInfo(chosen).can_shrink)
+		chain_.prepareAhead(ScalingFilter::Lanczos);
+}
+
 bool D3D11Presenter::present(const PresentParams &params)
 {
 	if (!swap_)
@@ -332,12 +341,22 @@ bool D3D11Presenter::present(const PresentParams &params)
 		chain_.failForCheck(params.scaling_fail_for_check);
 		chain_.setTiming(params.scaling_timing);
 		std::string failure;
-		if (!chain_.prepare(plan.used, &failure)) {
+		switch (chain_.stateOf(plan.used, &failure)) {
+		case ScalingChain::State::Ready:
+			break;
+		case ScalingChain::State::Pending:
+			// Its shaders are being compiled ahead (or a fallback's Lanczos was not asked for yet): Bilinear meanwhile. The
+			// present never waits for a compiler.
+			chain_.prepareAhead(plan.used);
+			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
+			break;
+		case ScalingChain::State::Failed:
 			// The filter cannot be built: Bilinear is drawn, the setting is kept, the stage logs the reason once (not when the
 			// device was removed or reset: the rebuild that follows builds the filter again).
 			if (!chain_.deviceRemoved())
 				noteScalingFailure(plan.used, failure);
 			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
+			break;
 		}
 		failure.clear();
 		if (!chain_.draw(view, frame_size, plan, target_.Get(), &failure) && plan.used != ScalingFilter::Bilinear) {

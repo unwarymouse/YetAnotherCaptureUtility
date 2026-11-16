@@ -508,6 +508,7 @@ public:
 	{
 		return inner_->takeScalingFailure(filter, text);
 	}
+	void prepareScaling(ScalingFilter filter) override { inner_->prepareScaling(filter); }
 	const char *apiName() const override { return inner_->apiName(); }
 
 private:

@@ -37,6 +37,7 @@ add_library(yavcu_output STATIC
   output/presenter.h
   output/d3d11_presenter.h output/d3d11_presenter.cpp
   output/shader_compile.h output/shader_compile.cpp
+  output/compile_ahead.h output/compile_ahead.cpp
   output/scaling_hlsl.h
   output/scaling_chain.h output/scaling_chain.cpp
   output/scaling_amd.cpp output/scaling_nis_sgsr.cpp output/scaling_anime4k.cpp output/scaling_xbr.cpp

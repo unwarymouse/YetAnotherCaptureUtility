@@ -1220,6 +1220,17 @@ void CheckBench(Bench &bench)
 	CheckDiagonalEdge(bench, ScalingFilter::Anime4K, false);
 }
 
+// Waits until the output's filter in use is `filter`, at most timeout_ms; the milliseconds it took, or -1.
+int WaitForFilter(OutputStage &stage, ScalingFilter filter, int timeout_ms)
+{
+	for (int waited = 0; waited <= timeout_ms; waited += 20) {
+		if (stage.stats().scaling_filter == filter)
+			return waited;
+		PumpFor(20);
+	}
+	return -1;
+}
+
 // One filter on the output stage at `area` (keep-aspect on): the presented picture has the back buffer's size and
 // is not blank where the plan draws, the filter in use is the planned one, and its graphics-card time per present
 // is printed and at most 8 ms.
@@ -1227,16 +1238,25 @@ void CheckOnStage(OutputStage &stage, ScalingFilter filter, Size area)
 {
 	ScalingChoice choice = Choice(filter);
 	choice.sharpness = std::max(0, FilterInfo(filter).default_sharpness);
-	const uint64_t presented_before = stage.stats().presented;
+	const ScalingPlan plan = PlanScaling(Size{kPatternW, kPatternH}, Crop{}, area, true, choice);
 	stage.setScaling(choice);
 	stage.resize((uint32_t)area.w, (uint32_t)area.h);
+	// The filter's shaders are compiled ahead (plan 8): until they are ready the presents draw Bilinear, and those are not
+	// presents of this filter. Its presents are counted from the moment it is in use.
+	const int ready_ms = WaitForFilter(stage, plan.used, 5000);
+	{
+		char ready[160];
+		std::snprintf(ready, sizeof(ready), "output %s at %dx%d: in use %d ms after it was chosen (-1: not within 5 s)",
+			      FilterInfo(filter).name, area.w, area.h, ready_ms);
+		Line(ready);
+	}
+	const uint64_t presented_before = stage.stats().presented;
 	PumpFor(500);
 	Picture picture;
 	const bool captured = CapturePicture(stage, &picture) && picture.width == (uint32_t)area.w &&
 			      picture.height == (uint32_t)area.h;
 	PumpFor(300); // more presents, so that their graphics-card times come back
 	const StatsSnapshot s = stage.stats();
-	const ScalingPlan plan = PlanScaling(Size{kPatternW, kPatternH}, Crop{}, area, true, choice);
 	const uint32_t x = (uint32_t)(plan.visible.x + plan.visible.w / 2);
 	const uint32_t y = (uint32_t)(plan.visible.y + plan.visible.h / 4); // the upper half: the background
 	const std::string name = FilterInfo(filter).name;
@@ -1320,6 +1340,50 @@ void CheckFailedFilterReturnsAfterRebuild(OutputStage &stage)
 	Check(rebuilt == ScalingFilter::SharpBilinear, "after the output is built again the chosen filter is built again and is in use");
 }
 
+// The first use of a filter after the output was built again (its shaders went with the old device): the presents go on
+// while the filter's shaders compile. Plan 7 measured about 14 frames, about 470 ms, without a present at NVIDIA Image
+// Scaling's first use, when its shaders were compiled inside a present. Measured on the pacing trace: the longest time
+// between the ends of two real presents, at most 100 ms (three source frames of the 30 fps pattern).
+void CheckFirstUseGap(OutputStage &stage)
+{
+	stage.setScalingTiming(false);
+	stage.setScaling(Choice(ScalingFilter::Bilinear));
+	stage.resize(1280, 720);
+	stage.rebuild();
+	PumpFor(1500);
+	stage.setDisplayTiming(true); // clears the pacing trace
+	PumpFor(300);
+	ScalingChoice nis = Choice(ScalingFilter::Nis);
+	nis.sharpness = kDefaultSharpnessNis;
+	stage.setScaling(nis);
+	PumpFor(1500);
+	const std::vector<PaceRecord> trace = stage.paceTrace();
+	stage.setDisplayTiming(false);
+	const StatsSnapshot s = stage.stats();
+	uint64_t largest_ns = 0;
+	uint64_t previous_ns = 0;
+	size_t presents = 0;
+	for (const PaceRecord &r : trace) {
+		const uint64_t end_ns = r.presents[r.frames > 1 ? 1 : 0].present_end_ns;
+		if (!end_ns)
+			continue;
+		if (previous_ns && end_ns > previous_ns)
+			largest_ns = std::max(largest_ns, end_ns - previous_ns);
+		previous_ns = end_ns;
+		++presents;
+	}
+	char line[320];
+	std::snprintf(line, sizeof(line),
+		      "first use of NVIDIA Image Scaling after a rebuild of the output: %zu real presents in 1.8 s, the longest time "
+		      "between two of them %.1f ms, in use %s",
+		      presents, (double)largest_ns / 1e6, FilterInfo(s.scaling_filter).name);
+	Line(line);
+	Check(presents >= 30 && largest_ns <= 100'000'000ull,
+	      "the first use of a filter after a rebuild leaves no gap of more than 100 ms between two presents (its shaders are "
+	      "compiled ahead, not inside a present)");
+	Check(s.scaling_filter == ScalingFilter::Nis, "once its shaders were compiled ahead, NVIDIA Image Scaling is in use");
+}
+
 } // namespace
 
 void CheckScaling(OutputStage &stage)
@@ -1348,6 +1412,7 @@ void CheckScaling(OutputStage &stage)
 	Line(line);
 	Check(s.scaling_failed == 0, "no scaling filter failed to build on the output");
 	CheckFailedFilterReturnsAfterRebuild(stage);
+	CheckFirstUseGap(stage);
 	stage.setScaling(ScalingChoice{});
 	stage.setScalingTiming(false);
 	stage.setKeepAspect(false);

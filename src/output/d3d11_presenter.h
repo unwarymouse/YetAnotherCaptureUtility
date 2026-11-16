@@ -39,6 +39,7 @@ public:
 	bool scalingFellBack() const override { return scaling_fell_back_; }
 	bool takeScalingTime(ScalingFilter *filter, double *ms) override { return chain_.takeGpuTime(filter, ms); }
 	bool takeScalingFailure(ScalingFilter *filter, std::string *text) override;
+	void prepareScaling(ScalingFilter chosen) override;
 
 private:
 	void releaseAll();

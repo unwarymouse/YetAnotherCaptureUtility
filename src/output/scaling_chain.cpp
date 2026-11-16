@@ -256,6 +256,7 @@ bool ScalingChain::init(ID3D11Device *device, ID3D11DeviceContext *context, std:
 	if (FAILED(hr))
 		return fail("Could not create the scaling constant buffers", hr);
 
+	built_ = ScalingBit(ScalingFilter::Bilinear); // drawn from the start, the fallback of every other filter
 	return true;
 }
 
@@ -295,6 +296,7 @@ void ScalingChain::setTiming(bool on)
 
 void ScalingChain::release()
 {
+	ahead_.cancelAndWait(); // no job may write what is released below
 	textures_.clear();
 	for (Texture &t : anime4k_textures_)
 		t = Texture{};
@@ -328,7 +330,11 @@ void ScalingChain::release()
 	timing_on_ = false;
 	timing_queries_made_ = false;
 	timing_serial_ = time_serial_ = taken_serial_ = 0;
-	built_ = failed_ = 0;
+	built_ = 0;
+	failed_ = 0;
+	reported_ = 0;
+	for (std::string &text : fail_text_)
+		text.clear();
 	context_.Reset();
 	device_.Reset();
 }
@@ -339,64 +345,92 @@ void ScalingChain::failForCheck(int filter)
 		return;
 	fail_for_check_ = filter;
 	if (filter >= 0 && filter < kScalingFilterCount)
-		built_ &= ~ScalingBit((ScalingFilter)filter); // the next prepare goes through the build, and fails
+		built_.fetch_and(~ScalingBit((ScalingFilter)filter)); // the next prepareAhead goes through the build, and fails
+}
+
+void ScalingChain::prepareAhead(ScalingFilter filter)
+{
+	const uint32_t bit = ScalingBit(filter);
+	if (!device_ || (built_ & bit) || (failed_ & bit) || ahead_.busy((int)filter))
+		return;
+	ahead_.submit((int)filter, [this, filter] {
+		const uint32_t own = ScalingBit(filter);
+		std::string text;
+		if (build(filter, &text)) {
+			built_ |= own;
+		} else {
+			fail_text_[(size_t)filter] = text; // before the bit: the reader takes the text only after seeing the bit
+			failed_ |= own;
+		}
+	});
+}
+
+ScalingChain::State ScalingChain::stateOf(ScalingFilter filter, std::string *error)
+{
+	const uint32_t bit = ScalingBit(filter);
+	if (failed_ & bit) {
+		if (!(reported_ & bit)) {
+			reported_ |= bit;
+			if (error)
+				*error = fail_text_[(size_t)filter];
+		}
+		return State::Failed;
+	}
+	return (built_ & bit) ? State::Ready : State::Pending;
 }
 
 bool ScalingChain::prepare(ScalingFilter filter, std::string *error)
 {
-	const uint32_t bit = ScalingBit(filter);
-	if (failed_ & bit)
+	prepareAhead(filter);
+	ahead_.waitIdle(60'000);
+	return stateOf(filter, error) == State::Ready;
+}
+
+bool ScalingChain::build(ScalingFilter filter, std::string *error)
+{
+	if ((int)filter == fail_for_check_) {
+		if (error)
+			*error = "The check made this filter fail to build.";
 		return false;
-	if (built_ & bit)
-		return true;
+	}
 	std::string text;
 	bool ok = true;
-	if ((int)filter == fail_for_check_) {
-		ok = false;
-		text = "The check made this filter fail to build.";
-	} else {
-		switch (filter) {
-		case ScalingFilter::Bilinear:
-			break;
-		case ScalingFilter::Nearest:
-		case ScalingFilter::Integer:
-			ok = buildOwn(&nearest_ps_, "ps_nearest", "Could not compile the Nearest shader", &text);
-			break;
-		case ScalingFilter::SharpBilinear:
-			ok = buildOwn(&sharp_ps_, "ps_sharp", "Could not compile the Sharp Bilinear shader", &text);
-			break;
-		case ScalingFilter::Lanczos:
-			ok = buildLanczos(&text);
-			break;
-		case ScalingFilter::BilinearCas:
-			ok = buildCas(&text);
-			break;
-		case ScalingFilter::Fsr1:
-			ok = buildFsr(&text);
-			break;
-		case ScalingFilter::Nis:
-			// The scaler's result is copied into the output pixel for pixel by the Nearest shader.
-			ok = buildOwn(&nearest_ps_, "ps_nearest", "Could not compile the Nearest shader", &text) && buildNis(&text);
-			break;
-		case ScalingFilter::Sgsr:
-			ok = buildSgsr(&text);
-			break;
-		case ScalingFilter::Anime4K:
-			ok = buildLanczos(&text) && buildAnime4K(&text);
-			break;
-		case ScalingFilter::Xbr:
-			ok = buildLanczos(&text) && buildXbr(&text);
-			break;
-		}
+	switch (filter) {
+	case ScalingFilter::Bilinear:
+		break;
+	case ScalingFilter::Nearest:
+	case ScalingFilter::Integer:
+		ok = buildOwn(&nearest_ps_, "ps_nearest", "Could not compile the Nearest shader", &text);
+		break;
+	case ScalingFilter::SharpBilinear:
+		ok = buildOwn(&sharp_ps_, "ps_sharp", "Could not compile the Sharp Bilinear shader", &text);
+		break;
+	case ScalingFilter::Lanczos:
+		ok = buildLanczos(&text);
+		break;
+	case ScalingFilter::BilinearCas:
+		ok = buildCas(&text);
+		break;
+	case ScalingFilter::Fsr1:
+		ok = buildFsr(&text);
+		break;
+	case ScalingFilter::Nis:
+		// The scaler's result is copied into the output pixel for pixel by the Nearest shader.
+		ok = buildOwn(&nearest_ps_, "ps_nearest", "Could not compile the Nearest shader", &text) && buildNis(&text);
+		break;
+	case ScalingFilter::Sgsr:
+		ok = buildSgsr(&text);
+		break;
+	case ScalingFilter::Anime4K:
+		ok = buildLanczos(&text) && buildAnime4K(&text);
+		break;
+	case ScalingFilter::Xbr:
+		ok = buildLanczos(&text) && buildXbr(&text);
+		break;
 	}
-	if (!ok) {
-		failed_ |= bit;
-		if (error)
-			*error = text;
-		return false;
-	}
-	built_ |= bit;
-	return true;
+	if (!ok && error)
+		*error = text;
+	return ok;
 }
 
 bool ScalingChain::buildOwn(ComPtr<ID3D11PixelShader> *shader, const char *entry, const char *what, std::string *error)

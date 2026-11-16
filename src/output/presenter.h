@@ -111,6 +111,10 @@ public:
 		(void)text;
 		return false;
 	}
+	// Compile ahead (plan 8), output thread: the scaling filter chosen now. The presenter starts building its shaders (and
+	// Lanczos's, for a filter that only enlarges) on a worker thread and returns at once; until they are ready the presents
+	// draw Bilinear. Called when a filter is chosen and after every build of the output. The default does nothing.
+	virtual void prepareScaling(ScalingFilter chosen) { (void)chosen; }
 	virtual const char *apiName() const = 0;
 };
 

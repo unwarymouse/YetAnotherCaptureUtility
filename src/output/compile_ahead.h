@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <utility>
+
+namespace yavcu {
+
+// Compiles shaders ahead of their first use, on a worker thread of its own (plan 8), so that no present waits for a
+// compiler. A job is work that compiles shader text (D3DCompile) and makes objects with a Direct3D 11 device's creation
+// calls, which may be made from any thread; a job never touches a device context. Jobs run one after the other, in the
+// order they were queued, so two jobs never write the same object at once. The thread starts with the first job.
+class CompileAhead {
+public:
+	CompileAhead() = default;
+	~CompileAhead(); // drops the waiting jobs, waits for the running one, ends the thread
+	CompileAhead(const CompileAhead &) = delete;
+	CompileAhead &operator=(const CompileAhead &) = delete;
+
+	// Queues `job` under `key`, unless a job with that key is waiting or running. Returns at once.
+	void submit(int key, std::function<void()> job);
+	// A job with this key is waiting or running.
+	bool busy(int key) const;
+	// Drops the waiting jobs and waits for the running one: an owner calls it before it releases what its jobs write.
+	void cancelAndWait();
+	// Waits until no job is waiting or running, at most timeout_ms; true when that is so.
+	bool waitIdle(uint32_t timeout_ms);
+
+private:
+	void run();
+
+	mutable std::mutex mutex_;
+	std::condition_variable work_; // a job was queued, or the thread must end
+	std::condition_variable idle_; // a job ended
+	std::deque<std::pair<int, std::function<void()>>> queue_;
+	bool running_job_ = false;
+	int running_key_ = 0;
+	bool stop_ = false;
+	std::thread thread_;
+};
+
+} // namespace yavcu
