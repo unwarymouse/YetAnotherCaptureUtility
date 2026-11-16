@@ -34,6 +34,7 @@
 #include <cstdlib>
 #include <vector>
 #include "app/capture_choice.h"
+#include "core/adaptive.h"
 #include "core/capture_defaults.h"
 #include "core/capture_text.h"
 #include "core/clock.h"
@@ -55,6 +56,7 @@
 #include "ui/settings_dialog.h"
 #include "ui/sharpness_dialog.h"
 #include "ui/sync_offset_dialog.h"
+#include "ui/target_frame_rate_dialog.h"
 #include "ui/theme.h"
 #include "ui/video_widget.h"
 
@@ -464,18 +466,25 @@ void MainWindow::buildMenus()
 		framegen_group->addAction(choice);
 		choice->setChecked(settings_.framegen_mode == framegen_modes[i]);
 		const FrameGenMode mode = framegen_modes[i];
-		connect(choice, &QAction::triggered, this, [this, mode] {
-			settings_.framegen_mode = mode;
-			frame_gen_failed_ = false; // a changed mode is a new attempt
-			updateFrameGeneration();
-			feedback(mode == FrameGenMode::Off ? tr("Frame generation off")
-				 : mode == FrameGenMode::Auto  ? tr("Frame generation automatic")
-							       : tr("Frame generation always x2"));
-			scheduleSave();
-			if (mode != FrameGenMode::Off)
-				showFrameGenVsyncNoticeOnce();
-		});
+		connect(choice, &QAction::triggered, this, [this, mode] { applyFrameGenMode(mode); });
 	}
+	QAction *adaptive = framegen_menu->addAction(tr("A&daptive (to the target frame rate)"));
+	adaptive->setObjectName(QStringLiteral("frameGen3"));
+	adaptive->setCheckable(true);
+	framegen_group->addAction(adaptive);
+	adaptive->setChecked(settings_.framegen_mode == FrameGenMode::Adaptive);
+	adaptive->setStatusTip(tr("The program's own frame generator shows the game at the target frame rate, a game frame later."));
+	connect(adaptive, &QAction::triggered, this, [this] { applyFrameGenMode(FrameGenMode::Adaptive); });
+	framegen_menu->addSeparator();
+	QAction *target = framegen_menu->addAction(tr("&Target Frame Rate..."));
+	target->setObjectName(QStringLiteral("targetFrameRate"));
+	target->setStatusTip(tr("Choose the frame rate Adaptive frame generation shows."));
+	connect(target, &QAction::triggered, this, [this] {
+		TargetFrameRateDialog dialog(settings_.framegen_target_fps, this);
+		if (dialog.exec() != QDialog::Accepted || dialog.targetFps() == settings_.framegen_target_fps)
+			return;
+		applyTargetFps(dialog.targetFps());
+	});
 
 	aspect_action_ = video->addAction(tr("&Keep Aspect Ratio"));
 	aspect_action_->setObjectName(QStringLiteral("keepAspect"));
@@ -669,8 +678,8 @@ void MainWindow::buildAdvancedStatusBar()
 			    tr("Refresh rate of the monitor the window is on"));
 	adv_scale_ = make(QStringLiteral("Scale --"), QStringLiteral("Scale 99999 %"),
 			  tr("Shown picture width against the captured width"));
-	adv_gen_ = make(QStringLiteral("Gen off"), QStringLiteral("Gen 9999.9 ms"),
-			tr("Time the frame generator takes per frame"));
+	adv_gen_ = make(QStringLiteral("Gen off"), QStringLiteral("Gen 9999 to 9999 fps 9999.9 ms"),
+			tr("Time the frame generator takes per frame; with Adaptive, the game's real rate and the rate shown first"));
 	adv_audio_ = make(QStringLiteral("Audio 0 ms"), QStringLiteral("Audio +1000 ms"), tr("Delay applied to the sound"));
 	adv_vsync_ = make(QStringLiteral("VSync on"), QStringLiteral("VSync on (frame gen)"), tr("Presenting with VSync"));
 	adv_crop_ = make(QStringLiteral("Crop off"), QStringLiteral("Crop T9999 B9999 L9999 R9999"),
@@ -705,6 +714,7 @@ void MainWindow::startAdvancedCycle()
 		return;
 	stage_->setDisplayTiming(true);
 	stage_->setScalingTiming(true); // the Filter figure shows the scaling time; it is measured only while the bar is shown
+	stage_->setGeneratorTiming(true); // the Gen figure's time with Adaptive, measured only while the bar is shown
 	advanced_timer_.start();
 }
 
@@ -714,6 +724,7 @@ void MainWindow::stopAdvancedCycle()
 	if (stage_) {
 		stage_->setDisplayTiming(false);
 		stage_->setScalingTiming(false);
+		stage_->setGeneratorTiming(false);
 	}
 	// The figures of the cycle are not shown again when the bar returns before the first new one.
 	adv_to_screen_->setText(QString::fromStdString(ToScreenText(0.0, 0)));
@@ -749,7 +760,11 @@ void MainWindow::updateAdvancedStatus(const StatsSnapshot &s, quint64 late)
 					     Size{qRound(video_->width() * ratio), qRound(video_->height() * ratio)},
 					     settings_.keep_aspect, ScalingChoiceOf(settings_));
 	adv_scale_->setText(QString::fromStdString(ScaleText(plan.target.w, cropped.w)));
-	adv_gen_->setText(QString::fromStdString(GeneratorText(generating, s.generate_ms)));
+	// With Adaptive: the game's real rate, the rate shown and the generator's time ("Gen 20 to 60 fps 1.2 ms").
+	const bool adaptive_on = generating && requested_kind_ == GenerationKind::Adaptive;
+	adv_gen_->setText(QString::fromStdString(adaptive_on ? AdaptiveGeneratorText(s.adaptive_real_fps, s.adaptive_shown_fps,
+										     s.generator_ms, s.generator_timed)
+							   : GeneratorText(generating, s.generate_ms)));
 	adv_audio_->setText(QString::fromStdString(AudioDelayText(applied_audio_delay_ms_)));
 	adv_vsync_->setText(QString::fromStdString(VsyncText(settings_.vsync, generating)));
 	adv_crop_->setText(QString::fromStdString(
@@ -869,45 +884,84 @@ QString MainWindow::frameGenerationText() const
 {
 	if (frame_gen_failed_)
 		return QStringLiteral("Frame gen: failed");
-	if (frame_gen_wanted_)
-		return stage_ && stage_->frameGenerationActive() ? QStringLiteral("Frame gen: x2")
-								 : QStringLiteral("Frame gen: starting");
+	if (frame_gen_wanted_) {
+		if (!stage_ || !stage_->frameGenerationActive())
+			return QStringLiteral("Frame gen: starting");
+		return requested_kind_ == GenerationKind::Adaptive ? QStringLiteral("Frame gen: adaptive") : QStringLiteral("Frame gen: x2");
+	}
 	return settings_.framegen_mode == FrameGenMode::Auto ? QStringLiteral("Frame gen: auto (idle)")
 							     : QStringLiteral("Frame gen: off");
 }
 
-// Called at every poll and when the mode changes: asks the output stage for generation when the mode and
-// the two rates say so (the capture rate from the capture timestamps, the monitor rate of the screen the
-// window is on), tells the owner once when it could not start, and keeps the field and the audio delay
-// in step.
+double MainWindow::monitorHz() const
+{
+	const QScreen *current = screen();
+	return current ? current->refreshRate() : 0.0;
+}
+
+// Called at every poll and when the mode or the target changes: asks the output stage for frame generation when the mode
+// and the two rates say so (the capture rate from the capture timestamps, the monitor rate of the screen the window is on):
+// AMD's x2 for Auto and Always x2, the program's own generator for Adaptive (with its target). Tells the owner once when it
+// could not start, and keeps the field and the audio delay in step.
 void MainWindow::updateFrameGeneration()
 {
 	if (!stage_ || !stage_ok_)
 		return;
 	const uint64_t interval_ns = stage_->captureIntervalNs();
 	const double capture_fps = interval_ns ? 1e9 / (double)interval_ns : 0.0;
-	const QScreen *current = screen();
-	const double monitor_hz = current ? current->refreshRate() : 0.0;
-	const bool want = !frame_gen_failed_ && FrameGenActive(settings_.framegen_mode, capture_fps, monitor_hz);
-	if (want != frame_gen_wanted_) {
-		frame_gen_wanted_ = want;
-		stage_->setFrameGeneration(want);
+	const bool want = !frame_gen_failed_ && FrameGenActive(settings_.framegen_mode, capture_fps, monitorHz());
+	const GenerationKind kind = !want ? GenerationKind::Off
+				    : settings_.framegen_mode == FrameGenMode::Adaptive ? GenerationKind::Adaptive
+											: GenerationKind::AmdX2;
+	const int target = kind == GenerationKind::Adaptive ? settings_.framegen_target_fps : 0;
+	if (kind != requested_kind_ || target != requested_target_) {
+		requested_kind_ = kind;
+		requested_target_ = target;
+		frame_gen_wanted_ = kind != GenerationKind::Off;
+		stage_->setGeneration(kind, target);
 	}
-	// A generator that could not start (no AMD driver) or stopped: say it once and stop trying until the
-	// mode is changed; the picture keeps showing without it, and the saved setting stays.
+	// A generator that could not start (no AMD driver, a shader that does not compile) or stopped: say it once and stop
+	// trying until the mode is changed; the picture keeps showing without it, and the saved setting stays.
 	const QString error = QString::fromStdString(stage_->frameGenerationError());
 	if (frame_gen_wanted_ && !error.isEmpty()) {
 		frame_gen_failed_ = true;
 		frame_gen_wanted_ = false;
-		stage_->setFrameGeneration(false);
+		requested_kind_ = GenerationKind::Off;
+		requested_target_ = 0;
+		stage_->setGeneration(GenerationKind::Off, 0);
 		feedback(tr("Frame generation could not run: %1").arg(error));
 	}
 	framegen_label_->setText(frameGenerationText());
 	applyAudioDelay(false);
 }
 
+void MainWindow::applyFrameGenMode(FrameGenMode mode)
+{
+	settings_.framegen_mode = mode;
+	frame_gen_failed_ = false; // a changed mode is a new attempt
+	updateFrameGeneration();
+	feedback(mode == FrameGenMode::Off      ? tr("Frame generation off")
+		 : mode == FrameGenMode::Auto   ? tr("Frame generation automatic")
+		 : mode == FrameGenMode::Always ? tr("Frame generation always x2")
+						: QString::fromStdString(AdaptiveMessage(settings_.framegen_target_fps, monitorHz())));
+	scheduleSave();
+	if (mode != FrameGenMode::Off)
+		showFrameGenVsyncNoticeOnce();
+	if (mode == FrameGenMode::Adaptive)
+		showAdaptiveNoticeOnce();
+}
+
+void MainWindow::applyTargetFps(int target_fps)
+{
+	settings_.framegen_target_fps = ValidTargetFps(target_fps) ? target_fps : 0;
+	updateFrameGeneration();
+	feedback(QString::fromStdString(TargetFrameRateMessage(settings_.framegen_target_fps, monitorHz())));
+	scheduleSave();
+}
+
 // The sound's delay: while generating, one monitor refresh plus 3 ms (AutomaticAudioDelayMs), plus the owner's
-// Sync Offset. Measured on 2026-11-15 at 1080p30 on a 60 Hz monitor: a real frame reaches the screen 46.3 ms
+// Sync Offset. With Adaptive the automatic part is D plus half a refresh (AdaptiveAudioDelayMs), and it follows D in the
+// same steps of at least 3 ms. Measured on 2026-11-15 at 1080p30 on a 60 Hz monitor: a real frame reaches the screen 46.3 ms
 // after its pickup with generation and 26.2 ms without, 20.1 ms more (the capture card with the console off,
 // its "No Signal" picture, one monitor, no other GPU load). For other monitors the one refresh
 // follows from how the pair is presented (the in-between frame takes a refresh before the real frame) and the
@@ -920,8 +974,11 @@ void MainWindow::applyAudioDelay(bool force)
 	const bool generating = frame_gen_wanted_ && stage_ && stage_->frameGenerationActive();
 	int automatic = 0;
 	if (generating) {
-		const double hz = screen() ? screen()->refreshRate() : 0.0;
-		automatic = AutomaticAudioDelayMs(hz);
+		// x2: one monitor refresh plus 3 ms. Adaptive (plan 8): its delay D plus half a refresh, following D as it changes
+		// (core/adaptive.h; a starting rule that the controller's live measurement replaces).
+		const double hz = monitorHz();
+		automatic = requested_kind_ == GenerationKind::Adaptive ? AdaptiveAudioDelayMs(stage_->stats().adaptive_delay_ms, hz)
+									: AutomaticAudioDelayMs(hz);
 	}
 	const int total = std::clamp(automatic + settings_.audio_sync_offset_ms, -1000, 1000);
 	// Apply when generation just started or stopped, when forced (a changed Sync Offset), or when the
@@ -1104,7 +1161,7 @@ void MainWindow::poll()
 	// A screenshot that could not be saved waits here for a moment when no box may open; the box is posted, not opened here.
 	if (!screenshot_failures_.isEmpty())
 		queueScreenshotFailures();
-	if (framegen_notice_pending_ || save_failure_pending_)
+	if (framegen_notice_pending_ || save_failure_pending_ || adaptive_notice_pending_)
 		queueOlderNotices();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;
@@ -1822,6 +1879,12 @@ void MainWindow::setRepeatFiguresForCheck(bool on)
 		stage_->setRepeatFigures(on);
 }
 
+void MainWindow::setGeneratorTimingForCheck(bool on)
+{
+	if (stage_)
+		stage_->setGeneratorTiming(on);
+}
+
 QString MainWindow::repeatErrorForCheck() const
 {
 	return stage_ ? QString::fromStdString(stage_->repeatError()) : QString();
@@ -1874,9 +1937,30 @@ void MainWindow::showFrameGenVsyncNoticeOnce()
 	queueOlderNotices();
 }
 
+QString MainWindow::adaptiveNoticeText()
+{
+	return tr("%1\n\nThis message is shown once.").arg(QString::fromStdString(AdaptiveNoticeText()));
+}
+
+void MainWindow::showAdaptiveNoticeOnce()
+{
+	if (settings_.framegen_adaptive_notice_shown || adaptive_notice_pending_)
+		return;
+	if (checks_only_) {
+		settings_.framegen_adaptive_notice_shown = true;
+		scheduleSave();
+		notices_for_check_ << adaptiveNoticeText();
+		return;
+	}
+	// Posted: the box runs its own event loop, which a menu action's slot must not start. The setting is set when the box
+	// opens; it waits while a menu or another box is open, behind the frame generation and VSync notice when both wait.
+	adaptive_notice_pending_ = true;
+	queueOlderNotices();
+}
+
 void MainWindow::queueOlderNotices()
 {
-	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_))
+	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_))
 		return;
 	older_notice_queued_ = true;
 	QTimer::singleShot(0, this, [this] {
@@ -1906,6 +1990,11 @@ void MainWindow::showOlderNotice()
 		settings_.framegen_vsync_notice_shown = true;
 		scheduleSave();
 		QMessageBox::information(this, tr("Frame generation and VSync"), frameGenVsyncNoticeText());
+	} else if (adaptive_notice_pending_) {
+		adaptive_notice_pending_ = false;
+		settings_.framegen_adaptive_notice_shown = true;
+		scheduleSave();
+		QMessageBox::information(this, tr("Adaptive frame generation"), adaptiveNoticeText());
 	}
 	queueOlderNotices(); // the other one, if it waits, in a box of its own
 }
@@ -1959,6 +2048,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	advanced_timer_.stop();
 	stage_->setDisplayTiming(false);
 	stage_->setScalingTiming(false);
+	stage_->setGeneratorTiming(false);
 	saveNow();
 	save_timer_.stop(); // saveNow may have waited for an open message box; the window is closing
 	closed_ns_ = NowNs(); // the output stops here: the end of what a check counts

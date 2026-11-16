@@ -75,6 +75,15 @@ void CheckScaling(MainWindow &window);
 // filter and keeps the factor and the sharpness.
 void CheckScalingRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
 
+// Video > Frame Generation > Adaptive and Target Frame Rate... on the test pattern (plan 8): the entries, their place and
+// unique access keys; Adaptive's message, setting and tick; its notice recorded once; Adaptive running (the status field,
+// the Gen figure); the dialog's controls, names, range and tab order; the target's messages; the settings' round trip.
+// Leaves frame generation off, the monitor's rate as the target and the advanced bar off; the notice's flag stays set.
+void CheckAdaptive(MainWindow &window);
+// Test-pattern mode, after the check's window closed: a window started with Adaptive and a target ticks Adaptive and keeps
+// the target.
+void CheckAdaptiveRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+
 // View > Take Screenshot (Raw, Processed, Both) and File > Settings... on the test pattern: the entries, their keys and
 // access keys; the Settings dialog's controls, names, tab order, the Change... box (keys not accepted, refused keys, Esc),
 // Reset to Defaults and OK (the action's key, the settings, a save and a load); each kind of screenshot into a temporary

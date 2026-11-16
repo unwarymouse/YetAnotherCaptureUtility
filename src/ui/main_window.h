@@ -86,6 +86,9 @@ public:
 	void setScalingTimingForCheck(bool on);
 	// Checks: the repeat figures of the output stage (OutputStage::setRepeatFigures): each picture compared with the one before.
 	void setRepeatFiguresForCheck(bool on);
+	// Checks: the program's own generator's graphics-card time (OutputStage::setGeneratorTiming). The window turns it on and
+	// off with the advanced status bar, like the scaling timing.
+	void setGeneratorTimingForCheck(bool on);
 	// Checks: why the repeat figures could not be made (OutputStage::repeatError); empty when they could.
 	QString repeatErrorForCheck() const;
 	// Checks: the output stage's pacing trace of the period since display timing was last turned on
@@ -103,6 +106,9 @@ public:
 	// save), for the checks.
 	void applySharpnessForCheck(int sharpness) { applySharpness(sharpness); }
 	void applyScaleFactorForCheck(yavcu::ScaleMode mode, int percent) { applyScaleFactor(mode, percent); }
+	// Video > Frame Generation > Target Frame Rate...: what the dialog's OK does (settings, output stage, status bar message,
+	// save), for the checks. 0 is the monitor's refresh rate.
+	void applyTargetFpsForCheck(int target_fps) { applyTargetFps(target_fps); }
 	// Checks: the scaling filter (an int value of yavcu::ScalingFilter; -1 none) fails whenever the output builds it,
 	// through the normal failure path (OutputStage::failScalingFilterForCheck). With -1 a filter that has already failed
 	// stays on Bilinear until the output is built again.
@@ -154,10 +160,17 @@ private:
 	void applyDefaultGeometry(QScreen *screen);
 	void moveToScreen(QScreen *target, const QRect &saved_frame);
 	bool showOnPreferredDisplay();
-	void updateFrameGeneration(); // decides, from the mode and the two rates, whether frames are generated; label and audio delay
+	void updateFrameGeneration(); // decides, from the mode and the two rates, what frame generation runs; label and audio delay
 	void applyAudioDelay(bool force);
 	QString frameGenerationText() const;
-	bool frame_gen_wanted_ = false;   // what the output stage was last asked
+	// A Frame Generation entry chosen: the setting, the output stage, the message, save, the notices.
+	void applyFrameGenMode(yavcu::FrameGenMode mode);
+	// Target Frame Rate...'s OK: 0 (the monitor's refresh rate) or 30 to 240.
+	void applyTargetFps(int target_fps);
+	double monitorHz() const; // the refresh rate of the window's screen; 0 when not known
+	bool frame_gen_wanted_ = false;   // the output stage was last asked for frame generation (x2 or Adaptive)
+	yavcu::GenerationKind requested_kind_ = yavcu::GenerationKind::Off; // what the output stage was last asked for
+	int requested_target_ = 0;        // and Adaptive's target with it
 	bool frame_gen_failed_ = false;   // the generator could not run: no new attempt until the mode is changed
 	int applied_audio_delay_ms_ = 0;  // what the engine was last given: the automatic part plus the Sync Offset
 	bool audio_delay_has_auto_ = false; // that value included the delay frame generation adds
@@ -226,6 +239,10 @@ private:
 	// scaling and screenshot boxes, it is posted, never opened from inside the slot, and waits while a menu or another box
 	// is open (queueOlderNotices).
 	void showFrameGenVsyncNoticeOnce();
+	// Tells the owner once that Adaptive adds delay (Settings::framegen_adaptive_notice_shown). Called from the menu choice
+	// only; posted and waiting like the frame generation and VSync notice. In a check's window the text is recorded.
+	void showAdaptiveNoticeOnce();
+	static QString adaptiveNoticeText();
 	void saveNow();
 	// Tells the owner once that the settings could not be saved (a message box); posted and waiting like the one above,
 	// except while the window closes (then it opens at once, unless another box is open).
@@ -281,6 +298,7 @@ private:
 	bool scaling_notice_queued_ = false;  // a call of showDueScalingNotices is queued behind the poll
 	bool framegen_notice_pending_ = false; // the frame generation and VSync box waits for a moment when it may open
 	bool save_failure_pending_ = false;    // the settings-not-saved box waits for such a moment
+	bool adaptive_notice_pending_ = false; // the Adaptive notice waits for a moment when it may open
 	bool older_notice_queued_ = false;     // a call of showOlderNotice is queued
 	bool closing_ = false;                 // closeEvent has begun
 	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)

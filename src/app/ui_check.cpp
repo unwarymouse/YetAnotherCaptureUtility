@@ -470,6 +470,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckScaling(window);
 		uicheck::CheckScreenshots(engine, window);
+		uicheck::CheckAdaptive(window);
 		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckStatusMessage(window, options.report_path);
@@ -494,6 +495,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	window.close();
+	if (!options.live)
+		Check(!QFile::exists(temp.filePath("yavcu.ini")),
+		      "the check's window saved no settings file (nothing is saved from a check's window)");
 
 	// A saved geometry that lies entirely off every screen is replaced by the default size.
 	if (!options.live) {
@@ -501,6 +505,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckAdvancedBarDefaultSize(engine, settings, temp.path());
 		uicheck::CheckScalingRestored(engine, settings, temp.path());
 		uicheck::CheckScreenshotKeysRestored(engine, settings, temp.path());
+		uicheck::CheckAdaptiveRestored(engine, settings, temp.path());
 	}
 
 	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")
