@@ -11,8 +11,8 @@ Merged `master`, 2026-11-15 (2c607b6, full `.\build.bat`, log `.superpowers\sdd\
 ignored folder): `unit` (265 tests) and `frc` pass; `engine` fails on its sound-device line; `ui` fails on the
 frame-tap line only; `selftest` fails on the frame generation median lag line only (the SGSR line passes, 0.032
 against 0.027). The self-test was run twice more: one run failed the same lag line, one passed in full. So the lag
-line failed in 2 of 3 runs on the merged build, the PC being used by other programs at the same time (a guess, as in "Live runs
-of plan 7"); it failed on `master` before plan 7 as well (1 of 6 runs); a follow-up for plan 8.
+line failed in 2 of 3 runs on the merged build, other programs possibly using the graphics card at the time (a guess, not
+confirmed, as in "Live runs of plan 7"); it failed on `master` before plan 7 as well (1 of 6 runs); a follow-up for plan 8.
 
 Plan 2a (settings in `yavcu.ini`, preferred display) was built on the
 branch `plan-2a-ini-display`: its first-run check passed on 2026-11-14 with runs 1 to 5
