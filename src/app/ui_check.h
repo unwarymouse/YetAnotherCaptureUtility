@@ -23,6 +23,9 @@ struct UiCheckOptions {
 	int display = 0;
 	// Live only: the window's scaling filter (Settings::scaling); Bilinear, the default, when not given.
 	yavcu::ScalingFilter scaling = yavcu::ScalingFilter::Bilinear;
+	// Live only: the window's Adaptive target (Settings::framegen_target_fps): 0, the monitor's refresh rate (the default), or
+	// 30 to 240.
+	int target_fps = 0;
 };
 
 // Opens the real main window, lets it run, and checks what it shows. Uses a

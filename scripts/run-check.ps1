@@ -3,12 +3,14 @@
 #   scripts\run-check.ps1 -Mode selftest  [-Report path]
 #   scripts\run-check.ps1 -Mode ui        [-Report path]
 #   scripts\run-check.ps1 -Mode live      [-Seconds n] [-Device text] [-Fps n] [-Report path]
-#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always [-Display 0|1|2]]] [-Report path]
+#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always|adaptive [-Display 0|1|2]]] [-Report path]
 #       -Display: the screen of the check's window: 0 Windows chooses (it differs from run to run),
 #       1 the primary, 2 the next one. Timing figures depend on the screen's refresh rate.
-#   ... -Mode live ... -FrameGen off|auto|always -Display 0|1|2 [-Filter <filter>]
+#   ... -Mode live ... -FrameGen off|auto|always|adaptive -Display 0|1|2 [-Filter <filter>] [-Target <fps>]
 #       -Filter: the window's scaling filter by its yavcu.ini value (bilinear, nearest, integer, sharp_bilinear,
 #       lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k, xbr); needs -Display (the program takes them in order).
+#       -Target: Adaptive's target frame rate, 0 (the monitor's refresh rate) or 30 to 240; needs -FrameGen adaptive and
+#       -Display; without -Filter, bilinear is passed in its place (the program takes the arguments in order).
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -21,7 +23,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display or -Filter), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter or -Target), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -33,6 +35,7 @@ param(
     [string]$FrameGen = '',
     [int]$Display = 0,
     [string]$Filter = '',
+    [int]$Target = 0,
     [string]$Report = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -53,8 +56,8 @@ if ($frameGenGiven -and $Mode -ne 'live') {
     Write-Host "-FrameGen applies to the live mode only. The check was not started."
     exit 4
 }
-if ($frameGenGiven -and (@('off', 'auto', 'always') -notcontains $FrameGen.ToLower())) {
-    Write-Host "-FrameGen must be off, auto or always. The check was not started."
+if ($frameGenGiven -and (@('off', 'auto', 'always', 'adaptive') -notcontains $FrameGen.ToLower())) {
+    Write-Host "-FrameGen must be off, auto, always or adaptive. The check was not started."
     exit 4
 }
 $displayGiven = $PSBoundParameters.ContainsKey('Display')
@@ -78,6 +81,15 @@ if ($filterGiven -and ($Mode -ne 'live' -or -not $displayGiven)) {
 }
 if ($filterGiven -and ($filters -notcontains $Filter.ToLower())) {
     Write-Host "-Filter must be one of $($filters -join ', '). The check was not started."
+    exit 4
+}
+$targetGiven = $PSBoundParameters.ContainsKey('Target')
+if ($targetGiven -and ($Mode -ne 'live' -or -not $displayGiven -or $FrameGen.ToLower() -ne 'adaptive')) {
+    Write-Host "-Target applies to the live mode with -FrameGen adaptive only and needs -Fps and -Display as well (the program takes them in that order). The check was not started."
+    exit 4
+}
+if ($targetGiven -and $Target -ne 0 -and ($Target -lt 30 -or $Target -gt 240)) {
+    Write-Host "-Target must be 0 (the monitor's refresh rate) or a whole number from 30 to 240. The check was not started."
     exit 4
 }
 
@@ -138,7 +150,8 @@ switch ($Mode) {
         if ($fpsGiven) { $arguments += [string]$Fps }
         if ($frameGenGiven) { $arguments += $FrameGen.ToLower() }
         if ($displayGiven) { $arguments += [string]$Display }
-        if ($filterGiven) { $arguments += $Filter.ToLower() }
+        if ($filterGiven) { $arguments += $Filter.ToLower() } elseif ($targetGiven) { $arguments += 'bilinear' }
+        if ($targetGiven) { $arguments += [string]$Target }
         $duration = $Seconds + 90
     }
     'first-run' {
