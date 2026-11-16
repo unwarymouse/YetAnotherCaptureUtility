@@ -6,6 +6,10 @@ namespace yavcu {
 
 enum class FrameGenMode { Off = 0, Auto = 1, Always = 2, Adaptive = 3 };
 
+// What frame generation the output stage runs (output/output_stage.h): none, AMD's x2 (Auto and Always x2), or the
+// program's own generator to a target frame rate (Adaptive).
+enum class GenerationKind { Off = 0, AmdX2 = 1, Adaptive = 2 };
+
 // "off", "auto", "always", "adaptive".
 const char *FrameGenModeName(FrameGenMode mode);
 // Case-insensitive. False, with *mode unchanged, for any other text.

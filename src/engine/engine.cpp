@@ -5,6 +5,7 @@
 #include "engine/test_pattern.h"
 #include <algorithm>
 #include <atomic>
+#include <string>
 #include <obs.h>
 #include <util/bmem.h>
 #include <util/platform.h>
@@ -291,7 +292,7 @@ void Engine::setCapture(const CaptureConfig &config)
 		d->setSource(source);
 }
 
-void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio)
+void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio, const TestPatternMotion &motion)
 {
 	if (!d->running)
 		return;
@@ -301,6 +302,13 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 	obs_data_set_int(settings, "height", height);
 	obs_data_set_int(settings, "fps", fps);
 	obs_data_set_bool(settings, "audio", with_audio);
+	obs_data_set_int(settings, "step", motion.step);
+	std::string repeats;
+	for (const uint32_t r : motion.repeats)
+		repeats += (repeats.empty() ? "" : ",") + std::to_string(r);
+	obs_data_set_string(settings, "repeats", repeats.c_str());
+	obs_data_set_int(settings, "hitch_after", motion.hitch_after);
+	obs_data_set_int(settings, "hitch_ms", motion.hitch_ms);
 	// libobs reads a source type's output flags from its registration, so the audio variant is a
 	// second type (see RegisterTestPattern).
 	obs_source_t *source = obs_source_create(with_audio ? kTestPatternAudioId : kTestPatternId, "test pattern",

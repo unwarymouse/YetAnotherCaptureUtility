@@ -522,3 +522,75 @@ TEST(frame_stats_repeat_figures_are_counted_in_bins_apart_for_repeats_and_new_fr
 	CHECK_EQ(r.repeat_bins[0], 0u);
 	CHECK_EQ(r.new_bins[8], 0u);
 }
+
+TEST(frame_stats_adaptive_counts_pictures_as_presented_and_presents_in_the_rate)
+{
+	FrameStats stats;
+	uint64_t t = 5'000'000'000ull;
+	for (int i = 0; i < 60; ++i) {
+		stats.onAdaptivePicture(i % 3 != 0); // 60 pictures, 20 of them new
+		stats.onAdaptivePresent(t, t - 70'000'000ull, i % 3 != 0, true, 54'000'000ull); // 70 ms from the moment's pickup
+		t += 16'666'667ull;
+	}
+	const StatsSnapshot s = stats.snapshot(t - 16'666'667ull);
+	CHECK_EQ(s.presented, 60u); // every picture taken in counts as one that reached the output
+	CHECK_EQ(s.generated, 40u);
+	CHECK_EQ(s.adaptive_repeats, 40u);
+	CHECK_EQ(s.adaptive_new_frames, 20u);
+	CHECK(s.adaptive);
+	CHECK_NEAR(s.fps, 60.0, 0.01); // the presents
+	CHECK_NEAR(s.adaptive_shown_fps, 60.0, 0.01);
+	CHECK_NEAR(s.delay_ms, 70.0, 0.01);
+	CHECK_NEAR(s.adaptive_delay_mean_ms, 54.0, 0.001);
+}
+
+TEST(frame_stats_adaptive_shown_rate_counts_only_new_pictures)
+{
+	FrameStats stats;
+	uint64_t t = 5'000'000'000ull;
+	for (int i = 0; i < 61; ++i) {
+		// A target of 30 on a 60 Hz monitor: every second present shows the same picture again.
+		stats.onAdaptivePresent(t, t - 10'000'000ull, false, i % 2 == 0, 30'000'000ull);
+		t += 16'666'667ull;
+	}
+	const StatsSnapshot s = stats.snapshot(t - 16'666'667ull);
+	CHECK_NEAR(s.adaptive_shown_fps, 30.0, 0.01);
+	CHECK_NEAR(s.fps, 60.0, 0.01);
+}
+
+TEST(frame_stats_adaptive_figures_and_generator_time_restart_with_adaptive)
+{
+	FrameStats stats;
+	stats.setAdaptiveFigures(20.0, 54'000'000ull, true, 2);
+	stats.onGeneratorTime(1.0);
+	stats.onGeneratorTime(2.0);
+	StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK(s.adaptive);
+	CHECK_NEAR(s.adaptive_real_fps, 20.0, 1e-9);
+	CHECK_NEAR(s.adaptive_delay_ms, 54.0, 1e-9);
+	CHECK(s.adaptive_generating);
+	CHECK_EQ(s.adaptive_hitches, 2u);
+	CHECK_NEAR(s.generator_ms, 1.5, 1e-9);
+	CHECK_EQ(s.generator_timed, 2u);
+	stats.restartAdaptive();
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK(!s.adaptive);
+	CHECK_EQ(s.adaptive_real_fps, 0.0);
+	CHECK_EQ(s.generator_timed, 0u);
+	CHECK_EQ(s.generator_ms, 0.0);
+	stats.onGeneratorTime(3.0);
+	stats.restartGeneratorTime();
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).generator_timed, 0u);
+}
+
+TEST(frame_stats_adaptive_delay_mean_restarts_with_the_display_figures)
+{
+	FrameStats stats;
+	stats.onAdaptivePresent(5'000'000'000ull, 4'900'000'000ull, true, true, 60'000'000ull);
+	stats.onAdaptivePresent(5'016'666'667ull, 4'916'666'667ull, true, true, 40'000'000ull);
+	CHECK_NEAR(stats.snapshot(5'100'000'000ull).adaptive_delay_mean_ms, 50.0, 1e-9);
+	stats.restartDisplay();
+	CHECK_EQ(stats.snapshot(5'100'000'000ull).adaptive_delay_mean_ms, 0.0);
+	stats.onAdaptivePresent(5'033'333'334ull, 4'933'333'334ull, true, true, 54'000'000ull);
+	CHECK_NEAR(stats.snapshot(5'100'000'000ull).adaptive_delay_mean_ms, 54.0, 1e-9);
+}

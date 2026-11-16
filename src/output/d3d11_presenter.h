@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 #include "output/amf_frc.h"
+#include "output/frame_generator.h"
 #include "output/presenter.h"
 #include "output/repeat_detector.h"
 #include "output/scaling_chain.h"
@@ -18,7 +19,7 @@ namespace yavcu {
 
 class D3D11Presenter final : public IPresenter {
 public:
-	~D3D11Presenter() override { releaseAll(); } // the generator goes before the device members
+	~D3D11Presenter() override { releaseAll(); } // the generators go before the device members
 	bool init(void *hwnd, std::string *error) override;
 	bool openRing(const RingInfo &ring, std::string *error) override;
 	bool acquire(uint32_t slot) override;
@@ -29,7 +30,7 @@ public:
 	bool readRawFrame(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height) override;
 	bool setFrameGeneration(bool on, std::string *error) override;
 	bool frameGenerationOn() const override { return frc_ && frc_->running(); }
-	std::string frameGenerationError() const override { return fg_error_; }
+	std::string frameGenerationError() const override;
 	uint32_t displayFrames() const override { return display_frames_; }
 	bool waitForPace(uint32_t timeout_ms) override;
 	bool pollDisplayed(DisplayedPresent *shown) override;
@@ -44,6 +45,16 @@ public:
 	void setRepeatDetection(bool on) override;
 	bool repeatFigures(BlockDiffFigures *figures) override;
 	std::string repeatError() const override;
+	void setAdaptive(bool on) override;
+	bool adaptiveReady() const override;
+	uint32_t adaptiveEpoch() const override { return adaptive_epoch_; }
+	bool keepNewFrame(uint64_t id) override;
+	bool prepareAdaptive(const AdaptiveShow &show, uint64_t probe_tag) override;
+	void setGeneratorTiming(bool on) override { generator_.setTiming(on); }
+	bool takeGeneratorTime(double *ms) override { return generator_.takeGpuTime(ms); }
+	void setRowProbe(int row) override;
+	bool takeRowProbe(RowProbe *probe) override;
+	void *paceHandle() const override { return waitable_; }
 
 private:
 	void releaseAll();
@@ -51,13 +62,22 @@ private:
 	bool buildGeneration(std::string *error);
 	void stopGeneration();
 
+	std::unique_ptr<AmfFrc> frc_;
+	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 3> fg_inputs_; // copies the converter reads
+	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> between_view_;   // the in-between frame of the last acquire
+	uint32_t fg_next_ = 0;
+	int64_t fg_pts_ = 0;
+	uint32_t display_frames_ = 1;
+	bool fg_wanted_ = false; // survives a rebuild of the device: the generator is built again
+	std::string fg_error_;
+
 	// A texture of the presenter's own with its view.
 	struct OwnTexture {
 		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
 	};
-	// Repeat detection (plan 8): wanted by a check, survives a rebuild of the device.
-	bool detectionWanted() const { return repeat_wanted_; }
+	// Repeat detection (plan 8): wanted by a check, or by Adaptive; both survive a rebuild of the device.
+	bool detectionWanted() const { return repeat_wanted_ || adaptive_wanted_; }
 	// The copy of the previous picture, at the frame's size (made when detection is wanted and the size is known).
 	bool ensurePrevious(std::string *error);
 	RepeatDetector detector_;
@@ -68,14 +88,39 @@ private:
 	std::string previous_error_; // why the copy of the previous picture could not be made
 	BlockDiffFigures repeat_figures_;
 
-	std::unique_ptr<AmfFrc> frc_;
-	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 3> fg_inputs_; // copies the converter reads
-	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> between_view_;   // the in-between frame of the last acquire
-	uint32_t fg_next_ = 0;
-	int64_t fg_pts_ = 0;
-	uint32_t display_frames_ = 1;
-	bool fg_wanted_ = false; // survives a rebuild of the device: the generator is built again
-	std::string fg_error_;
+	// The generator's and the detector's release() wait for a running compile (the generator's shaders take about 3 s). So
+	// that the output thread never waits for a compiler, a release asked for while one may be compiling happens once its
+	// compile has ended (releaseFinishedCompiles, at each present); a start in between keeps it. releaseAll() releases both
+	// at once (their device goes).
+	void startGenerator();
+	void startDetector();
+	void releaseGenerator();
+	void releaseDetector();
+	void releaseFinishedCompiles();
+	bool generator_release_due_ = false;
+	bool detector_release_due_ = false;
+
+	// Adaptive (plan 8): the generator, the history of new frames, the picture of the last prepareAdaptive.
+	bool buildAdaptive(std::string *error); // the textures for the frame size; the shaders are compiled ahead
+	void stopAdaptive();
+	void probeRow(ID3D11Texture2D *source, uint64_t tag);
+	FrameGenerator generator_;
+	std::array<OwnTexture, kAdaptiveHistory> history_;
+	std::array<uint64_t, kAdaptiveHistory> history_ids_{};
+	ID3D11ShaderResourceView *adaptive_view_ = nullptr; // not owned: a history view, the generator's output or frame_view_
+	ID3D11Texture2D *adaptive_raw_ = nullptr;           // the real frame it shows (screenshots); null for a made frame
+	bool adaptive_wanted_ = false;                      // survives a rebuild of the device: built again with the first ring
+	std::string adaptive_error_;
+	uint32_t adaptive_epoch_ = 0;
+	struct Probe {
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> staging; // one row
+		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+		UINT width = 0;
+		uint64_t tag = 0;
+		bool pending = false;
+	};
+	std::array<Probe, 16> probes_;
+	int probe_row_ = -1;
 
 	// Scaling: the chain owns the bilinear shader of before plan 7 and every filter. Released before the device.
 	ScalingChain chain_;
@@ -98,7 +143,7 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_; // staging copy of the back buffer (checks, screenshots)
-	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_raw_; // staging copy of frame_ (screenshots)
+	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_raw_; // staging copy of the frame shown (screenshots)
 	uint32_t frame_w_ = 0;
 	uint32_t frame_h_ = 0;
 	uint32_t back_w_ = 0;

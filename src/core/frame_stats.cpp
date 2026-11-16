@@ -109,6 +109,8 @@ void FrameStats::onDisplayed(uint32_t present_count, uint64_t display_ns, uint64
 void FrameStats::restartDisplay()
 {
 	display_ = Display();
+	adaptive_delay_sum_ms_ = 0.0; // the mean D covers the same presents as the display figures
+	adaptive_delay_count_ = 0;
 }
 
 void FrameStats::forgetLastDisplayed()
@@ -163,6 +165,69 @@ void FrameStats::restartRepeatFigures()
 	new_bins_ = {};
 }
 
+void FrameStats::onAdaptivePicture(bool repeat)
+{
+	++presented_;
+	if (repeat)
+		++adaptive_repeats_;
+	else
+		++adaptive_new_;
+}
+
+void FrameStats::onAdaptivePresent(uint64_t present_ns, uint64_t pickup_ns, bool made, bool new_picture, uint64_t delay_ns)
+{
+	adaptive_ = true;
+	push(present_ns, present_ns >= pickup_ns ? present_ns - pickup_ns : 0, true);
+	if (made)
+		++generated_;
+	if (new_picture) {
+		shown_[shown_next_] = present_ns;
+		shown_next_ = (shown_next_ + 1) % kWindow;
+		if (shown_count_ < kWindow)
+			++shown_count_;
+	}
+	adaptive_delay_sum_ms_ += (double)delay_ns / 1e6;
+	++adaptive_delay_count_;
+}
+
+void FrameStats::onGeneratorTime(double gpu_ms)
+{
+	generator_.add(gpu_ms);
+	++generator_timed_;
+}
+
+void FrameStats::restartGeneratorTime()
+{
+	generator_ = Samples{};
+	generator_timed_ = 0;
+}
+
+void FrameStats::setAdaptiveFigures(double real_fps, uint64_t delay_ns, bool generating, uint64_t hitches)
+{
+	adaptive_ = true;
+	adaptive_real_fps_ = real_fps;
+	adaptive_delay_ns_ = delay_ns;
+	adaptive_generating_ = generating;
+	adaptive_hitches_ = hitches;
+}
+
+void FrameStats::restartAdaptive()
+{
+	adaptive_ = false;
+	adaptive_real_fps_ = 0.0;
+	adaptive_delay_ns_ = 0;
+	adaptive_generating_ = false;
+	adaptive_hitches_ = 0;
+	adaptive_repeats_ = 0;
+	adaptive_new_ = 0;
+	adaptive_delay_sum_ms_ = 0.0;
+	adaptive_delay_count_ = 0;
+	shown_count_ = 0;
+	shown_next_ = 0;
+	generator_ = Samples{};
+	generator_timed_ = 0;
+}
+
 StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 {
 	StatsSnapshot s;
@@ -200,6 +265,33 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.repeat_compared = repeat_compared_;
 	s.repeat_bins = repeat_bins_;
 	s.new_bins = new_bins_;
+	s.adaptive = adaptive_;
+	s.adaptive_real_fps = adaptive_real_fps_;
+	s.adaptive_delay_ms = (double)adaptive_delay_ns_ / 1e6;
+	s.adaptive_delay_mean_ms = adaptive_delay_count_ ? adaptive_delay_sum_ms_ / (double)adaptive_delay_count_ : 0.0;
+	s.adaptive_generating = adaptive_generating_;
+	s.adaptive_hitches = adaptive_hitches_;
+	s.adaptive_repeats = adaptive_repeats_;
+	s.adaptive_new_frames = adaptive_new_;
+	s.generator_ms = generator_.mean();
+	s.generator_timed = generator_timed_;
+	{
+		// The rate shown: the presents of a new picture in the last second, measured as fps is.
+		std::size_t recent = 0;
+		uint64_t oldest = 0, newest = 0;
+		const std::size_t first = (shown_next_ + kWindow - shown_count_) % kWindow;
+		for (std::size_t i = 0; i < shown_count_; ++i) {
+			const uint64_t t = shown_[(first + i) % kWindow];
+			if (t <= now_ns && now_ns - t <= 1'000'000'000ull) {
+				if (!recent)
+					oldest = t;
+				newest = t;
+				++recent;
+			}
+		}
+		if (recent >= 3 && newest > oldest)
+			s.adaptive_shown_fps = (double)(recent - 1) * 1e9 / (double)(newest - oldest);
+	}
 	if (!count_)
 		return s;
 

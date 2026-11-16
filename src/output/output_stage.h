@@ -10,9 +10,11 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "core/adaptive.h"
 #include "core/crop.h"
 #include "core/frame_message.h"
 #include "core/frame_stats.h"
+#include "core/framegen.h"
 #include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
 #include "core/scaling.h"
@@ -54,17 +56,26 @@ public:
 	// flag and the failed filters are reported either way. From any thread; changing it starts the measured figures again.
 	void setScalingTiming(bool on);
 	// Checks (plan 8): the presenter compares each picture with the one before it (repeat detection) and stats() counts the
-	// figures (StatsSnapshot::repeat_*). From any thread; turning it on starts the counts again.
+	// figures (StatsSnapshot::repeat_*). From any thread; turning it on starts the counts again. Adaptive compares anyway.
 	void setRepeatFigures(bool on);
 	void rebuild(); // tears the presenter down and builds it again on the same window
 
-	// Frame generation (x2), asked for from any thread and applied by the output thread. Active only while
-	// the presenter's generator runs; the error is the reason it could not start or stopped (empty
-	// otherwise). With it active each new source frame is presented twice: the in-between frame, then
-	// the frame; the presenter's frame-latency wait before each present puts them one vertical blank apart.
+	// Frame generation, asked for from any thread and applied by the output thread. AmdX2: AMD's x2 as before plan 8, each
+	// new source frame presented twice, the in-between frame, then the frame (the presenter's frame-latency wait before each
+	// present puts them one vertical blank apart). Adaptive (plan 8): the program's own generator to target_fps (0: the
+	// monitor's refresh rate): the output presents once per monitor refresh and shows the game's timeline late by D
+	// (core/adaptive.h). Active only while the presenter's generator runs (Adaptive: its shaders compiled and its textures
+	// made); the error is the reason it could not start or stopped (empty otherwise). Called again with Adaptive while
+	// Adaptive is on, it changes only the target.
+	void setGeneration(GenerationKind kind, int target_fps);
+	// AMD's x2 on or off: setGeneration(on ? AmdX2 : Off, 0), as before plan 8.
 	void setFrameGeneration(bool on);
 	bool frameGenerationActive() const { return fg_on_; }
 	std::string frameGenerationError() const;
+	// The graphics-card time of the program's own generator (off by default), like setScalingTiming: while on, each made frame
+	// is timed and stats() has the time (StatsSnapshot::generator_ms, generator_timed); off, no timing query is used. From any
+	// thread; changing it starts the measured times again.
+	void setGeneratorTiming(bool on);
 	// Why repeat detection could not work while setRepeatFigures(true) asks for it (its shader or the copy of the previous
 	// picture could not be made); empty otherwise. The first such error is also logged, once.
 	std::string repeatError() const;
@@ -85,7 +96,8 @@ public:
 	// captureFrame (as drawn in the picture area: cropped, scaled, with the black around it); the raw picture is the
 	// frame the output draws from, as the capture source delivered it, at its full size, before the crop, the scaling
 	// and frame generation (8-bit B, G, R, A, the alpha opaque). Both are taken at the same present, so they show the
-	// same source frame.
+	// same source frame. With Adaptive the present is one that shows a real frame (the timeline gives the next real frame
+	// instead of a frame between while a request waits).
 	struct FrameCapture {
 		bool want_processed = false;
 		bool want_raw = false;
@@ -101,6 +113,43 @@ public:
 	// thread needs. False when nothing was asked for, the stage is not running, no such frame was presented in time, or a
 	// copy failed.
 	bool captureFrames(FrameCapture *capture, uint32_t timeout_ms);
+
+	// Checks (plan 8): what Adaptive did, recorded while setAdaptiveRecording is on (at most kAdaptiveRecords of each; later
+	// ones are not recorded). probe_row >= 0 also reads that row of each kept frame and of each present's picture (before
+	// the scaling) and records the test pattern's bar there (RisingEdge of the green channel at kBarLevel; -1 when not found
+	// or not read back yet). Turning it on clears the records.
+	static constexpr std::size_t kAdaptiveRecords = 4096;
+	struct AdaptiveFrameRecord {
+		uint64_t id = 0;
+		uint64_t capture_ns = 0;
+		double probe_x = -1.0;
+	};
+	struct AdaptivePresentRecord {
+		uint64_t present_ns = 0; // NowNs() after the present call
+		uint64_t frame_ns = 0;   // the frame time (TargetFrameTimes)
+		AdaptiveKind kind = AdaptiveKind::Nothing;
+		uint64_t a = 0;
+		uint64_t b = 0;
+		uint64_t a_capture_ns = 0;
+		uint64_t b_capture_ns = 0;
+		uint64_t moment_ns = 0;
+		double t = 0.0;
+		bool hitch = false;
+		bool new_picture = false; // the picture differs from the previous present's
+		bool generating = false;
+		double delay_ms = 0.0;    // D at this present
+		uint64_t tag = 0;         // the probe's tag; 0: no probe (the same picture again)
+		double probe_x = -1.0;
+	};
+	struct AdaptiveRecords {
+		std::vector<AdaptiveFrameRecord> frames;
+		std::vector<AdaptivePresentRecord> presents;
+		// The time each acquire() of a captured picture took while Adaptive ran, in ms: from the pop to the end of the copy
+		// out of the ring and of the comparison with the previous picture (its read-back wait included).
+		std::vector<double> acquire_ms;
+	};
+	void setAdaptiveRecording(bool on, int probe_row);
+	AdaptiveRecords adaptiveRecords() const;
 
 	// The most recent failure text of init, openRing, resize or present; empty when the last of
 	// these operations succeeded.
@@ -121,7 +170,8 @@ public:
 	// times are filled in as the presenter reports them, so the newest records may not have them yet.
 	// Only the checks read it, but it is recorded in normal use too: the advanced status bar turns display
 	// timing on (and restarts it every 2 seconds), so the ring (kPaceRecords records, about 1.1 MB) is
-	// allocated and written then, at the cost of one lock per present and per 2 ms poll.
+	// allocated and written then, at the cost of one lock per present and per 2 ms poll. (Adaptive's presents
+	// are not traced: they are not source frames.)
 	std::vector<PaceRecord> paceTrace() const;
 	const char *apiName() const { return presenter_->apiName(); }
 	IPresenter &presenter() { return *presenter_; } // direct calls only after stop()
@@ -148,6 +198,17 @@ private:
 	void traceLeftOut();                                          // the newest record: its in-between frame was left out
 	void traceDiscardNewest();                                    // the frame was not presented after all
 	void traceDisplayed(uint32_t present_count, uint64_t display_ns);
+	// Output thread, plan 8: the steps of the loop that run() calls in turn.
+	void applyGenerationRequest(bool needs_rebuild); // a new setGeneration: the presenter switched
+	void applyCheckSwitches(bool needs_rebuild);     // repeat figures, generator timing, row probe
+	void prepareChosenScaling();                     // compile ahead of the chosen filter (Task 2)
+	void updateGenerationState();                    // fg_on_, the error, Adaptive running or not
+	// Repeat figures; Adaptive's picture (acquire_ns: how long its acquire() took, for the records).
+	void afterAcquire(const FrameMessage &frame, uint64_t acquire_ns);
+	void adaptivePicture(const FrameMessage &frame, const BlockDiffFigures &figures, bool compared);
+	bool adaptivePresent(uint64_t woke_ns, bool display_timing); // false when the present failed
+	void takeScalingResults(const PresentParams &params, bool ok); // a present's scaling failures, filter and time
+	void takeRowProbes();
 
 	IFrameSource &source_;
 	std::unique_ptr<IPresenter> presenter_;
@@ -167,22 +228,48 @@ private:
 	std::atomic<bool> scaling_timing_{false};
 	std::atomic<bool> repeat_figures_{false};
 	bool repeat_figures_applied_ = false; // output thread: what the presenter was last told
-	std::atomic<bool> fg_wanted_{false};
+	std::atomic<int> fg_kind_{0};         // GenerationKind of the last setGeneration
+	std::atomic<int> adaptive_target_fps_{0};
 	std::atomic<bool> fg_on_{false};
-	std::atomic<uint32_t> fg_request_{0}; // counts setFrameGeneration calls
+	std::atomic<uint32_t> fg_request_{0}; // counts setGeneration calls
 	uint32_t fg_applied_request_ = 0;    // output thread: the last request passed to the presenter
+	GenerationKind applied_kind_ = GenerationKind::Off; // output thread: what the presenter was last switched to
 	std::string fg_error_seen_;  // output thread: the last presenter error passed on
 	std::string fg_error_;       // under error_mutex_
 	std::string repeat_error_seen_; // output thread: the last repeat detection error passed on
 	std::string repeat_error_;      // under error_mutex_
 	std::atomic<uint64_t> pending_size_{0}; // (width << 32) | height; 0 = none
 	std::atomic<bool> display_timing_{false};
+	// Adaptive (plan 8), output thread.
+	bool adaptive_wanted_ = false;  // asked for: the presenter builds its generator
+	bool adaptive_running_ = false; // the generator is ready: the output presents once per refresh
+	uint32_t adaptive_epoch_ = 0;   // IPresenter::adaptiveEpoch when the timeline last started
+	AdaptiveTimeline timeline_;
+	TargetFrameTimes frame_times_;
+	uint64_t last_refresh_ns_ = 0;  // the refresh time of the last present (adaptivePresent); 0: none since the start
+	AdaptiveShow show_;             // the last decision
+	bool have_show_ = false;
+	uint64_t adaptive_next_id_ = 1; // the next new frame's id
+	uint64_t present_serial_ = 0;   // the tag of the last decision's probe
+	uint32_t pictures_since_present_ = 0;
+	uint64_t last_pickup_ns_ = 0;   // the last acquired picture's pickup
+	// A frame-latency signal that Adaptive's wait took in the pass Adaptive stopped in, with no present after it: the next
+	// present of the other paths goes without its wait (the object keeps one signal per present; with one lost that wait
+	// would run into its time limit).
+	bool pace_signal_taken_ = false;
+	std::atomic<bool> generator_timing_{false};
+	bool generator_timing_applied_ = false;
+	std::atomic<int> probe_row_{-1};
+	int probe_row_applied_ = -1;
+	std::atomic<bool> adaptive_recording_{false};
+	mutable std::mutex records_mutex_;
+	AdaptiveRecords records_; // under records_mutex_
 	// Output thread: the presenter's count and the pickup time of the last real frames presented, to find
 	// the pickup time of a present when its display time arrives (some refreshes later).
 	struct PresentedFrame {
 		uint32_t present_count = 0; // 0: empty
 		uint64_t pickup_ns = 0;
-		uint64_t present_end_ns = 0; // NowNs() when its present call returned
+		uint64_t present_end_ns = 0; // NowNs() when its present call returned; 0 for Adaptive's (no display leg)
 		bool from_pair = false;      // it followed its own in-between frame (its present had a wait before it that blocked on that one)
 	};
 	std::array<PresentedFrame, 16> presented_frames_{};

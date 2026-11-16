@@ -39,6 +39,17 @@ struct AudioDevice {
 class FrameTap;
 class IFrameSource;
 
+// The test pattern's motion (plan 8's checks of Adaptive frame generation): the bar moves `step` pixels per game frame, and
+// each game frame is output as repeats[k % repeats.size()] identical pictures (all 1: every picture is new, as before plan
+// 8); after hitch_after pictures (0: never) the pattern outputs nothing for hitch_ms, once, then goes on with the next game
+// frame.
+struct TestPatternMotion {
+	uint32_t step = 8;
+	std::vector<uint32_t> repeats{1};
+	uint32_t hitch_after = 0;
+	uint32_t hitch_ms = 0;
+};
+
 // What Engine::setCanvasSize did.
 enum class CanvasChange {
 	Unchanged, // the canvas already had that size (and video works)
@@ -68,8 +79,10 @@ public:
 	// Replaces the current source (if any) with a new capture source.
 	void setCapture(const CaptureConfig &config);
 	// A synthetic source instead. With with_audio it also outputs silent audio (48 kHz stereo, zero
-	// samples), so the sound path (monitoring, device changes, mute) can be checked without a sound.
-	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio = false);
+	// samples), so the sound path (monitoring, device changes, mute) can be checked without a sound. `motion` (plan 8) makes
+	// the bar's step and repeated pictures; the default is the pattern of before plan 8.
+	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio = false,
+			    const TestPatternMotion &motion = TestPatternMotion{});
 	void clearCapture();
 	bool hasSource() const;
 	bool sourceSize(uint32_t *width, uint32_t *height) const; // false until frames arrive

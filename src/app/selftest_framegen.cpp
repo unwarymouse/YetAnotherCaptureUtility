@@ -15,6 +15,7 @@
 #include <vector>
 #include "app/selftest_common.h"
 #include "core/adaptive.h"
+#include "engine/engine.h"
 #include "core/clock.h"
 #include "output/frame_generator.h"
 #include "output/output_stage.h"
@@ -1693,6 +1694,152 @@ std::vector<uint8_t> Noisy(std::vector<uint8_t> picture)
 	return picture;
 }
 
+constexpr uint32_t kAdaptiveW = 1280;
+constexpr uint32_t kAdaptiveH = 720;
+constexpr uint32_t kGameStep = 24; // the bar's step per game frame
+constexpr int kProbeRow = 540;     // a row through the pattern's bar (it fills the lower half)
+
+// What the records of one scenario show.
+struct AdaptiveFigures {
+	uint64_t presents = 0;
+	uint64_t made = 0;
+	uint64_t real = 0;
+	uint64_t held = 0;    // presents of the same picture as the one before
+	uint64_t hitches = 0;
+	uint64_t checked = 0; // presents whose bar was compared with its place
+	double worst = 0.0;   // the largest distance from that place, pixels
+	uint64_t steps = 0;   // consecutive new pictures whose step was compared
+	double worst_step = 0.0;
+	double delay_before_hitch_ms = -1.0; // D at the last present before the first hitch
+	double delay_after_hitch_ms = -1.0;  // the largest D from the first hitch on
+	// What the output thread pays per captured picture: the time acquire() took (the copy out of the ring and the comparison
+	// with the previous picture, with its read-back wait).
+	std::size_t acquires = 0;
+	double acquire_median_ms = 0.0;
+	double acquire_max_ms = 0.0;
+};
+
+// The bar's place for a present: its real frames' bar positions (the kept frames' records, by capture time) mixed by the
+// present's t. Pairs across the bar's wrap at the right edge (a jump of more than two steps) are left out. expected_step > 0
+// also compares the step between two consecutive new pictures (with D unchanged between them, within 0.5 ms) with it.
+AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double expected_step)
+{
+	std::map<uint64_t, double> bar_at;
+	for (const OutputStage::AdaptiveFrameRecord &f : records.frames)
+		if (f.probe_x >= 0.0)
+			bar_at[f.capture_ns] = f.probe_x;
+	AdaptiveFigures a;
+	bool have_previous = false;
+	double previous_x = 0.0;
+	double previous_delay = 0.0;
+	bool hitch_seen = false;
+	for (const OutputStage::AdaptivePresentRecord &p : records.presents) {
+		++a.presents;
+		if (p.kind == AdaptiveKind::Between)
+			++a.made;
+		else if (p.kind == AdaptiveKind::Real)
+			++a.real;
+		if (!p.new_picture)
+			++a.held;
+		if (p.hitch) {
+			++a.hitches;
+			hitch_seen = true;
+		}
+		if (hitch_seen)
+			a.delay_after_hitch_ms = std::max(a.delay_after_hitch_ms, p.delay_ms);
+		else
+			a.delay_before_hitch_ms = p.delay_ms;
+		const auto xa = bar_at.find(p.a_capture_ns);
+		const auto xb = bar_at.find(p.b_capture_ns);
+		const bool known = p.kind != AdaptiveKind::Nothing && p.new_picture && p.probe_x >= 0.0 && xa != bar_at.end() &&
+				   xb != bar_at.end() && std::fabs(xb->second - xa->second) <= 2.0 * kGameStep;
+		if (known) {
+			const double expected = xa->second + (xb->second - xa->second) * p.t;
+			a.worst = std::max(a.worst, std::fabs(p.probe_x - expected));
+			++a.checked;
+			const double moved = p.probe_x - previous_x;
+			if (expected_step > 0.0 && have_previous && std::fabs(moved) <= 2.0 * kGameStep &&
+			    std::fabs(p.delay_ms - previous_delay) <= 0.5) {
+				a.worst_step = std::max(a.worst_step, std::fabs(moved - expected_step));
+				++a.steps;
+			}
+		}
+		have_previous = known;
+		previous_x = p.probe_x;
+		previous_delay = p.delay_ms;
+	}
+	std::vector<double> acquire = records.acquire_ms;
+	std::sort(acquire.begin(), acquire.end());
+	a.acquires = acquire.size();
+	if (!acquire.empty()) {
+		a.acquire_median_ms = acquire[acquire.size() / 2];
+		a.acquire_max_ms = acquire.back();
+	}
+	return a;
+}
+
+// The test pattern at 1280x720 and 60 fps with `motion`, the canvas at that size, 2.5 seconds to settle (the timeline needs
+// about half a second for the game's rate, D its first window of 2 seconds), then measure_ms with display timing and
+// Adaptive's records. False when the pattern did not report its size.
+bool RunScenario(OutputStage &stage, Engine &engine, const TestPatternMotion &motion, uint32_t measure_ms, StatsSnapshot *after,
+		 OutputStage::AdaptiveRecords *records)
+{
+	engine.setTestPattern(kAdaptiveW, kAdaptiveH, 60, false, motion);
+	uint32_t w = 0, h = 0;
+	for (int i = 0; i < 150 && !(engine.sourceSize(&w, &h) && w == kAdaptiveW && h == kAdaptiveH); ++i)
+		PumpFor(20);
+	engine.setCanvasSize(kAdaptiveW, kAdaptiveH);
+	PumpFor(2500);
+	stage.setDisplayTiming(true);
+	stage.setAdaptiveRecording(true, kProbeRow);
+	PumpFor(measure_ms);
+	*after = stage.stats();
+	*records = stage.adaptiveRecords();
+	stage.setAdaptiveRecording(false, -1);
+	stage.setDisplayTiming(false);
+	return w == kAdaptiveW && h == kAdaptiveH;
+}
+
+// The judged lines of one scenario: game_fps the game's rate; step the bar's expected step between two shown frames (0: not
+// judged); `sized` whether the pattern reported its size.
+void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigures &a, double monitor_hz, double game_fps,
+		   double step, bool sized)
+{
+	const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
+	char line[700];
+	std::snprintf(line, sizeof(line),
+		      "Adaptive, %s: real %.1f fps, shown %.1f fps, D %.1f ms (mean %.1f), generator %.3f ms (%llu timed); %llu "
+		      "presents: %llu made, %llu real, %llu held, %llu hitches; display: interval %.2f ms (one refresh %.2f ms), %llu "
+		      "missed of %llu; bar positions: %llu checked, the largest distance from its place %.2f pixel; steps: %llu "
+		      "compared, the largest difference from %.2f pixels %.2f",
+		      name, s.adaptive_real_fps, s.adaptive_shown_fps, s.adaptive_delay_ms, s.adaptive_delay_mean_ms, s.generator_ms,
+		      (unsigned long long)s.generator_timed, (unsigned long long)a.presents, (unsigned long long)a.made,
+		      (unsigned long long)a.real, (unsigned long long)a.held, (unsigned long long)a.hitches, s.display_interval_ms,
+		      refresh_ms, (unsigned long long)s.display_missed, (unsigned long long)s.displayed,
+		      (unsigned long long)a.checked, a.worst, (unsigned long long)a.steps, step, a.worst_step);
+	Line(line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: acquire() with the comparison (printed, not judged): %zu pictures, median "
+		      "%.3f ms, max %.3f ms", name, a.acquires, a.acquire_median_ms, a.acquire_max_ms);
+	Line(line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: the game's real rate reads %.0f fps (within 1)", name, game_fps);
+	Check(sized && std::fabs(s.adaptive_real_fps - game_fps) <= 1.0, line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: one frame is shown per monitor refresh (the mean interval on the screen "
+		      "within 0.5 ms of one refresh, at least 99 %% of the presents seen)", name);
+	Check(sized && refresh_ms > 0.0 && s.displayed >= 30 && std::fabs(s.display_interval_ms - refresh_ms) <= 0.5 &&
+		      s.display_missed * 100 <= s.displayed,
+	      line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: frames are made between the game's frames", name);
+	Check(sized && a.made > 0, line);
+	std::snprintf(line, sizeof(line), "Adaptive, %s: the bar is where its real frames and the moment shown put it, within 1 "
+		      "pixel", name);
+	Check(sized && a.checked >= 30 && a.worst <= 1.0, line);
+	if (step > 0.0) {
+		std::snprintf(line, sizeof(line), "Adaptive, %s: the bar moves an even %.0f pixels from one shown frame to the next, "
+			      "within 1 pixel", name, step);
+		Check(sized && a.steps >= 30 && a.worst_step <= 1.0, line);
+	}
+}
+
 } // namespace
 
 void CheckGeneratorBench()
@@ -1925,6 +2072,80 @@ void CheckRepeatBench(OutputStage &stage)
 		Check(times.size() >= 60, on ? "the cost of acquire() with the comparison on is measured over at least 60 pictures"
 					     : "the cost of acquire() with the comparison off is measured over at least 60 pictures");
 	}
+}
+
+void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
+{
+	Line("Adaptive frame generation on the output stage: the test pattern at 60 fps and 1280x720 carrying a slower game");
+	TestPatternMotion twenty;
+	twenty.step = kGameStep;
+	twenty.repeats = {3};
+	engine.setTestPattern(kAdaptiveW, kAdaptiveH, 60, false, twenty);
+	uint32_t w = 0, h = 0;
+	for (int i = 0; i < 150 && !(engine.sourceSize(&w, &h) && w == kAdaptiveW && h == kAdaptiveH); ++i)
+		PumpFor(20);
+	engine.setCanvasSize(kAdaptiveW, kAdaptiveH);
+	stage.setGeneratorTiming(true);
+	stage.setGeneration(GenerationKind::Adaptive, 0);
+	int ready_ms = -1;
+	for (int waited = 0; waited <= 10000; waited += 20) {
+		if (stage.frameGenerationActive()) {
+			ready_ms = waited;
+			break;
+		}
+		PumpFor(20);
+	}
+	const std::string error = stage.frameGenerationError();
+	char line[400];
+	std::snprintf(line, sizeof(line), "Adaptive was active %d ms after it was asked for (-1: not within 10 s)%s%s", ready_ms,
+		      error.empty() ? "" : "; error: ", error.c_str());
+	Line(line);
+	Check(ready_ms >= 0, "Adaptive frame generation starts (its shaders compiled ahead, its textures made) within 10 seconds");
+	if (ready_ms >= 0) {
+		const bool at_60 = std::fabs(monitor_hz - 60.0) <= 60.0 * 0.03;
+		if (!at_60)
+			Line("Adaptive: the monitor is not at 60 Hz, so the even steps are printed, not judged");
+		StatsSnapshot s;
+		OutputStage::AdaptiveRecords records;
+		// A 20 fps game: each picture three times. At 60 Hz the bar moves a third of its 24-pixel step per refresh.
+		bool sized = RunScenario(stage, engine, twenty, 3000, &s, &records);
+		AdaptiveFigures a = Analyse(records, at_60 ? kGameStep / 3.0 : 0.0);
+		JudgeScenario("a 20 fps game in the 60 fps pattern", s, a, monitor_hz, 20.0, at_60 ? kGameStep / 3.0 : 0.0, sized);
+		Check(sized && s.generator_timed > 0 && s.generator_ms <= 8.0,
+		      "with Adaptive the generator takes at most 8 ms of graphics-card time per made frame at 1280x720");
+		// A 30 fps game: each picture twice; half a step per refresh.
+		TestPatternMotion thirty = twenty;
+		thirty.repeats = {2};
+		sized = RunScenario(stage, engine, thirty, 2500, &s, &records);
+		a = Analyse(records, at_60 ? kGameStep / 2.0 : 0.0);
+		JudgeScenario("a 30 fps game in the 60 fps pattern", s, a, monitor_hz, 30.0, at_60 ? kGameStep / 2.0 : 0.0, sized);
+		// Uneven repeats: 2, 3, 2, 3 (24 new frames a second, 33 and 50 ms apart): the positions follow the capture times.
+		TestPatternMotion uneven = twenty;
+		uneven.repeats = {2, 3};
+		sized = RunScenario(stage, engine, uneven, 2500, &s, &records);
+		a = Analyse(records, 0.0);
+		JudgeScenario("uneven repeats (2, 3, 2, 3) in the 60 fps pattern", s, a, monitor_hz, 24.0, 0.0, sized);
+		// A hitch: after 3.5 seconds of the pattern (inside the measured window) nothing comes for 50 ms.
+		TestPatternMotion hitch = twenty;
+		hitch.hitch_after = 210;
+		hitch.hitch_ms = 50;
+		sized = RunScenario(stage, engine, hitch, 3000, &s, &records);
+		a = Analyse(records, 0.0);
+		std::snprintf(line, sizeof(line), "Adaptive, a hitch of 50 ms in a 20 fps game: %llu frame times with a hitch, %llu held "
+			      "presents, D %.1f ms before it and up to %.1f ms after it", (unsigned long long)a.hitches,
+			      (unsigned long long)a.held, a.delay_before_hitch_ms, a.delay_after_hitch_ms);
+		Line(line);
+		Check(sized && a.hitches >= 1 && a.held >= 1, "a hitch shows the last real picture again (held presents, a hitch counted)");
+		Check(sized && a.delay_before_hitch_ms >= 0.0 && a.delay_after_hitch_ms >= a.delay_before_hitch_ms + 30.0,
+		      "after a hitch D grows (by at least 30 ms for a hitch of 50 ms)");
+	}
+	stage.setGeneration(GenerationKind::Off, 0);
+	stage.setGeneratorTiming(false);
+	engine.setTestPattern(640, 360, 30);
+	for (int i = 0; i < 150 && !(engine.sourceSize(&w, &h) && w == 640 && h == 360); ++i)
+		PumpFor(20);
+	engine.setCanvasSize(640, 360);
+	PumpFor(700);
 }
 
 } // namespace yavcu

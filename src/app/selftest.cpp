@@ -875,6 +875,9 @@ int RunSelfTest(const std::string &report_path)
 		PumpFor(300);
 	}
 
+	// Adaptive frame generation on the output stage (selftest_framegen.cpp): the pattern at 60 fps with repeated pictures.
+	CheckAdaptiveOnStage(stage, engine, monitor_hz);
+
 	{
 		StopWatchdog watchdog;
 		stage.stop();

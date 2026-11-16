@@ -29,11 +29,18 @@ bool Fail(std::string *error, const char *what, HRESULT hr)
 void D3D11Presenter::releaseAll()
 {
 	stopGeneration(); // fg_wanted_ stays: openRing builds the generator again for the new device
+	stopAdaptive();   // adaptive_wanted_ stays: openRing builds it again for the new device
+	// Their device goes: both are released now, a running compile is waited for.
+	generator_.release();
+	generator_release_due_ = false;
 	detector_.release(); // repeat_wanted_ stays: init starts it again for the new device
+	detector_release_due_ = false;
 	previous_ = OwnTexture{};
 	have_previous_ = false;
 	repeat_compared_ = false;
 	previous_error_.clear();
+	for (Probe &p : probes_)
+		p = Probe{};
 	target_.Reset();
 	captured_.Reset();
 	captured_raw_.Reset();
@@ -134,7 +141,9 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	}
 
 	if (detectionWanted())
-		detector_.start(device_.Get(), context_.Get()); // compiled ahead for the new device
+		startDetector(); // compiled ahead for the new device
+	if (adaptive_wanted_)
+		startGenerator(); // compiled ahead; the textures come with the first ring
 	if (!createTarget())
 		return fail("Could not create the render target", E_FAIL);
 	return true;
@@ -198,6 +207,16 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 		previous_error_.clear();
 		if (detectionWanted())
 			ensurePrevious(&previous_error_); // without the copy nothing is compared; the next size tries again
+		adaptive_view_ = nullptr; // it pointed at textures of the old size
+		adaptive_raw_ = nullptr;
+		if (adaptive_wanted_) {
+			std::string text;
+			if (!buildAdaptive(&text)) {
+				adaptive_wanted_ = false;
+				adaptive_error_ = text;
+				stopAdaptive();
+			}
+		}
 		if (fg_wanted_) {
 			std::string text;
 			if (!buildGeneration(&text)) {
@@ -347,15 +366,62 @@ void D3D11Presenter::setRepeatDetection(bool on)
 	repeat_wanted_ = on;
 	previous_error_.clear();
 	if (!detectionWanted()) {
-		detector_.release();
+		releaseDetector();
 		previous_ = OwnTexture{};
 		have_previous_ = false;
 		repeat_compared_ = false;
 		return;
 	}
 	if (device_) {
-		detector_.start(device_.Get(), context_.Get());
+		startDetector();
 		ensurePrevious(&previous_error_); // without the copy nothing is compared
+	}
+}
+
+void D3D11Presenter::startGenerator()
+{
+	generator_release_due_ = false; // wanted again: a release that waited for its compile is off
+	generator_.start(device_.Get(), context_.Get()); // nothing new when started for this device already
+}
+
+void D3D11Presenter::startDetector()
+{
+	detector_release_due_ = false;
+	detector_.start(device_.Get(), context_.Get());
+}
+
+// Neither class tells a running compile apart from no start at all (both read as not built and no error), so in either state
+// the release waits until the shaders are built or have failed: a running compile is not waited for, and one that was never
+// started holds nothing.
+void D3D11Presenter::releaseGenerator()
+{
+	if (generator_.shadersReady() || !generator_.error().empty()) {
+		generator_.release(); // no compile runs: returns at once
+		generator_release_due_ = false;
+	} else {
+		generator_release_due_ = true;
+	}
+}
+
+void D3D11Presenter::releaseDetector()
+{
+	if (detector_.ready() || !detector_.error().empty()) {
+		detector_.release();
+		detector_release_due_ = false;
+	} else {
+		detector_release_due_ = true;
+	}
+}
+
+void D3D11Presenter::releaseFinishedCompiles()
+{
+	if (generator_release_due_ && (generator_.shadersReady() || !generator_.error().empty())) {
+		generator_.release();
+		generator_release_due_ = false;
+	}
+	if (detector_release_due_ && (detector_.ready() || !detector_.error().empty())) {
+		detector_.release();
+		detector_release_due_ = false;
 	}
 }
 
@@ -400,8 +466,202 @@ bool D3D11Presenter::ensurePrevious(std::string *error)
 	return true;
 }
 
+std::string D3D11Presenter::frameGenerationError() const
+{
+	if (!fg_error_.empty())
+		return fg_error_;
+	if (!adaptive_error_.empty())
+		return adaptive_error_;
+	if (adaptive_wanted_ && !generator_.error().empty())
+		return "The frame generator could not be built: " + generator_.error();
+	if (adaptive_wanted_ && !detector_.error().empty())
+		return "The repeat detection could not be built: " + detector_.error();
+	return std::string();
+}
+
+void D3D11Presenter::setAdaptive(bool on)
+{
+	adaptive_error_.clear();
+	if (!on) {
+		adaptive_wanted_ = false;
+		stopAdaptive();
+		return;
+	}
+	if (adaptive_wanted_)
+		return; // on already
+	adaptive_wanted_ = true;
+	std::string text;
+	if (!buildAdaptive(&text)) {
+		adaptive_error_ = text;
+		adaptive_wanted_ = false;
+		stopAdaptive();
+	}
+}
+
+bool D3D11Presenter::buildAdaptive(std::string *error)
+{
+	if (!device_)
+		return true; // built by init() and the first ring
+	startGenerator();
+	startDetector();
+	if (!frame_w_)
+		return true; // the textures come with the first ring, when the frame size is known
+	if (!generator_.resize(frame_w_, frame_h_, error) || !ensurePrevious(error))
+		return false;
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = frame_w_;
+	td.Height = frame_h_;
+	td.MipLevels = 1;
+	td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	for (OwnTexture &t : history_) {
+		t = OwnTexture{};
+		HRESULT hr = device_->CreateTexture2D(&td, nullptr, &t.texture);
+		if (SUCCEEDED(hr))
+			hr = device_->CreateShaderResourceView(t.texture.Get(), nullptr, &t.srv);
+		if (FAILED(hr))
+			return Fail(error, "Could not create a texture of the frame history", hr);
+	}
+	history_ids_ = {};
+	adaptive_view_ = nullptr;
+	adaptive_raw_ = nullptr;
+	++adaptive_epoch_;
+	return true;
+}
+
+void D3D11Presenter::stopAdaptive()
+{
+	releaseGenerator(); // once its compile has ended, when one runs
+	for (OwnTexture &t : history_)
+		t = OwnTexture{};
+	history_ids_ = {};
+	adaptive_view_ = nullptr;
+	adaptive_raw_ = nullptr;
+	if (!detectionWanted()) {
+		releaseDetector();
+		previous_ = OwnTexture{};
+		have_previous_ = false;
+		repeat_compared_ = false;
+		previous_error_.clear();
+	}
+}
+
+bool D3D11Presenter::adaptiveReady() const
+{
+	return adaptive_wanted_ && generator_.ready() && detector_.ready() && history_[0].texture && previous_.texture;
+}
+
+bool D3D11Presenter::keepNewFrame(uint64_t id)
+{
+	if (!adaptiveReady() || !have_frame_)
+		return false;
+	const size_t slot = (size_t)(id % kAdaptiveHistory);
+	context_->CopyResource(history_[slot].texture.Get(), frame_.Get());
+	history_ids_[slot] = id;
+	if (probe_row_ >= 0)
+		probeRow(history_[slot].texture.Get(), id | kProbeFrameTag);
+	return true;
+}
+
+bool D3D11Presenter::prepareAdaptive(const AdaptiveShow &show, uint64_t probe_tag)
+{
+	// The newest picture as it is, unless the decision names kept frames that are still in the history.
+	adaptive_view_ = frame_view_.Get();
+	adaptive_raw_ = frame_.Get();
+	bool ok = show.kind == AdaptiveKind::Nothing;
+	ID3D11Texture2D *shown = frame_.Get();
+	const size_t slot_a = (size_t)(show.a % kAdaptiveHistory);
+	const size_t slot_b = (size_t)(show.b % kAdaptiveHistory);
+	if (show.kind != AdaptiveKind::Nothing && adaptiveReady() && history_ids_[slot_a] == show.a && history_ids_[slot_b] == show.b) {
+		if (show.kind == AdaptiveKind::Real) {
+			adaptive_view_ = history_[slot_a].srv.Get();
+			adaptive_raw_ = history_[slot_a].texture.Get();
+			shown = adaptive_raw_;
+			ok = true;
+		} else {
+			// One pair of motion fields per pair: the pair's key is the same for every frame made between them.
+			const uint64_t pair_key = (show.a << 32) | (show.b & 0xffffffffull);
+			if (generator_.makeFrame(history_[slot_a].srv.Get(), history_[slot_b].srv.Get(), pair_key, (float)show.t)) {
+				adaptive_view_ = generator_.output();
+				adaptive_raw_ = nullptr;
+				shown = generator_.outputTexture();
+				ok = true;
+			}
+		}
+	}
+	if (probe_tag && probe_row_ >= 0)
+		probeRow(shown, probe_tag);
+	return ok;
+}
+
+void D3D11Presenter::setRowProbe(int row)
+{
+	probe_row_ = row;
+	if (row < 0)
+		for (Probe &p : probes_)
+			p.pending = false; // nobody reads them any more
+}
+
+void D3D11Presenter::probeRow(ID3D11Texture2D *source, uint64_t tag)
+{
+	if (probe_row_ < 0 || !source || (uint32_t)probe_row_ >= frame_h_)
+		return;
+	D3D11_TEXTURE2D_DESC desc;
+	source->GetDesc(&desc);
+	for (Probe &p : probes_) {
+		if (p.pending)
+			continue;
+		if (!p.staging || p.format != desc.Format || p.width != desc.Width) {
+			D3D11_TEXTURE2D_DESC sd = {};
+			sd.Width = desc.Width;
+			sd.Height = 1;
+			sd.MipLevels = 1;
+			sd.ArraySize = 1;
+			sd.Format = desc.Format;
+			sd.SampleDesc.Count = 1;
+			sd.Usage = D3D11_USAGE_STAGING;
+			sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			p.staging.Reset();
+			if (FAILED(device_->CreateTexture2D(&sd, nullptr, &p.staging)))
+				return;
+			p.format = desc.Format;
+			p.width = desc.Width;
+		}
+		const D3D11_BOX box = {0, (UINT)probe_row_, 0, desc.Width, (UINT)probe_row_ + 1, 1};
+		context_->CopySubresourceRegion(p.staging.Get(), 0, 0, 0, 0, source, 0, &box);
+		p.tag = tag;
+		p.pending = true;
+		return;
+	}
+	// Every probe still waits for its read-back: this row is not read.
+}
+
+bool D3D11Presenter::takeRowProbe(RowProbe *probe)
+{
+	for (Probe &p : probes_) {
+		if (!p.pending)
+			continue;
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		const HRESULT hr = context_->Map(p.staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+		if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
+			continue;
+		p.pending = false;
+		if (FAILED(hr))
+			continue;
+		probe->tag = p.tag;
+		probe->edge_x = RisingEdge(static_cast<const uint8_t *>(mapped.pData), p.width, 1, kBarLevel);
+		context_->Unmap(p.staging.Get(), 0);
+		return true;
+	}
+	return false;
+}
+
 bool D3D11Presenter::present(const PresentParams &params)
 {
+	releaseFinishedCompiles();
 	if (!swap_)
 		return false;
 	if (!target_ && !createTarget())
@@ -415,7 +675,9 @@ bool D3D11Presenter::present(const PresentParams &params)
 		const Size frame_size{(int)frame_w_, (int)frame_h_};
 		const Size back{(int)back_w_, (int)back_h_};
 		ScalingPlan plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, params.scaling);
-		ID3D11ShaderResourceView *view = params.generated && between_view_ ? between_view_.Get() : frame_view_.Get();
+		ID3D11ShaderResourceView *view = params.adaptive && adaptive_view_      ? adaptive_view_
+						 : params.generated && between_view_ ? between_view_.Get()
+										     : frame_view_.Get();
 		chain_.failForCheck(params.scaling_fail_for_check);
 		chain_.setTiming(params.scaling_timing);
 		std::string failure;
@@ -464,16 +726,18 @@ bool D3D11Presenter::present(const PresentParams &params)
 		}
 	}
 	captured_raw_.Reset();
-	if (params.capture_raw && have_frame_ && frame_) {
-		// The frame as the capture source delivered it: the copy this presenter draws from, before anything is drawn.
+	// The frame shown as the capture source delivered it: with Adaptive the kept frame the present shows (a screenshot is
+	// served only at a present of a real frame), otherwise (or when nothing was prepared) the copy this presenter draws from.
+	ID3D11Texture2D *raw_source = params.adaptive && adaptive_view_ ? adaptive_raw_ : frame_.Get();
+	if (params.capture_raw && have_frame_ && raw_source) {
 		D3D11_TEXTURE2D_DESC desc;
-		frame_->GetDesc(&desc);
+		raw_source->GetDesc(&desc);
 		desc.BindFlags = 0;
 		desc.MiscFlags = 0;
 		desc.Usage = D3D11_USAGE_STAGING;
 		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 		if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &captured_raw_)))
-			context_->CopyResource(captured_raw_.Get(), frame_.Get());
+			context_->CopyResource(captured_raw_.Get(), raw_source);
 	}
 	const bool tear = !params.vsync && tearing_;
 	const HRESULT hr = swap_->Present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);

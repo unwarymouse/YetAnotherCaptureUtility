@@ -16,6 +16,13 @@ struct DisplayedPresent {
 	uint64_t display_ns = 0;    // NowNs() clock: the vertical blank it was shown at
 };
 
+// A row read back for the checks (IPresenter::setRowProbe): the tag it was read for, and the test pattern's bar there.
+struct RowProbe {
+	uint64_t tag = 0;     // a kept frame's id with kProbeFrameTag set, or a present's tag (prepareAdaptive)
+	double edge_x = -1.0; // RisingEdge of the green channel at kBarLevel (core/adaptive.h); -1 when there is none
+};
+constexpr uint64_t kProbeFrameTag = 1ull << 63;
+
 struct PresentParams {
 	bool keep_aspect = true;
 	bool vsync = true;
@@ -37,6 +44,8 @@ struct PresentParams {
 	// Frame generation: draw the in-between frame of the last acquire() (see IPresenter::displayFrames)
 	// instead of the frame itself. Ignored when there is none.
 	bool generated = false;
+	// Adaptive (plan 8): draw the picture of the last prepareAdaptive() instead of the frame.
+	bool adaptive = false;
 };
 
 class IPresenter {
@@ -128,6 +137,45 @@ public:
 	// Why repeat detection cannot work (its shader or the copy of the previous picture could not be made); empty while it
 	// can, or is not asked for. Output thread.
 	virtual std::string repeatError() const { return std::string(); }
+	// Adaptive frame generation (plan 8), output thread. The presenter owns the program's own generator, the repeat detector
+	// and a history of kAdaptiveHistory textures. setAdaptive(true) asks for them: built when the frame size is known (their
+	// shaders compiled ahead); adaptiveReady() is true once all are ready; a failure is told by frameGenerationError().
+	// adaptiveEpoch() changes whenever the history is made again (a new size, a new device): the timeline must start again.
+	virtual void setAdaptive(bool on) { (void)on; }
+	virtual bool adaptiveReady() const { return false; }
+	virtual uint32_t adaptiveEpoch() const { return 0; }
+	// Keeps the picture of the last acquire() as the game's new frame `id` (slot id % kAdaptiveHistory). False when not ready.
+	virtual bool keepNewFrame(uint64_t id)
+	{
+		(void)id;
+		return false;
+	}
+	// Makes the picture the next present(adaptive) draws: a kept frame, the frame at t between two kept frames, or (Nothing)
+	// the last acquired picture. probe_tag != 0 reads the probe row of it (setRowProbe). False when it could not: the last
+	// acquired picture is drawn then.
+	virtual bool prepareAdaptive(const AdaptiveShow &show, uint64_t probe_tag)
+	{
+		(void)show;
+		(void)probe_tag;
+		return false;
+	}
+	// The generator's graphics-card time per made frame (FrameGenerator::setTiming, takeGpuTime).
+	virtual void setGeneratorTiming(bool on) { (void)on; }
+	virtual bool takeGeneratorTime(double *ms)
+	{
+		(void)ms;
+		return false;
+	}
+	// Checks: row `row` (-1: none) of each kept frame and of each prepared picture is read back without waiting; takeRowProbe
+	// gives the next one that came back.
+	virtual void setRowProbe(int row) { (void)row; }
+	virtual bool takeRowProbe(RowProbe *probe)
+	{
+		(void)probe;
+		return false;
+	}
+	// The waitable object the swap chain signals when it can take a frame (waitForPace waits on it); null without one.
+	virtual void *paceHandle() const { return nullptr; }
 	virtual const char *apiName() const = 0;
 };
 

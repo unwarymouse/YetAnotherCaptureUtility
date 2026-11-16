@@ -11,6 +11,8 @@ namespace {
 
 constexpr uint64_t kRebuildIntervalNs = 1'000'000'000ull; // at most one rebuild attempt a second
 constexpr uint64_t kSlowCallNs = 1'000'000'000ull; // a call that keeps the output thread this long is logged
+// Adaptive: how far one late wake moves the refresh times on (see OutputStage::adaptivePresent).
+constexpr uint64_t kRefreshSlewNs = 250'000;
 
 // Waits for handle at most timeout_ms (INFINITE: no limit) while delivering the messages other
 // threads send to this thread's windows: the output thread's DXGI calls (swap chain creation,
@@ -84,6 +86,9 @@ bool OutputStage::start(void *hwnd, std::string *error)
 	opened_generation_ = 0;
 	prepared_scaling_ = -1; // the new presenter compiles the chosen filter ahead
 	repeat_figures_applied_ = false; // and is told about the repeat figures again
+	adaptive_running_ = false; // starts again once the presenter's generator is ready
+	have_show_ = false;
+	pace_signal_taken_ = false; // the new swap chain's frame-latency object starts afresh
 	presented_frames_ = {}; // the new swap chain counts its presents from the start
 	{
 		std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -187,11 +192,47 @@ void OutputStage::rebuild()
 	SetEvent(static_cast<HANDLE>(wake_));
 }
 
-void OutputStage::setFrameGeneration(bool on)
+void OutputStage::setGeneration(GenerationKind kind, int target_fps)
 {
-	fg_wanted_ = on;
+	adaptive_target_fps_ = target_fps;
+	fg_kind_ = (int)kind;
 	++fg_request_;
 	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+void OutputStage::setFrameGeneration(bool on)
+{
+	setGeneration(on ? GenerationKind::AmdX2 : GenerationKind::Off, 0);
+}
+
+void OutputStage::setGeneratorTiming(bool on)
+{
+	if (generator_timing_.exchange(on) == on)
+		return;
+	{
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.restartGeneratorTime();
+	}
+	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+void OutputStage::setAdaptiveRecording(bool on, int probe_row)
+{
+	if (on) {
+		std::lock_guard<std::mutex> lock(records_mutex_);
+		records_.frames.clear();
+		records_.presents.clear();
+		records_.acquire_ms.clear();
+	}
+	probe_row_ = on ? probe_row : -1;
+	adaptive_recording_ = on;
+	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+OutputStage::AdaptiveRecords OutputStage::adaptiveRecords() const
+{
+	std::lock_guard<std::mutex> lock(records_mutex_);
+	return records_;
 }
 
 void OutputStage::setDisplayTiming(bool on)
@@ -522,7 +563,6 @@ void OutputStage::openCurrentRing()
 
 void OutputStage::run()
 {
-	HANDLE handles[2] = {static_cast<HANDLE>(source_.frameEvent()), static_cast<HANDLE>(wake_)};
 	bool needs_rebuild = false;
 	uint64_t next_rebuild_ns = 0;
 	bool wait_failure_logged = false;
@@ -536,8 +576,19 @@ void OutputStage::run()
 		// presenter knows only the newest, and one is shown per monitor refresh at most. The present loop below
 		// asks as well, after each wait and each present, because those can block for a refresh. A present
 		// whose time is still not seen is counted in display_missed.
+		// While Adaptive runs (plan 8) the thread presents once per monitor refresh: it also waits on the swap chain's
+		// frame-latency object and presents when that is signalled, and it takes each new frame as it comes, for the
+		// timeline (not to present it on its own). Without that object it presents at every wake-up (Present then waits for
+		// the refresh). Off and x2 wait as before. A signal taken in an earlier pass and not presented yet stands for the
+		// wait on the object (pace_signal_taken_).
 		const bool display_timing = display_timing_;
-		if (WaitForMultipleObjects(2, handles, FALSE, display_timing ? 2 : 100) == WAIT_FAILED) {
+		const bool adaptive = adaptive_running_;
+		HANDLE pace = adaptive ? static_cast<HANDLE>(presenter_->paceHandle()) : nullptr;
+		const bool wait_pace = pace && !pace_signal_taken_;
+		HANDLE handles[3] = {static_cast<HANDLE>(source_.frameEvent()), static_cast<HANDLE>(wake_), pace};
+		const DWORD timeout = adaptive ? (wait_pace ? 100 : 0) : (display_timing ? 2 : 100);
+		const DWORD waited = WaitForMultipleObjects(wait_pace ? 3 : 2, handles, FALSE, timeout);
+		if (waited == WAIT_FAILED) {
 			if (!wait_failure_logged && log_)
 				log_("The output thread could not wait for frames (Windows error " +
 				     std::to_string(GetLastError()) + ").");
@@ -546,6 +597,10 @@ void OutputStage::run()
 		}
 		if (!running_)
 			break;
+		const uint64_t woke_ns = NowNs();
+		if (wait_pace && waited == WAIT_OBJECT_0 + 2)
+			pace_signal_taken_ = true;
+		const bool refresh_due = adaptive && (!pace || pace_signal_taken_);
 		if (display_timing)
 			pollDisplayed(true);
 
@@ -574,6 +629,7 @@ void OutputStage::run()
 					opened_generation_ = 0; // the new device opens the ring again
 					prepared_scaling_ = -1; // the new device compiles the chosen filter again
 					presented_frames_ = {}; // and its swap chain counts its presents from the start
+					pace_signal_taken_ = false; // and its frame-latency object starts afresh
 					resetCatchUp();         // the lags of the old output say nothing about the new one
 					next_refresh_check_ns_ = 0; // the window may be on another monitor now
 					{
@@ -594,53 +650,10 @@ void OutputStage::run()
 					       std::to_string(height) + ".");
 			draw = true;
 		}
-		const uint32_t request = fg_request_;
-		if (request != fg_applied_request_ && !needs_rebuild) {
-			fg_applied_request_ = request;
-			fg_error_seen_.clear(); // a repeated identical error is passed on and logged again
-			resetCatchUp();        // frame generation is switched: start again
-			{
-				std::lock_guard<std::mutex> lock(error_mutex_);
-				fg_error_.clear();
-			}
-			std::string text;
-			presenter_->setFrameGeneration(fg_wanted_, &text); // the error is read below
-		}
-
-		// Compile ahead (plan 8): the chosen scaling filter's shaders are built on the chain's worker thread when the filter
-		// is chosen and after every build of the output, so that no present waits for a compiler.
-		if (!needs_rebuild) {
-			ScalingFilter chosen = ScalingFilter::Bilinear;
-			{
-				std::lock_guard<std::mutex> lock(scaling_mutex_);
-				chosen = scaling_.filter;
-			}
-			if ((int)chosen != prepared_scaling_) {
-				presenter_->prepareScaling(chosen);
-				prepared_scaling_ = (int)chosen;
-			}
-		}
-
-		// Repeat figures (checks, plan 8): the presenter compares the pictures while they are asked for.
-		const bool repeat_wanted = repeat_figures_;
-		if (repeat_wanted != repeat_figures_applied_ && !needs_rebuild) {
-			presenter_->setRepeatDetection(repeat_wanted);
-			repeat_figures_applied_ = repeat_wanted;
-			repeat_error_seen_.clear(); // a repeated identical error is passed on and logged again
-		}
-		{
-			// The reason repeat detection cannot work (the shader is built ahead, so this may come a moment later).
-			const std::string text = repeat_figures_applied_ ? presenter_->repeatError() : std::string();
-			if (text != repeat_error_seen_) {
-				repeat_error_seen_ = text;
-				{
-					std::lock_guard<std::mutex> lock(error_mutex_);
-					repeat_error_ = text;
-				}
-				if (!text.empty() && log_)
-					log_("Repeat detection: " + text);
-			}
-		}
+		applyGenerationRequest(needs_rebuild);
+		applyCheckSwitches(needs_rebuild);
+		if (!needs_rebuild)
+			prepareChosenScaling();
 
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
 		// frame is counted exactly once: presented, or dropped.
@@ -682,26 +695,21 @@ void OutputStage::run()
 			else
 				addDropped(1);
 		}
-		if (new_frame && repeat_figures_applied_) {
-			BlockDiffFigures figures;
-			if (presenter_->repeatFigures(&figures)) {
-				std::lock_guard<std::mutex> lock(stats_mutex_);
-				stats_.onRepeatFigures(figures);
-			}
-		}
 
-		fg_on_ = presenter_->frameGenerationOn();
-		{
-			const std::string text = presenter_->frameGenerationError();
-			if (text != fg_error_seen_) {
-				fg_error_seen_ = text;
-				{
-					std::lock_guard<std::mutex> lock(error_mutex_);
-					fg_error_ = text;
-				}
-				if (!text.empty() && log_)
-					log_("Frame generation: " + text);
+		updateGenerationState();
+		if (new_frame)
+			afterAcquire(newest, acquired_ns - popped_ns);
+		takeRowProbes();
+
+		if (adaptive_running_) {
+			// Adaptive: one present per monitor refresh, whatever came in meanwhile.
+			if (refresh_due && !needs_rebuild) {
+				pace_signal_taken_ = false;
+				if (!adaptivePresent(woke_ns, display_timing))
+					needs_rebuild = true;
 			}
+			updateRefreshPeriod(); // after the present: its cost counts as no frame's lag
+			continue;
 		}
 
 		if (!draw || needs_rebuild) {
@@ -745,9 +753,11 @@ void OutputStage::run()
 			// every completed present releases one signal and every wait consumes one. A present without a
 			// wait leaves a signal behind, and from then on every wait returns at once, so the two presents
 			// of a generated pair would be queued back to back. With VSync off the wait costs nothing, as it
-			// returns at once whenever the previous frame has been taken.
+			// returns at once whenever the previous frame has been taken. (A signal Adaptive took in the pass it
+			// stopped in, with no present after it, is this wait: waiting again would run into the time limit.)
 			const bool vsync = vsync_ || shown > 1;
-			const bool paced = presenter_->waitForPace(100);
+			const bool paced = pace_signal_taken_ || presenter_->waitForPace(100);
+			pace_signal_taken_ = false;
 			const uint64_t wait_end_ns = NowNs();
 			if (!paced) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -800,26 +810,7 @@ void OutputStage::run()
 			if (present_took_ns >= kSlowCallNs && log_)
 				log_("Presenting a frame took " + std::to_string(present_took_ns / 1'000'000ull) +
 				     " ms (the wait for the swap chain included).");
-			if (ok) {
-				// A filter that could not be built: logged, and counted for the window's one-time message box.
-				ScalingFilter failed_filter = ScalingFilter::Bilinear;
-				std::string failed_text;
-				while (presenter_->takeScalingFailure(&failed_filter, &failed_text)) {
-					if (log_)
-						log_("The scaling filter " + std::string(FilterInfo(failed_filter).name) +
-						     " could not be built; Bilinear is used instead. " + failed_text);
-					std::lock_guard<std::mutex> lock(stats_mutex_);
-					stats_.onScalingFailed(failed_filter);
-				}
-				ScalingFilter timed_filter = ScalingFilter::Bilinear;
-				double gpu_ms = 0.0;
-				const bool timed = params.scaling_timing && presenter_->takeScalingTime(&timed_filter, &gpu_ms);
-				std::lock_guard<std::mutex> lock(stats_mutex_);
-				stats_.onScalingUsed(presenter_->scalingFilterUsed(), presenter_->scalingFellBack());
-				// Not when the timing was switched off meanwhile: setScalingTiming(false) has forgotten the times already.
-				if (timed && scaling_timing_)
-					stats_.onScalingTime(timed_filter, gpu_ms);
-			}
+			takeScalingResults(params, ok);
 			// Recorded before the poll below: a frame shown in between is matched with its pickup time.
 			if (ok && new_frame && !generated && poll_display) {
 				const uint32_t count = presenter_->lastPresentCount();
@@ -872,6 +863,318 @@ void OutputStage::run()
 		updateRefreshPeriod(); // after the presents of a frame: its cost counts as no frame's lag
 	}
 	fg_on_ = false;
+}
+
+void OutputStage::applyGenerationRequest(bool needs_rebuild)
+{
+	const uint32_t request = fg_request_;
+	if (request == fg_applied_request_ || needs_rebuild)
+		return;
+	fg_applied_request_ = request;
+	const GenerationKind kind = (GenerationKind)fg_kind_.load();
+	if (kind == GenerationKind::Adaptive && applied_kind_ == GenerationKind::Adaptive)
+		return; // only the target changed: the next present uses it
+	applied_kind_ = kind;
+	fg_error_seen_.clear(); // a repeated identical error is passed on and logged again
+	resetCatchUp();        // frame generation is switched: start again
+	{
+		std::lock_guard<std::mutex> lock(error_mutex_);
+		fg_error_.clear();
+	}
+	if (kind != GenerationKind::Adaptive)
+		presenter_->setAdaptive(false);
+	std::string text;
+	presenter_->setFrameGeneration(kind == GenerationKind::AmdX2, &text); // the error is read in updateGenerationState
+	if (kind == GenerationKind::Adaptive)
+		presenter_->setAdaptive(true);
+	adaptive_wanted_ = kind == GenerationKind::Adaptive;
+	if (!adaptive_wanted_)
+		adaptive_running_ = false;
+}
+
+void OutputStage::applyCheckSwitches(bool needs_rebuild)
+{
+	if (!needs_rebuild) {
+		// Repeat figures (checks, plan 8): the presenter compares the pictures while they are asked for.
+		const bool repeat = repeat_figures_;
+		if (repeat != repeat_figures_applied_) {
+			presenter_->setRepeatDetection(repeat);
+			repeat_figures_applied_ = repeat;
+			repeat_error_seen_.clear(); // a repeated identical error is passed on and logged again
+		}
+		const bool timing = generator_timing_;
+		if (timing != generator_timing_applied_) {
+			presenter_->setGeneratorTiming(timing);
+			generator_timing_applied_ = timing;
+		}
+		const int row = probe_row_;
+		if (row != probe_row_applied_) {
+			presenter_->setRowProbe(row);
+			probe_row_applied_ = row;
+		}
+	}
+	// The reason repeat detection cannot work (the shader is built ahead, so this may come a moment later).
+	const std::string text = repeat_figures_applied_ ? presenter_->repeatError() : std::string();
+	if (text != repeat_error_seen_) {
+		repeat_error_seen_ = text;
+		{
+			std::lock_guard<std::mutex> lock(error_mutex_);
+			repeat_error_ = text;
+		}
+		if (!text.empty() && log_)
+			log_("Repeat detection: " + text);
+	}
+}
+
+void OutputStage::prepareChosenScaling()
+{
+	// Compile ahead (plan 8): the chosen scaling filter's shaders are built on the chain's worker thread when the filter is
+	// chosen and after every build of the output, so that no present waits for a compiler.
+	ScalingFilter chosen = ScalingFilter::Bilinear;
+	{
+		std::lock_guard<std::mutex> lock(scaling_mutex_);
+		chosen = scaling_.filter;
+	}
+	if ((int)chosen != prepared_scaling_) {
+		presenter_->prepareScaling(chosen);
+		prepared_scaling_ = (int)chosen;
+	}
+}
+
+void OutputStage::updateGenerationState()
+{
+	// Adaptive runs once the presenter's generator, repeat detector and history are ready. A new start, or a history made
+	// again (a new frame size, a new device), starts its timeline again.
+	const bool ready = adaptive_wanted_ && presenter_->adaptiveReady();
+	const uint32_t epoch = presenter_->adaptiveEpoch();
+	if (ready && (!adaptive_running_ || epoch != adaptive_epoch_)) {
+		timeline_.reset();
+		frame_times_.reset();
+		last_refresh_ns_ = 0;
+		have_show_ = false;
+		pictures_since_present_ = 0;
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.restartAdaptive();
+	}
+	adaptive_running_ = ready;
+	adaptive_epoch_ = epoch;
+	fg_on_ = presenter_->frameGenerationOn() || adaptive_running_;
+	const std::string text = presenter_->frameGenerationError();
+	if (text != fg_error_seen_) {
+		fg_error_seen_ = text;
+		{
+			std::lock_guard<std::mutex> lock(error_mutex_);
+			fg_error_ = text;
+		}
+		if (!text.empty() && log_)
+			log_("Frame generation: " + text);
+	}
+}
+
+void OutputStage::afterAcquire(const FrameMessage &frame, uint64_t acquire_ns)
+{
+	last_pickup_ns_ = frame.pickup_ns;
+	++pictures_since_present_;
+	BlockDiffFigures figures;
+	const bool compared = presenter_->repeatFigures(&figures);
+	if (compared && (repeat_figures_applied_ || adaptive_running_)) {
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.onRepeatFigures(figures);
+	}
+	if (!adaptive_running_)
+		return;
+	if (adaptive_recording_) {
+		std::lock_guard<std::mutex> lock(records_mutex_);
+		if (records_.acquire_ms.size() < kAdaptiveRecords)
+			records_.acquire_ms.push_back((double)acquire_ns / 1e6);
+	}
+	adaptivePicture(frame, figures, compared);
+}
+
+void OutputStage::adaptivePicture(const FrameMessage &frame, const BlockDiffFigures &figures, bool compared)
+{
+	const uint64_t arrival_ns = NowNs();
+	timeline_.onPicture(frame.capture_ts_ns, frame.pickup_ns, arrival_ns);
+	// A picture with nothing to compare with (the first) is a new frame.
+	const bool repeat = compared && IsRepeat(figures);
+	{
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.onAdaptivePicture(repeat);
+	}
+	if (repeat)
+		return; // set aside: the timeline shows the game's new frames only
+	const uint64_t id = adaptive_next_id_++;
+	if (!presenter_->keepNewFrame(id))
+		return;
+	timeline_.onNewFrame(id, frame.capture_ts_ns, arrival_ns);
+	if (adaptive_recording_) {
+		std::lock_guard<std::mutex> lock(records_mutex_);
+		if (records_.frames.size() < kAdaptiveRecords)
+			records_.frames.push_back(AdaptiveFrameRecord{id, frame.capture_ts_ns, -1.0});
+	}
+}
+
+bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
+{
+	const double hz = refresh_period_ns_ ? 1e9 / (double)refresh_period_ns_ : 0.0;
+	const double fps = EffectiveTargetFps(adaptive_target_fps_, hz);
+	// The time of the refresh this present is for. The frame-latency object is signalled at the refresh, but the thread can
+	// take the signal late when the pass before it was still at work: an acquire() whose comparison waited 2 to 7 ms for the
+	// graphics card's read-back was measured just before a refresh (2026-11-16, self-test), and with the wake time as the
+	// frame time the moment shown, and with it the motion, jumped by as much. So a wake later than the last refresh time plus
+	// one period, by less than a period, moves the refresh time on by that period plus at most kRefreshSlewNs (enough to
+	// follow a true period a little longer than the one known); a wake on time or early is the refresh time itself, as is a
+	// wake without a known period or after a refresh with no present.
+	uint64_t refresh_ns = woke_ns;
+	if (refresh_period_ns_ && last_refresh_ns_) {
+		const uint64_t expected = last_refresh_ns_ + refresh_period_ns_;
+		if (woke_ns > expected && woke_ns - expected < refresh_period_ns_)
+			refresh_ns = expected + std::min<uint64_t>(woke_ns - expected, kRefreshSlewNs);
+	}
+	last_refresh_ns_ = refresh_ns;
+	bool new_slot = false;
+	const uint64_t frame_ns = frame_times_.onRefresh(refresh_ns, fps, hz, &new_slot);
+	bool new_picture = false;
+	bool made = false;
+	uint64_t tag = 0;
+	if (new_slot || !have_show_) {
+		// A waiting screenshot asks for a real frame.
+		const AdaptiveShow show = timeline_.decide(frame_ns, (uint64_t)kGeneratorAllowanceNs, capture_requested_.load());
+		new_picture = !have_show_ || show.kind != show_.kind || show.a != show_.a || show.b != show_.b || show.t != show_.t ||
+			      (show.kind == AdaptiveKind::Nothing && pictures_since_present_ > 0);
+		show_ = show;
+		have_show_ = true;
+		tag = ++present_serial_;
+		const bool prepared = presenter_->prepareAdaptive(show_, adaptive_recording_ ? tag : 0);
+		made = prepared && show_.kind == AdaptiveKind::Between;
+	}
+	pictures_since_present_ = 0;
+	PresentParams params;
+	params.keep_aspect = keep_aspect_;
+	params.vsync = true; // frame generation always presents with VSync
+	{
+		std::lock_guard<std::mutex> lock(crop_mutex_);
+		params.crop = crop_;
+	}
+	{
+		std::lock_guard<std::mutex> lock(scaling_mutex_);
+		params.scaling = scaling_;
+	}
+	params.scaling_fail_for_check = scaling_fail_for_check_;
+	params.scaling_timing = scaling_timing_;
+	params.adaptive = true;
+	// A screenshot is served at a present that shows a real frame (never a made one).
+	const uint8_t capture_taken =
+		show_.kind != AdaptiveKind::Between && capture_requested_ ? capture_what_.load() : (uint8_t)0;
+	params.capture = (capture_taken & kCaptureProcessed) != 0;
+	params.capture_raw = (capture_taken & kCaptureRaw) != 0;
+	const uint64_t present_start_ns = NowNs();
+	const bool ok = presenter_->present(params);
+	const uint64_t present_took_ns = NowNs() - present_start_ns;
+	if (present_took_ns >= kSlowCallNs && log_)
+		log_("Presenting a frame took " + std::to_string(present_took_ns / 1'000'000ull) +
+		     " ms (the wait for the swap chain included).");
+	takeScalingResults(params, ok);
+	// The present's pickup time: when the moment it shows was picked up (the newest picture's own before the first new frame).
+	const uint64_t pickup_ns = show_.kind == AdaptiveKind::Nothing ? last_pickup_ns_ : timeline_.pickupOf(show_.moment_ns);
+	if (ok && display_timing) {
+		// Matched with its screen time later; no end time: the catch-up's display rule does not watch Adaptive.
+		const uint32_t count = presenter_->lastPresentCount();
+		if (count) {
+			presented_frames_[presented_frames_next_] = {count, pickup_ns, 0, false};
+			presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
+		}
+	}
+	if (display_timing)
+		pollDisplayed(true);
+	if (capture_taken)
+		finishCapture(ok, capture_taken);
+	double gpu_ms = 0.0;
+	const bool timed = ok && generator_timing_applied_ && presenter_->takeGeneratorTime(&gpu_ms);
+	const uint64_t now = NowNs();
+	{
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		if (ok)
+			stats_.onAdaptivePresent(now, pickup_ns, made, new_picture, (uint64_t)timeline_.delayNs());
+		// Not when the timing was switched off meanwhile: setGeneratorTiming(false) has forgotten the times already.
+		if (timed && generator_timing_)
+			stats_.onGeneratorTime(gpu_ms);
+		stats_.setAdaptiveFigures(timeline_.realFps(), (uint64_t)timeline_.delayNs(), timeline_.generating(),
+					  timeline_.hitches());
+	}
+	if (ok && adaptive_recording_) {
+		AdaptivePresentRecord r;
+		r.present_ns = now;
+		r.frame_ns = frame_ns;
+		r.kind = show_.kind;
+		r.a = show_.a;
+		r.b = show_.b;
+		r.a_capture_ns = show_.a_capture_ns;
+		r.b_capture_ns = show_.b_capture_ns;
+		r.moment_ns = show_.moment_ns;
+		r.t = show_.t;
+		r.hitch = new_slot && show_.hitch;
+		r.new_picture = new_picture;
+		r.generating = show_.generating;
+		r.delay_ms = (double)timeline_.delayNs() / 1e6;
+		r.tag = tag;
+		std::lock_guard<std::mutex> lock(records_mutex_);
+		if (records_.presents.size() < kAdaptiveRecords)
+			records_.presents.push_back(r);
+	}
+	if (ok && first_present_ns_ == 0)
+		first_present_ns_ = now;
+	// A failed present usually means the graphics device was reset or removed: rebuild.
+	noteResult(ok, "Could not present the picture (the graphics device may have been reset).");
+	if (ok)
+		logged_error_.clear();
+	return ok;
+}
+
+void OutputStage::takeScalingResults(const PresentParams &params, bool ok)
+{
+	if (!ok)
+		return;
+	// A filter that could not be built: logged, and counted for the window's one-time message box.
+	ScalingFilter failed_filter = ScalingFilter::Bilinear;
+	std::string failed_text;
+	while (presenter_->takeScalingFailure(&failed_filter, &failed_text)) {
+		if (log_)
+			log_("The scaling filter " + std::string(FilterInfo(failed_filter).name) +
+			     " could not be built; Bilinear is used instead. " + failed_text);
+		std::lock_guard<std::mutex> lock(stats_mutex_);
+		stats_.onScalingFailed(failed_filter);
+	}
+	ScalingFilter timed_filter = ScalingFilter::Bilinear;
+	double gpu_ms = 0.0;
+	const bool timed = params.scaling_timing && presenter_->takeScalingTime(&timed_filter, &gpu_ms);
+	std::lock_guard<std::mutex> lock(stats_mutex_);
+	stats_.onScalingUsed(presenter_->scalingFilterUsed(), presenter_->scalingFellBack());
+	// Not when the timing was switched off meanwhile: setScalingTiming(false) has forgotten the times already.
+	if (timed && scaling_timing_)
+		stats_.onScalingTime(timed_filter, gpu_ms);
+}
+
+void OutputStage::takeRowProbes()
+{
+	RowProbe probe;
+	while (presenter_->takeRowProbe(&probe)) {
+		std::lock_guard<std::mutex> lock(records_mutex_);
+		if (probe.tag & kProbeFrameTag) {
+			const uint64_t id = probe.tag & ~kProbeFrameTag;
+			for (auto it = records_.frames.rbegin(); it != records_.frames.rend(); ++it)
+				if (it->id == id) {
+					it->probe_x = probe.edge_x;
+					break;
+				}
+		} else {
+			for (auto it = records_.presents.rbegin(); it != records_.presents.rend(); ++it)
+				if (it->tag == probe.tag) {
+					it->probe_x = probe.edge_x;
+					break;
+				}
+		}
+	}
 }
 
 } // namespace yavcu

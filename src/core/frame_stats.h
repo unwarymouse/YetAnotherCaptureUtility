@@ -52,6 +52,24 @@ struct StatsSnapshot {
 	uint64_t repeat_compared = 0;
 	std::array<uint64_t, kRepeatBins> repeat_bins{};
 	std::array<uint64_t, kRepeatBins> new_bins{};
+	// Adaptive frame generation (plan 8): whether it ran since restartAdaptive(); the game's new frames per second and D as
+	// the output thread last passed them; whether frames are made now; the frame times at which a hitch was shown; the
+	// pictures set aside as repeats and the new frames since restartAdaptive(); the presents of a new picture per second (the
+	// rate shown, measured as fps is); the mean D over the presents since the display figures last started (restartDisplay)
+	// or restartAdaptive().
+	bool adaptive = false;
+	double adaptive_real_fps = 0.0;
+	double adaptive_shown_fps = 0.0;
+	double adaptive_delay_ms = 0.0;
+	double adaptive_delay_mean_ms = 0.0;
+	bool adaptive_generating = false;
+	uint64_t adaptive_hitches = 0;
+	uint64_t adaptive_repeats = 0;
+	uint64_t adaptive_new_frames = 0;
+	// The program's own generator's graphics-card time per made frame: the mean of the last 64 measured (0 before the first),
+	// while OutputStage::setGeneratorTiming is on.
+	double generator_ms = 0.0;
+	uint64_t generator_timed = 0;
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -93,6 +111,18 @@ public:
 	// the counts started again (OutputStage::setRepeatFigures).
 	void onRepeatFigures(const BlockDiffFigures &figures);
 	void restartRepeatFigures();
+	// Adaptive (plan 8). A captured picture taken into the timeline: counted in `presented` (the frame-count rules count it
+	// as a frame that reached the output) and as a repeat or a new frame.
+	void onAdaptivePicture(bool repeat);
+	// A present of Adaptive at present_ns, for the moment picked up at pickup_ns (AdaptiveTimeline::pickupOf): counted in the
+	// present window (fps, jitter, the delay mean), in `generated` when the generator made its picture, in the rate shown when
+	// its picture differs from the previous present's; delay_ns is D at that present.
+	void onAdaptivePresent(uint64_t present_ns, uint64_t pickup_ns, bool made, bool new_picture, uint64_t delay_ns);
+	void onGeneratorTime(double gpu_ms); // one made frame's graphics-card time
+	void restartGeneratorTime();         // the generator timing was switched: the measured times start again
+	// The timeline's figures as the output thread last saw them.
+	void setAdaptiveFigures(double real_fps, uint64_t delay_ns, bool generating, uint64_t hitches);
+	void restartAdaptive(); // Adaptive (re)started: its figures start again (`presented` and `generated` are running counts)
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
 private:
@@ -154,6 +184,20 @@ private:
 	uint64_t repeat_compared_ = 0;
 	std::array<uint64_t, kRepeatBins> repeat_bins_{};
 	std::array<uint64_t, kRepeatBins> new_bins_{};
+	bool adaptive_ = false;
+	double adaptive_real_fps_ = 0.0;
+	uint64_t adaptive_delay_ns_ = 0;
+	bool adaptive_generating_ = false;
+	uint64_t adaptive_hitches_ = 0;
+	uint64_t adaptive_repeats_ = 0;
+	uint64_t adaptive_new_ = 0;
+	double adaptive_delay_sum_ms_ = 0.0; // since restartDisplay() or restartAdaptive()
+	uint64_t adaptive_delay_count_ = 0;
+	std::array<uint64_t, kWindow> shown_{}; // the times of the presents of a new picture
+	std::size_t shown_count_ = 0;
+	std::size_t shown_next_ = 0;
+	Samples generator_;
+	uint64_t generator_timed_ = 0;
 };
 
 } // namespace yavcu

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "engine/test_pattern.h"
 #include <atomic>
+#include <cstdlib>
+#include <string>
 #include <thread>
 #include <vector>
 #include <obs.h>
@@ -19,6 +21,10 @@ struct TestPattern {
 	uint32_t height = 360;
 	uint32_t fps = 30;
 	bool audio = false; // only on the audio type: also output silent audio
+	uint32_t step = 8;                // pixels the bar moves per game frame
+	std::vector<uint32_t> repeats{1}; // pictures per game frame, in turn
+	uint32_t hitch_after = 0;         // pictures before the one hitch; 0: none
+	uint32_t hitch_ms = 0;
 };
 
 void Run(TestPattern *tp)
@@ -30,9 +36,12 @@ void Run(TestPattern *tp)
 	const uint64_t start = os_gettime_ns();
 	uint64_t next = start;
 	uint64_t samples_sent = 0;
-	uint32_t n = 0;
+	uint32_t n = 0;     // pictures output
+	uint32_t game = 0;  // the game frame being output
+	uint32_t shown = 0; // pictures of it output so far
+	bool hitched = false;
 	while (!tp->stop) {
-		const uint32_t bar = (n * 8) % tp->width;
+		const uint32_t bar = (uint32_t)(((uint64_t)game * tp->step) % tp->width);
 		for (uint32_t y = 0; y < tp->height; ++y) {
 			uint8_t *row = pixels.data() + (size_t)y * tp->width * 4;
 			for (uint32_t x = 0; x < tp->width; ++x) {
@@ -66,7 +75,20 @@ void Run(TestPattern *tp)
 			samples_sent = samples_due;
 		}
 		++n;
+		if (++shown >= tp->repeats[game % tp->repeats.size()]) {
+			++game;
+			shown = 0;
+		}
 		next += interval;
+		if (!hitched && tp->hitch_after && n == tp->hitch_after) {
+			// The one hitch: nothing for hitch_ms, then the next game frame.
+			hitched = true;
+			next += (uint64_t)tp->hitch_ms * 1'000'000ull;
+			if (shown) {
+				++game;
+				shown = 0;
+			}
+		}
 		os_sleepto_ns(next);
 	}
 }
@@ -87,6 +109,10 @@ void GetDefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "height", 360);
 	obs_data_set_default_int(settings, "fps", 30);
 	obs_data_set_default_bool(settings, "audio", false);
+	obs_data_set_default_int(settings, "step", 8);
+	obs_data_set_default_string(settings, "repeats", "1");
+	obs_data_set_default_int(settings, "hitch_after", 0);
+	obs_data_set_default_int(settings, "hitch_ms", 0);
 }
 
 TestPattern *CreatePattern(obs_data_t *settings, obs_source_t *source, bool audio_type)
@@ -103,6 +129,27 @@ TestPattern *CreatePattern(obs_data_t *settings, obs_source_t *source, bool audi
 		tp->height = 360;
 		tp->fps = 30;
 	}
+	tp->step = (uint32_t)obs_data_get_int(settings, "step");
+	if (!tp->step)
+		tp->step = 8;
+	tp->repeats.clear();
+	const char *repeats = obs_data_get_string(settings, "repeats");
+	const std::string text = repeats ? repeats : "";
+	std::size_t start = 0;
+	for (;;) {
+		const std::size_t comma = text.find(',', start);
+		const std::string part = text.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+		const unsigned long value = std::strtoul(part.c_str(), nullptr, 10);
+		if (value >= 1 && value <= 1000)
+			tp->repeats.push_back((uint32_t)value);
+		if (comma == std::string::npos)
+			break;
+		start = comma + 1;
+	}
+	if (tp->repeats.empty())
+		tp->repeats.push_back(1);
+	tp->hitch_after = (uint32_t)obs_data_get_int(settings, "hitch_after");
+	tp->hitch_ms = (uint32_t)obs_data_get_int(settings, "hitch_ms");
 	tp->thread = std::thread(Run, tp);
 	return tp;
 }
