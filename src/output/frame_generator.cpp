@@ -14,15 +14,19 @@ namespace yavcu {
 namespace {
 
 // The stats buffer: 32-bit counts at these byte offsets (the shaders use the same numbers).
-constexpr uint32_t kStatsPoor = 0;         // forward, the frame's size: the blocks that match badly, then all blocks (4)
+constexpr uint32_t kStatsPoor = 0;         // forward, the frame's size (counted by the check's answer, with the pair's
+					   // noise): the blocks that match badly, then all blocks (4)
 constexpr uint32_t kStatsBackPoor = 8;     // backward: the same (12)
 constexpr uint32_t kStatsCut = 16;         // forward, the smallest level (the scene-cut rule): the same (20)
 constexpr uint32_t kStatsBackCut = 24;     // backward, the smallest level: the same (28)
 constexpr uint32_t kStatsChecked = 32;     // forward: the blocks the backward field does not answer after the repair, then
 					   // those filled (36) and those repaired (40)
 constexpr uint32_t kStatsBackChecked = 44; // backward: the same (48, 52)
+constexpr uint32_t kStatsNoise = 56;       // the pair's noise cost (cs_noise_pick)
 constexpr uint32_t kStatsWords = 16;       // 64 bytes
 constexpr uint32_t kNoCount = 0xffffffffu; // a smoothing whose level is not counted (the shaders' kNoCount)
+constexpr uint32_t kNoiseBins = 128;       // the noise measurement's histogram (the shaders' kNoiseBins)
+static_assert(kStatsNoise + 4 <= kStatsWords * 4, "the stats hold the noise cost");
 
 // The warp ranks a covered or uncovered sample as (kSameMotion + 1) times its class (0 to 2) plus a distance of at most
 // kSameMotion, below its "none" mark of 1000.
@@ -65,7 +69,10 @@ struct FrameGenerator::Constants {
 	uint32_t occluded_neighbours;
 	float part_fraction;
 	float agree_well;
-	uint32_t padding[2]; // a constant buffer is a whole number of 16 byte rows
+	float agree_noise;
+	float noise_factor;
+	float exact_fraction;
+	uint32_t padding[3]; // a constant buffer is a whole number of 16 byte rows
 };
 
 void FrameGenerator::start(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -101,10 +108,10 @@ void FrameGenerator::buildShaders()
 		const char *entry;
 		ComPtr<ID3D11ComputeShader> *shader;
 	};
-	const Kernel kernels[] = {{"cs_luma", &luma_cs_},     {"cs_down", &down_cs_},   {"cs_search", &search_cs_},
-				  {"cs_refine", &refine_cs_}, {"cs_smooth", &smooth_cs_}, {"cs_repair", &repair_cs_},
-				  {"cs_answer", &answer_cs_}, {"cs_fill", &fill_cs_},   {"cs_splat", &splat_cs_},
-				  {"cs_warp", &warp_cs_}};
+	const Kernel kernels[] = {{"cs_luma", &luma_cs_}, {"cs_down", &down_cs_}, {"cs_search", &search_cs_},
+				  {"cs_refine", &refine_cs_}, {"cs_smooth", &smooth_cs_}, {"cs_noise_vote", &noise_vote_cs_},
+				  {"cs_noise_pick", &noise_pick_cs_}, {"cs_repair", &repair_cs_}, {"cs_answer", &answer_cs_},
+				  {"cs_fill", &fill_cs_}, {"cs_splat", &splat_cs_}, {"cs_warp", &warp_cs_}};
 	std::string text;
 	for (const Kernel &k : kernels) {
 		ComPtr<ID3DBlob> blob;
@@ -158,6 +165,14 @@ void FrameGenerator::buildShaders()
 	uav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
 	if (SUCCEEDED(hr))
 		hr = device_->CreateUnorderedAccessView(stats_.Get(), &uav, &stats_uav_);
+	D3D11_BUFFER_DESC nb = sb;
+	nb.ByteWidth = kNoiseBins * 4;
+	nb.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+	if (SUCCEEDED(hr))
+		hr = device_->CreateBuffer(&nb, nullptr, &noise_bins_);
+	uav.Buffer.NumElements = kNoiseBins;
+	if (SUCCEEDED(hr))
+		hr = device_->CreateUnorderedAccessView(noise_bins_.Get(), &uav, &noise_bins_uav_);
 	if (FAILED(hr)) {
 		Fail(&text, "Could not create the frame generator's buffers", hr);
 		error_ = text;
@@ -190,6 +205,10 @@ void FrameGenerator::release()
 	fill_cs_.Reset();
 	answer_cs_.Reset();
 	repair_cs_.Reset();
+	noise_pick_cs_.Reset();
+	noise_vote_cs_.Reset();
+	noise_bins_uav_.Reset();
+	noise_bins_.Reset();
 	stats_uav_.Reset();
 	stats_srv_.Reset();
 	stats_.Reset();
@@ -273,7 +292,7 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 
 FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 {
-	static_assert(sizeof(Constants) == 112, "the shaders' GenData is 112 bytes");
+	static_assert(sizeof(Constants) == 128, "the shaders' GenData is 128 bytes");
 	Constants c = {};
 	const size_t k = (size_t)level;
 	c.size[0] = sizes_[k].w;
@@ -304,6 +323,9 @@ FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 	c.occluded_neighbours = GeneratorSetting::kOccludedNeighbours;
 	c.part_fraction = GeneratorSetting::kPartFraction;
 	c.agree_well = GeneratorSetting::kAgreeWellLevels;
+	c.agree_noise = GeneratorSetting::kAgreeNoise;
+	c.noise_factor = GeneratorSetting::kNoiseFactor;
+	c.exact_fraction = GeneratorSetting::kExactFraction;
 	return c;
 }
 
@@ -357,11 +379,13 @@ bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderReso
 	const UINT zero[4] = {0, 0, 0, 0};
 	context_->ClearUnorderedAccessViewUint(stats_uav_.Get(), zero);
 	// The forward field (A's blocks, A to B) and the backward field (B's blocks, B to A), with the same kernels.
-	motionField(luma_a_, luma_b_, field_, field_smoothed_, kStatsPoor, kStatsCut);
-	motionField(luma_b_, luma_a_, field_back_, field_back_smoothed_, kStatsBackPoor, kStatsBackCut);
-	// The forward-backward check: the repair of the forward field against the backward one, then of the backward field
-	// against the repaired forward one (whose far vectors of still background are gone by then); the answer of each repaired
-	// field against the other; then the fill of each field's blocks with no true match (from its own checked field).
+	motionField(luma_a_, luma_b_, field_, field_smoothed_, kStatsCut);
+	motionField(luma_b_, luma_a_, field_back_, field_back_smoothed_, kStatsBackCut);
+	measureNoise();
+	// The forward-backward check (with the pair's noise): the repair of the forward field against the backward one, then of
+	// the backward field against the repaired forward one (whose far vectors of still background are gone by then); the
+	// answer of each repaired field against the other (which counts the frame-size blocks that match badly); then the fill of
+	// each field's blocks with no true match (from its own checked field).
 	const Texture &forward = field_smoothed_[0];
 	const Texture &backward = field_back_smoothed_[0];
 	checkField(repair_cs_.Get(), luma_a_[0], luma_b_[0], forward, backward, field_repaired_, kStatsChecked);
@@ -376,7 +400,7 @@ bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderReso
 }
 
 void FrameGenerator::motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed,
-				 uint32_t stats_offset, uint32_t cut_offset)
+				 uint32_t cut_offset)
 {
 	// The full search at the smallest level, smoothed.
 	const size_t top = GeneratorSetting::kLevels - 1;
@@ -387,12 +411,13 @@ void FrameGenerator::motionField(const Levels &from, const Levels &to, const Lev
 		bind.uav[1] = matched[top].uav.Get();
 		dispatch(search_cs_.Get(), levelConstants((int)top), bind, blocks_[top].w, blocks_[top].h);
 	}
-	// Each level is smoothed into `smoothed`: the frame-size level once (its blocks that match badly counted at
-	// stats_offset), the smaller levels kSmallLevelPasses times (through the scratch field, the last pass into `smoothed`; at
-	// the smallest level the last pass counts the scene-cut rule's figures at cut_offset).
+	// Each level is smoothed into `smoothed`: the frame-size level once (its blocks that match badly are counted later, by
+	// the check's answer, once the pair's noise is known), the smaller levels kSmallLevelPasses times (through the scratch
+	// field, the last pass into `smoothed`; at the smallest level the last pass counts the scene-cut rule's figures at
+	// cut_offset).
 	auto smooth = [&](size_t k) {
 		if (k == 0) {
-			smoothLevel(0, from[0], to[0], matched[0], smoothed[0], stats_offset);
+			smoothLevel(0, from[0], to[0], matched[0], smoothed[0], kNoCount);
 			return;
 		}
 		const Texture *source = &matched[k];
@@ -428,6 +453,22 @@ void FrameGenerator::smoothLevel(int level, const Texture &from, const Texture &
 	bind.uav[1] = smoothed.uav.Get();
 	bind.uav[3] = stats_uav_.Get();
 	dispatch(smooth_cs_.Get(), c, bind, blocks_[(size_t)level].w, blocks_[(size_t)level].h);
+}
+
+void FrameGenerator::measureNoise()
+{
+	// The histogram of the costs of the forward blocks the backward field answers (both smoothed), then its median.
+	const UINT zero[4] = {0, 0, 0, 0};
+	context_->ClearUnorderedAccessViewUint(noise_bins_uav_.Get(), zero);
+	Bind vote;
+	vote.srv[4] = field_smoothed_[0].srv.Get();
+	vote.srv[9] = field_back_smoothed_[0].srv.Get();
+	vote.uav[5] = noise_bins_uav_.Get();
+	dispatch(noise_vote_cs_.Get(), levelConstants(0), vote, blocks_[0].w, blocks_[0].h);
+	Bind pick;
+	pick.uav[3] = stats_uav_.Get();
+	pick.uav[5] = noise_bins_uav_.Get();
+	dispatch(noise_pick_cs_.Get(), levelConstants(0), pick, 1, 1);
 }
 
 void FrameGenerator::checkField(ID3D11ComputeShader *shader, const Texture &from_luma, const Texture &to_luma, const Texture &own,
@@ -557,6 +598,7 @@ bool FrameGenerator::readCheckFigures(CheckFigures *figures)
 		figures->filled[d] = words[base + 1];
 		figures->repaired[d] = words[base + 2];
 	}
+	figures->noise = words[kStatsNoise / 4];
 	return true;
 }
 
@@ -639,6 +681,7 @@ FrameGenerator::Timing *FrameGenerator::beginTiming()
 	t.serial = ++timing_serial_;
 	context_->Begin(t.disjoint.Get());
 	context_->End(t.begin.Get());
+	++timing_begun_;
 	return &t;
 }
 

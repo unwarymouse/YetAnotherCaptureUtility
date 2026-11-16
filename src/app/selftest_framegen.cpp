@@ -413,10 +413,10 @@ size_t DifferingPixels(const std::vector<uint8_t> &a, const std::vector<uint8_t>
 // The scene-cut rule's figures of the generator's last pair as text.
 std::string CutText(const FrameGenerator::CheckFigures &f)
 {
-	char text[320];
+	char text[360];
 	std::snprintf(text, sizeof(text), "the smallest level's blocks that match badly, forward %u of %u and backward %u of %u "
-		      "(%s); at the frame's size forward %u and backward %u", f.cut_poor[0], f.cut_blocks[0], f.cut_poor[1],
-		      f.cut_blocks[1], f.cut ? "a scene cut" : "not a scene cut", f.poor[0], f.poor[1]);
+		      "(%s); at the frame's size forward %u and backward %u (the pair's noise cost %u)", f.cut_poor[0], f.cut_blocks[0],
+		      f.cut_poor[1], f.cut_blocks[1], f.cut ? "a scene cut" : "not a scene cut", f.poor[0], f.poor[1], f.noise);
 	return text;
 }
 
@@ -641,14 +641,16 @@ RegionFigures Region(const std::vector<uint8_t> &out, const std::function<bool(d
 	return r;
 }
 
-// A box of kOccW x kOccH pixels at (x, y) in A moving (vx, vy) per pair over a background that moves (bg_vx, bg_vy) per pair
-// around it; `background(cx, cy, c, t)` is the background without the box at the pixel centre (cx, cy) at the moment t (0: A,
-// 1: B), from the known pictures (bilinear).
+// A box of w x h pixels (kOccW x kOccH unless said) at (x, y) in A moving (vx, vy) per pair over a background that moves
+// (bg_vx, bg_vy) per pair around it; `background(cx, cy, c, t)` is the background without the box at the pixel centre (cx, cy)
+// at the moment t (0: A, 1: B), from the known pictures (bilinear).
 struct BoxMotion {
 	double x, y;
 	double vx, vy;
 	double bg_vx, bg_vy;
 	std::function<double(double, double, int, double)> background;
+	int w = kOccW;
+	int h = kOccH;
 };
 
 // The three regions of a frame at t of a box scene, each shrunk by 2 pixels at its borders (a sub-pixel edge is blended):
@@ -663,8 +665,8 @@ struct BoxFigures {
 BoxFigures MeasureBox(const std::vector<uint8_t> &out, const std::vector<uint8_t> &a, const std::vector<uint8_t> &b,
 		      const BoxMotion &m, double t)
 {
-	auto inside = [](double cx, double cy, double x0, double y0, double margin) {
-		return cx >= x0 + margin && cx <= x0 + kOccW - margin && cy >= y0 + margin && cy <= y0 + kOccH - margin;
+	auto inside = [&](double cx, double cy, double x0, double y0, double margin) {
+		return cx >= x0 + margin && cx <= x0 + m.w - margin && cy >= y0 + margin && cy <= y0 + m.h - margin;
 	};
 	const double tx = m.x + m.vx * t, ty = m.y + m.vy * t;
 	const double ux = m.x + m.bg_vx * t, uy = m.y + m.bg_vy * t;
@@ -774,21 +776,51 @@ void PrintNoMatchBlocks(FrameGenerator &gen, const char *scene, const std::funct
 			      others.c_str());
 		text += part;
 	}
-	char whole[400];
+	char whole[480];
 	std::snprintf(whole, sizeof(whole), "; in the whole frame the other field does not answer %u forward and %u backward blocks "
-		      "after the repair (%u and %u repaired), of which %u and %u are filled", figures.unanswered[0],
-		      figures.unanswered[1], figures.repaired[0], figures.repaired[1], figures.filled[0], figures.filled[1]);
+		      "after the repair, or answers them only by chance (%u and %u repaired), of which %u and %u are filled; %u and %u "
+		      "blocks match badly; the pair's noise cost %u", figures.unanswered[0], figures.unanswered[1], figures.repaired[0],
+		      figures.repaired[1], figures.filled[0], figures.filled[1], figures.poor[0], figures.poor[1], figures.noise);
 	Line(text + whole);
 }
 
+// A copy with independent grain on every channel of every pixel: up to `levels` levels up or down, a fixed pseudo-random
+// pattern from `seed`.
+std::vector<uint8_t> WithGrain(std::vector<uint8_t> picture, int levels, uint32_t seed)
+{
+	for (uint32_t y = 0; y < kH; ++y)
+		for (uint32_t x = 0; x < kW; ++x)
+			for (uint32_t c = 0; c < 3; ++c) {
+				uint8_t &v = picture[((size_t)y * kW + x) * 4 + c];
+				const int offset = (int)(Hash((int)x, (int)y, seed + c) % (uint32_t)(2 * levels + 1)) - levels;
+				v = (uint8_t)std::min(255, std::max(0, (int)v + offset));
+			}
+	return picture;
+}
+
+// The grain of the grain scenes: up to 4 levels up or down in every channel.
+constexpr int kGrainLevels = 4;
+
+// A box scene's frames: the pictures a and b as they are, or each with grain of its own (kGrainLevels, a fixed pattern from
+// `seed` in A and another from seed + 10 in B).
+bool UploadPair(GenBench &bench, const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, uint32_t seed, BenchFrame *fa,
+		BenchFrame *fb)
+{
+	if (seed == 0)
+		return bench.upload(a, fa) && bench.upload(b, fb);
+	return bench.upload(WithGrain(a, kGrainLevels, seed), fa) && bench.upload(WithGrain(b, kGrainLevels, seed + 10), fb);
+}
+
 void CheckBoxScene(GenBench &bench, const char *scene, const char *box_name, const std::vector<uint8_t> &a,
-		   const std::vector<uint8_t> &b, const BenchFrame &fa, const BenchFrame &fb, uint64_t pair_key, const BoxMotion &m);
+		   const std::vector<uint8_t> &b, const BenchFrame &fa, const BenchFrame &fb, uint64_t pair_key, const BoxMotion &m,
+		   double limit);
 void PrintBoxNoMatch(FrameGenerator &gen, const char *scene, const BoxMotion &m);
 
 // A box moving over a still patterned background, at t = 1/3, 1/2 and 3/4 (the box 8.33, 12.5 and 18.75 pixels on across, not
 // whole pixels): inside the box, the strip it has left (background in A's box, visible at t) and the strip it is moving to
 // cover (background in B's box, visible at t), both against the still background (CheckBoxScene). Then the blocks with no
-// true match.
+// true match. Then the same with independent grain in A and in B, against the pictures without grain (a mean of at most 3
+// levels a region: the grain itself averages about 2).
 void CheckOcclusion(GenBench &bench)
 {
 	const std::vector<uint8_t> background = PanFrame(PatternCanvas(kCanvasW, kCanvasH, 1, 40.0, 175.0), 0, 0);
@@ -802,21 +834,25 @@ void CheckOcclusion(GenBench &bench)
 				b[((size_t)(kOccY + kOccVy + y) * kW + (size_t)(kOccX + kOccVx + x)) * 4 + (size_t)c] =
 					c < 3 ? (uint8_t)std::min((int)v + kOccBrighter, 255) : v;
 			}
-	BenchFrame fa, fb;
-	const bool uploaded = bench.upload(a, &fa) && bench.upload(b, &fb);
-	Check(uploaded, "the occlusion scene's pictures are made");
-	if (!uploaded)
-		return;
 	const BoxMotion motion = {kOccX, kOccY, kOccVx, kOccVy, 0.0, 0.0, [&](double cx, double cy, int c, double) {
 					  return (double)background[((size_t)cy * kW + (size_t)cx) * 4 + (size_t)c];
 				  }};
-	CheckBoxScene(bench, "the occlusion scene", "the moving box", a, b, fa, fb, 8, motion);
+	for (const uint32_t grain : {0u, 801u}) {
+		BenchFrame fa, fb;
+		const bool uploaded = UploadPair(bench, a, b, grain, &fa, &fb);
+		Check(uploaded, grain ? "the occlusion scene's pictures with grain are made" : "the occlusion scene's pictures are made");
+		if (!uploaded)
+			return;
+		CheckBoxScene(bench, grain ? "the occlusion scene with grain" : "the occlusion scene", "the moving box", a, b, fa, fb,
+			      grain ? 20 : 8, motion, grain ? 3.0 : 2.0);
+	}
 }
 
-// A box scene's frames at t = 1/3, 1/2 and 3/4 (MeasureBox; a and b: the pictures of fa and fb), each region judged at a mean
-// of at most 2 levels; then its blocks with no true match (PrintBoxNoMatch).
+// A box scene's frames at t = 1/3, 1/2 and 3/4 (MeasureBox; a and b: the pictures of fa and fb without grain), each region
+// judged at a mean of at most `limit` levels; then its blocks with no true match (PrintBoxNoMatch).
 void CheckBoxScene(GenBench &bench, const char *scene, const char *box_name, const std::vector<uint8_t> &a,
-		   const std::vector<uint8_t> &b, const BenchFrame &fa, const BenchFrame &fb, uint64_t pair_key, const BoxMotion &m)
+		   const std::vector<uint8_t> &b, const BenchFrame &fa, const BenchFrame &fb, uint64_t pair_key, const BoxMotion &m,
+		   double limit)
 {
 	FrameGenerator &gen = bench.generator();
 	std::vector<uint8_t> out;
@@ -834,15 +870,15 @@ void CheckBoxScene(GenBench &bench, const char *scene, const char *box_name, con
 			      f.inside.mean, f.inside.largest, f.inside.pixels, f.uncovered.mean, f.uncovered.largest, f.uncovered.pixels,
 			      f.covered.mean, f.covered.largest, f.covered.pixels);
 		Line(line);
-		std::snprintf(what, sizeof(what), "%s: inside %s at t = %.3f the picture is A's and B's box mixed by t (mean at most 2 of "
-			      "255 from the processor's own mix)", scene, box_name, t);
-		Check(made && f.inside.pixels > 0 && f.inside.mean <= 2.0, what);
-		std::snprintf(what, sizeof(what), "%s: the strip %s has left shows the background in place at t = %.3f (mean at most 2)",
-			      scene, box_name, t);
-		Check(made && f.uncovered.pixels > 0 && f.uncovered.mean <= 2.0, what);
-		std::snprintf(what, sizeof(what), "%s: the strip %s is covering shows the background in place at t = %.3f (mean at most 2)",
-			      scene, box_name, t);
-		Check(made && f.covered.pixels > 0 && f.covered.mean <= 2.0, what);
+		std::snprintf(what, sizeof(what), "%s: inside %s at t = %.3f the picture is A's and B's box mixed by t (mean at most %.0f "
+			      "of 255 from the processor's own mix)", scene, box_name, t, limit);
+		Check(made && f.inside.pixels > 0 && f.inside.mean <= limit, what);
+		std::snprintf(what, sizeof(what), "%s: the strip %s has left shows the background in place at t = %.3f (mean at most %.0f)",
+			      scene, box_name, t, limit);
+		Check(made && f.uncovered.pixels > 0 && f.uncovered.mean <= limit, what);
+		std::snprintf(what, sizeof(what), "%s: the strip %s is covering shows the background in place at t = %.3f (mean at most "
+			      "%.0f)", scene, box_name, t, limit);
+		Check(made && f.covered.pixels > 0 && f.covered.mean <= limit, what);
 	}
 	PrintBoxNoMatch(gen, scene, m);
 }
@@ -852,14 +888,15 @@ void CheckBoxScene(GenBench &bench, const char *scene, const char *box_name, con
 // background A's box covered) and not touching B's box.
 void PrintBoxNoMatch(FrameGenerator &gen, const char *scene, const BoxMotion &m)
 {
-	auto inside_rect = [](int bx, int by, int x0, int y0) {
-		return bx * 8 >= x0 && bx * 8 + 8 <= x0 + kOccW && by * 8 >= y0 && by * 8 + 8 <= y0 + kOccH;
+	auto inside_rect = [&](int bx, int by, int x0, int y0) {
+		return bx * 8 >= x0 && bx * 8 + 8 <= x0 + m.w && by * 8 >= y0 && by * 8 + 8 <= y0 + m.h;
 	};
-	auto touches_rect = [](int bx, int by, int x0, int y0) {
-		return bx * 8 < x0 + kOccW && bx * 8 + 8 > x0 && by * 8 < y0 + kOccH && by * 8 + 8 > y0;
+	auto touches_rect = [&](int bx, int by, int x0, int y0) {
+		return bx * 8 < x0 + m.w && bx * 8 + 8 > x0 && by * 8 < y0 + m.h && by * 8 + 8 > y0;
 	};
+	// The background's motion in whole pixels (a motion that is not whole: the nearest whole vector).
 	const int ax = (int)m.x, ay = (int)m.y, bx0 = (int)(m.x + m.vx), by0 = (int)(m.y + m.vy);
-	const int gx = (int)m.bg_vx, gy = (int)m.bg_vy;
+	const int gx = (int)std::lround(m.bg_vx), gy = (int)std::lround(m.bg_vy);
 	PrintNoMatchBlocks(gen, scene,
 			   [&](int bx, int by) { return inside_rect(bx, by, bx0 - gx, by0 - gy) && !touches_rect(bx, by, ax, ay); },
 			   [&](int bx, int by) { return inside_rect(bx, by, ax + gx, ay + gy) && !touches_rect(bx, by, bx0, by0); }, gx, gy);
@@ -867,36 +904,94 @@ void PrintBoxNoMatch(FrameGenerator &gen, const char *scene, const BoxMotion &m)
 
 // An object over a moving background: the pan's background moves (kMovingBgX, kMovingBgY) per pair and the occlusion scene's
 // box moves (25, 10) from (800, 480) over it (CheckBoxScene; the background at t is the pan's canvas moved by t of its motion,
-// bilinear).
+// bilinear). Then the same with independent grain in A and in B (against the pictures without grain, a mean of at most 3 a
+// region), and with the background moving (kSubPixelBgX, kSubPixelBgY), not whole pixels (B's background bilinear), so that
+// its vectors are split between neighbouring whole ones while the box's are not. Then, printed and not judged, a box of
+// kLargeBoxW x kLargeBoxH pixels: more than half the fill window across (GeneratorSetting::kFillWindow positions
+// kFillStride blocks apart, 264 pixels), so that a block beside it can see more of the box than of the background.
 constexpr int kMovingBgX = -16;
 constexpr int kMovingBgY = 8;
+constexpr double kSubPixelBgX = -16.5;
+constexpr double kSubPixelBgY = 8.5;
+constexpr int kLargeBoxW = 320;
+constexpr int kLargeBoxH = 240;
+
+std::string RegionText(const RegionFigures &r);
+
+// The pictures of an object over a background moving (bg_x, bg_y) per pair: A the pan's picture, B its canvas moved by that
+// (bilinear for a motion that is not whole), with a patterned box of w x h pixels at (kOccX, kOccY) in A and moved (kOccVx,
+// kOccVy) in B. Returns the scene's motion.
+BoxMotion MovingBackgroundScene(const Scenes &s, double bg_x, double bg_y, int w, int h, std::vector<uint8_t> *a,
+				std::vector<uint8_t> *b)
+{
+	const std::vector<uint8_t> box = PatternCanvas((uint32_t)w, (uint32_t)h, 55, 30.0, 200.0);
+	*a = PanFrame(s.pan_canvas, 0, 0);
+	*b = ShiftedFrame(s.pan_canvas, kCanvasW, kCanvasH, 32.0, 16.0, bg_x, bg_y);
+	PutPattern(a, box, w, h, kOccX, kOccY);
+	PutPattern(b, box, w, h, kOccX + kOccVx, kOccY + kOccVy);
+	const std::vector<uint8_t> *canvas = &s.pan_canvas;
+	return BoxMotion{kOccX, kOccY, kOccVx, kOccVy, bg_x, bg_y,
+			 [canvas, bg_x, bg_y](double cx, double cy, int c, double t) {
+				 return SamplePicture(*canvas, kCanvasW, kCanvasH, cx + 32.0 - bg_x * t, cy + 16.0 - bg_y * t, c);
+			 },
+			 w, h};
+}
 
 void CheckMovingBackground(GenBench &bench, const Scenes &s)
 {
-	const std::vector<uint8_t> box = PatternCanvas((uint32_t)kOccW, (uint32_t)kOccH, 55, 30.0, 200.0);
-	std::vector<uint8_t> a = PanFrame(s.pan_canvas, 0, 0), b = PanFrame(s.pan_canvas, kMovingBgX, kMovingBgY);
-	PutPattern(&a, box, kOccW, kOccH, kOccX, kOccY);
-	PutPattern(&b, box, kOccW, kOccH, kOccX + kOccVx, kOccY + kOccVy);
+	struct Variant {
+		const char *scene;
+		const char *made;
+		double bg_x, bg_y;
+		uint32_t grain;
+		uint64_t key;
+		double limit;
+	};
+	const Variant variants[3] = {
+		{"the object over a moving background", "the moving background scene's pictures are made", kMovingBgX, kMovingBgY, 0,
+		 12, 2.0},
+		{"the object over a moving background with grain", "the moving background scene's pictures with grain are made",
+		 kMovingBgX, kMovingBgY, 811, 21, 3.0},
+		{"the object over a background moving (-16.5, 8.5)", "the sub-pixel moving background scene's pictures are made",
+		 kSubPixelBgX, kSubPixelBgY, 0, 22, 2.0}};
+	for (const Variant &v : variants) {
+		std::vector<uint8_t> a, b;
+		const BoxMotion motion = MovingBackgroundScene(s, v.bg_x, v.bg_y, kOccW, kOccH, &a, &b);
+		BenchFrame fa, fb;
+		const bool uploaded = UploadPair(bench, a, b, v.grain, &fa, &fb);
+		Check(uploaded, v.made);
+		if (!uploaded)
+			return;
+		CheckBoxScene(bench, v.scene, "the box", a, b, fa, fb, v.key, motion, v.limit);
+	}
+	// The large box, at t = 1/2.
+	FrameGenerator &gen = bench.generator();
+	std::vector<uint8_t> a, b, out;
+	const BoxMotion large = MovingBackgroundScene(s, kMovingBgX, kMovingBgY, kLargeBoxW, kLargeBoxH, &a, &b);
 	BenchFrame fa, fb;
-	const bool uploaded = bench.upload(a, &fa) && bench.upload(b, &fb);
-	Check(uploaded, "the moving background scene's pictures are made");
-	if (!uploaded)
-		return;
-	const BoxMotion motion = {kOccX, kOccY, kOccVx, kOccVy, kMovingBgX, kMovingBgY, [&](double cx, double cy, int c, double t) {
-					  return SamplePicture(s.pan_canvas, kCanvasW, kCanvasH, cx + 32.0 - kMovingBgX * t,
-							       cy + 16.0 - kMovingBgY * t, c);
-				  }};
-	CheckBoxScene(bench, "the object over a moving background", "the box", a, b, fa, fb, 12, motion);
+	const bool made = UploadPair(bench, a, b, 0, &fa, &fb) && gen.makeFrame(fa.srv.Get(), fb.srv.Get(), 23, 0.5f) &&
+			  ReadOutput(bench, &out);
+	BoxFigures f;
+	if (made)
+		f = MeasureBox(out, a, b, large, 0.5);
+	const std::string text = "generator bench, a box of " + std::to_string(kLargeBoxW) + " by " + std::to_string(kLargeBoxH) +
+				 " pixels over the moving background at t = 0.500 (printed, not judged: more than half the fill window "
+				 "across): inside the box " + RegionText(f.inside) + "; the strip it has left " + RegionText(f.uncovered) +
+				 "; the strip it is covering " + RegionText(f.covered);
+	Line(made ? text : "generator bench, the box of 320 by 240 pixels: the frame could not be made");
+	if (made)
+		PrintBoxNoMatch(gen, "the 320 by 240 box over the moving background", large);
 }
 
 // Parallax: two bands of their own patterns, the upper 55 % of the frame moving (kUpperVx, 0) per pair and the lower 45 %
-// (kLowerVx, 0), and the occlusion scene's box moving (25, 10) across the upper band from (800, 200). Frames 0, 1 and 2 make two
-// consecutive pairs of the same motion. Each band's canvas is the frame's size plus 64 pixels on each side across.
+// (kLowerVx, 0), and the occlusion scene's box moving (25, 10) across the lower band from (800, 760), (37, 10) against the
+// band, so that the strips it leaves and covers are wide at every t. Frames 0, 1 and 2 make two consecutive pairs of the same
+// motion. Each band's canvas is the frame's size plus 64 pixels on each side across.
 constexpr int kBandRow = 594; // the first row of the lower band
 constexpr int kUpperVx = 24;
 constexpr int kLowerVx = -12;
 constexpr int kParallaxBoxX = 800;
-constexpr int kParallaxBoxY = 200;
+constexpr int kParallaxBoxY = 760;
 constexpr uint32_t kBandCanvasW = kW + 128;
 
 struct Parallax {
@@ -940,7 +1035,7 @@ ParallaxFigures MeasureParallax(const Parallax &p, const std::vector<uint8_t> &o
 	ParallaxFigures f;
 	f.upper = Region(out, [&](double cx, double cy) { return band(cx, cy, true); }, reference);
 	f.lower = Region(out, [&](double cx, double cy) { return band(cx, cy, false); }, reference);
-	const BoxMotion motion = {(double)(kParallaxBoxX + kOccVx * k), (double)(kParallaxBoxY + kOccVy * k), kOccVx, kOccVy, kUpperVx, 0.0,
+	const BoxMotion motion = {(double)(kParallaxBoxX + kOccVx * k), (double)(kParallaxBoxY + kOccVy * k), kOccVx, kOccVy, kLowerVx, 0.0,
 				  [&](double cx, double cy, int c, double when) { return p.background(cx, cy, c, k + when); }};
 	f.box = MeasureBox(out, a, b, motion, t);
 	return f;
@@ -993,23 +1088,17 @@ void CheckParallax(GenBench &bench)
 			half[0] = f;
 		std::snprintf(line, sizeof(line), "generator bench, the parallax scene, the first pair at t = %.3f: %s", t, ParallaxText(f).c_str());
 		Line(line);
-		// The box moves (1, 10) against the upper band: at t = 1/3 the strip it has left, and at t = 3/4 the strip it is
-		// covering, are thinner (10 t or 10 (1 - t) pixels) than the 4 pixels their borders lose, so they have no pixel to
-		// judge.
 		const RegionFigures *regions[5] = {&f.upper, &f.lower, &f.box.inside, &f.box.uncovered, &f.box.covered};
-		const bool strip[5] = {false, false, false, true, true};
 		const char *names[5] = {"the upper band moves as a whole", "the lower band moves as a whole",
 					"inside the box the picture is A's and B's box mixed by t",
 					"the strip the box has left shows the band in place", "the strip the box is covering shows the band in place"};
 		for (int r = 0; r < 5; ++r) {
-			if (made && strip[r] && regions[r]->pixels == 0)
-				continue;
 			std::snprintf(what, sizeof(what), "the parallax scene: %s at t = %.3f (mean at most 2)", names[r], t);
 			Check(made && regions[r]->pixels > 0 && regions[r]->mean <= 2.0, what);
 		}
 	}
 	PrintBoxNoMatch(gen, "the parallax scene's first pair",
-			BoxMotion{kParallaxBoxX, kParallaxBoxY, kOccVx, kOccVy, kUpperVx, 0.0, nullptr});
+			BoxMotion{kParallaxBoxX, kParallaxBoxY, kOccVx, kOccVy, kLowerVx, 0.0, nullptr});
 	const bool made = gen.makeFrame(textures[1].srv.Get(), textures[2].srv.Get(), 14, 0.5f) && ReadOutput(bench, &out);
 	if (made)
 		half[1] = MeasureParallax(p, out, frames[1], frames[2], 1, 0.5);
@@ -1082,26 +1171,11 @@ void CheckFade(GenBench &bench, const Scenes &s)
 	}
 }
 
-// A copy with independent grain on every channel of every pixel: up to `levels` levels up or down, a fixed pseudo-random
-// pattern from `seed`.
-std::vector<uint8_t> WithGrain(std::vector<uint8_t> picture, int levels, uint32_t seed)
-{
-	for (uint32_t y = 0; y < kH; ++y)
-		for (uint32_t x = 0; x < kW; ++x)
-			for (uint32_t c = 0; c < 3; ++c) {
-				uint8_t &v = picture[((size_t)y * kW + x) * 4 + c];
-				const int offset = (int)(Hash((int)x, (int)y, seed + c) % (uint32_t)(2 * levels + 1)) - levels;
-				v = (uint8_t)std::min(255, std::max(0, (int)v + offset));
-			}
-	return picture;
-}
-
 // The scene-cut rule on real content. Grain: the pan's picture, nothing moving, with independent grain of up to 4 levels in A
 // and in B: not a cut, at least 9 of 10 blocks (0, 0), and the frame at t = 1/2 within a mean of 3 of the mean of A and B. Dark
-// grain: the same over a dark low-contrast picture (levels 16 to 40): not a cut. Flat to textured: A all black, B the pan's
-// picture: a cut, every frame at t is A as it is.
-constexpr int kGrainLevels = 4;
-
+// grain: the same over a dark low-contrast picture (levels 16 to 40): not a cut (its blocks that match badly printed). Flat to
+// textured: A all black, B the pan's picture: a cut, every frame at t is A as it is; and the mirror, textured to flat (A the
+// pan's picture, B all black): a cut too.
 void CheckCuts(GenBench &bench, const Scenes &s)
 {
 	FrameGenerator &gen = bench.generator();
@@ -1148,26 +1222,33 @@ void CheckCuts(GenBench &bench, const Scenes &s)
 			Check(made && frame.mean <= 3.0, "with grain the frame at t = 0.5 is the mean of A and B within a mean of 3 levels");
 		}
 	}
-	// Flat to textured.
+	// Flat to textured, then textured to flat.
 	std::vector<uint8_t> black((size_t)kW * kH * 4, 0);
 	for (size_t i = 3; i < black.size(); i += 4)
 		black[i] = 255;
-	BenchFrame fa, fb;
-	FrameGenerator::CheckFigures figures;
-	const bool read = bench.upload(black, &fa) && bench.upload(pan, &fb) && gen.computeMotion(fa.srv.Get(), fb.srv.Get(), 17) &&
-			  gen.readCheckFigures(&figures);
-	size_t differing = 0;
-	bool made = read;
-	for (const double t : {1.0 / 3.0, 0.5, 0.75}) {
-		const bool frame = made && gen.makeFrame(fa.srv.Get(), fb.srv.Get(), 17, (float)t) && ReadOutput(bench, &out);
-		made = frame;
-		differing += frame ? DifferingPixels(out, black) : 0;
+	for (int mirror = 0; mirror < 2; ++mirror) {
+		const std::vector<uint8_t> &a = mirror ? pan : black;
+		const std::vector<uint8_t> &b = mirror ? black : pan;
+		const uint64_t key = mirror ? 24 : 17;
+		BenchFrame fa, fb;
+		FrameGenerator::CheckFigures figures;
+		const bool read = bench.upload(a, &fa) && bench.upload(b, &fb) && gen.computeMotion(fa.srv.Get(), fb.srv.Get(), key) &&
+				  gen.readCheckFigures(&figures);
+		size_t differing = 0;
+		bool made = read;
+		for (const double t : {1.0 / 3.0, 0.5, 0.75}) {
+			const bool frame = made && gen.makeFrame(fa.srv.Get(), fb.srv.Get(), key, (float)t) && ReadOutput(bench, &out);
+			made = frame;
+			differing += frame ? DifferingPixels(out, a) : 0;
+		}
+		std::snprintf(line, sizeof(line), "generator bench, %s: %s; the frames at t = 1/3, 1/2 and 3/4 differ from A in %zu pixels",
+			      mirror ? "textured to flat (A the pan's picture, B all black)" : "flat to textured (A all black, B the pan's picture)",
+			      CutText(figures).c_str(), differing);
+		Line(line);
+		Check(read && made && figures.cut && differing == 0,
+		      mirror ? "a cut from a textured picture to a flat black one is a scene cut: every frame at t is A as it is"
+			     : "a cut from a flat black picture to a textured one is a scene cut: every frame at t is A as it is");
 	}
-	std::snprintf(line, sizeof(line), "generator bench, flat to textured (A all black, B the pan's picture): %s; the frames at t = "
-		      "1/3, 1/2 and 3/4 differ from A in %zu pixels", CutText(figures).c_str(), differing);
-	Line(line);
-	Check(read && made && figures.cut && differing == 0,
-	      "a cut from a flat black picture to a textured one is a scene cut: every frame at t is A as it is");
 }
 
 // Sub-pixel motion: the pan's picture moving (12.5, 6.5) per pair (B the canvas moved by that, bilinear). At least 9 of 10
@@ -1333,17 +1414,19 @@ void MeasurePanMargins(GenBench &bench, const Scenes &s)
 }
 
 // The timing Task 6's figure uses: with setTiming on, a few frames give a graphics-card time above 0 and below 8 ms. Then,
-// every time taken, frames made with the timing off give no time, not even once it is on again (the queries are begun only
-// while it is on, and nothing measured before a switch is returned after it). Then the cost of one more frame from fields that
+// every time taken, frames made with the timing off begin no timestamp query (the generator's count of queries begun does not
+// grow) and give no time, not even once it is on again (nothing measured before a switch is returned after it). Then the cost of one more frame from fields that
 // are already made (what each extra Adaptive frame costs).
 void CheckFrameTiming(GenBench &bench, const Scenes &s)
 {
 	FrameGenerator &gen = bench.generator();
-	char line[480];
+	char line[640];
+	const uint64_t begun_before = gen.timingQueriesBegun();
 	gen.setTiming(true);
 	bool made = true;
 	for (int i = 0; i < 6; ++i)
 		made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 7, 0.5f) && made;
+	const uint64_t begun_on = gen.timingQueriesBegun();
 	bench.context()->Flush();
 	double ms = -1.0;
 	bool taken = false;
@@ -1360,8 +1443,10 @@ void CheckFrameTiming(GenBench &bench, const Scenes &s)
 		Sleep(1);
 	}
 	gen.setTiming(false);
+	const uint64_t begun_off_before = gen.timingQueriesBegun();
 	for (int i = 0; i < 3; ++i)
 		made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 7, 0.5f) && made;
+	const uint64_t begun_off = gen.timingQueriesBegun() - begun_off_before;
 	bench.context()->Flush();
 	Sleep(20);
 	double after = -1.0;
@@ -1370,11 +1455,15 @@ void CheckFrameTiming(GenBench &bench, const Scenes &s)
 	Sleep(20);
 	const bool taken_back_on = gen.takeGpuTime(&after);
 	gen.setTiming(false);
-	std::snprintf(line, sizeof(line), "generator bench, the generator's own timing: on, %s %.3f ms after six frames; three frames "
-		      "with the timing off: %s while off, %s once it is on again", taken ? "a time of" : "no time came back,", ms,
-		      taken_off ? "a time was returned" : "no time", taken_back_on ? "a time was returned" : "no time");
+	std::snprintf(line, sizeof(line), "generator bench, the generator's own timing: on, %s %.3f ms after six frames (%llu timestamp "
+		      "queries begun for them); three frames with the timing off: %llu queries begun, %s while off, %s once it is on "
+		      "again", taken ? "a time of" : "no time came back,", ms, (unsigned long long)(begun_on - begun_before),
+		      (unsigned long long)begun_off, taken_off ? "a time was returned" : "no time",
+		      taken_back_on ? "a time was returned" : "no time");
 	Line(line);
 	Check(made && taken && ms > 0.0 && ms < 8.0, "with its timing on, the generator gives a graphics-card time above 0 and below 8 ms");
+	Check(made && begun_on > begun_before && begun_off == 0,
+	      "with its timing on the generator begins timestamp queries, and with it off (after it was on) it begins none");
 	Check(made && !taken_off && !taken_back_on,
 	      "frames made with the generator's timing off give no time, while it is off nor once it is on again");
 	// One frame from reused fields (key 7 is made): the fields are not computed, so this is the warp and the two splats at t.
@@ -1640,30 +1729,38 @@ void CheckGeneratorBench()
 	CheckFrameTiming(bench, scenes);
 	CompareWithAmd(bench, scenes);
 	CheckOddHeight(bench, scenes);
-	char setting[2000];
+	char setting[3200];
 	std::snprintf(setting, sizeof(setting),
 		      "generator bench, the fixed setting (printed): blocks of %d by %d pixels, %d levels, a full search of %d pixels each way "
 		      "at the smallest level (motion up to %d pixels per pair at the frame's size); two fields per pair, A to B and B to "
 		      "A, from the same kernels; a match's cost its mean-removed sum (each block's own mean taken off) plus %.0f per pixel "
 		      "away from the predicted vector; a block matching badly when that sum is above %u, or above %u and above %.2f of the "
-		      "block's own variation; a scene cut when more than %u tenths of the smallest level's blocks match badly in the "
-		      "forward field and in the backward field; every level smoothed before the next refines it (the smaller levels %d "
-		      "times), a block keeping its own vector unless the 3 by 3 median's mean-removed sum is within %u of its own; two "
-		      "vectors the same motion within %d pixels (across plus down); a block whose vector the other field does not move "
-		      "back first takes the best of its neighbours' vectors and zero that the other field does move back and that it "
-		      "matches well or (outside an occluded area) within %u of its own; a block left with no true match (it matches "
+		      "block's own variation (at the frame's size %.1f times the pair's noise cost, the median sum of the forward blocks "
+		      "the backward field answers, in place of %u when that is more); a scene cut when more than %u tenths of the "
+		      "smallest level's blocks match badly in the forward field and in the backward field; every level smoothed before "
+		      "the next refines it (the smaller levels %d times), a block keeping its own vector unless the 3 by 3 median's "
+		      "mean-removed sum is within %u of its own; two vectors the same motion within %d pixels (across plus down); a block "
+		      "whose vector the other field does not move back first takes the best of its neighbours' vectors and zero that the "
+		      "other field does move back and that it matches well or (outside an occluded area) within %u of its own, a block "
+		      "the other field moves back with a sum above the bad floor one that matches well and is at least that much better, "
+		      "and either one that matches at least two of its 4 by 4 quarters exactly (within %.2f of the quarter's variation) "
+		      "and more of them than its own vector; a block left with no true match (it matches "
 		      "badly, or at least %d of its 8 neighbours are not answered either, or it is answered but matches badly, borders an "
-		      "unanswered block and matches in none of its 4 by 4 quarters within %.2f of the quarter's variation) takes the most "
-		      "common consistent vector of a square of %d by %d positions %d blocks apart around it (else of one twice as wide); "
-		      "two samples agreeing within %.0f levels once the block's brightness change is taken off, and agreeing well within "
-		      "%.0f",
+		      "unanswered block and matches in none of its 4 by 4 quarters within %.2f of the quarter's variation) takes the "
+		      "consistent vector the most positions of a square of %d by %d positions %d blocks apart around it lie near (within "
+		      "the same motion; else of one twice as wide); two samples agreeing within %.0f levels once the block's brightness "
+		      "change is taken off, and agreeing well within %.0f (or within %.0f times the pair's noise cost per pixel when that "
+		      "is more, at most %.0f)",
 		      GeneratorSetting::kBlock, GeneratorSetting::kBlock, GeneratorSetting::kLevels, GeneratorSetting::kSearch,
 		      GeneratorSetting::Reach(), (double)GeneratorSetting::kLambda, GeneratorSetting::kCutBlockSad,
-		      GeneratorSetting::kPoorFloor, (double)GeneratorSetting::kPoorFraction, GeneratorSetting::kCutTenths,
-		      GeneratorSetting::kSmallLevelPasses, GeneratorSetting::kMedianKeepMargin, GeneratorSetting::kSameMotion,
-		      GeneratorSetting::kMedianKeepMargin, GeneratorSetting::kOccludedNeighbours,
-		      (double)GeneratorSetting::kPartFraction, GeneratorSetting::kFillWindow, GeneratorSetting::kFillWindow,
-		      GeneratorSetting::kFillStride, (double)GeneratorSetting::kAgreeLevels, (double)GeneratorSetting::kAgreeWellLevels);
+		      GeneratorSetting::kPoorFloor, (double)GeneratorSetting::kPoorFraction, (double)GeneratorSetting::kNoiseFactor,
+		      GeneratorSetting::kPoorFloor, GeneratorSetting::kCutTenths, GeneratorSetting::kSmallLevelPasses,
+		      GeneratorSetting::kMedianKeepMargin, GeneratorSetting::kSameMotion, GeneratorSetting::kMedianKeepMargin,
+		      (double)GeneratorSetting::kExactFraction, GeneratorSetting::kOccludedNeighbours,
+		      (double)GeneratorSetting::kPartFraction, GeneratorSetting::kFillWindow,
+		      GeneratorSetting::kFillWindow, GeneratorSetting::kFillStride, (double)GeneratorSetting::kAgreeLevels,
+		      (double)GeneratorSetting::kAgreeWellLevels, (double)GeneratorSetting::kAgreeNoise,
+		      (double)GeneratorSetting::kAgreeLevels);
 	Line(setting);
 }
 

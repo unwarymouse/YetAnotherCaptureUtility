@@ -25,14 +25,18 @@ cbuffer GenData : register(b0) // "Pass" is a reserved word of HLSL; this buffer
 	uint median_keep_margin; // smooth, repair: a vector replaces a block's own only if its mean-removed sum is at most this much worse
 	uint stats_offset;   // smooth, repair, answer, fill: where this direction's counts go in the stats (bytes)
 	float poor_fraction; // smooth, repair, answer: a block matches badly above this fraction of its own variation...
-	uint poor_floor;     // ...when its mean-removed sum is also above this
+	uint poor_floor;     // ...when its mean-removed sum is also above this (and above noise_factor times the pair's noise cost)
 	int same_motion;     // repair, answer, warp: two vectors are the same motion when they differ by at most this (across plus down)
 	int fill_window;     // fill: the side, in positions (an odd number), of the square where a fill vector is looked for...
 	int fill_stride;     // ...and the spacing of its positions in blocks (twice that for the wider square looked at next)
 	uint occluded_neighbours; // answer: a block lies inside an occluded area when at least this many of its 8 neighbours are not answered
 	float part_fraction; // answer: a quarter of a block matches well within this fraction of its own variation
-	float agree_well;    // warp: two samples agree well when they differ by at most this (as agree)
-	uint2 padding;
+	float agree_well;    // warp: two samples agree well when they differ by at most this (as agree)...
+	float agree_noise;   // ...or by at most this times the pair's noise per pixel (its noise cost / 64), at most agree
+	float noise_factor;  // repair, answer: a block matches badly only above this times the pair's noise cost (PairNoise; a
+			     // quarter of a block matches well within a quarter of it)
+	float exact_fraction; // repair: a quarter of a block matches exactly within this fraction of its own variation
+	uint3 padding;
 };
 // A field (forward: A's blocks, vectors from A to B; backward: B's blocks, vectors from B to A) holds per block: xy the
 // vector, z its mean-removed sum (bits 0 to 15) and, in a checked or finished field, the forward-backward check (bits 16 and
@@ -54,14 +58,25 @@ RWTexture2D<int4> field_out : register(u1);
 RWTexture2D<uint> keys_out : register(u2);
 RWByteAddressBuffer stats_out : register(u3);
 RWTexture2D<unorm float4> color_out : register(u4);
+RWByteAddressBuffer noise_bins : register(u5); // noise_vote, noise_pick: kNoiseBins counts of consistent blocks' costs
 SamplerState linear_clamp : register(s0);
 
 static const uint kNoBlock = 0xffffffff;
 static const uint kNoCount = 0xffffffff; // smooth: stats_offset of a level whose blocks are not counted
-// The stats (byte offsets; frame_generator.cpp has the same numbers): the scene-cut rule's counts, the smallest level's blocks
-// that match badly and all its blocks, for the forward field and for the backward field.
+// The stats (byte offsets; frame_generator.cpp has the same numbers): the frame-size blocks that match badly and all blocks
+// (kStatsPoor forward, kStatsBackPoor backward; counted by cs_answer); the scene-cut rule's counts, the smallest level's blocks
+// that match badly and all its blocks (kStatsCut, kStatsBackCut); the check's counts (kStatsChecked, kStatsBackChecked); the
+// pair's noise cost (kStatsNoise).
+static const uint kStatsPoor = 0;
+static const uint kStatsBackPoor = 8;
 static const uint kStatsCut = 16;
 static const uint kStatsBackCut = 24;
+static const uint kStatsChecked = 32;
+static const uint kStatsNoise = 56;
+// The pair's noise: a histogram of the costs of the forward blocks the backward field answers, kNoiseBins bins of
+// kNoiseBinWidth (the last one holds everything above).
+static const uint kNoiseBins = 128;
+static const uint kNoiseBinWidth = 8;
 // A field's check of a block.
 static const uint kConsistent = 0;   // the other direction's field moves the content back with the same motion
 static const uint kInconsistent = 1; // it does not; the block keeps its own vector
@@ -113,12 +128,29 @@ uint BlockVariation(int2 origin)
 	return (uint)(s + 0.5);
 }
 
-// Whether a match with the mean-removed sum `cost` is a bad one for a block of the variation `variation`: above
-// cut_block_sad whatever the block, or above poor_floor and above poor_fraction of the block's own variation (a true match
-// takes away most of a block's variation, an unrelated block little of it, whatever the picture's contrast).
-bool MatchesBadly(uint cost, uint variation)
+// The least cost of a bad match in a pair whose true matches cost about `noise` (the pair's noise cost, PairNoise; at most 8
+// for a picture without grain): poor_floor, or noise_factor times the noise when that is more.
+float BadFloor(uint noise)
 {
-	return cost > cut_block_sad || (cost > poor_floor && (float)cost > poor_fraction * (float)variation);
+	return max((float)poor_floor, noise_factor * (float)noise);
+}
+
+// Whether a match with the mean-removed sum `cost` is a bad one for a block of the variation `variation` in a pair whose noise
+// cost is `noise`: above cut_block_sad (or BadFloor, when that is more) whatever the block, or above BadFloor and above
+// poor_fraction of the block's own variation (a true match takes away most of a block's variation, an unrelated block little
+// of it, whatever the picture's contrast). Grain makes even a true match cost about the noise and puts the noise into the
+// block's variation too, so without BadFloor every block of a grainy flat picture would match badly.
+bool MatchesBadly(uint cost, uint variation, uint noise)
+{
+	float floor_cost = BadFloor(noise);
+	return (float)cost > max((float)cut_block_sad, floor_cost) ||
+	       ((float)cost > floor_cost && (float)cost > poor_fraction * (float)variation);
+}
+
+// The pair's noise cost (cs_noise_pick), from the stats as a kernel that writes them reads them.
+uint PairNoise()
+{
+	return stats_out.Load(kStatsNoise);
 }
 
 // A vector's cost: its mean-removed sum plus lambda for each pixel it lies away from the predicted vector (the doubled
@@ -264,7 +296,8 @@ void cs_refine(uint3 id : SV_DispatchThreadID)
 // flat area takes chance vectors, and the flat blocks of each larger level keep the prediction they are given, so a chance
 // vector left at a small level becomes a whole area of wrong vectors at the frame's size. The kept vector's sum and
 // brightness change are stored; the blocks that match badly are counted at stats_offset (all blocks after them; kNoCount:
-// not counted): at the frame's size for the figures, at the smallest level (its last pass) for the scene-cut rule.
+// not counted): at the smallest level (its last pass) for the scene-cut rule, where a block covers 64 by 64 pixels of the
+// frame and grain is averaged away (so the pair's noise, not known yet, is not needed there).
 [numthreads(8, 8, 1)]
 void cs_smooth(uint3 id : SV_DispatchThreadID)
 {
@@ -305,7 +338,7 @@ void cs_smooth(uint3 id : SV_DispatchThreadID)
 	if (stats_offset == kNoCount)
 		return;
 	uint ignored;
-	if (MatchesBadly(sad, BlockVariation(int2(id.xy) * 8)))
+	if (MatchesBadly(sad, BlockVariation(int2(id.xy) * 8), 0))
 		stats_out.InterlockedAdd(stats_offset, 1u, ignored);
 	stats_out.InterlockedAdd(stats_offset + 4, 1u, ignored);
 }
@@ -336,57 +369,50 @@ uint UnansweredAround(uint2 block)
 	return count;
 }
 
-// The forward-backward check, first stage, one direction: the repair. A block of the smoothed field (field_in; luma_a and
-// luma_b: the brightness of the frame it starts from and of the one it goes to) whose vector the other direction's field
-// (field_other: the backward field smoothed, for the forward repair; the forward field repaired, for the backward one) does
-// not answer takes the best of its eight neighbours' vectors and zero that the other field answers and that the block
-// matches with well (not badly) or, outside an occluded area, nearly as well as with its own vector (within
-// median_keep_margin; inside an occluded area, where at least occluded_neighbours of its neighbours are not answered, its
-// own match is one won by chance). So a block at the corner or edge of a moving object (a block that straddles two motions
-// matches neither well), given a wrong prediction by the smaller levels, gets its neighbours' motion back, and so does a
-// block of a still background given a far vector. A block whose content has no match finds no such vector: those the
-// other field answers do not match it. Counted at stats_offset + 8.
+// The pair's noise, first pass: each forward block of the smoothed field (field_in) that the backward field (field_other)
+// answers counts its mean-removed sum in the histogram (kNoiseBins bins of kNoiseBinWidth).
 [numthreads(8, 8, 1)]
-void cs_repair(uint3 id : SV_DispatchThreadID)
+void cs_noise_vote(uint3 id : SV_DispatchThreadID)
 {
 	if (id.x >= full_blocks.x || id.y >= full_blocks.y)
 		return;
 	int4 f = field_in.Load(int3(id.xy, 0));
-	if (!Answered(id.xy, f.xy)) {
-		int2 origin = int2(id.xy) * 8;
-		uint variation = BlockVariation(origin);
-		bool occluded = UnansweredAround(id.xy) >= occluded_neighbours;
-		uint own = FieldCost(f);
-		int2 best_v = int2(0, 0);
-		uint best_cost = 0xffffffffu;
-		float best_change = 0.0;
-		[loop] for (int i = 0; i < 9; ++i) {
-			int2 v = int2(0, 0); // i = 4: zero in place of the block's own vector
-			if (i != 4)
-				v = field_in.Load(int3(clamp(int2(id.xy) + int2(i % 3 - 1, i / 3 - 1), int2(0, 0), int2(full_blocks) - 1), 0)).xy;
-			if (!Answered(id.xy, v))
-				continue;
-			float change;
-			uint c = BlockCost(origin, v, change);
-			if (c < best_cost && ((!occluded && c <= own + median_keep_margin) || !MatchesBadly(c, variation))) {
-				best_cost = c;
-				best_v = v;
-				best_change = change;
-			}
+	if (!Answered(id.xy, f.xy))
+		return;
+	uint ignored;
+	noise_bins.InterlockedAdd(min(FieldCost(f) / kNoiseBinWidth, kNoiseBins - 1u) * 4u, 1u, ignored);
+}
+
+// The pair's noise, second pass (one thread): the median of those costs (placed inside its bin in proportion to the count
+// before it) into the stats at kStatsNoise: what a true match costs in this pair. At most kNoiseBinWidth for pictures without
+// grain, whose true matches cost nothing (at least half of them in the first bin); about the grain's own cost with grain;
+// more for motion that is not a whole pixel (bilinear detail does not match whole-pixel blocks).
+[numthreads(8, 8, 1)]
+void cs_noise_pick(uint3 id : SV_DispatchThreadID)
+{
+	if (id.x != 0 || id.y != 0)
+		return;
+	uint total = 0;
+	[loop] for (uint i = 0; i < kNoiseBins; ++i)
+		total += noise_bins.Load(i * 4u);
+	float half_count = (float)total * 0.5;
+	uint seen = 0;
+	float noise = 0.0;
+	[loop] for (uint k = 0; k < kNoiseBins; ++k) {
+		uint count = noise_bins.Load(k * 4u);
+		if ((float)(seen + count) >= half_count && count > 0) {
+			noise = ((float)k + (half_count - (float)seen) / (float)count) * (float)kNoiseBinWidth;
+			break;
 		}
-		if (best_cost != 0xffffffffu) {
-			f = int4(best_v, (int)best_cost, asint(best_change));
-			uint ignored;
-			stats_out.InterlockedAdd(stats_offset + 8, 1u, ignored);
-		}
+		seen += count;
 	}
-	field_out[id.xy] = f;
+	stats_out.Store(kStatsNoise, total > 0 ? (uint)noise : 0u);
 }
 
 // Which 4 by 4 quarters of the block at `origin` match with v (bit k: quarter k, left to right, top to bottom): the quarter's
-// mean-removed sum (its own means taken off) at most a quarter of poor_floor, or at most `fraction` of the quarter's own
-// variation. A block that straddles two motions matches one of them only in part.
-uint QuarterMask(int2 origin, int2 v, float fraction)
+// mean-removed sum (its own means taken off) at most `floor_cost`, or at most `fraction` of the quarter's own variation. A
+// block that straddles two motions matches one of them only in part.
+uint QuarterMask(int2 origin, int2 v, float fraction, float floor_cost)
 {
 	int2 last = int2(size) - 1;
 	uint mask = 0;
@@ -411,28 +437,105 @@ uint QuarterMask(int2 origin, int2 v, float fraction)
 			cost += abs(d[j] - mean_d);
 			variation += abs(a[j] - mean_a);
 		}
-		if (cost <= max((float)poor_floor / 4.0, fraction * variation))
+		if (cost <= max(floor_cost, fraction * variation))
 			mask |= 1u << k;
 	}
 	return mask;
 }
 
-// Whether some quarter of the block matches well with v (within part_fraction of its variation): a block that straddles two
-// motions matches one of them exactly in part; a block whose content has no match matches nowhere.
-bool PartlyMatches(int2 origin, int2 v)
+// Whether some quarter of the block matches well with v (within part_fraction of its variation, or a quarter of BadFloor in
+// a pair whose noise cost is `noise`): a block that straddles two motions matches one of them exactly in part; a block whose
+// content has no match matches nowhere.
+bool PartlyMatches(int2 origin, int2 v, uint noise)
 {
-	return QuarterMask(origin, v, part_fraction) != 0;
+	return QuarterMask(origin, v, part_fraction, BadFloor(noise) / 4.0) != 0;
+}
+
+// How many quarters of the block match exactly with v: within exact_fraction of the quarter's variation, or within a quarter
+// of noise_factor times the pair's noise cost (no floor for pictures without grain): the part of a straddling block that
+// moves with v. Two flat quarters of unrelated content can match within a level by chance, never exactly.
+uint ExactParts(int2 origin, int2 v, uint noise)
+{
+	return countbits(QuarterMask(origin, v, exact_fraction, noise_factor * (float)noise / 4.0));
+}
+
+// The forward-backward check, first stage, one direction: the repair. A block of the smoothed field (field_in; luma_a and
+// luma_b: the brightness of the frame it starts from and of the one it goes to) whose vector the other direction's field
+// (field_other: the backward field smoothed, for the forward repair; the forward field repaired, for the backward one) does
+// not answer takes the best of its eight neighbours' vectors and zero that the other field answers and that the block
+// matches with well (not badly) or, outside an occluded area, nearly as well as with its own vector (within
+// median_keep_margin; inside an occluded area, where at least occluded_neighbours of its neighbours are not answered, its
+// own match is one won by chance). So a block at the corner or edge of a moving object (a block that straddles two motions
+// matches neither well), given a wrong prediction by the smaller levels, gets its neighbours' motion back, and so does a
+// block of a still background given a far vector. A block whose content has no match finds no such vector: those the
+// other field answers do not match it. A block the other field does answer but whose match costs more than BadFloor (not a
+// clean match) takes such a vector only when it matches well and costs at least median_keep_margin less than its own: a
+// block whose refinement was never offered its true vector (the vectors the smaller levels hand on at an object's edge are
+// the other layer's) keeps a chance vector, and a chance vector of covered content in the other frame can answer it. Either
+// block, inside an occluded area too, also takes a vector that matches at least two of its quarters exactly and more of them
+// than its own vector does (ExactParts): a block straddling an object's edge with two rows of a contrasted background costs
+// more with the object's vector than with a compromise between the two motions (the rows outweigh the rest), but matches
+// the object's part exactly with it; beside content one frame covers, most of such a block's neighbours are not answered.
+// Counted at stats_offset + 8.
+[numthreads(8, 8, 1)]
+void cs_repair(uint3 id : SV_DispatchThreadID)
+{
+	if (id.x >= full_blocks.x || id.y >= full_blocks.y)
+		return;
+	int4 f = field_in.Load(int3(id.xy, 0));
+	uint own = FieldCost(f);
+	uint noise = PairNoise();
+	bool answered = Answered(id.xy, f.xy);
+	if (!answered || (float)own > BadFloor(noise)) {
+		int2 origin = int2(id.xy) * 8;
+		uint variation = BlockVariation(origin);
+		bool occluded = !answered && UnansweredAround(id.xy) >= occluded_neighbours;
+		// The quarters the block's own vector matches exactly.
+		uint own_parts = ExactParts(origin, f.xy, noise);
+		int2 best_v = int2(0, 0);
+		uint best_cost = 0xffffffffu;
+		float best_change = 0.0;
+		[loop] for (int i = 0; i < 9; ++i) {
+			int2 v = int2(0, 0); // i = 4: zero in place of the block's own vector
+			if (i != 4)
+				v = field_in.Load(int3(clamp(int2(id.xy) + int2(i % 3 - 1, i / 3 - 1), int2(0, 0), int2(full_blocks) - 1), 0)).xy;
+			if (!Answered(id.xy, v))
+				continue;
+			float change;
+			uint c = BlockCost(origin, v, change);
+			bool good = !MatchesBadly(c, variation, noise);
+			bool better = answered ? (good && c + median_keep_margin <= own)
+					       : ((!occluded && c <= own + median_keep_margin) || good);
+			if (!better) {
+				uint parts = ExactParts(origin, v, noise);
+				better = parts >= 2 && parts > own_parts;
+			}
+			if (c < best_cost && better) {
+				best_cost = c;
+				best_v = v;
+				best_change = change;
+			}
+		}
+		if (best_cost != 0xffffffffu) {
+			f = int4(best_v, (int)best_cost, asint(best_change));
+			uint ignored;
+			stats_out.InterlockedAdd(stats_offset + 8, 1u, ignored);
+		}
+	}
+	field_out[id.xy] = f;
 }
 
 // The forward-backward check, second stage, one direction: the answer. The repaired field (field_in) against the other
 // direction's repaired field (field_other), into the checked field. A block whose vector the other field answers is
 // consistent: its content is seen in both frames, unless it matches badly, borders a block the other field does not answer
-// and matches well in no quarter (PartlyMatches): a block that B covers, given a chance vector near the occluder's, which the
-// occluder's edge happens to answer (a block that straddles an object's edge matches in part and stays consistent). A block
+// and matches well in no quarter (PartlyMatches): a block that B covers, given a chance vector (or the occluder's), which a
+// block of B straddling the occluder's edge happens to answer (a block that straddles an object's edge matches in part and
+// stays consistent). A block
 // the other field does not answer has no true match when it matches badly or lies inside an occluded area (at least
 // occluded_neighbours of its eight neighbours are not answered either): content that the other frame covers, or that leaves
 // the frame. A block with no true match waits for its fill vector (kNoMatch); any other block the other field does not answer
-// keeps its vector, inconsistent. Counted at stats_offset (not answered, or answered by chance).
+// keeps its vector, inconsistent. "Matches badly" with the pair's noise (PairNoise). Counted at stats_offset (not answered,
+// or answered only by chance); the blocks that match badly, and all blocks, at kStatsPoor (forward) or kStatsBackPoor.
 [numthreads(8, 8, 1)]
 void cs_answer(uint3 id : SV_DispatchThreadID)
 {
@@ -440,65 +543,80 @@ void cs_answer(uint3 id : SV_DispatchThreadID)
 		return;
 	int4 f = field_in.Load(int3(id.xy, 0));
 	uint cost = FieldCost(f);
-	bool bad = MatchesBadly(cost, BlockVariation(int2(id.xy) * 8));
+	uint noise = PairNoise();
+	bool bad = MatchesBadly(cost, BlockVariation(int2(id.xy) * 8), noise);
 	uint around = UnansweredAround(id.xy);
 	uint check = kConsistent;
 	if (!Answered(id.xy, f.xy))
 		check = (bad || around >= occluded_neighbours) ? kNoMatch : kInconsistent;
-	else if (bad && around > 0 && !PartlyMatches(int2(id.xy) * 8, f.xy))
+	else if (bad && around > 0 && !PartlyMatches(int2(id.xy) * 8, f.xy, noise))
 		check = kNoMatch;
-	if (check != kConsistent) {
-		uint ignored;
+	uint ignored;
+	if (check != kConsistent)
 		stats_out.InterlockedAdd(stats_offset, 1u, ignored);
-	}
+	uint poor_offset = stats_offset == kStatsChecked ? kStatsPoor : kStatsBackPoor;
+	if (bad)
+		stats_out.InterlockedAdd(poor_offset, 1u, ignored);
+	stats_out.InterlockedAdd(poor_offset + 4, 1u, ignored);
 	field_out[id.xy] = int4(f.xy, (int)(cost | (check << 16)), f.w);
 }
 
-// The vector most of this field's consistent blocks share in a square of fill_window x fill_window positions `stride` blocks
-// apart, centred on `block` (whole vectors compared; at most 8 different ones counted, each found in its own pass over the
-// square). Returns how many positions have it (0: none) and the vector in `mode`.
+// The vector most of this field's consistent blocks lie near in a square of fill_window x fill_window positions `stride` blocks
+// apart, centred on `block`. The first 8 different vectors of the square's consistent positions (in scan order) are the
+// candidates; each counts the positions whose vector is within same_motion of it (its cluster), and the candidate with the
+// largest cluster wins (on a tie the one more positions have exactly, then the first). A background whose motion is not a
+// whole pixel, or that zooms or turns, is split between neighbouring vectors and a rigid object is not: counting clusters
+// keeps the background together, and the later different vectors still count in the clusters of the candidates near them.
+// Two passes over the square, the candidates' counts held in registers (unrolled, never indexed at run time). Returns the
+// cluster's size (0: none) and the vector in `mode`.
 uint WindowMode(int2 block, int stride, out int2 mode)
 {
-	int2 counted[8] = {int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0)};
-	uint counted_n = 0;
-	uint best = 0;
+	int2 candidates[8] = {int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0)};
+	uint near_count[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+	uint exact_count[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+	uint n = 0;
 	mode = int2(0, 0);
 	int reach = fill_window / 2;
 	int positions = fill_window * fill_window;
-	[loop] for (uint round = 0; round < 8; ++round) {
-		bool found = false;
-		int2 first = int2(0, 0);
-		uint count = 0;
-		[loop] for (int i = 0; i < positions; ++i) {
-			int2 p = block + (int2(i % fill_window, i / fill_window) - reach) * stride;
-			if (any(p < 0) || any(p >= int2(full_blocks)))
-				continue;
-			int4 f = field_in.Load(int3(p, 0));
-			if (FieldCheck(f) != kConsistent)
-				continue;
-			bool done = false;
-			[unroll] for (uint k = 0; k < 8; ++k)
-				done = done || (k < counted_n && all(f.xy == counted[k]));
-			if (done)
-				continue;
-			if (!found) {
-				found = true;
-				first = f.xy;
-				count = 1;
-			} else if (all(f.xy == first)) {
-				++count;
-			}
+	[loop] for (int i = 0; i < positions && n < 8; ++i) {
+		int2 p = block + (int2(i % fill_window, i / fill_window) - reach) * stride;
+		if (any(p < 0) || any(p >= int2(full_blocks)))
+			continue;
+		int4 f = field_in.Load(int3(p, 0));
+		if (FieldCheck(f) != kConsistent)
+			continue;
+		bool seen = false;
+		[unroll] for (uint k = 0; k < 8; ++k)
+			seen = seen || (k < n && all(f.xy == candidates[k]));
+		if (seen)
+			continue;
+		[unroll] for (uint m = 0; m < 8; ++m) {
+			if (m == n)
+				candidates[m] = f.xy;
 		}
-		if (!found)
-			break;
+		++n;
+	}
+	if (n == 0)
+		return 0;
+	[loop] for (int j = 0; j < positions; ++j) {
+		int2 q = block + (int2(j % fill_window, j / fill_window) - reach) * stride;
+		if (any(q < 0) || any(q >= int2(full_blocks)))
+			continue;
+		int4 g = field_in.Load(int3(q, 0));
+		if (FieldCheck(g) != kConsistent)
+			continue;
 		[unroll] for (uint k = 0; k < 8; ++k) {
-			if (k == counted_n)
-				counted[k] = first;
+			near_count[k] += (k < n && SameMotion(g.xy, candidates[k])) ? 1u : 0u;
+			exact_count[k] += (k < n && all(g.xy == candidates[k])) ? 1u : 0u;
 		}
-		++counted_n;
-		if (count > best) {
-			best = count;
-			mode = first;
+	}
+	uint best = 0;
+	uint best_exact = 0;
+	[unroll] for (uint k = 0; k < 8; ++k) {
+		if (k < n && (near_count[k] > best || (near_count[k] == best && exact_count[k] > best_exact))) {
+			best = near_count[k];
+			best_exact = exact_count[k];
+			mode = candidates[k];
 		}
 	}
 	return best;
@@ -594,7 +712,11 @@ int4 FieldUnder(Texture2D<int4> field, float2 q, out bool inside)
 	return field.Load(int3(clamp(int2(floor(q / 8.0)), int2(0, 0), int2(full_blocks) - 1), 0));
 }
 
-static const int2 kCells[5] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+// The cells whose splatted blocks offer a pixel their vectors: its own, the four beside it, then the four at its corners.
+static const int kCellCount = 9;
+static const int2 kCells[kCellCount] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1), int2(-1, -1), int2(1, -1),
+				       int2(-1, 1), int2(1, 1)};
+static const int kCandidates = 2 * kCellCount + 3; // CandidateVector's count
 
 // Whether the pair is a scene cut: more than cut_tenths tenths of the smallest level's blocks match badly in the forward field
 // and in the backward field. At the smallest level a block covers 64 by 64 pixels of the frame, so grain and noise are
@@ -607,24 +729,26 @@ bool SceneCut()
 	       stats_in.Load(kStatsBackCut) * 10u > max(stats_in.Load(kStatsBackCut + 4), 1u) * cut_tenths;
 }
 
-// A pixel's candidate vector i (from A to B; cs_warp): 0 to 4, the A blocks at its cell and the four cells beside it at t
-// (the forward splat); 5 to 9, the B blocks there (the backward splat), reversed; 10, zero; 11 and 12, the vectors of A's
-// block and of B's block (reversed) under the pixel itself (the fill vector of a block with no true match is the motion of the
-// background around it, so the content under p offers it there). False for an empty cell.
+// A pixel's candidate vector i (from A to B; cs_warp), kCandidates of them: first the A blocks at t at its cell and the
+// eight cells around it (kCells; the forward splat); then the B blocks there (the backward splat), reversed; then zero; then
+// the vectors of A's block and of B's block (reversed) under the pixel itself (the fill vector of a block with no true match
+// is the motion of the background around it, so the content under p offers it there). The corner cells matter beside an
+// object's corner, where a block that straddles the object's edge carries the background's vector and the nearest block of
+// the object lands diagonally. False for an empty cell.
 bool CandidateVector(int i, float2 p, int2 cell, out int2 v)
 {
 	v = int2(0, 0);
 	bool inside;
-	if (i < 5)
+	if (i < kCellCount)
 		return KeyVector(keys_t, field_final, cell + kCells[i], v);
-	if (i < 10) {
-		bool have = KeyVector(keys_back, field_other, cell + kCells[i - 5], v);
+	if (i < 2 * kCellCount) {
+		bool have = KeyVector(keys_back, field_other, cell + kCells[i - kCellCount], v);
 		v = -v;
 		return have;
 	}
-	if (i == 11)
+	if (i == 2 * kCellCount + 1)
 		v = FieldUnder(field_final, p, inside).xy;
-	else if (i == 12)
+	else if (i == 2 * kCellCount + 2)
 		v = -FieldUnder(field_other, p, inside).xy;
 	return true;
 }
@@ -636,7 +760,7 @@ bool CandidateVector(int i, float2 p, int2 cell, out int2 v)
 float OtherMotionAgreement(float2 p, int2 cell, int2 v, float2 q, float3 seen, bool from_a)
 {
 	float best = 1e30;
-	[loop] for (int i = 0; i < 13; ++i) {
+	[loop] for (int i = 0; i < kCandidates; ++i) {
 		int2 w;
 		if (!CandidateVector(i, p, cell, w) || SameMotion(w, v))
 			continue;
@@ -670,16 +794,17 @@ float OtherMotionAgreement(float2 p, int2 cell, int2 v, float2 q, float3 seen, b
 //   content has no match in B, whatever B's side says), then not answered by the backward field, then answered (B's side
 //   misses it only because a block of B straddles two motions); within a rank the vector nearest the block's own wins;
 // - uncovered, seen in B only: the same for B's sample and B's block.
-// The order: samples seen in both that agree well (within agree_well: true content seen in both frames agrees almost
-// exactly); covered or uncovered content of a block that is filled or that the other field does not answer (the better rank;
-// at equal ranks the nearer frame's); samples seen in both that agree (within agree: two samples of a smooth area also agree
-// that loosely by chance, where blocks that straddle an object's edge point at the wrong layer); covered or uncovered content
-// of answered blocks; samples seen in both that do not agree; then the best agreement of any vector mixed, or the nearer
-// frame's sample. The first vector of the list wins a tie. Samples seen in both that do not agree happen at an object's edge where a
-// block straddles two motions and gives the sample of the other one; the pixel then decides (OtherMotionAgreement): when B's
-// sample is content that another candidate motion brings from A, A's content is covered there and A's sample is shown; when
-// A's sample is content that another motion takes on into B, B's content was uncovered and B's sample is shown (the better
-// agreement of the two, when within agree); otherwise the two are mixed by t.
+// The order: samples seen in both that agree well (within agree_well, or more with grain: true content seen in both frames
+// agrees almost exactly, or within the grain); covered or uncovered content of a block that is filled or that the other
+// field does not answer (the better rank; at equal ranks the nearer frame's); samples seen in both that agree (within agree:
+// two samples of a smooth area also agree that loosely by chance, where blocks that straddle an object's edge point at the
+// wrong layer); covered or uncovered content of answered blocks; samples seen in both that do not agree; then the best
+// agreement of any vector mixed, or the nearer frame's sample. The first vector of the list wins a tie. Samples seen in both
+// that do not agree happen at an object's edge where a block straddles two motions and gives the sample of the other one;
+// the pixel then decides (OtherMotionAgreement): when B's sample is content that another candidate motion brings from A, A's
+// content is covered there and A's sample is shown; when A's sample is content that another motion takes on into B, B's
+// content was uncovered and B's sample is shown (the better agreement of the two, when within agree); otherwise the two are
+// mixed by t.
 [numthreads(8, 8, 1)]
 void cs_warp(uint3 id : SV_DispatchThreadID)
 {
@@ -692,6 +817,9 @@ void cs_warp(uint3 id : SV_DispatchThreadID)
 	float2 p = float2(id.xy) + 0.5;
 	int2 cell = int2(id.xy) / 8;
 	int rank_step = same_motion + 1; // a rank is rank_step times the class plus a distance of at most same_motion
+	// Two samples agree well within agree_well, or with grain within agree_noise times the pair's noise per pixel (at most
+	// agree): two grainy samples of the same content differ by about the grain.
+	float agree_well_now = min(agree, max(agree_well, agree_noise * (float)stats_in.Load(kStatsNoise) / 64.0));
 	float both_error = 1e30;
 	float3 both_a = float3(0.0, 0.0, 0.0);
 	float3 both_b = float3(0.0, 0.0, 0.0);
@@ -703,7 +831,7 @@ void cs_warp(uint3 id : SV_DispatchThreadID)
 	float3 covered_a = float3(0.0, 0.0, 0.0);
 	int uncovered_rank = 1000;
 	float3 uncovered_b = float3(0.0, 0.0, 0.0);
-	[loop] for (int i = 0; i < 13; ++i) {
+	[loop] for (int i = 0; i < kCandidates; ++i) {
 		int2 v;
 		if (!CandidateVector(i, p, cell, v))
 			continue;
@@ -766,7 +894,7 @@ void cs_warp(uint3 id : SV_DispatchThreadID)
 	bool single = covered || uncovered;
 	int single_class = covered ? covered_rank / rank_step : (uncovered ? uncovered_rank / rank_step : 3);
 	float3 single_colour = covered ? covered_a : uncovered_b;
-	if (both_error * 255.0 <= agree_well) {
+	if (both_error * 255.0 <= agree_well_now) {
 		colour = lerp(both_a, both_b, t);
 	} else if (single && single_class <= 1) {
 		colour = single_colour;

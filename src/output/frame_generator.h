@@ -31,15 +31,28 @@ struct GeneratorSetting {
 	static constexpr uint32_t kCutBlockSad = 20 * 64;
 	static constexpr uint32_t kPoorFloor = 64;
 	static constexpr float kPoorFraction = 0.5f;
+	// Grain makes even a true match cost about the grain, and puts the grain into a block's variation too, so with grain
+	// almost every block of a flat picture would match badly. The pair's noise cost is therefore measured: the median
+	// mean-removed sum of the forward blocks the backward field answers (at most 8 for pictures without grain, whose true
+	// matches cost nothing). At the frame's size (the forward-backward check and its figures) a block matches badly only above
+	// kNoiseFactor times that cost (kPoorFloor when that is more, kCutBlockSad whatever the block when that is more again), and
+	// a quarter matches well within a quarter of that. With grain the true matches of 8 by 8 blocks cost the noise cost
+	// within about a tenth, while a chance match over a low-contrast background costs only about half as much again, so the
+	// factor is close to 1.
+	static constexpr float kNoiseFactor = 1.25f;
 	// A scene cut: more than 7 tenths of the smallest level's blocks match badly, in the forward field and in the backward
 	// field. A block of the smallest level covers 64 by 64 pixels of the frame, so grain and noise are averaged away there.
 	static constexpr uint32_t kCutTenths = 7;
 	// Two samples agree when red, green and blue differ by at most 24 in sum, once the block's brightness change is taken
 	// off the difference; they agree well within 8. The frame takes samples that agree well before content it knows to be
 	// covered or uncovered, and samples that only agree after it (two samples of a smooth area also agree within 24 by
-	// chance, where blocks straddling an object's edge point at the wrong layer).
+	// chance, where blocks straddling an object's edge point at the wrong layer). With grain, two samples of the same content
+	// differ by about the grain: they agree well within kAgreeNoise times the pair's noise cost per pixel (the noise cost / 64,
+	// a brightness difference) when that is more than kAgreeWellLevels, but never more than kAgreeLevels. (Red, green and blue
+	// in sum against a brightness: grain of each channel's own adds up over three channels and averages out in the brightness.)
 	static constexpr float kAgreeLevels = 24.0f;
 	static constexpr float kAgreeWellLevels = 8.0f;
+	static constexpr float kAgreeNoise = 8.0f;
 	// The smoothing's 3 by 3 vector median replaces a block's own vector only if the block's mean-removed sum with the median
 	// is at most this much worse than with its own vector: 48, three quarters of a level a pixel over the block's 64. A small
 	// flat object (16 by 16 pixels, 2 by 2 blocks) matches itself exactly, and the median's zero costs it the variation of
@@ -56,13 +69,22 @@ struct GeneratorSetting {
 	// other field does not answer, and matches well in none of its four 4 by 4 quarters: within 0.25 of the quarter's own
 	// variation (or a quarter of kPoorFloor). A block straddling an object's edge matches its part exactly and stays.
 	static constexpr float kPartFraction = 0.25f;
+	// The check's repair also gives a block a neighbour's vector (or zero) that the other field answers and that matches at
+	// least two of its 4 by 4 quarters exactly, and more of them than its own vector does: within 0.1 of the quarter's own
+	// variation (with grain, within a quarter of kNoiseFactor times the pair's noise cost). A block straddling an object's edge
+	// with two rows of a contrasted background costs more with the object's vector than with a compromise vector, but matches
+	// the object's part exactly with it; two flat quarters of unrelated content match within a level by chance, not within a
+	// tenth of their variation.
+	static constexpr float kExactFraction = 0.1f;
 	// Every level's field is smoothed before the next larger level refines it; the smaller levels (all but the frame's
 	// size) twice, so that a flat area is filled from its border two blocks deep.
 	static constexpr int kSmallLevelPasses = 2;
 	// A block with no true match takes the motion most of the area around it shows (two frames cannot tell which layer is in
-	// front at an occlusion, so the background is taken to be what surrounds it): the most common consistent vector of a
-	// square of 9 by 9 positions 4 blocks apart (33 by 33 blocks, about 260 pixels: larger than a moving object, so that a
-	// block beside one still sees mostly the area around it); when that square has none, of the square twice as wide.
+	// front at an occlusion, so the background is taken to be what surrounds it): of a square of 9 by 9 positions 4 blocks
+	// apart (33 by 33 blocks, about 260 pixels: larger than a moving object, so that a block beside one still sees mostly the
+	// area around it), the consistent vector the most positions lie near (within kSameMotion: a background whose motion is
+	// not a whole pixel is split between neighbouring vectors, a rigid object is not); when that square has none, of the
+	// square twice as wide.
 	static constexpr int kFillWindow = 9;
 	static constexpr int kFillStride = 4;
 	// The largest vector part a field can have: the full search at the smallest level, then doubled and one more pixel at each
@@ -133,10 +155,11 @@ public:
 	// before the smoothing (the matching's own vectors). Waits for the graphics card.
 	enum class Field { Forward, Backward, ForwardSmoothed, BackwardSmoothed, ForwardMatched };
 	bool readField(Field which, std::vector<MotionVector> *field, uint32_t *blocks_w, uint32_t *blocks_h);
-	// Checks: the last pair's figures, for each direction (0 forward, 1 backward): the frame-size blocks that match badly; the
-	// scene-cut rule's figures (the smallest level's blocks that match badly, and all its blocks) and whether the pair is a
-	// cut; the blocks the other field does not answer after the repair, those repaired (a neighbour's vector or zero that the
-	// other field answers) and those filled (no true match: the motion of the background beside them).
+	// Checks: the last pair's figures, for each direction (0 forward, 1 backward): the frame-size blocks that match badly
+	// (with the pair's noise); the scene-cut rule's figures (the smallest level's blocks that match badly, and all its blocks)
+	// and whether the pair is a cut; the blocks the other field does not answer after the repair (or answers only by chance),
+	// those repaired (a neighbour's vector or zero that the other field answers) and those filled (no true match: the motion
+	// of the background beside them); and the pair's noise cost (GeneratorSetting::kNoiseFactor).
 	struct CheckFigures {
 		uint32_t poor[2] = {};
 		uint32_t cut_poor[2] = {};
@@ -145,6 +168,7 @@ public:
 		uint32_t unanswered[2] = {};
 		uint32_t repaired[2] = {};
 		uint32_t filled[2] = {};
+		uint32_t noise = 0;
 	};
 	bool readCheckFigures(CheckFigures *figures);
 
@@ -159,6 +183,8 @@ public:
 	// on. takeGpuTime: the newest time not taken yet, in ms; false when none came back. The switch survives release().
 	void setTiming(bool on);
 	bool takeGpuTime(double *ms);
+	// Checks: how many timestamp queries the timing has begun since the generator was made (none while the timing is off).
+	uint64_t timingQueriesBegun() const { return timing_begun_; }
 
 private:
 	struct Texture {
@@ -186,10 +212,10 @@ private:
 	};
 	// One direction's field, from the pyramid `from` to the pyramid `to`: the search at the smallest level, the refinement at
 	// each larger one, each level matched into `matched` and smoothed into `smoothed` (which the next level refines); the
-	// blocks that match badly are counted at `stats_offset` of the stats (the frame-size level) and at `cut_offset` (the
-	// smallest level, for the scene-cut rule).
-	void motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed, uint32_t stats_offset,
-			 uint32_t cut_offset);
+	// smallest level's blocks that match badly are counted at `cut_offset` of the stats (for the scene-cut rule).
+	void motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed, uint32_t cut_offset);
+	// The pair's noise cost into the stats (the shaders' kStatsNoise), from the smoothed fields of the frame's size.
+	void measureNoise();
 	void smoothLevel(int level, const Texture &from, const Texture &to, const Texture &matched, const Texture &smoothed,
 			 uint32_t stats_offset);
 	// One stage of the forward-backward check (`shader`: the repair, the answer or the fill) of one direction's field `own`
@@ -225,6 +251,8 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> search_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> refine_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> smooth_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> noise_vote_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> noise_pick_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> repair_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> answer_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> fill_cs_;
@@ -235,6 +263,8 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11Buffer> stats_; // raw: the counts (frame_generator.cpp, kStats...)
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stats_srv_;
 	Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> stats_uav_;
+	Microsoft::WRL::ComPtr<ID3D11Buffer> noise_bins_; // raw: the histogram of the noise measurement (kNoiseBins counts)
+	Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> noise_bins_uav_;
 	// Made by resize().
 	Levels luma_a_;
 	Levels luma_b_;
@@ -259,6 +289,7 @@ private:
 	uint64_t timing_serial_ = 0;
 	uint64_t time_serial_ = 0;
 	uint64_t taken_serial_ = 0;
+	uint64_t timing_begun_ = 0; // timestamp queries begun (timingQueriesBegun)
 	double time_ms_ = 0.0;
 	std::array<Extent, GeneratorSetting::kLevels> sizes_{};
 	std::array<Extent, GeneratorSetting::kLevels> blocks_{};
