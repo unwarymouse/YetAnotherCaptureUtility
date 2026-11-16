@@ -27,6 +27,7 @@ cbuffer GenData : register(b0) // "Pass" is a reserved word of HLSL; this buffer
 	uint cut_tenths;     // warp: a scene cut when more than this many tenths of the blocks match badly
 	uint2 full_size;     // down: the input level's size; warp: the frame's size
 	uint2 full_blocks;   // splat, warp: the frame's block grid
+	uint median_keep_margin; // smooth: the median replaces a block's own vector only if its sum of differences is at most this much worse
 };
 Texture2D<float4> frame_a : register(t0);   // luma: the frame; warp: A
 Texture2D<float4> frame_b : register(t1);   // warp: B
@@ -169,8 +170,11 @@ void cs_refine(uint3 id : SV_DispatchThreadID)
 
 // The field at the frame's size, smoothed: each block takes the vector median of its 3 by 3 neighbourhood (the vector whose
 // distances to the other eight add up to the least; its own on a tie), which removes stray vectors and keeps edges. The
-// chosen vector's sum of differences is measured again for this block, and the blocks that match badly are counted for
-// the scene-cut rule.
+// median replaces the block's own vector only if its plain sum of differences (no length penalty) for this block is at
+// most median_keep_margin worse than the own vector's: a small object of 2 by 2 blocks has a far better own match than the
+// median's vector (that of the background around it), while a stray vector in a flat or ambiguous area matches about as
+// well as the median and is replaced. The kept vector's sum of differences is the figure stored, and the blocks that match
+// badly are counted for the scene-cut rule.
 [numthreads(8, 8, 1)]
 void cs_smooth(uint3 id : SV_DispatchThreadID)
 {
@@ -194,8 +198,15 @@ void cs_smooth(uint3 id : SV_DispatchThreadID)
 			best = i;
 		}
 	}
-	int2 chosen = v[best];
+	int2 chosen = v[4];
 	uint sad = BlockSad(int2(id.xy) * 8, chosen);
+	if (best != 4 && any(v[best] != v[4])) {
+		uint median_sad = BlockSad(int2(id.xy) * 8, v[best]);
+		if (median_sad <= sad + median_keep_margin) {
+			chosen = v[best];
+			sad = median_sad;
+		}
+	}
 	field_out[id.xy] = int4(chosen, (int)sad, 0);
 	uint ignored;
 	stats_out.InterlockedAdd(0, sad > cut_block_sad ? 1u : 0u, ignored);
@@ -362,6 +373,8 @@ struct FrameGenerator::Constants {
 	uint32_t cut_tenths;
 	uint32_t full_size[2];
 	uint32_t full_blocks[2];
+	uint32_t median_keep_margin;
+	uint32_t padding[3]; // a constant buffer is a whole number of 16 byte rows
 };
 
 void FrameGenerator::start(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -419,7 +432,7 @@ void FrameGenerator::buildShaders()
 		}
 	}
 	D3D11_BUFFER_DESC bd = {};
-	bd.ByteWidth = 64;
+	bd.ByteWidth = 80;
 	bd.Usage = D3D11_USAGE_DYNAMIC;
 	bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -559,7 +572,7 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 
 FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 {
-	static_assert(sizeof(Constants) == 64, "the shaders' GenData is 64 bytes");
+	static_assert(sizeof(Constants) == 80, "the shaders' GenData is 80 bytes");
 	Constants c = {};
 	const size_t k = (size_t)level;
 	c.size[0] = sizes_[k].w;
@@ -580,6 +593,7 @@ FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 	c.full_size[1] = height_;
 	c.full_blocks[0] = blocks_[0].w;
 	c.full_blocks[1] = blocks_[0].h;
+	c.median_keep_margin = GeneratorSetting::kMedianKeepMargin;
 	return c;
 }
 

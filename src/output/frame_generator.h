@@ -23,6 +23,11 @@ struct GeneratorSetting {
 	static constexpr uint32_t kCutBlockSad = 20 * 64; // a block matches badly above a mean of 20 levels of 255 per pixel
 	static constexpr uint32_t kCutTenths = 7;         // a scene cut: more than 7 tenths of the blocks match badly
 	static constexpr float kAgreeLevels = 24.0f;      // two samples agree when red, green and blue differ by at most 24 in sum
+	// The smoothing's 3 by 3 vector median replaces a block's own vector only if the block's plain sum of differences with the
+	// median is at most this much worse than with its own vector: 128, 2 levels a pixel on average over the block's 64. A real
+	// small object (16 by 16 pixels, 2 by 2 blocks) has a far better own match than the median's zero, while a stray vector in
+	// a flat or ambiguous area has about the same sum as the median and is replaced.
+	static constexpr uint32_t kMedianKeepMargin = 128;
 };
 
 // One vector of the motion field: where the 8 by 8 block of A is in B (pixels of the frame), and the sum of the brightness
