@@ -23,11 +23,15 @@ constexpr uint64_t kStart = 1'000'000'000ull;
 // thread arrival_delay(k) after it (5 ms unless a test says otherwise); is_new(k) says which pictures are new frames of the
 // game (every third: a 20 fps game). The refreshes come every kP, refresh_offset after the pictures. Everything happens in
 // time order up to `until`; every decision is kept with its frame time; want_real(i) asks the i-th decision for a real frame.
+// source_clock(capture) is the capture time the source stamps on a picture taken at `capture` (its own clock: the same unless
+// a test says otherwise); the pickup and the arrival stay on the program's clock.
 struct Sim {
 	AdaptiveTimeline timeline;
 	std::function<bool(uint64_t)> is_new = [](uint64_t k) { return k % 3 == 0; };
 	std::function<uint64_t(uint64_t)> arrival_delay = [](uint64_t) { return 5 * kMs; };
 	std::function<bool(size_t)> want_real = [](size_t) { return false; };
+	std::function<uint64_t(uint64_t)> source_clock = [](uint64_t capture) { return capture; };
+	uint64_t restarts = 0; // the times onPicture restarted the timeline
 	uint64_t refresh_offset = 20 * kMs;
 	uint64_t next_picture = 0;
 	uint64_t next_refresh = 0;
@@ -43,9 +47,11 @@ struct Sim {
 			if (std::min(arrival, refresh) > until)
 				return;
 			if (arrival <= refresh) {
-				timeline.onPicture(capture, capture + 3 * kMs, arrival);
+				const uint64_t stamped = source_clock(capture);
+				if (timeline.onPicture(stamped, capture + 3 * kMs, arrival))
+					++restarts;
 				if (is_new(next_picture))
-					timeline.onNewFrame(next_id++, capture, arrival);
+					timeline.onNewFrame(next_id++, stamped, arrival);
 				++next_picture;
 			} else {
 				const bool real = want_real(shows.size());
@@ -228,9 +234,47 @@ TEST(adaptive_refresh_signalled_late_just_before_two_periods_is_that_refresh)
 	// whose wake comes 0.3 ms before the second refresh on the grid is that refresh, not one taken 16.4 ms late.
 	const uint64_t last = kStart + kRefreshSlewNs;
 	const uint64_t wake = last + 2 * kP - kMs * 3 / 10;
-	CHECK_EQ(RefreshTime(wake, last, kP), wake);
+	CHECK_EQ(RefreshTime(wake, last, kP), last + 2 * kP); // the grid point itself (final fix 8: it was the wake)
 	// A wake 2 ms before it is a wake of the first refresh, taken late (the thread's own lateness stays visible).
 	CHECK_EQ(RefreshTime(last + 2 * kP - 2 * kMs, last, kP), last + kP + kRefreshSlewNs);
+}
+
+TEST(adaptive_refresh_signalled_late_and_woken_0_7_ms_early_is_its_grid_point)
+{
+	// A wake within the 1 ms allowance before a grid point two or more refreshes on is that grid point, not the wake: the
+	// interval stays a whole number of refreshes (the self-test judges them within 0.5 ms). The wake was early, so it was not
+	// late at all (the output stage clamps its lateness at 0).
+	const uint64_t last = kStart;
+	CHECK_EQ(RefreshTime(last + 2 * kP - kMs * 7 / 10, last, kP), last + 2 * kP);
+	CHECK_EQ(RefreshTime(last + 3 * kP - kMs * 7 / 10, last, kP), last + 3 * kP);
+	// Just outside the allowance (1.1 ms early) it is the refresh before it, taken late.
+	CHECK_EQ(RefreshTime(last + 2 * kP - kMs * 11 / 10, last, kP), last + kP + kRefreshSlewNs);
+}
+
+TEST(adaptive_refresh_times_re_anchor_on_the_wake_after_a_gap_that_leaves_the_grid_stale)
+{
+	// The composition's period changes from 16.67 to 23.8 ms (a 42 Hz mode) while no present is made for a moment, and the new
+	// refreshes lie 10 ms off the old grid. The first wake after the gap is two or more periods after the last refresh time and
+	// more than 4 ms after the grid point before it: it is a refresh of its own (the grid moves to it), and so within two
+	// refreshes the refresh times are the wakes again, on the new grid. (Kept on the stale grid, they would lag the wakes by
+	// almost 10 ms and catch up by only 0.25 ms a refresh.)
+	constexpr uint64_t kSlowP = 23'809'524ull; // 42 Hz
+	uint64_t last = 0;
+	for (int j = 0; j < 4; ++j)
+		last = RefreshTime(kStart + (uint64_t)j * kP, last, kP);
+	CHECK_EQ(last, kStart + 3 * kP);
+	const uint64_t first = kStart + 3 * kP + 3 * kSlowP + 10 * kMs; // the first wake on the new grid, after the gap
+	std::vector<uint64_t> times;
+	for (int j = 0; j < 6; ++j) {
+		last = RefreshTime(first + (uint64_t)j * kSlowP, last, kSlowP);
+		times.push_back(last);
+	}
+	for (int j = 1; j < 6; ++j)
+		CHECK_EQ(times[(size_t)j], first + (uint64_t)j * kSlowP);
+	// A wake two periods on but within 4 ms of its grid point is a refresh signalled late: it stays on the grid.
+	CHECK_EQ(RefreshTime(kStart + 2 * kP + 3 * kMs, kStart, kP), kStart + 2 * kP + kRefreshSlewNs);
+	// One period on, a wake more than 4 ms late is the thread's own lateness: it stays on the grid too (the stage records it).
+	CHECK_EQ(RefreshTime(kStart + kP + 6 * kMs, kStart, kP), kStart + kP + kRefreshSlewNs);
 }
 
 TEST(adaptive_frames_are_made_from_10_new_frames_a_second)
@@ -711,4 +755,68 @@ TEST(adaptive_the_moment_never_goes_back_across_the_switches_to_real_frames_only
 			between_last = between_last || s.kind == AdaptiveKind::Between;
 	}
 	CHECK(between_first && only_real_middle && between_last);
+}
+
+// After a source clock broke at `at` (the Sim's source_clock), the timeline started again once, and 2.5 seconds on Adaptive
+// works as from a new start: the real rate 20, D the 50 ms wait plus 4 ms, and from 1.5 seconds after the break every frame
+// time shows a frame between, with no hitch.
+static void CheckWorksAgainAfterTheClockBroke(Sim &sim, uint64_t at)
+{
+	sim.runUntil(at + 2500 * kMs);
+	CHECK_EQ(sim.restarts, 1u);
+	CHECK(sim.timeline.realFps() >= 19.0 && sim.timeline.realFps() <= 21.0);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
+	CHECK_EQ(sim.timeline.hitches(), 0u);
+	const std::vector<AdaptiveShow> shows = sim.from(at + 1500 * kMs);
+	CHECK(shows.size() > 50);
+	size_t between = 0, hitches = 0;
+	for (const AdaptiveShow &s : shows) {
+		between += s.kind == AdaptiveKind::Between ? 1 : 0;
+		hitches += s.hitch ? 1 : 0;
+	}
+	CHECK_EQ(between, shows.size());
+	CHECK_EQ(hitches, 0u);
+}
+
+TEST(adaptive_a_capture_clock_that_starts_again_restarts_the_timeline)
+{
+	// A capture source opened again at the same size (File > Capture Device, 30 to 60 fps at 1080p): DirectShow's stream time
+	// starts again near 0 while the pictures go on arriving. 3 seconds of a 20 fps game, then the source's clock starts again.
+	const uint64_t restart = kStart + 3 * kSecond;
+	Sim sim;
+	sim.source_clock = [restart](uint64_t capture) { return capture < restart ? capture : capture - restart; };
+	sim.runUntil(restart - kMs);
+	CHECK_EQ(sim.restarts, 0u);
+	CheckWorksAgainAfterTheClockBroke(sim, restart);
+}
+
+TEST(adaptive_a_capture_clock_that_jumps_a_minute_ahead_restarts_the_timeline)
+{
+	// A source whose clock jumps ahead: arrival minus capture changes by more than the 2 second window.
+	const uint64_t jump = kStart + 3 * kSecond;
+	Sim sim;
+	sim.source_clock = [jump](uint64_t capture) { return capture < jump ? capture : capture + 60 * kSecond; };
+	CheckWorksAgainAfterTheClockBroke(sim, jump);
+}
+
+TEST(adaptive_the_timeline_restarts_only_when_the_source_clock_breaks)
+{
+	AdaptiveTimeline timeline;
+	CHECK(!timeline.onPicture(kStart, kStart + 3 * kMs, kStart + 5 * kMs)); // the first picture
+	CHECK(!timeline.onPicture(kStart + kP, kStart + kP + 3 * kMs, kStart + kP + 5 * kMs));
+	timeline.onNewFrame(1, kStart + kP, kStart + kP + 5 * kMs);
+	// Stamped up to 1 ms before the newest (a source's jitter), or arriving 1.9 s later than the clocks' offset says (the
+	// output thread held up): taken as they are.
+	CHECK(!timeline.onPicture(kStart + kP - kMs * 9 / 10, kStart + 2 * kP, kStart + 2 * kP + 5 * kMs));
+	CHECK(!timeline.onPicture(kStart + 2 * kP, kStart + 2 * kP + 3 * kMs, kStart + 2 * kP + 1900 * kMs));
+	CHECK_EQ(timeline.kept(), 1u);
+	// Stamped more than 1 ms before the newest: the source's clock started again. The timeline starts again with this picture.
+	const uint64_t capture = kStart + 2 * kP - kMs * 11 / 10;
+	const uint64_t arrival = kStart + 2 * kP + 1910 * kMs;
+	CHECK(timeline.onPicture(capture, arrival - 2 * kMs, arrival));
+	CHECK_EQ(timeline.kept(), 0u);
+	CHECK_EQ(timeline.offsetNs(), (int64_t)(arrival - capture));
+	// Arriving more than 2 s later than the offset says (2.1 s): the same.
+	CHECK(timeline.onPicture(capture + kP, arrival + kP - 2 * kMs, arrival + kP + 2100 * kMs));
+	CHECK_EQ(timeline.offsetNs(), (int64_t)(arrival + 2100 * kMs - capture));
 }

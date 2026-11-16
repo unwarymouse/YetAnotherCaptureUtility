@@ -353,9 +353,9 @@ void OutputStage::publishCatchUp(bool force)
 	stats_.setCatchUpRepeated(published_repeated_);
 }
 
-// The monitor's refresh rate of the window, from MonitorRefreshHz: it asks Windows for the monitor and its
-// current display mode and sends no message to the window's thread, so the output thread cannot be blocked on
-// the UI thread by it. Called only after the presents of a frame or when the loop is idle (never between a frame's
+// The monitor's refresh rate of the window, from MonitorRefreshHz, and the desktop's composition period (CompositionRefreshHz,
+// Adaptive's refresh grid): both ask Windows directly and send no message to the window's thread, so the output thread cannot
+// be blocked on the UI thread by them. Called only after the presents of a frame or when the loop is idle (never between a frame's
 // pickup and its present, so its cost is no frame's lag), at most once a second (and again at once after a rebuild or a resize, which set
 // next_refresh_check_ns_ to 0); the display rule does nothing while the period is not known.
 void OutputStage::updateRefreshPeriod()
@@ -1053,11 +1053,19 @@ void OutputStage::adaptivePicture(const AwaitingPicture &picture, const BlockDif
 {
 	// Its arrival: now, when its result is known (D measures how late new frames arrive, this included).
 	const uint64_t arrival_ns = NowNs();
-	timeline_.onPicture(picture.capture_ns, picture.pickup_ns, arrival_ns);
+	// The source's clock broke (a capture source opened again at the same size starts its clock again; a new size or device
+	// starts Adaptive again in updateGenerationState): the timeline started again, and so does what the stage kept of it.
+	const bool restarted = timeline_.onPicture(picture.capture_ns, picture.pickup_ns, arrival_ns);
+	if (restarted) {
+		last_new_capture_ns_ = 0;
+		have_show_ = false;
+	}
 	// A picture with nothing to compare with (the first) is a new frame.
 	const bool repeat = compared && IsRepeat(figures);
 	{
 		std::lock_guard<std::mutex> lock(stats_mutex_);
+		if (restarted)
+			stats_.restartAdaptive();
 		stats_.onAdaptivePicture(repeat);
 	}
 	if (repeat)
@@ -1150,7 +1158,8 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 	if (capture_taken)
 		finishCapture(ok, capture_taken);
 	double gpu_ms = 0.0;
-	const bool timed = ok && generator_timing_applied_ && presenter_->takeGeneratorTime(&gpu_ms);
+	bool gpu_new_pair = false;
+	const bool timed = ok && generator_timing_applied_ && presenter_->takeGeneratorTime(&gpu_ms, &gpu_new_pair);
 	const uint64_t now = NowNs();
 	{
 		std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -1158,7 +1167,7 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 			stats_.onAdaptivePresent(now, pickup_ns, made, new_picture, (uint64_t)timeline_.delayNs());
 		// Not when the timing was switched off meanwhile: setGeneratorTiming(false) has forgotten the times already.
 		if (timed && generator_timing_)
-			stats_.onGeneratorTime(gpu_ms);
+			stats_.onGeneratorTime(gpu_ms, gpu_new_pair);
 		stats_.setAdaptiveFigures(timeline_.realFps(), (uint64_t)timeline_.delayNs(), timeline_.generating(),
 					  timeline_.hitches());
 	}
@@ -1166,7 +1175,8 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 		AdaptivePresentRecord r;
 		r.present_ns = now;
 		r.frame_ns = frame_ns;
-		r.late_ms = (double)(woke_ns - refresh_ns) / 1e6;
+		// A wake a little before its refresh (RefreshTime's allowance) was not late: 0.
+		r.late_ms = (double)std::max<int64_t>(0, (int64_t)woke_ns - (int64_t)refresh_ns) / 1e6;
 		r.kind = show_.kind;
 		r.a = show_.a;
 		r.b = show_.b;

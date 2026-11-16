@@ -42,12 +42,14 @@ class IFrameSource;
 // The test pattern's motion (plan 8's checks of Adaptive frame generation): the bar moves `step` pixels per game frame, and
 // each game frame is output as repeats[k % repeats.size()] identical pictures (all 1: every picture is new, as before plan
 // 8); after hitch_after pictures (0: never) the pattern outputs nothing for hitch_ms, once, then goes on with the next game
-// frame.
+// frame. clock_from_start: the pictures' capture times count from the pattern's start (1 ms for the first), as a DirectShow
+// source's stream time starts again near 0 each time the source is opened; otherwise they are os_gettime_ns().
 struct TestPatternMotion {
 	uint32_t step = 8;
 	std::vector<uint32_t> repeats{1};
 	uint32_t hitch_after = 0;
 	uint32_t hitch_ms = 0;
+	bool clock_from_start = false;
 };
 
 // What Engine::setCanvasSize did.

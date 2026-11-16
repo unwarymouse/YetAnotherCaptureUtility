@@ -583,6 +583,41 @@ TEST(frame_stats_adaptive_figures_and_generator_time_restart_with_adaptive)
 	CHECK_EQ(stats.snapshot(1'000'000'000ull).generator_timed, 0u);
 }
 
+TEST(frame_stats_generator_times_of_new_pair_frames_have_their_own_median_and_largest)
+{
+	// A frame that computed its pair's motion fields costs more than one made from fields already made: the times of those
+	// frames are kept apart (the last 64), their median and the largest beside the mean of all.
+	FrameStats stats;
+	stats.onGeneratorTime(0.5);
+	stats.onGeneratorTime(4.0, true);
+	stats.onGeneratorTime(0.5);
+	stats.onGeneratorTime(6.0, true);
+	stats.onGeneratorTime(5.0, true);
+	StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK_NEAR(s.generator_ms, 3.2, 1e-9);
+	CHECK_EQ(s.generator_timed, 5u);
+	CHECK_EQ(s.generator_new_pair_timed, 3u);
+	CHECK_NEAR(s.generator_new_pair_median_ms, 5.0, 1e-9);
+	CHECK_NEAR(s.generator_new_pair_max_ms, 6.0, 1e-9);
+	// Only the last 64 count: 64 more of 1 ms leave the 6 ms out.
+	for (int i = 0; i < 64; ++i)
+		stats.onGeneratorTime(1.0, true);
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.generator_new_pair_timed, 67u);
+	CHECK_NEAR(s.generator_new_pair_median_ms, 1.0, 1e-9);
+	CHECK_NEAR(s.generator_new_pair_max_ms, 1.0, 1e-9);
+	stats.restartAdaptive();
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.generator_new_pair_timed, 0u);
+	CHECK_EQ(s.generator_new_pair_median_ms, 0.0);
+	CHECK_EQ(s.generator_new_pair_max_ms, 0.0);
+	stats.onGeneratorTime(2.0, true);
+	stats.restartGeneratorTime();
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.generator_new_pair_timed, 0u);
+	CHECK_EQ(s.generator_new_pair_max_ms, 0.0);
+}
+
 TEST(frame_stats_adaptive_delay_mean_restarts_with_the_display_figures)
 {
 	FrameStats stats;

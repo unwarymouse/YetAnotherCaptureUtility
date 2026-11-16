@@ -1,6 +1,36 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The program's own frame generator's shaders (plan 8), written for this program: no third-party code. HLSL text,
 // compiled with FXC (cs_5_0) on the generator's worker thread; the C++ is in frame_generator.cpp.
+//
+// The kernels in the order they run (the binding names below; "own": the direction being worked on, A to B or B to A):
+//
+//   kernel          grid             reads                                              writes
+//   For each new pair (FrameGenerator::computeMotion):
+//   cs_luma         pixels, A and B  frame_a: the frame                                 luma_out: its brightness (level 0)
+//   cs_down         pixels, x3 each  luma_a: the larger level                           luma_out: the next smaller level
+//   cs_search       blocks, level 3  luma_a, luma_b; field_final, stats_in: the         field_out: the level's matched field
+//                   (both fields)    previous pair's finished field and counts
+//   (the stats are cleared here)
+//   cs_smooth       blocks, each     luma_a, luma_b; field_in: the level's matched      field_out: the level smoothed;
+//                   level            (or once smoothed) field                           stats_out: level 3's cut counts
+//   cs_refine       blocks, levels   luma_a, luma_b; field_in: the smaller level        field_out: the level's matched field
+//                   2 to 0           smoothed                                           (cs_smooth, cs_refine alternate)
+//   cs_noise_vote   every 2nd block  luma_a, luma_b; field_in, field_other: both        noise_bins: the histograms
+//                                    fields smoothed
+//   cs_noise_pick   one group        noise_bins                                         stats_out: the pair's noise cost
+//   cs_repair       blocks, own      luma_a, luma_b; field_in: own smoothed;            field_out: own repaired; stats_out
+//                                    field_other: the other smoothed or repaired
+//   cs_answer       blocks, own      field_in: own repaired; field_other: the other's   field_out: own checked; stats_out
+//   cs_fill         blocks, own      field_in: own checked                              field_out: own finished; stats_out
+//   cs_layers       pixels, own      luma_a, luma_b; field_in: own finished             layer_out: each pixel's layer;
+//                                                                                       field_out: the alternate entries
+//   cs_layer_check  pixels, own      field_other: the other finished; layers_t,         layer_out: own layers checked
+//                                    alternates_t (own), layers_back, alternates_back
+//   For each frame at t (FrameGenerator::makeFrame):
+//   cs_splat        blocks, A and B  field_final: the field whose blocks move           keys_out: the block at each cell at t
+//   cs_warp         pixels           frame_a, frame_b; field_final, field_other: both   color_out: the frame at t
+//                                    finished; keys_t, keys_back; stats_in; the four
+//                                    layer and alternate textures
 #include "output/frame_generator_hlsl.h"
 
 namespace yavcu {
@@ -41,6 +71,10 @@ cbuffer GenData : register(b0) // "Pass" is a reserved word of HLSL; this buffer
 	uint repair_candidates; // repair: the vectors a block tries (kRepairCandidates; at most 18, its array's size)
 	uint layer_candidates;  // layers: the vectors a pixel tries (kCandidateVectors; at most the shader's kCandidateVectors)
 	float window_factor;    // layers: a pixel's 3 by 3 window matches within this many times its share of BadFloor
+	float temporal_scale;   // search: the previous pair's vectors (pixels of the frame) times this are the smallest level's; 0:
+				// the pair does not follow one (no temporal prediction)
+	uint noise_least_variation; // noise_vote: a block counts for the pair's noise only with at least this own variation
+	float flat_share;           // noise_pick: the noise is the median cost of the flattest blocks, at least this share of them
 };
 // A field (forward: A's blocks, vectors from A to B; backward: B's blocks, vectors from B to A) holds per block: xy the
 // vector, z its mean-removed sum (bits 0 to 15) and, in a checked or finished field, the forward-backward check (bits 16 and
@@ -53,10 +87,11 @@ Texture2D<float> luma_b : register(t3);     // search, refine, smooth, repair, a
 Texture2D<int4> field_in : register(t4);    // refine: the smaller level's smoothed field; smooth: the level's field as matched (or smoothed once);
 					    // noise_vote: the forward field smoothed; repair: this direction's smoothed field; answer: its repaired
 					    // field; fill: its checked field; layers: its finished field
-Texture2D<int4> field_final : register(t5); // splat: the field whose blocks move; warp: the finished forward field
+Texture2D<int4> field_final : register(t5); // search: the previous pair's finished field of the same direction; splat: the field
+					    // whose blocks move; warp: the finished forward field
 Texture2D<uint> keys_t : register(t6);      // warp: where A's blocks are at t (a block key per cell; none: kNoBlock)
 Texture2D<uint> keys_back : register(t7);   // warp: where B's blocks are at t
-ByteAddressBuffer stats_in : register(t8);  // warp: the counts (kStats...)
+ByteAddressBuffer stats_in : register(t8);  // search: the previous pair's counts (kStats...); warp: this pair's
 Texture2D<int4> field_other : register(t9); // noise_vote: the backward field smoothed; repair: the other direction's field (smoothed or
 					    // repaired); answer: its repaired field; warp: the finished backward field
 Texture2D<uint> layers_t : register(t10);          // warp: the forward field's layer of each pixel of A (cs_layers)
@@ -84,21 +119,14 @@ static const uint kStatsCut = 16;
 static const uint kStatsBackCut = 24;
 static const uint kStatsChecked = 32;
 static const uint kStatsNoise = 56;
-// The pair's noise: the forward blocks the backward field answers that have some variation (kNoiseLeastVariation), counted by
-// their own variation in kFlatnessBins bins half an octave wide (FlatnessBin; the first kFlatnessBins words), and for each of
-// those bins a histogram of their costs, kNoiseBins bins of kNoiseBinWidth (the last one holds everything above). The noise is
-// taken from the flattest kFlatShare of them.
+// The pair's noise: the forward blocks the backward field answers that have some variation (noise_least_variation), counted
+// by their own variation in kFlatnessBins bins half an octave wide (FlatnessBin; the first kFlatnessBins words), and for each
+// of those bins a histogram of their costs, kNoiseBins bins of kNoiseBinWidth (the last one holds everything above). The noise
+// is taken from the flattest flat_share of them (GeneratorSetting has both values and why).
 static const uint kFlatnessBins = 32;
 static const uint kNoiseBins = 128;
 static const uint kNoiseBinWidth = 8;
 static const uint kNoiseWords = kFlatnessBins + kFlatnessBins * kNoiseBins; // frame_generator.cpp has the same number
-static const float kFlatShare = 0.25;
-// The blocks are counted only with an own variation of at least this: a block below it varies by less than an eighth of a
-// level a pixel on average, less than any noise gives (grain of one level up or down in every channel gives about 28), so
-// it says nothing of the grain of the picture beside it. Such blocks are black bars (letterbox or pillarbox, a quarter of
-// the frame for 2.39:1 film in 16:9) or areas crushed to a single level; counted, they would be the flattest share by
-// themselves, and the figure would be that of a picture without grain whatever the picture's grain.
-static const uint kNoiseLeastVariation = 8;
 // A field's check of a block.
 static const uint kConsistent = 0;   // the other direction's field moves the content back with the same motion
 static const uint kInconsistent = 1; // it does not; the block keeps its own vector
@@ -176,10 +204,21 @@ uint PairNoise()
 	return stats_out.Load(kStatsNoise);
 }
 
+// Whether the pair whose counts stats_in holds is a scene cut (warp: this pair; search: the previous one): more than
+// cut_tenths tenths of the smallest level's blocks match badly in the forward field and in the backward field. At the smallest
+// level a block covers 64 by 64 pixels of the frame, so grain and noise are averaged away and only the picture's own content
+// is compared; and a cut from a flat picture to a textured one is seen from B's side, whose textured blocks match nothing in
+// the flat picture, and from A's, whose flat blocks cost the variation of the flattest place of B they can reach.
+bool SceneCut()
+{
+	return stats_in.Load(kStatsCut) * 10u > max(stats_in.Load(kStatsCut + 4), 1u) * cut_tenths &&
+	       stats_in.Load(kStatsBackCut) * 10u > max(stats_in.Load(kStatsBackCut + 4), 1u) * cut_tenths;
+}
+
 // A vector's cost: its mean-removed sum plus lambda for each pixel it lies away from the predicted vector (the doubled
-// vector of the block's parent at the smaller level; zero at the smallest level). Among equal matches the one nearest the
-// prediction wins: the flat inside of a moving object keeps the motion its edges show at the smaller levels, and a flat area
-// where nothing moves stays still.
+// vector of the block's parent at the smaller level; at the smallest level the block's vector in the previous pair, or zero:
+// cs_search). Among equal matches the one nearest the prediction wins: the flat inside of a moving object keeps the motion
+// its edges show at the smaller levels, a flat area where nothing moves stays still, and a steady motion keeps its vector.
 float Cost(uint sad, int2 v, int2 predicted)
 {
 	return (float)sad + lambda * (float)(abs(v.x - predicted.x) + abs(v.y - predicted.y));
@@ -238,8 +277,14 @@ void cs_down(uint3 id : SV_DispatchThreadID)
 	luma_out[id.xy] = s * 0.25;
 }
 
-// The smallest level: zero, then every vector up to `search` pixels each way (row by row), is tried for each block; the
-// prediction is zero and the first of equal costs wins. One loop, so that the cost's code is made once.
+// The smallest level: the prediction, zero, then every vector up to `search` pixels each way (row by row), is tried for
+// each block; the first of equal costs wins. The prediction (temporal): when the pair follows the previous one (it starts at
+// the frame the previous pair ended at: temporal_scale above 0) and that pair was no scene cut (its counts are still in the
+// stats, stats_in: the searches run before they are cleared), the block's vector in the previous pair's finished field of the
+// same direction (field_final: the frame-size block under this block's centre), scaled to this level and held to the
+// search's range; zero otherwise, as for the first pair of every scene. A steady motion so keeps its vector also where the
+// picture repeats (a tile map scrolled by more than half its period: an alias nearer zero matches as well). One loop, so
+// that the cost's code is made once.
 [numthreads(8, 8, 1)]
 void cs_search(uint3 id : SV_DispatchThreadID)
 {
@@ -247,17 +292,24 @@ void cs_search(uint3 id : SV_DispatchThreadID)
 		return;
 	int2 origin = int2(id.xy) * 8;
 	int side = 2 * search + 1;
+	int2 predicted = int2(0, 0);
+	if (temporal_scale > 0.0 && !SceneCut()) {
+		uint2 under = min(uint2((float2(origin) + 4.0) / temporal_scale / 8.0), full_blocks - 1u);
+		predicted = clamp(int2(round(float2(field_final.Load(int3(under, 0)).xy) * temporal_scale)), -search, search);
+	}
 	int2 best_v = int2(0, 0);
 	uint best_sad = 0;
 	float best_change = 0.0;
 	float best_cost = 1e30;
-	[loop] for (int i = -1; i < side * side; ++i) {
-		int2 v = int2(0, 0);
-		if (i >= 0)
+	[loop] for (int i = -2; i < side * side; ++i) {
+		int2 v = predicted;
+		if (i == -1)
+			v = int2(0, 0);
+		else if (i >= 0)
 			v = int2(i % side, i / side) - search;
 		float change;
 		uint sad = BlockCost(origin, v, change);
-		float cost = Cost(sad, v, int2(0, 0));
+		float cost = Cost(sad, v, predicted);
 		if (cost < best_cost) {
 			best_cost = cost;
 			best_sad = sad;
@@ -392,8 +444,8 @@ uint UnansweredAround(uint2 block)
 	return count;
 }
 
-// A block's flatness bin for the noise measurement: half an octave of its own variation a bin (0: below 1.7; 8: 57 to 81; 16:
-// 931 to 1316), at most kFlatnessBins - 1.
+// A block's flatness bin for the noise measurement: half an octave of its own variation a bin, bin b from 4 (2^(b/2) - 1) up
+// to 4 (2^((b+1)/2) - 1) (0: below 1.7; 8: 60 to 86; 16: 1020 to 1444), at most kFlatnessBins - 1.
 uint FlatnessBin(uint variation)
 {
 	return min((uint)(2.0 * log2(1.0 + (float)variation / 4.0)), kFlatnessBins - 1u);
@@ -449,7 +501,7 @@ float HalfPixelCost(int2 origin, int2 v)
 
 // The pair's noise, first pass, over a quarter of the blocks (every other block across and down: plenty for a median, a quarter
 // of the work): each forward block of the smoothed field (field_in; luma_a and luma_b: A's brightness and B's) that the
-// backward field (field_other) answers and whose own variation is at least kNoiseLeastVariation is counted in its flatness
+// backward field (field_other) answers and whose own variation is at least noise_least_variation is counted in its flatness
 // bin, and its cost with motion that is not a whole pixel allowed for (HalfPixelCost) in that bin's histogram of costs. One
 // thread a block of the quarter.
 [numthreads(8, 8, 1)]
@@ -463,7 +515,7 @@ void cs_noise_vote(uint3 thread : SV_DispatchThreadID)
 		return;
 	int2 origin = int2(id.xy) * 8;
 	uint variation = BlockVariation(origin);
-	if (variation < kNoiseLeastVariation)
+	if (variation < noise_least_variation)
 		return;
 	uint flatness = FlatnessBin(variation);
 	uint cost = (uint)(HalfPixelCost(origin, f.xy) + 0.5);
@@ -474,7 +526,7 @@ void cs_noise_vote(uint3 thread : SV_DispatchThreadID)
 }
 
 // The pair's noise, second pass (one group, a thread per cost bin): the flattest blocks are those of the flatness bins up to
-// the one that brings their count to kFlatShare of all counted (at least that share, more when that bin holds many; none
+// the one that brings their count to flat_share of all counted (at least that share, more when that bin holds many; none
 // counted, a picture with no variation anywhere: 0); the median of their costs (placed inside its bin in proportion to the
 // count before it) goes into the stats at kStatsNoise: what a true match costs in this pair apart from motion that is not a
 // whole pixel. Grain costs every block alike, flat or not; motion that is not a whole pixel
@@ -494,7 +546,7 @@ void cs_noise_pick(uint3 id : SV_GroupThreadID)
 	[loop] for (uint g = 0; g < kFlatnessBins; ++g) {
 		last = g;
 		flat += noise_bins.Load(g * 4u);
-		if ((float)flat >= kFlatShare * (float)total)
+		if ((float)flat >= flat_share * (float)total)
 			break;
 	}
 	uint count = 0;
@@ -577,6 +629,10 @@ uint ExactParts(int2 origin, int2 v, uint noise)
 	return countbits(QuarterMask(origin, v, exact_fraction, noise_factor * (float)noise / 4.0, ExactLeastVariation(noise)));
 }
 
+// The vectors cs_repair tries for a block: its 8 neighbours' and zero, then the other field's 9 at its place and around it
+// (the size of its array; frame_generator.cpp has the same number, passed as repair_candidates).
+static const int kRepairCandidates = 18;
+
 // The forward-backward check, first stage, one direction: the repair. A block of the smoothed field (field_in; luma_a and
 // luma_b: the brightness of the frame it starts from and of the one it goes to) whose vector the other direction's field
 // (field_other: the backward field smoothed, for the forward repair; the forward field repaired, for the backward one) does
@@ -618,14 +674,14 @@ void cs_repair(uint3 id : SV_DispatchThreadID)
 		float best_change = 0.0;
 		// The candidates: the 8 neighbours' vectors and zero (in place of the block's own vector, i = 4), then the other
 		// direction's vectors reversed at the block's place and around it; each tried once.
-		int2 candidates[18];
+		int2 candidates[kRepairCandidates];
 		[unroll] for (int j = 0; j < 9; ++j) {
 			int2 n = clamp(int2(id.xy) + int2(j % 3 - 1, j / 3 - 1), int2(0, 0), int2(full_blocks) - 1);
 			candidates[j] = j == 4 ? int2(0, 0) : field_in.Load(int3(n, 0)).xy;
 			candidates[9 + j] = -field_other.Load(int3(n, 0)).xy;
 		}
 		// The count from the constants, at most the array's size (an index past a local array's end is undefined).
-		[loop] for (int i = 0; i < (int)min(repair_candidates, 18u); ++i) {
+		[loop] for (int i = 0; i < (int)min(repair_candidates, (uint)kRepairCandidates); ++i) {
 			int2 v = candidates[i];
 			bool tried = false;
 			[loop] for (int k = 0; k < i; ++k)
@@ -893,8 +949,6 @@ void cs_layers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint in
 	}
 	if (index == 9)
 		gs_well = QuarterMask(origin, own.xy, part_fraction, BadFloor(noise) / 4.0, -1.0);
-	else if (index == 10)
-		gs_fill = LocalFill(block);
 	// Which entries offer their vector: inside the grid, and no other entry of the same vector found more consistent (or as
 	// consistent with a match that costs less, or as much and earlier). Each entry's brightness change: that of the neighbour of
 	// the same motion whose match costs least (a block of one motion, as a rule); none for the block's own vector when no
@@ -956,6 +1010,10 @@ void cs_layers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint in
 		// ExactParts' rule: a quarter with detail (ExactLeastVariation) within exact_fraction of its variation or the noise's floor.
 		gs_quarter_exact[index] = variation > ExactLeastVariation(noise) &&
 					  cost <= max(noise_factor * (float)noise / 4.0, exact_fraction * variation) ? 1u : 0u;
+	} else if (index == 63u) {
+		// The fill vector (two window scans whose loops wait on their loads) only for a block that straddles two motions, on a
+		// thread the quarters leave idle; the barrier below publishes it before thread 0 writes the alternate entries.
+		gs_fill = LocalFill(block);
 	}
 	GroupMemoryBarrierWithGroupSync();
 	if (any(pixel > last))
@@ -1102,17 +1160,6 @@ static const int kCellCount = 9;
 static const int2 kCells[kCellCount] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1), int2(-1, -1), int2(1, -1),
 				       int2(-1, 1), int2(1, 1)};
 static const int kCandidates = 2 * kCellCount + 3; // CandidateVector's count
-
-// Whether the pair is a scene cut: more than cut_tenths tenths of the smallest level's blocks match badly in the forward field
-// and in the backward field. At the smallest level a block covers 64 by 64 pixels of the frame, so grain and noise are
-// averaged away and only the picture's own content is compared; and a cut from a flat picture to a textured one is seen
-// from B's side, whose textured blocks match nothing in the flat picture, and from A's, whose flat blocks cost the variation
-// of the flattest place of B they can reach.
-bool SceneCut()
-{
-	return stats_in.Load(kStatsCut) * 10u > max(stats_in.Load(kStatsCut + 4), 1u) * cut_tenths &&
-	       stats_in.Load(kStatsBackCut) * 10u > max(stats_in.Load(kStatsBackCut + 4), 1u) * cut_tenths;
-}
 
 // A pixel's candidate vector i (from A to B; cs_warp), kCandidates of them: first the A blocks at t at its cell and the
 // eight cells around it (kCells; the forward splat); then the B blocks there (the backward splat), reversed; then zero; then

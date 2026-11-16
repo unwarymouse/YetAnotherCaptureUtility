@@ -131,7 +131,7 @@ public:
 	struct AdaptivePresentRecord {
 		uint64_t present_ns = 0; // NowNs() after the present call
 		uint64_t frame_ns = 0;   // the frame time (TargetFrameTimes)
-		double late_ms = 0.0;    // how late the thread woke for its refresh: the wake minus the refresh time (RefreshTime)
+		double late_ms = 0.0;    // how late the thread woke for its refresh: the wake minus the refresh time (RefreshTime), at least 0
 		AdaptiveKind kind = AdaptiveKind::Nothing;
 		uint64_t a = 0;
 		uint64_t b = 0;
@@ -201,7 +201,9 @@ private:
 	// rule of the catch-up its leg (present end to screen); `statistics` (display timing on) also passes the
 	// present to the statistics and the trace.
 	void pollDisplayed(bool statistics);
-	void updateRefreshPeriod(); // output thread: the monitor's refresh period for the display rule, at most once a second
+	// Output thread, at most once a second: the panel's refresh period (the display rule, Adaptive's target) and the desktop's
+	// composition period (Adaptive's refresh grid).
+	void updateRefreshPeriod();
 	// Output thread, only while display timing is on: the pacing trace (see paceTrace). The newest record is
 	// the one of the source frame being presented.
 	void tracePush(const PaceRecord &record);
@@ -305,7 +307,9 @@ private:
 	uint64_t published_display_limit_ns_ = 0;
 	uint64_t published_display_off_since_ns_ = 0;
 	uint64_t published_repeated_ = 0;
-	uint64_t refresh_period_ns_ = 0;      // the monitor's refresh period (0: not known); output thread
+	// The panel's refresh period, the scan-out rate the owner sees (MonitorRefreshHz; 0: not known): the catch-up's display
+	// rule and Adaptive's target; Adaptive's grid when the composition period is not known. Output thread.
+	uint64_t refresh_period_ns_ = 0;
 	uint64_t composition_period_ns_ = 0;  // the desktop's composition period (0: not known), Adaptive's refresh grid; output thread
 	uint64_t next_refresh_check_ns_ = 0;  // output thread: 0 asks again at once (after a rebuild or resize)
 	void resetCatchUp();   // output thread: catch_up_.reset(), figures passed on

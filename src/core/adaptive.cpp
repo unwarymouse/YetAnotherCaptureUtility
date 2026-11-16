@@ -83,8 +83,11 @@ uint64_t RefreshTime(uint64_t wake_ns, uint64_t last_refresh_ns, uint64_t period
 	const uint64_t periods = (wake_ns - last_refresh_ns + kRefreshEarlyNs) / period_ns;
 	const uint64_t on_grid = last_refresh_ns + periods * period_ns;
 	if (wake_ns <= on_grid)
-		return wake_ns; // a little before it: the grid moves to the wake
-	return on_grid + std::min<uint64_t>(wake_ns - on_grid, kRefreshSlewNs);
+		return on_grid; // a little before it: that refresh itself (the wake was not late)
+	const uint64_t remainder = wake_ns - on_grid;
+	if (periods >= 2 && remainder > kRefreshReanchorNs)
+		return wake_ns; // the grid is stale (a gap in the presents, a changed period): it moves to the wake
+	return on_grid + std::min<uint64_t>(remainder, kRefreshSlewNs);
 }
 
 void TargetFrameTimes::reset()
@@ -156,10 +159,19 @@ void AdaptiveTimeline::reset()
 	*this = AdaptiveTimeline();
 }
 
-void AdaptiveTimeline::onPicture(uint64_t capture_ns, uint64_t pickup_ns, uint64_t arrival_ns)
+bool AdaptiveTimeline::onPicture(uint64_t capture_ns, uint64_t pickup_ns, uint64_t arrival_ns)
 {
 	const int64_t capture = (int64_t)capture_ns;
 	const int64_t arrival = (int64_t)arrival_ns;
+	// A broken source clock (a source opened again starts its stream time again near 0; a clock can jump ahead): the capture
+	// time lies more than kClockBackNs before the newest, or arrival minus capture differs from the offset in use by more than
+	// the 2 second window. Kept, the timeline would map every moment far from the new capture times and make no frame until
+	// Adaptive is started again; it starts again with this picture instead.
+	const int64_t offset_change = have_offset_ ? arrival - capture - offset_ : 0;
+	const bool restarted = have_newest_ && (capture < newest_capture_ - kClockBackNs || offset_change > kAdaptiveWindowNs ||
+						offset_change < -kAdaptiveWindowNs);
+	if (restarted)
+		reset();
 	pictures_[pictures_next_] = {arrival, arrival - capture, (int64_t)pickup_ns - capture};
 	pictures_next_ = (pictures_next_ + 1) % kPictureRing;
 	pictures_count_ = std::min(pictures_count_ + 1, kPictureRing);
@@ -189,6 +201,7 @@ void AdaptiveTimeline::onPicture(uint64_t capture_ns, uint64_t pickup_ns, uint64
 	}
 	have_offset_ = true;
 	offset_time_ = arrival;
+	return restarted;
 }
 
 void AdaptiveTimeline::onNewFrame(uint64_t id, uint64_t capture_ns, uint64_t arrival_ns)

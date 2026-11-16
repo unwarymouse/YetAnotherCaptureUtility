@@ -23,6 +23,22 @@ double FrameStats::Samples::mean() const
 	return sum / (double)count_;
 }
 
+double FrameStats::Samples::median() const
+{
+	if (!count_)
+		return 0.0;
+	std::array<double, kSamples> sorted = values_;
+	std::sort(sorted.begin(), sorted.begin() + (std::ptrdiff_t)count_);
+	return sorted[count_ / 2];
+}
+
+double FrameStats::Samples::largest() const
+{
+	if (!count_)
+		return 0.0;
+	return *std::max_element(values_.begin(), values_.begin() + (std::ptrdiff_t)count_);
+}
+
 void FrameStats::push(uint64_t present_ns, uint64_t delay_ns, bool real)
 {
 	present_[next_] = present_ns;
@@ -195,16 +211,22 @@ void FrameStats::onAdaptivePresent(uint64_t present_ns, uint64_t pickup_ns, bool
 	++adaptive_delay_count_;
 }
 
-void FrameStats::onGeneratorTime(double gpu_ms)
+void FrameStats::onGeneratorTime(double gpu_ms, bool new_pair)
 {
 	generator_.add(gpu_ms);
 	++generator_timed_;
+	if (new_pair) {
+		generator_new_pair_.add(gpu_ms);
+		++generator_new_pair_timed_;
+	}
 }
 
 void FrameStats::restartGeneratorTime()
 {
 	generator_ = Samples{};
 	generator_timed_ = 0;
+	generator_new_pair_ = Samples{};
+	generator_new_pair_timed_ = 0;
 }
 
 void FrameStats::setAdaptiveFigures(double real_fps, uint64_t delay_ns, bool generating, uint64_t hitches)
@@ -229,8 +251,7 @@ void FrameStats::restartAdaptive()
 	adaptive_delay_count_ = 0;
 	shown_count_ = 0;
 	shown_next_ = 0;
-	generator_ = Samples{};
-	generator_timed_ = 0;
+	restartGeneratorTime();
 }
 
 StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
@@ -281,6 +302,9 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.adaptive_new_frames = adaptive_new_;
 	s.generator_ms = generator_.mean();
 	s.generator_timed = generator_timed_;
+	s.generator_new_pair_median_ms = generator_new_pair_.median();
+	s.generator_new_pair_max_ms = generator_new_pair_.largest();
+	s.generator_new_pair_timed = generator_new_pair_timed_;
 	{
 		// The rate shown: the presents of a new picture in the last second, measured as fps is.
 		std::size_t recent = 0;

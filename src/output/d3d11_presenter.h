@@ -54,7 +54,7 @@ public:
 	bool keepNewFrame(uint64_t id) override;
 	bool prepareAdaptive(const AdaptiveShow &show, uint64_t probe_tag) override;
 	void setGeneratorTiming(bool on) override { generator_.setTiming(on); }
-	bool takeGeneratorTime(double *ms) override { return generator_.takeGpuTime(ms); }
+	bool takeGeneratorTime(double *ms, bool *new_pair) override { return generator_.takeGpuTime(ms, new_pair); }
 	void setRowProbe(int row) override;
 	bool takeRowProbe(RowProbe *probe) override;
 	void *paceHandle() const override { return waitable_; }

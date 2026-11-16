@@ -71,6 +71,12 @@ struct StatsSnapshot {
 	// while OutputStage::setGeneratorTiming is on.
 	double generator_ms = 0.0;
 	uint64_t generator_timed = 0;
+	// Of those, the frames that computed their pair's motion fields (the first frame of each new pair; the others are made from
+	// fields already made and cost far less): the median and the largest of the last 64 such times measured (0 before the
+	// first), and how many were measured.
+	double generator_new_pair_median_ms = 0.0;
+	double generator_new_pair_max_ms = 0.0;
+	uint64_t generator_new_pair_timed = 0;
 };
 
 // Rolling statistics over the most recent presented frames. Not thread-safe;
@@ -120,7 +126,8 @@ public:
 	// present window (fps, jitter, the delay mean), in `generated` when the generator made its picture, in the rate shown when
 	// its picture differs from the previous present's; delay_ns is D at that present.
 	void onAdaptivePresent(uint64_t present_ns, uint64_t pickup_ns, bool made, bool new_picture, uint64_t delay_ns);
-	void onGeneratorTime(double gpu_ms); // one made frame's graphics-card time
+	// One made frame's graphics-card time; new_pair: that frame computed its pair's motion fields.
+	void onGeneratorTime(double gpu_ms, bool new_pair = false);
 	void restartGeneratorTime();         // the generator timing was switched: the measured times start again
 	// The timeline's figures as the output thread last saw them.
 	void setAdaptiveFigures(double real_fps, uint64_t delay_ns, bool generating, uint64_t hitches);
@@ -128,11 +135,14 @@ public:
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
 private:
-	// The mean of the last kSamples values.
+	// The mean, the median (the upper of the two middle values for an even count) and the largest of the last kSamples values;
+	// 0 without one.
 	class Samples {
 	public:
 		void add(double value);
 		double mean() const;
+		double median() const;
+		double largest() const;
 
 	private:
 		static constexpr std::size_t kSamples = 64;
@@ -201,6 +211,8 @@ private:
 	std::size_t shown_next_ = 0;
 	Samples generator_;
 	uint64_t generator_timed_ = 0;
+	Samples generator_new_pair_; // the frames that computed their pair's motion fields
+	uint64_t generator_new_pair_timed_ = 0;
 };
 
 } // namespace yavcu

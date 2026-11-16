@@ -100,6 +100,14 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 		     .arg(after.adaptive_new_frames)
 		     .arg(panel_hz, 0, 'f', 2)
 		     .arg(composition_hz, 0, 'f', 2));
+	// The mean above is mostly frames made from fields already made; a frame that computed its pair's motion fields is the
+	// costly one on the output thread's present path.
+	Line(QStringLiteral("adaptive: the made frames that computed their pair's motion fields took a median of %1 ms and at most %2 "
+			    "ms of graphics-card time (the last %3 of %4 measured since Adaptive started; printed, not judged)")
+		     .arg(after.generator_new_pair_median_ms, 0, 'f', 3)
+		     .arg(after.generator_new_pair_max_ms, 0, 'f', 3)
+		     .arg(std::min<uint64_t>(after.generator_new_pair_timed, 64))
+		     .arg(after.generator_new_pair_timed));
 	Check(refresh_ms > 0.0 && after.displayed > 0 && std::abs(after.display_interval_ms - refresh_ms) <= 0.5 &&
 		      after.display_missed * 100 <= after.displayed,
 	      QStringLiteral("with Adaptive one frame is shown per monitor refresh (the mean interval on the screen %1 ms, within "

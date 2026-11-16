@@ -203,29 +203,31 @@ public:
 	}
 
 	// The graphics card's time of `runs` runs of `work`, in ms each: one run untimed first (the card busy, its clocks up),
-	// then the runs issued back to back inside one disjoint query, a timestamp before and after each, read once after a flush.
-	// Nothing waits between the runs, so the card does not idle and drop its clocks between them. Empty when the times could
-	// not be read (or the card's clock changed during them).
-	std::vector<double> timedSet(const std::function<void()> &work, int runs)
+	// then the runs issued back to back, each inside a disjoint query of its own with a timestamp before and after it, read
+	// once after a flush. Nothing waits between the runs, so the card does not idle and drop its clocks between them. A run
+	// during which the card's clock changed (its disjoint query says so) is left out; the times of the others, at least
+	// `least` of them. Empty when fewer could be read.
+	std::vector<double> timedSet(const std::function<void()> &work, int runs, int least)
 	{
 		D3D11_QUERY_DESC qd = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-		ComPtr<ID3D11Query> disjoint;
-		device_->CreateQuery(&qd, &disjoint);
+		std::vector<ComPtr<ID3D11Query>> disjoints((size_t)runs);
+		bool made = true;
+		for (ComPtr<ID3D11Query> &q : disjoints)
+			made = made && SUCCEEDED(device_->CreateQuery(&qd, &q));
 		std::vector<ComPtr<ID3D11Query>> stamps((size_t)runs * 2);
 		qd.Query = D3D11_QUERY_TIMESTAMP;
-		bool made = disjoint != nullptr;
 		for (ComPtr<ID3D11Query> &q : stamps)
 			made = made && SUCCEEDED(device_->CreateQuery(&qd, &q));
 		if (!made)
 			return {};
 		work();
-		context_->Begin(disjoint.Get());
 		for (size_t i = 0; i < (size_t)runs; ++i) {
+			context_->Begin(disjoints[i].Get());
 			context_->End(stamps[2 * i].Get());
 			work();
 			context_->End(stamps[2 * i + 1].Get());
+			context_->End(disjoints[i].Get());
 		}
-		context_->End(disjoint.Get());
 		context_->Flush();
 		// Waits for a query's result (at most about 4 seconds); false when it did not come back.
 		auto wait = [&](ID3D11Query *query, void *data, UINT size) {
@@ -234,21 +236,23 @@ public:
 				Sleep(1);
 			return hr == S_OK;
 		};
-		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
-		if (!wait(disjoint.Get(), &dj, sizeof(dj)) || dj.Disjoint || dj.Frequency == 0)
-			return {};
 		std::vector<double> ms;
 		for (size_t i = 0; i < (size_t)runs; ++i) {
+			D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
 			UINT64 t0 = 0, t1 = 0;
-			if (!wait(stamps[2 * i].Get(), &t0, sizeof(t0)) || !wait(stamps[2 * i + 1].Get(), &t1, sizeof(t1)) || t1 < t0)
-				return {};
+			if (!wait(disjoints[i].Get(), &dj, sizeof(dj)) || dj.Disjoint || dj.Frequency == 0 ||
+			    !wait(stamps[2 * i].Get(), &t0, sizeof(t0)) || !wait(stamps[2 * i + 1].Get(), &t1, sizeof(t1)) || t1 < t0)
+				continue;
 			ms.push_back((double)(t1 - t0) * 1000.0 / (double)dj.Frequency);
 		}
+		if (ms.size() < (size_t)least)
+			return {};
 		return ms;
 	}
 
-	// The time of `work` in ms over 7 runs (timedSet): the least, the median and the most, and how many runs. When the least
-	// is above `limit`, 7 more runs are measured and the figures are of all 14. All -1 when the times could not be read. The
+	// The time of `work` in ms over 7 runs (timedSet; a run during which the card's clock changed is left out, at least 5
+	// must be left): the least, the median and the most, and how many runs. When the least is above `limit`, 7 more runs are
+	// measured and the figures are of all of them. All -1 when the times could not be read. The
 	// lines judge the least: the generator's work is fixed and every run does the same work on the same data, so its least
 	// time is its own cost, and other work on the card (other programs, the self-test's own output stage) only makes a run
 	// slower. The live check judges the real time under real load.
@@ -258,13 +262,15 @@ public:
 		double max = -1.0;
 		size_t runs = 0;
 	};
+	static constexpr int kTimedRuns = 7;
+	static constexpr int kLeastTimedRuns = 5;
 	Timing timedRuns(const std::function<void()> &work, double limit)
 	{
-		std::vector<double> ms = timedSet(work, 7);
+		std::vector<double> ms = timedSet(work, kTimedRuns, kLeastTimedRuns);
 		if (ms.empty())
 			return Timing{};
 		if (*std::min_element(ms.begin(), ms.end()) > limit) {
-			const std::vector<double> more = timedSet(work, 7);
+			const std::vector<double> more = timedSet(work, kTimedRuns, kLeastTimedRuns);
 			ms.insert(ms.end(), more.begin(), more.end());
 		}
 		std::sort(ms.begin(), ms.end());
@@ -963,6 +969,9 @@ void CheckOcclusion(GenBench &bench, const Scenes &s)
 		std::vector<uint8_t> a, b;
 		const BoxMotion motion = OcclusionScene(v.dim ? dim_background : background, v.dim_box ? dim_box : box, kOccX + v.dx,
 							kOccY + v.dy, &a, &b);
+		// The bars go on twice, on purpose: here on the scene's pictures without grain (CheckBoxScene is given them), and in
+		// UploadPair again after the grain, so that the uploaded frames' bars are digital black too (the same black: the second
+		// pass changes nothing where the first one drew).
 		if (v.letterbox) {
 			a = WithLetterbox(std::move(a));
 			b = WithLetterbox(std::move(b));
@@ -1689,6 +1698,245 @@ void CheckFrameTiming(GenBench &bench, const Scenes &s)
 	      "one frame at t from fields already made takes at most 1 ms of graphics-card time (the least of the runs)");
 }
 
+// The generator's cost on content dense with motion edges (the costly paths the other timed scenes leave idle: a block that
+// straddles two motions gives each of its pixels a vector of its own, cs_layers, and the frame looks for the other motion,
+// cs_warp): in every cell of 32 by 32 pixels a square of 12 to 16 pixels with a pattern of its own, moving by a whole-pixel
+// vector of its own within 20 pixels each way, over the pan's background moving (kMovingBgX, kMovingBgY) per pair. The
+// blocks of A that straddle two motions are counted from the pictures (pixels of two vectors in one block); both motion
+// fields and one frame are timed (timedRuns) and judged on the least against the output stage's 8 ms per made frame.
+struct DenseSquare {
+	int x, y, size;   // in A
+	int vx, vy;       // its motion per pair
+	int tx, ty;       // where its pattern is taken from in the squares' texture
+};
+constexpr int kDenseCell = 32;
+constexpr int kDenseReach = 20;
+constexpr uint32_t kDenseTexture = 512;
+
+std::vector<DenseSquare> DenseSquares()
+{
+	std::vector<DenseSquare> squares;
+	for (int cy = 0; cy * kDenseCell < (int)kH; ++cy)
+		for (int cx = 0; cx * kDenseCell < (int)kW; ++cx) {
+			const uint32_t h = Hash(cx, cy, 707);
+			const uint32_t g = Hash(cy, cx, 709);
+			DenseSquare q;
+			q.size = 12 + (int)(h % 5u);
+			q.x = cx * kDenseCell + (int)((h >> 4) % 9u);
+			q.y = cy * kDenseCell + (int)((h >> 8) % 9u);
+			q.vx = (int)((h >> 12) % (2u * kDenseReach + 1u)) - kDenseReach;
+			q.vy = (int)((h >> 20) % (2u * kDenseReach + 1u)) - kDenseReach;
+			q.tx = (int)(g % (kDenseTexture - 16u));
+			q.ty = (int)((g >> 12) % (kDenseTexture - 16u));
+			squares.push_back(q);
+		}
+	return squares;
+}
+
+void CheckEdgeDenseTiming(GenBench &bench, const Scenes &s)
+{
+	FrameGenerator &gen = bench.generator();
+	std::vector<uint8_t> a = PanFrame(s.pan_canvas, 0, 0);
+	std::vector<uint8_t> b = PanFrame(s.pan_canvas, kMovingBgX, kMovingBgY);
+	const std::vector<uint8_t> texture = PatternCanvas(kDenseTexture, kDenseTexture, 611, 20.0, 210.0);
+	// Each pixel of A's motion, as a key of its vector (the background's unless a square covers it).
+	auto key = [](int vx, int vy) { return (vx + 64) * 256 + (vy + 64); };
+	std::vector<int> motion((size_t)kW * kH, key(kMovingBgX, kMovingBgY));
+	const std::vector<DenseSquare> squares = DenseSquares();
+	for (const DenseSquare &q : squares)
+		for (int y = 0; y < q.size; ++y)
+			for (int x = 0; x < q.size; ++x) {
+				const uint8_t *p = &texture[((size_t)(q.ty + y) * kDenseTexture + (size_t)(q.tx + x)) * 4];
+				const int ax = q.x + x, ay = q.y + y, bx = ax + q.vx, by = ay + q.vy;
+				if (ax < (int)kW && ay < (int)kH) {
+					std::memcpy(&a[((size_t)ay * kW + (size_t)ax) * 4], p, 4);
+					motion[(size_t)ay * kW + (size_t)ax] = key(q.vx, q.vy);
+				}
+				if (bx >= 0 && by >= 0 && bx < (int)kW && by < (int)kH)
+					std::memcpy(&b[((size_t)by * kW + (size_t)bx) * 4], p, 4);
+			}
+	size_t blocks = 0, straddling = 0;
+	for (uint32_t by = 0; by < kH / 8; ++by)
+		for (uint32_t bx = 0; bx < kW / 8; ++bx) {
+			++blocks;
+			const int first = motion[(size_t)by * 8 * kW + (size_t)bx * 8];
+			bool two = false;
+			for (uint32_t y = by * 8; y < by * 8 + 8 && !two; ++y)
+				for (uint32_t x = bx * 8; x < bx * 8 + 8 && !two; ++x)
+					two = motion[(size_t)y * kW + x] != first;
+			straddling += two ? 1 : 0;
+		}
+	BenchFrame fa, fb;
+	const bool uploaded = bench.upload(a, &fa) && bench.upload(b, &fb);
+	Check(uploaded, "the edge-dense scene's pictures are made");
+	if (!uploaded)
+		return;
+	const GenBench::Timing ms = bench.timedRuns([&] { gen.makeFrame(fa.srv.Get(), fb.srv.Get(), 0, 0.5f); }, 8.0);
+	char line[640];
+	std::snprintf(line, sizeof(line), "generator bench, content dense with motion edges (%zu squares of 12 to 16 pixels, one in "
+		      "every cell of %d by %d, each with its own pattern and vector within %d pixels each way, over a background moving "
+		      "(%d, %d)): %zu of A's %zu blocks straddle two motions; both motion fields and one frame: min %.3f ms (median "
+		      "%.3f, max %.3f of %zu) on the graphics card (the limit is the output stage's 8 ms per made frame, judged on the "
+		      "minimum)", squares.size(), kDenseCell, kDenseCell, kDenseReach, kMovingBgX, kMovingBgY, straddling, blocks,
+		      ms.min, ms.median, ms.max, ms.runs);
+	Line(line);
+	Check(ms.min >= 0.0 && ms.min <= 8.0, "on content dense with motion edges both motion fields and one frame of a 1920x1080 "
+					     "pair take at most 8 ms of graphics-card time (the least of the runs)");
+}
+
+// Periodic content (a tile map): a tile of 8 by 8 pixels of four flat colours drawn larger (nearest), so that the picture
+// repeats every `period` pixels each way, scrolling right for kPeriodicPairs pairs. Scrolled by more than half the period,
+// the alias of the motion nearest zero matches as well as the motion itself, and the previous pair's vector (the temporal
+// prediction) keeps the motion. Two scenes: the tile drawn 4.5 times larger (a period of 36 pixels: 240 lines shown at 1080)
+// scrolling 24 pixels per pair; and drawn 4 times larger (32 pixels, which the smallest level, 8 times smaller, sees as a
+// whole 4 pixels, so that its alias is a whole vector there too) scrolling 8, 16, 24 and 24 pixels per pair, as a scroll
+// that gathers speed. From the second pair on, at least 9 of 10 blocks away from the edges have the motion and the frame at
+// t = 1/2 away from the edges is within a mean of 2 levels of the tiles moved by half of it; the first pair has no pair
+// before it (as the first pair of every scene), and its result is printed.
+constexpr int kPeriodicPairs = 4;
+
+// The tiles of a picture repeating every `period` pixels (8 tile pixels), moved `shift` pixels right.
+std::vector<uint8_t> TileFrame(int shift, int period)
+{
+	static const uint8_t kColours[4][3] = {{96, 32, 24}, {48, 64, 200}, {120, 220, 240}, {72, 160, 40}}; // B, G, R
+	std::vector<uint8_t> out((size_t)kW * kH * 4);
+	for (uint32_t y = 0; y < kH; ++y)
+		for (uint32_t x = 0; x < kW; ++x) {
+			const int tx = (((int)x - shift) % period + period) % period;
+			const int ty = (int)y % period;
+			// The tile's pixel under it: pixel k covers [k period / 8, (k + 1) period / 8) of the period.
+			const uint8_t *c = kColours[Hash(tx * 8 / period, ty * 8 / period, 919) % 4u];
+			uint8_t *p = &out[((size_t)y * kW + x) * 4];
+			p[0] = c[0];
+			p[1] = c[1];
+			p[2] = c[2];
+			p[3] = 255;
+		}
+	return out;
+}
+
+void CheckPeriodicScroll(GenBench &bench, const char *scene, int period, const int (&steps)[kPeriodicPairs], uint64_t first_key)
+{
+	FrameGenerator &gen = bench.generator();
+	BenchFrame frames[kPeriodicPairs + 1];
+	int positions[kPeriodicPairs + 1] = {0};
+	for (int k = 1; k <= kPeriodicPairs; ++k)
+		positions[k] = positions[k - 1] + steps[k - 1];
+	bool uploaded = true;
+	for (int k = 0; k <= kPeriodicPairs && uploaded; ++k)
+		uploaded = bench.upload(TileFrame(positions[k], period), &frames[k]);
+	Check(uploaded, std::string("the pictures of ") + scene + " are made");
+	if (!uploaded)
+		return;
+	const int no_skip[4] = {0, 0, 0, 0};
+	const std::function<bool(int, int)> no_block_skip;
+	for (int p = 1; p <= kPeriodicPairs; ++p) {
+		const int step = steps[p - 1];
+		std::vector<MotionVector> field;
+		std::vector<uint8_t> out;
+		uint32_t bw = 0, bh = 0;
+		const bool made = gen.makeFrame(frames[p - 1].srv.Get(), frames[p].srv.Get(), first_key + (uint64_t)p, 0.5f) &&
+				  gen.readMotion(&field, &bw, &bh) && ReadOutput(bench, &out);
+		size_t total = 0, alias = 0, within = 0;
+		std::string other;
+		if (made) {
+			within = CountVector(field, bw, 8, (int)bw - 8, 8, (int)bh - 8, step, 0, no_block_skip, &total, &other);
+			size_t ignored = 0;
+			std::string ignored_text;
+			alias = CountVector(field, bw, 8, (int)bw - 8, 8, (int)bh - 8, step - period, 0, no_block_skip, &ignored,
+					    &ignored_text);
+		}
+		double mean = 256.0;
+		int largest = 256;
+		if (made)
+			Difference(out, TileFrame(positions[p - 1] + step / 2, period), 64, (int)kW - 64, 64, (int)kH - 64, no_skip, &mean,
+				   &largest);
+		char line[720];
+		std::snprintf(line, sizeof(line), "generator bench, %s, pair %d of %d, scrolling (%d, 0)%s: %zu of %zu blocks away from the "
+			      "edges have (%d, 0), %zu its alias (%d, 0)%s; the frame at t = 0.5 against the tiles moved by %d: mean %.3f, "
+			      "largest %d of 255", scene, p, kPeriodicPairs, step, p == 1 ? " (no pair before it: printed, not judged)" : "",
+			      within, total, step, alias, step - period, other.c_str(), step / 2, mean, largest);
+		Line(line);
+		if (p == 1)
+			continue;
+		char what[320];
+		std::snprintf(what, sizeof(what), "%s, pair %d: at least 9 of 10 blocks have the motion (the previous pair's vector keeps "
+			      "it from the alias nearer zero)", scene, p);
+		Check(made && total > 0 && within * 10 >= total * 9, what);
+		std::snprintf(what, sizeof(what), "%s, pair %d: the frame at t = 0.5 is the tiles moved by half the motion (mean at most "
+			      "2 levels)", scene, p);
+		Check(made && mean <= 2.0, what);
+	}
+}
+
+void CheckPeriodicScrolls(GenBench &bench)
+{
+	const int steady[kPeriodicPairs] = {24, 24, 24, 24};
+	CheckPeriodicScroll(bench, "periodic content (a tile of 8 by 8 flat-coloured pixels drawn 4.5 times larger, repeating every "
+			    "36 pixels) scrolling 24 pixels per pair", 36, steady, 60);
+	const int faster[kPeriodicPairs] = {8, 16, 24, 24};
+	CheckPeriodicScroll(bench, "periodic content (the tile drawn 4 times larger, repeating every 32 pixels) scrolling 8, 16, "
+			    "24 and 24 pixels per pair", 32, faster, 65);
+}
+
+// Printed, not judged: pixel art drawn 4.5 times larger (nearest; flat colours with hard edges), moving 2 of its pixels (9
+// pixels of the frame) right per pair. The pair's noise cost (a mostly flat clean picture can read a cost too high for it),
+// the blocks away from the edges with (9, 0), and the frame at t = 1/2 against A moved by 4.5 pixels (bilinear: the picture
+// between its two neighbouring pixels at the half pixel).
+constexpr int kArtStep = 9;
+
+// The pixel art moved `shift` pixels of the frame right: its own pixels in five flat colours, from a value noise 6 of its
+// pixels wide.
+std::vector<uint8_t> PixelArtFrame(int shift)
+{
+	static const uint8_t kColours[5][3] = {{40, 24, 16}, {60, 120, 200}, {200, 180, 90}, {70, 150, 60}, {230, 230, 240}};
+	std::vector<uint8_t> out((size_t)kW * kH * 4);
+	for (uint32_t y = 0; y < kH; ++y)
+		for (uint32_t x = 0; x < kW; ++x) {
+			const int sx = (int)std::floor(((double)x - shift) / 4.5);
+			const int sy = (int)std::floor((double)y / 4.5);
+			const double v = ValueNoise(sx / 6.0, sy / 6.0, 931);
+			const uint8_t *c = kColours[std::min(4, (int)(v * 5.0))];
+			uint8_t *p = &out[((size_t)y * kW + x) * 4];
+			p[0] = c[0];
+			p[1] = c[1];
+			p[2] = c[2];
+			p[3] = 255;
+		}
+	return out;
+}
+
+void PrintPixelArt(GenBench &bench)
+{
+	FrameGenerator &gen = bench.generator();
+	const std::vector<uint8_t> a = PixelArtFrame(0);
+	BenchFrame fa, fb;
+	std::vector<MotionVector> field;
+	std::vector<uint8_t> out;
+	uint32_t bw = 0, bh = 0;
+	FrameGenerator::CheckFigures figures;
+	const bool made = bench.upload(a, &fa) && bench.upload(PixelArtFrame(kArtStep), &fb) &&
+			  gen.makeFrame(fa.srv.Get(), fb.srv.Get(), 70, 0.5f) && gen.readMotion(&field, &bw, &bh) &&
+			  gen.readCheckFigures(&figures) && ReadOutput(bench, &out);
+	char line[600];
+	if (!made) {
+		Line("generator bench, pixel art (printed, not judged): the frame could not be made");
+		return;
+	}
+	size_t total = 0;
+	std::string other;
+	const size_t within = CountVector(field, bw, 8, (int)bw - 8, 8, (int)bh - 8, kArtStep, 0, std::function<bool(int, int)>(),
+					  &total, &other);
+	const RegionFigures frame =
+		Region(out, [](double cx, double cy) { return cx >= 64.0 && cx < kW - 64.0 && cy >= 64.0 && cy < kH - 64.0; },
+		       [&](int x, int y, int c) { return SampleBilinear(a, x + 0.5 - kArtStep / 2.0, y + 0.5, c); });
+	std::snprintf(line, sizeof(line), "generator bench, pixel art drawn 4.5 times larger (nearest, five flat colours) moving 2 of "
+		      "its pixels (%d, 0) per pair (printed, not judged): the pair's noise cost %u; %zu of %zu blocks away from the edges "
+		      "have (%d, 0)%s; the frame at t = 0.5 against A moved by %.1f pixels (bilinear): mean %.3f, largest %.1f",
+		      kArtStep, figures.noise, within, total, kArtStep, other.c_str(), kArtStep / 2.0, frame.mean, frame.largest);
+	Line(line);
+}
+
 // A frame whose height is not a whole number of blocks: the pan's picture at 1600x900 (the last block row has 4 rows of
 // pixels) moving (24, 0) per pair. The last block row (8 blocks left out at each side) has (24, 0) in the forward field and
 // (-24, 0) in the backward field, consistent in both, and the frame at t = 1/2 in the bottom 8 rows (64 pixels left out at
@@ -2113,16 +2361,18 @@ bool RunScenario(OutputStage &stage, Engine &engine, const TestPatternMotion &mo
 void JudgeScenario(const char *name, const StatsSnapshot &s, const AdaptiveFigures &a, double monitor_hz, double game_fps, bool sized)
 {
 	const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
-	char line[900];
+	char line[1200];
 	std::snprintf(line, sizeof(line),
-		      "Adaptive, %s: real %.1f fps, shown %.1f fps, D %.1f ms (mean %.1f), generator %.3f ms (%llu timed); %llu "
+		      "Adaptive, %s: real %.1f fps, shown %.1f fps, D %.1f ms (mean %.1f), generator %.3f ms (%llu timed; the frames "
+		      "that computed their pair's fields: median %.3f ms, largest %.3f ms, %llu timed); %llu "
 		      "presents: %llu made, %llu real, %llu held, %llu hitches; display: interval %.2f ms (one refresh %.2f ms), %llu "
 		      "missed of %llu; timing: %llu frame intervals (%llu of two refreshes or more, %llu off the refreshes by more than "
 		      "0.5 ms), the largest difference from whole refreshes %.2f ms, woken at most %.2f ms late, %llu screen "
 		      "intervals (%llu off), %.2f ms; bar positions: %llu checked, the largest distance from its place %.2f pixel; "
 		      "steps: %llu compared with the steps the moments call for, the largest difference %.2f pixel",
 		      name, s.adaptive_real_fps, s.adaptive_shown_fps, s.adaptive_delay_ms, s.adaptive_delay_mean_ms, s.generator_ms,
-		      (unsigned long long)s.generator_timed, (unsigned long long)a.presents, (unsigned long long)a.made,
+		      (unsigned long long)s.generator_timed, s.generator_new_pair_median_ms, s.generator_new_pair_max_ms,
+		      (unsigned long long)s.generator_new_pair_timed, (unsigned long long)a.presents, (unsigned long long)a.made,
 		      (unsigned long long)a.real, (unsigned long long)a.held, (unsigned long long)a.hitches, s.display_interval_ms,
 		      refresh_ms, (unsigned long long)s.display_missed, (unsigned long long)s.displayed,
 		      (unsigned long long)a.frame_pairs, (unsigned long long)a.frame_multi, (unsigned long long)a.frame_off,
@@ -2262,19 +2512,25 @@ void CheckGeneratorBench()
 	CheckCuts(bench, scenes);
 	CheckSubPixel(bench, scenes);
 	CheckNoisyPatch(bench, scenes);
+	CheckPeriodicScrolls(bench);
+	PrintPixelArt(bench);
 	MeasurePanMargins(bench, scenes);
 	CheckFrameTiming(bench, scenes);
+	CheckEdgeDenseTiming(bench, scenes);
 	CompareWithAmd(bench, scenes);
 	CheckOddHeight(bench, scenes);
-	char setting[3200];
+	char setting[4096];
 	std::snprintf(setting, sizeof(setting),
-		      "generator bench, the fixed setting (printed): blocks of %d by %d pixels, %d levels, a full search of %d pixels each way "
+		      "generator bench, the fixed setting (printed): blocks of 8 by 8 pixels, %d levels, a full search of %d pixels each way "
 		      "at the smallest level (motion up to %d pixels per pair at the frame's size); two fields per pair, A to B and B to "
 		      "A, from the same kernels; a match's cost its mean-removed sum (each block's own mean taken off) plus %.0f per pixel "
-		      "away from the predicted vector; a block matching badly when that sum is above %u, or above %u and above %.2f of the "
+		      "away from the predicted vector (the parent's doubled vector; at the smallest level the block's vector in the "
+		      "previous pair, a candidate too, when the pair starts at the frame the previous pair ended at and that pair was no "
+		      "scene cut, else zero); a block matching badly when that sum is above %u, or above %u and above %.2f of the "
 		      "block's own variation (at the frame's size %.2f times the pair's noise cost in place of %u when that is more: the "
-		      "median, over the flattest quarter of the forward blocks the backward field answers that vary at all (black bars "
-		      "left out), of their sums against A moved by the best of nine half-pixel offsets); a scene cut when more than %u "
+		      "median, over the flattest of the forward blocks the backward field answers that vary at all (an own variation of "
+		      "at least %u: black bars left out; by bins of half an octave, up to the bin that brings them to %.2f of those blocks "
+		      "or more), of their sums against A moved by the best of nine half-pixel offsets); a scene cut when more than %u "
 		      "tenths of the smallest level's blocks match badly in the forward field and in the backward field; every level "
 		      "smoothed before "
 		      "the next refines it (the smaller levels %d times), a block keeping its own vector unless the 3 by 3 median's "
@@ -2294,10 +2550,11 @@ void CheckGeneratorBench()
 		      "agreeing within %.0f levels once the block's brightness "
 		      "change is taken off, and agreeing well within %.0f (or within %.0f times the pair's noise cost per pixel when that "
 		      "is more, at most %.0f)",
-		      GeneratorSetting::kBlock, GeneratorSetting::kBlock, GeneratorSetting::kLevels, GeneratorSetting::kSearch,
+		      GeneratorSetting::kLevels, GeneratorSetting::kSearch,
 		      GeneratorSetting::Reach(), (double)GeneratorSetting::kLambda, GeneratorSetting::kCutBlockSad,
 		      GeneratorSetting::kPoorFloor, (double)GeneratorSetting::kPoorFraction, (double)GeneratorSetting::kNoiseFactor,
-		      GeneratorSetting::kPoorFloor, GeneratorSetting::kCutTenths, GeneratorSetting::kSmallLevelPasses,
+		      GeneratorSetting::kPoorFloor, GeneratorSetting::kNoiseLeastVariation, (double)GeneratorSetting::kFlatShare,
+		      GeneratorSetting::kCutTenths, GeneratorSetting::kSmallLevelPasses,
 		      GeneratorSetting::kMedianKeepMargin, GeneratorSetting::kSameMotion, GeneratorSetting::kMedianKeepMargin,
 		      (double)GeneratorSetting::kExactFraction, GeneratorSetting::kOccludedNeighbours,
 		      (double)GeneratorSetting::kPartFraction, GeneratorSetting::kFillWindow,
@@ -2549,6 +2806,15 @@ void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
 		// and D does not cover it.
 		Check(sized && a.longest_wait_ms > 80.0 && a.delay_after_hitch_ms <= regular_limit_ms,
 		      "after one hitch D stays within the regular wait's range (it does not rise to cover the hitch's wait)");
+		// The capture source opened again at the same size (File > Capture Device, 30 to 60 fps at 1080p): the new pattern's
+		// capture times start again near 0, as a DirectShow source's stream time does, while the size, and so the history, is
+		// kept. The timeline starts again with the new clock and Adaptive goes on making frames.
+		TestPatternMotion reopened = twenty;
+		reopened.clock_from_start = true;
+		sized = RunScenario(stage, engine, reopened, 2500, &s, &records);
+		a = Analyse(records, refresh_ms);
+		JudgeScenario("a 20 fps game after the source was opened again at the same size (its clock starting again near 0)", s, a,
+			      monitor_hz, 20.0, sized);
 		CheckAdaptiveScalingTextures(stage);
 	}
 	stage.setGeneration(GenerationKind::Off, 0);

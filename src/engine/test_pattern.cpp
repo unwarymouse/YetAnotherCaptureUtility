@@ -25,6 +25,7 @@ struct TestPattern {
 	std::vector<uint32_t> repeats{1}; // pictures per game frame, in turn
 	uint32_t hitch_after = 0;         // pictures before the one hitch; 0: none
 	uint32_t hitch_ms = 0;
+	bool clock_from_start = false; // capture times from the pattern's start (as DirectShow's stream time), not os_gettime_ns()
 };
 
 void Run(TestPattern *tp)
@@ -34,6 +35,8 @@ void Run(TestPattern *tp)
 	std::vector<float> silence(((size_t)kAudioRate / tp->fps + 1) * 2, 0.0f);
 	const uint64_t interval = 1'000'000'000ull / tp->fps;
 	const uint64_t start = os_gettime_ns();
+	// What the capture times count from: the pattern's start less 1 ms (its first picture at 1 ms), or the system clock's 0.
+	const uint64_t clock_base = tp->clock_from_start ? start - 1'000'000ull : 0;
 	uint64_t next = start;
 	uint64_t samples_sent = 0;
 	uint32_t n = 0;     // pictures output
@@ -59,7 +62,7 @@ void Run(TestPattern *tp)
 		frame.height = tp->height;
 		frame.format = VIDEO_FORMAT_BGRA;
 		frame.full_range = true;
-		frame.timestamp = os_gettime_ns();
+		frame.timestamp = os_gettime_ns() - clock_base;
 		obs_source_output_video(tp->source, &frame);
 		if (tp->audio) {
 			// The samples that belong to this video frame, so audio keeps step with video at any rate.
@@ -70,7 +73,7 @@ void Run(TestPattern *tp)
 			audio.speakers = SPEAKERS_STEREO;
 			audio.format = AUDIO_FORMAT_FLOAT; // interleaved
 			audio.samples_per_sec = kAudioRate;
-			audio.timestamp = start + samples_sent * 1'000'000'000ull / kAudioRate;
+			audio.timestamp = start - clock_base + samples_sent * 1'000'000'000ull / kAudioRate;
 			obs_source_output_audio(tp->source, &audio);
 			samples_sent = samples_due;
 		}
@@ -113,6 +116,7 @@ void GetDefaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "repeats", "1");
 	obs_data_set_default_int(settings, "hitch_after", 0);
 	obs_data_set_default_int(settings, "hitch_ms", 0);
+	obs_data_set_default_bool(settings, "clock_from_start", false);
 }
 
 TestPattern *CreatePattern(obs_data_t *settings, obs_source_t *source, bool audio_type)
@@ -150,6 +154,7 @@ TestPattern *CreatePattern(obs_data_t *settings, obs_source_t *source, bool audi
 		tp->repeats.push_back(1);
 	tp->hitch_after = (uint32_t)obs_data_get_int(settings, "hitch_after");
 	tp->hitch_ms = (uint32_t)obs_data_get_int(settings, "hitch_ms");
+	tp->clock_from_start = obs_data_get_bool(settings, "clock_from_start");
 	tp->thread = std::thread(Run, tp);
 	return tp;
 }

@@ -173,11 +173,13 @@ public:
 		(void)probe_tag;
 		return false;
 	}
-	// The generator's graphics-card time per made frame (FrameGenerator::setTiming, takeGpuTime).
+	// The generator's graphics-card time per made frame (FrameGenerator::setTiming, takeGpuTime): *new_pair says whether that
+	// frame computed its pair's motion fields.
 	virtual void setGeneratorTiming(bool on) { (void)on; }
-	virtual bool takeGeneratorTime(double *ms)
+	virtual bool takeGeneratorTime(double *ms, bool *new_pair)
 	{
 		(void)ms;
+		(void)new_pair;
 		return false;
 	}
 	// Checks: row `row` (-1: none) of each kept frame and of each prepared picture is read back without waiting; takeRowProbe

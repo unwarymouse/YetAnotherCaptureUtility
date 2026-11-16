@@ -77,7 +77,11 @@ struct FrameGenerator::Constants {
 	float exact_fraction;
 	uint32_t repair_candidates;
 	uint32_t layer_candidates;
-	float window_factor; // the last of the buffer's 16 byte rows
+	float window_factor;
+	float temporal_scale;
+	uint32_t noise_least_variation;
+	float flat_share;
+	uint32_t row_end; // not in GenData: the buffer is a whole number of 16 byte rows
 };
 
 void FrameGenerator::start(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -234,6 +238,7 @@ void FrameGenerator::release()
 	state_ = kIdle;
 	width_ = height_ = 0;
 	motion_key_ = 0;
+	previous_b_.Reset();
 }
 
 bool FrameGenerator::makeTexture(Texture *t, uint32_t width, uint32_t height, DXGI_FORMAT format, std::string *error)
@@ -271,6 +276,7 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 		return true;
 	width_ = height_ = 0;
 	motion_key_ = 0;
+	previous_b_.Reset(); // the fields are made again: no pair before the next one
 	uint32_t w = width, h = height;
 	for (int k = 0; k < GeneratorSetting::kLevels; ++k) {
 		sizes_[(size_t)k] = Extent{w, h};
@@ -307,7 +313,7 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 
 FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 {
-	static_assert(sizeof(Constants) == 128, "the shaders' GenData is 128 bytes");
+	static_assert(sizeof(Constants) == 144, "the shaders' GenData is 140 bytes, in 9 rows of 16");
 	Constants c = {};
 	const size_t k = (size_t)level;
 	c.size[0] = sizes_[k].w;
@@ -344,6 +350,9 @@ FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 	c.repair_candidates = kRepairCandidates;
 	c.layer_candidates = kCandidateVectors;
 	c.window_factor = GeneratorSetting::kWindowFactor;
+	c.temporal_scale = 0.0f; // the search's own (computeMotion)
+	c.noise_least_variation = GeneratorSetting::kNoiseLeastVariation;
+	c.flat_share = GeneratorSetting::kFlatShare;
 	return c;
 }
 
@@ -394,9 +403,16 @@ bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderReso
 			dispatch(down_cs_.Get(), c, down, sizes_[(size_t)k].w, sizes_[(size_t)k].h);
 		}
 	}
+	// The full search at the smallest level of the forward field (A's blocks, A to B) and of the backward field (B's blocks,
+	// B to A), with the temporal prediction when this pair starts at the frame the previous pair ended at: the previous pair's
+	// finished fields and counts (whether it was a scene cut) are still there, so the searches run before the stats are cleared.
+	const bool follows = previous_b_ && previous_b_.Get() == a;
+	searchField(luma_a_, luma_b_, field_, field_final_, follows);
+	searchField(luma_b_, luma_a_, field_back_, field_back_final_, follows);
+	previous_b_ = b;
 	const UINT zero[4] = {0, 0, 0, 0};
 	context_->ClearUnorderedAccessViewUint(stats_uav_.Get(), zero);
-	// The forward field (A's blocks, A to B) and the backward field (B's blocks, B to A), with the same kernels.
+	// Both fields smoothed and refined to the frame's size, with the same kernels.
 	motionField(luma_a_, luma_b_, field_, field_smoothed_, kStatsCut);
 	motionField(luma_b_, luma_a_, field_back_, field_back_smoothed_, kStatsBackCut);
 	measureNoise();
@@ -423,18 +439,27 @@ bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderReso
 	return true;
 }
 
+void FrameGenerator::searchField(const Levels &from, const Levels &to, const Levels &matched, const Texture &previous,
+				 bool follows)
+{
+	const size_t top = GeneratorSetting::kLevels - 1;
+	Constants c = levelConstants((int)top);
+	// The previous pair's vectors are in pixels of the frame; the smallest level's are 2^(levels - 1) times smaller.
+	c.temporal_scale = follows ? 1.0f / (float)(1 << (GeneratorSetting::kLevels - 1)) : 0.0f;
+	Bind bind;
+	bind.srv[2] = from[top].srv.Get();
+	bind.srv[3] = to[top].srv.Get();
+	bind.srv[5] = previous.srv.Get();
+	bind.srv[8] = stats_srv_.Get();
+	bind.uav[1] = matched[top].uav.Get();
+	dispatch(search_cs_.Get(), c, bind, blocks_[top].w, blocks_[top].h);
+}
+
 void FrameGenerator::motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed,
 				 uint32_t cut_offset)
 {
-	// The full search at the smallest level, smoothed.
+	// The smallest level's matched field (searchField), smoothed.
 	const size_t top = GeneratorSetting::kLevels - 1;
-	{
-		Bind bind;
-		bind.srv[2] = from[top].srv.Get();
-		bind.srv[3] = to[top].srv.Get();
-		bind.uav[1] = matched[top].uav.Get();
-		dispatch(search_cs_.Get(), levelConstants((int)top), bind, blocks_[top].w, blocks_[top].h);
-	}
 	// Each level is smoothed into `smoothed`: the frame-size level once (its blocks that match badly are counted later, by
 	// the check's answer, once the pair's noise is known), the smaller levels kSmallLevelPasses times (through the scratch
 	// field, the last pass into `smoothed`; at the smallest level the last pass counts the scene-cut rule's figures at
@@ -672,6 +697,8 @@ bool FrameGenerator::makeFrame(ID3D11ShaderResourceView *a, ID3D11ShaderResource
 	if (!ready() || !a || !b)
 		return false;
 	Timing *timing = beginTiming();
+	if (timing)
+		timing->new_pair = pair_key == 0 || pair_key != motion_key_; // computeMotion's rule: it computes the fields
 	const bool ok = computeMotion(a, b, pair_key);
 	if (ok) {
 		// A's blocks at t, and B's blocks at t (they move 1 - t of their vectors back towards A).
@@ -767,10 +794,11 @@ void FrameGenerator::pollTiming()
 			continue;
 		time_serial_ = t.serial;
 		time_ms_ = (double)(end - begin) * 1000.0 / (double)disjoint.Frequency;
+		time_new_pair_ = t.new_pair;
 	}
 }
 
-bool FrameGenerator::takeGpuTime(double *ms)
+bool FrameGenerator::takeGpuTime(double *ms, bool *new_pair)
 {
 	if (!timing_on_ || !context_)
 		return false;
@@ -779,6 +807,8 @@ bool FrameGenerator::takeGpuTime(double *ms)
 		return false;
 	taken_serial_ = time_serial_;
 	*ms = time_ms_;
+	if (new_pair)
+		*new_pair = time_new_pair_;
 	return true;
 }
 

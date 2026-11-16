@@ -14,12 +14,16 @@ namespace yavcu {
 
 // The one fixed setting of the program's own frame generator (plan 8; not a user setting). Starting values, kept as long
 // as the self-test's bench passes with them (HANDOFF.md, "The program's own frame generator"); changing one is the
-// controller's decision, never an implementer's.
+// controller's decision, never an implementer's. A block is 8 by 8 pixels at every level (the design): the shaders, the
+// fields' sizes (resize) and the dispatches are written for that size, so it is no value here.
 struct GeneratorSetting {
-	static constexpr int kBlock = 8;                  // a block is 8 by 8 pixels at every level (the design)
 	static constexpr int kLevels = 4;                 // the brightness pyramid: the frame and three halvings
 	static constexpr int kSearch = 8;                 // the full search at the smallest level: up to 8 of its pixels each way
 	static constexpr float kLambda = 4.0f;            // the cost of one pixel away from the predicted vector, in units of a block's mean-removed sum
+	// The predicted vector: at each larger level the doubled vector of the block's parent; at the smallest level the block's
+	// vector in the previous pair (scaled), a candidate too, when the pair starts at the frame the previous pair ended at and
+	// that pair was no scene cut (temporal prediction: a steady scroll keeps its vector where the picture repeats, as a tile
+	// map scrolled by more than half its period, whose alias nearer zero matches as well), zero otherwise.
 	// The cost of a match is its mean-removed sum: each 8 by 8 block's own mean brightness is taken off, in A and in the
 	// candidate block of B, before the absolute differences are added up, so that a change of brightness (a fade, a flash)
 	// costs nothing. A block matches badly (the scene-cut rule, the poor-block figure, the forward-backward check) when that
@@ -34,11 +38,12 @@ struct GeneratorSetting {
 	// Grain makes even a true match cost about the grain, and puts the grain into a block's variation too, so with grain
 	// almost every block of a flat picture would match badly. The pair's noise cost is therefore measured: what a true match
 	// costs in the pair apart from motion that is not a whole pixel. Of the forward blocks the backward field answers (every
-	// other block across and down) and that vary at all (an own variation of at least 8: black bars and areas crushed to one
-	// level say nothing of the grain beside them), each block's mean-removed sum is taken against A moved by the best of nine
-	// offsets of a half pixel or none (A mixed bilinearly, the sum scaled so that grain costs alike at every offset), and the
+	// other block across and down) and that vary at all (an own variation of at least kNoiseLeastVariation: black bars and
+	// areas crushed to one level say nothing of the grain beside them), each block's mean-removed sum is taken against A moved
+	// by the best of nine offsets of a half pixel or none (A mixed bilinearly, the sum scaled so that grain costs alike at
+	// every offset), and the
 	// noise cost is the median of these sums over the flattest of those blocks (the least own variation, by bins of half an
-	// octave up to the bin that brings them to a quarter of the blocks or more). Grain costs every block alike; what motion
+	// octave up to the bin that brings them to kFlatShare of the blocks or more). Grain costs every block alike; what motion
 	// that is not a whole pixel leaves grows with a block's detail and mostly goes with the half-pixel offset. On the bench: 4
 	// for pictures without grain moving whole pixels, 11 to 12 for them moving half pixels, 117 to 122 with grain of up to 4
 	// levels in every channel (other grain in A and B), the same under letterbox bars over a quarter of the frame. At the
@@ -47,6 +52,15 @@ struct GeneratorSetting {
 	// within a quarter of that. With grain the true matches of 8 by 8 blocks cost the noise cost within about a tenth, while a
 	// chance match over a low-contrast background costs only about half as much again, so the factor is close to 1.
 	static constexpr float kNoiseFactor = 1.25f;
+	// The blocks the noise cost is measured over vary at all: an own variation of at least kNoiseLeastVariation, an eighth of
+	// a level a pixel on average, less than any grain gives (grain of one level up or down in every channel gives about 28).
+	// A flatter block says nothing of the grain beside it: black bars (letterbox or pillarbox, a quarter of the frame for
+	// 2.39:1 film in 16:9) or areas crushed to one level, which would otherwise be the flattest blocks by themselves and give
+	// the figure of a picture without grain whatever the picture's grain (the letterboxed occlusion scene with grain).
+	static constexpr uint32_t kNoiseLeastVariation = 8;
+	// The flattest blocks are those of the flatness bins (half an octave of own variation each) up to the one that brings
+	// them to kFlatShare of the blocks counted or more (more when that bin holds many).
+	static constexpr float kFlatShare = 0.25f;
 	// A scene cut: more than 7 tenths of the smallest level's blocks match badly, in the forward field and in the backward
 	// field. A block of the smallest level covers 64 by 64 pixels of the frame, so grain and noise are averaged away there.
 	static constexpr uint32_t kCutTenths = 7;
@@ -197,9 +211,10 @@ public:
 	ID3D11Texture2D *outputTexture() const { return output_.texture.Get(); }
 	// The graphics-card time of each makeFrame (its motion field included when it made one), off by default, like the
 	// scaling chain's timing: off, no timestamp query is begun, ended or polled, and the queries are made the first time it is
-	// on. takeGpuTime: the newest time not taken yet, in ms; false when none came back. The switch survives release().
+	// on. takeGpuTime: the newest time not taken yet, in ms, and (new_pair, when given) whether that makeFrame computed its
+	// pair's motion fields; false when none came back. The switch survives release().
 	void setTiming(bool on);
-	bool takeGpuTime(double *ms);
+	bool takeGpuTime(double *ms, bool *new_pair = nullptr);
 	// Checks: how many timestamp queries the timing has begun since the generator was made (none while the timing is off).
 	uint64_t timingQueriesBegun() const { return timing_begun_; }
 
@@ -228,10 +243,15 @@ private:
 		Microsoft::WRL::ComPtr<ID3D11Query> end;
 		uint64_t serial = 0;
 		bool pending = false;
+		bool new_pair = false; // its makeFrame computed the pair's motion fields
 	};
-	// One direction's field, from the pyramid `from` to the pyramid `to`: the search at the smallest level, the refinement at
-	// each larger one, each level matched into `matched` and smoothed into `smoothed` (which the next level refines); the
-	// smallest level's blocks that match badly are counted at `cut_offset` of the stats (for the scene-cut rule).
+	// One direction's full search at the smallest level, from the pyramid `from` to the pyramid `to`, into `matched`;
+	// `follows`: the pair starts at the frame the previous pair ended at, whose finished field of the same direction is
+	// `previous` (the temporal prediction, cs_search; the stats must still hold that pair's counts).
+	void searchField(const Levels &from, const Levels &to, const Levels &matched, const Texture &previous, bool follows);
+	// One direction's field after its search (searchField): the smallest level smoothed, then the refinement at each larger
+	// one, each level matched into `matched` and smoothed into `smoothed` (which the next level refines); the smallest level's
+	// blocks that match badly are counted at `cut_offset` of the stats (for the scene-cut rule).
 	void motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed, uint32_t cut_offset);
 	// The pair's noise cost into the stats (the shaders' kStatsNoise), from the smoothed fields of the frame's size.
 	void measureNoise();
@@ -327,11 +347,15 @@ private:
 	uint64_t taken_serial_ = 0;
 	uint64_t timing_begun_ = 0; // timestamp queries begun (timingQueriesBegun)
 	double time_ms_ = 0.0;
+	bool time_new_pair_ = false; // the newest time's frame computed its pair's motion fields
 	std::array<Extent, GeneratorSetting::kLevels> sizes_{};
 	std::array<Extent, GeneratorSetting::kLevels> blocks_{};
 	uint32_t width_ = 0;
 	uint32_t height_ = 0;
 	uint64_t motion_key_ = 0;
+	// The B of the last pair whose fields were computed, held (so that no other view can take its place) only to tell whether
+	// the next pair starts at it; empty before the first pair, after resize() and release().
+	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previous_b_;
 };
 
 } // namespace yavcu

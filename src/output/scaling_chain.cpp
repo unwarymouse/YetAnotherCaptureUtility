@@ -358,6 +358,11 @@ void ScalingChain::prepareAhead(ScalingFilter filter)
 		return;
 	ahead_.submit((int)filter, [this, filter] {
 		const uint32_t own = ScalingBit(filter);
+		// The bits again, on the worker: a job of the same filter can end between the test above and the submit. Built or
+		// failed by then, nothing is done (a failed filter is not built again, and its text, which a reader may hold since it
+		// saw the bit, is not written again).
+		if ((built_ | failed_) & own)
+			return;
 		std::string text;
 		if (build(filter, &text)) {
 			built_ |= own;

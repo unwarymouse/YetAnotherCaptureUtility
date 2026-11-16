@@ -309,6 +309,7 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 	obs_data_set_string(settings, "repeats", repeats.c_str());
 	obs_data_set_int(settings, "hitch_after", motion.hitch_after);
 	obs_data_set_int(settings, "hitch_ms", motion.hitch_ms);
+	obs_data_set_bool(settings, "clock_from_start", motion.clock_from_start);
 	// libobs reads a source type's output flags from its registration, so the audio variant is a
 	// second type (see RegisterTestPattern).
 	obs_source_t *source = obs_source_create(with_audio ? kTestPatternAudioId : kTestPatternId, "test pattern",

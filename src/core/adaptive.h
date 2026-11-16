@@ -53,12 +53,16 @@ double EffectiveTargetFps(int target_fps, double monitor_hz);
 // with the wake time itself the moment shown, and with it the motion, jumps by as much. So the refresh times stay on the
 // grid of the last one: a wake k >= 1 whole periods after the last refresh time plus a remainder is the refresh k periods
 // on, plus at most kRefreshSlewNs of the remainder (enough to follow a true period a little longer than the one known); a
-// wake less than one period after it, or up to kRefreshEarlyNs before the k-th refresh on the grid (the wakes jitter around
-// the refreshes, and the grid can lie a little after them), is the refresh time itself (the grid moves to it). Without a
-// known period or a last refresh time (0), the wake time. The output stage records wake minus refresh time per present (a
-// stall stays visible).
+// wake up to kRefreshEarlyNs before the k-th refresh on the grid (k >= 2: the wakes jitter around the refreshes, and the grid
+// can lie a little after them) is that refresh (the wake was not late), so the interval stays a whole number of refreshes; a
+// wake less than one period after the last refresh time is the refresh time itself (the grid moves to it). A wake k >= 2
+// periods on with a remainder above kRefreshReanchorNs (the self-test's lateness limit) is a refresh time of its own too: the
+// grid was stale (a gap in the presents, or a period that changed), while a refresh the compositor signalled late lands near
+// a grid point. Without a known period or a last refresh time (0), the wake time. The output stage records wake minus refresh
+// time per present, at least 0 (a stall stays visible).
 constexpr uint64_t kRefreshSlewNs = 250'000;
 constexpr uint64_t kRefreshEarlyNs = 1'000'000;
+constexpr uint64_t kRefreshReanchorNs = 4'000'000;
 uint64_t RefreshTime(uint64_t wake_ns, uint64_t last_refresh_ns, uint64_t period_ns);
 
 // The frame times of a target. The output thread calls onRefresh once per monitor refresh (when the swap chain can take a
@@ -115,6 +119,7 @@ constexpr int64_t kShrinkNsPerSecond = 10'000'000;    // D shrinks by at most 10
 constexpr int64_t kSnapNs = 1'000'000;                // a moment within 1 ms of a real frame shows that frame
 constexpr int64_t kOffsetSlewNsPerSecond = 2'000'000; // after the first 2 seconds the clocks' offset moves at most 2 ms a second
 constexpr int64_t kGeneratorAllowanceNs = 4'000'000;  // the generator's time in D: the bench's limit at 1080p (Task 4)
+constexpr int64_t kClockBackNs = 1'000'000;           // a capture time more than this before the newest: the source's clock broke
 
 enum class AdaptiveKind {
 	Nothing, // no new frame yet: the newest captured picture as it is
@@ -148,8 +153,11 @@ class AdaptiveTimeline {
 public:
 	void reset();
 	// Every captured picture, repeats included, as the output thread has it: its capture time (the source's clock), the
-	// engine's pickup time and the arrival time (NowNs(), after its repeat check).
-	void onPicture(uint64_t capture_ns, uint64_t pickup_ns, uint64_t arrival_ns);
+	// engine's pickup time and the arrival time (NowNs(), after its repeat check). True when the source's clock broke (a
+	// capture time more than kClockBackNs before the newest picture's, as when a capture source is opened again at the same
+	// size and its stream time starts again near 0; or arrival minus capture more than kAdaptiveWindowNs from offsetNs()):
+	// the timeline then started again (reset()) with this picture, and the caller forgets what it kept of the old one.
+	bool onPicture(uint64_t capture_ns, uint64_t pickup_ns, uint64_t arrival_ns);
 	// A picture that is a new frame of the game (after onPicture for it), kept under `id`; the newest kAdaptiveHistory are kept.
 	void onNewFrame(uint64_t id, uint64_t capture_ns, uint64_t arrival_ns);
 	// What to show at frame_ns (TargetFrameTimes). Updates D first. want_real: a screenshot waits, so the next real frame
