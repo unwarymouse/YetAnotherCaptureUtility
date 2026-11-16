@@ -277,6 +277,7 @@ private:
 	AdaptiveTimeline timeline_;
 	TargetFrameTimes frame_times_;
 	uint64_t last_refresh_ns_ = 0;  // the refresh time of the last present (adaptivePresent); 0: none since the start
+	uint32_t late_wakes_ = 0;       // the wakes in a row that were late by more than kRefreshReanchorNs (adaptivePresent)
 	AdaptiveShow show_;             // the last decision
 	bool have_show_ = false;
 	uint64_t adaptive_next_id_ = 1; // the next new frame's id

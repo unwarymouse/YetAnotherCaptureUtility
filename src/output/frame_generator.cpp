@@ -29,6 +29,9 @@ constexpr uint32_t kNoiseWords = 32 + 32 * 128; // the noise measurement's histo
 constexpr uint32_t kRepairCandidates = 18; // the vectors the check's repair tries for a block (cs_repair)
 constexpr uint32_t kCandidateVectors = 9;  // the vectors cs_layers offers a pixel (the shaders' kCandidateVectors)
 constexpr uint32_t kAlternates = kCandidateVectors + 1; // alternate entries a block (cs_layers; the shaders' kAlternates)
+// cs_layers' group of 64 threads: thread i below kCandidateVectors * 4 takes one candidate's quarter, and thread 63 takes the
+// fill vector, so the quarters must leave thread 63 idle (the shaders' kCandidateVectors is this one).
+static_assert(kCandidateVectors * 4 < 64, "cs_layers' thread 63 must be left idle by the candidates' quarters");
 static_assert(kStatsNoise + 4 <= kStatsWords * 4, "the stats hold the noise cost");
 
 // The warp ranks a covered or uncovered sample as (kSameMotion + 1) times its class (0 to 2) plus a distance of at most
@@ -238,7 +241,13 @@ void FrameGenerator::release()
 	state_ = kIdle;
 	width_ = height_ = 0;
 	motion_key_ = 0;
+	forgetPair();
+}
+
+void FrameGenerator::forgetPair()
+{
 	previous_b_.Reset();
+	previous_key_ = 0;
 }
 
 bool FrameGenerator::makeTexture(Texture *t, uint32_t width, uint32_t height, DXGI_FORMAT format, std::string *error)
@@ -276,7 +285,7 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 		return true;
 	width_ = height_ = 0;
 	motion_key_ = 0;
-	previous_b_.Reset(); // the fields are made again: no pair before the next one
+	forgetPair(); // the fields are made again: no pair before the next one
 	uint32_t w = width, h = height;
 	for (int k = 0; k < GeneratorSetting::kLevels; ++k) {
 		sizes_[(size_t)k] = Extent{w, h};
@@ -406,10 +415,13 @@ bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderReso
 	// The full search at the smallest level of the forward field (A's blocks, A to B) and of the backward field (B's blocks,
 	// B to A), with the temporal prediction when this pair starts at the frame the previous pair ended at: the previous pair's
 	// finished fields and counts (whether it was a scene cut) are still there, so the searches run before the stats are cleared.
-	const bool follows = previous_b_ && previous_b_.Get() == a;
+	// Keys name the frames (PairKey), so that a slot's view refilled with another frame is not taken for the last B.
+	const bool same_frame = pair_key == 0 || previous_key_ == 0 || (pair_key >> 32) == (previous_key_ & 0xffffffffull);
+	const bool follows = previous_b_ && previous_b_.Get() == a && same_frame;
 	searchField(luma_a_, luma_b_, field_, field_final_, follows);
 	searchField(luma_b_, luma_a_, field_back_, field_back_final_, follows);
 	previous_b_ = b;
+	previous_key_ = pair_key;
 	const UINT zero[4] = {0, 0, 0, 0};
 	context_->ClearUnorderedAccessViewUint(stats_uav_.Get(), zero);
 	// Both fields smoothed and refined to the frame's size, with the same kernels.

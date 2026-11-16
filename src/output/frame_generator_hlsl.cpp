@@ -1012,7 +1012,8 @@ void cs_layers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint in
 					  cost <= max(noise_factor * (float)noise / 4.0, exact_fraction * variation) ? 1u : 0u;
 	} else if (index == 63u) {
 		// The fill vector (two window scans whose loops wait on their loads) only for a block that straddles two motions, on a
-		// thread the quarters leave idle; the barrier below publishes it before thread 0 writes the alternate entries.
+		// thread the quarters leave idle (kCandidateVectors * 4 < 64: frame_generator.cpp checks it); the barrier below
+		// publishes it before thread 0 writes the alternate entries.
 		gs_fill = LocalFill(block);
 	}
 	GroupMemoryBarrierWithGroupSync();

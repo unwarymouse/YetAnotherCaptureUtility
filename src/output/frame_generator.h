@@ -176,6 +176,12 @@ public:
 	// The motion fields of the pair (a, b), both frames of the resize() size. `pair_key` names the pair: the same non-zero
 	// key as the last call reuses its fields (one pair of fields per pair); 0 always computes. False when not ready.
 	bool computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b, uint64_t pair_key);
+	// The key of the pair of the frames with ids a_id and b_id. It tells the generator which frames a pair is made of: a pair
+	// follows the previous one (and takes its motion as a prediction) only when its A is the frame the previous pair's B was,
+	// which the views cannot tell (a presenter's texture slot is refilled with another frame). Never 0 for b_id above 0.
+	static constexpr uint64_t PairKey(uint64_t a_id, uint64_t b_id) { return (a_id << 32) | (b_id & 0xffffffffull); }
+	// Forgets the last pair (its B is let go and the next pair follows none): when Adaptive stops.
+	void forgetPair();
 	// Checks: the last forward field, finished (one vector per block of the frame, row by row), and its figures at the
 	// frame's size (the blocks that match badly, GeneratorSetting, and all blocks; the scene-cut rule's own figures are in
 	// CheckFigures). Both wait for the graphics card.
@@ -353,9 +359,11 @@ private:
 	uint32_t width_ = 0;
 	uint32_t height_ = 0;
 	uint64_t motion_key_ = 0;
-	// The B of the last pair whose fields were computed, held (so that no other view can take its place) only to tell whether
-	// the next pair starts at it; empty before the first pair, after resize() and release().
+	// The B and the key of the last pair whose fields were computed, held (so that no other view can take B's place) only to
+	// tell whether the next pair starts at it: the same view and, when both pairs have keys, the frame id (PairKey) of this
+	// pair's A is the one of the last pair's B. Empty before the first pair, after forgetPair(), resize() and release().
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previous_b_;
+	uint64_t previous_key_ = 0;
 };
 
 } // namespace yavcu

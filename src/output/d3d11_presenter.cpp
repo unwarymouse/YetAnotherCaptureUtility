@@ -660,6 +660,7 @@ bool D3D11Presenter::buildAdaptive(std::string *error)
 
 void D3D11Presenter::stopAdaptive()
 {
+	generator_.forgetPair(); // its last B is a slot texture: let go of it now, though the release may wait for a compile
 	releaseGenerator(); // once its compile has ended, when one runs
 	clearSlots();
 	for (OwnTexture &t : slots_)
@@ -724,7 +725,7 @@ bool D3D11Presenter::prepareAdaptive(const AdaptiveShow &show, uint64_t probe_ta
 			ok = true;
 		} else {
 			// One pair of motion fields per pair: the pair's key is the same for every frame made between them.
-			const uint64_t pair_key = (show.a << 32) | (show.b & 0xffffffffull);
+			const uint64_t pair_key = FrameGenerator::PairKey(show.a, show.b);
 			if (generator_.makeFrame(a.srv.Get(), b.srv.Get(), pair_key, (float)show.t)) {
 				adaptive_view_ = generator_.output();
 				adaptive_raw_ = nullptr;

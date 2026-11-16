@@ -1274,7 +1274,8 @@ void CheckParallax(GenBench &bench)
 	char what[240];
 	ParallaxFigures half[2];
 	for (const double t : moments) {
-		const bool made = gen.makeFrame(textures[0].srv.Get(), textures[1].srv.Get(), 13, (float)t) && ReadOutput(bench, &out);
+		const bool made = gen.makeFrame(textures[0].srv.Get(), textures[1].srv.Get(), FrameGenerator::PairKey(1000, 1001), (float)t) &&
+				  ReadOutput(bench, &out);
 		ParallaxFigures f;
 		if (made)
 			f = MeasureParallax(p, out, frames[0], frames[1], 0, t);
@@ -1293,7 +1294,8 @@ void CheckParallax(GenBench &bench)
 	}
 	PrintBoxNoMatch(gen, "the parallax scene's first pair",
 			BoxMotion{kParallaxBoxX, kParallaxBoxY, kOccVx, kOccVy, kLowerVx, 0.0, nullptr});
-	const bool made = gen.makeFrame(textures[1].srv.Get(), textures[2].srv.Get(), 14, 0.5f) && ReadOutput(bench, &out);
+	const bool made = gen.makeFrame(textures[1].srv.Get(), textures[2].srv.Get(), FrameGenerator::PairKey(1001, 1002), 0.5f) &&
+			  ReadOutput(bench, &out);
 	if (made)
 		half[1] = MeasureParallax(p, out, frames[1], frames[2], 1, 0.5);
 	std::snprintf(line, sizeof(line), "generator bench, the parallax scene, the second pair at t = 0.500: %s", ParallaxText(half[1]).c_str());
@@ -1688,7 +1690,12 @@ void CheckFrameTiming(GenBench &bench, const Scenes &s)
 	      "with its timing on the generator begins timestamp queries, and with it off (after it was on) it begins none");
 	Check(made && !taken_off && !taken_back_on,
 	      "frames made with the generator's timing off give no time, while it is off nor once it is on again");
-	// One frame from reused fields (key 7 is made): the fields are not computed, so this is the warp and the two splats at t.
+	// One frame from reused fields: the fields are not computed, so this is the warp and the two splats at t. The set is only
+	// about 4 ms of light work, and the checks before it leave the card idle (and its clock down) for about 140 ms, so the card
+	// is first given about 20 ms of the generator's work (pairs with their fields, back to back; the last pair is key 7's, so
+	// that the timed frames reuse its fields).
+	for (int i = 0; i < 6; ++i)
+		made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), i == 5 ? 7 : 0, 0.5f) && made;
 	const GenBench::Timing frame = bench.timedRuns([&] { gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 7, 0.5f); }, 1.0);
 	std::snprintf(line, sizeof(line), "generator bench, one frame at t from fields already made: min %.3f ms (median %.3f, max "
 		      "%.3f of %zu) on the graphics card (the limit is 1 ms, judged on the minimum)", frame.min, frame.median, frame.max,
@@ -1835,7 +1842,8 @@ void CheckPeriodicScroll(GenBench &bench, const char *scene, int period, const i
 		std::vector<MotionVector> field;
 		std::vector<uint8_t> out;
 		uint32_t bw = 0, bh = 0;
-		const bool made = gen.makeFrame(frames[p - 1].srv.Get(), frames[p].srv.Get(), first_key + (uint64_t)p, 0.5f) &&
+		const bool made = gen.makeFrame(frames[p - 1].srv.Get(), frames[p].srv.Get(),
+						  FrameGenerator::PairKey(first_key + (uint64_t)p - 1, first_key + (uint64_t)p), 0.5f) &&
 				  gen.readMotion(&field, &bw, &bh) && ReadOutput(bench, &out);
 		size_t total = 0, alias = 0, within = 0;
 		std::string other;
@@ -1877,6 +1885,88 @@ void CheckPeriodicScrolls(GenBench &bench)
 	const int faster[kPeriodicPairs] = {8, 16, 24, 24};
 	CheckPeriodicScroll(bench, "periodic content (the tile drawn 4 times larger, repeating every 32 pixels) scrolling 8, 16, "
 			    "24 and 24 pixels per pair", 32, faster, 65);
+}
+
+// The temporal prediction follows frames, not texture views: on the stage a presenter's slot is refilled with another frame,
+// so a pair whose A is the view the previous pair's B was is not always the next pair. The scene is the periodic one that
+// gathers speed (the tile drawn 4 times larger, repeating every 32 pixels, scrolling 8, 16 and 24 pixels: without the
+// previous pair's vector the last pair takes the alias (-8, 0) for its motion). The last pair (f2, f3) is made after nothing
+// (the field without a prediction), after the pairs (f0, f1) and (f1, f2) (consecutive: its field is another one, the control
+// that the prediction shows), after the same pairs but with an A of another frame id on the same view (a refilled slot: the
+// field without a prediction), after a scene cut (X, f2) (the cut pair's field is not used), and after the previous pair was
+// forgotten (Adaptive stopped).
+bool SameField(const std::vector<MotionVector> &a, const std::vector<MotionVector> &b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i)
+		if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].sad != b[i].sad)
+			return false;
+	return true;
+}
+
+std::vector<uint8_t> PixelArtFrame(int shift); // below
+
+void CheckTemporalFollows(GenBench &bench)
+{
+	FrameGenerator &gen = bench.generator();
+	constexpr int kPeriod = 32;
+	constexpr int kStep = 24;
+	constexpr int kPositions[4] = {0, 8, 24, 48};
+	BenchFrame f[4], cut_x;
+	bool uploaded = bench.upload(PixelArtFrame(0), &cut_x);
+	for (int k = 0; k < 4 && uploaded; ++k)
+		uploaded = bench.upload(TileFrame(kPositions[k], kPeriod), &f[k]);
+	Check(uploaded, "the pictures of the temporal prediction's pairs are made");
+	if (!uploaded)
+		return;
+	uint32_t bw = 0, bh = 0;
+	// The pair (f2, f3), its A's frame id `a_id`, after `before` (0: nothing, 1: the pairs (f0, f1) and (f1, f2), 2: the cut
+	// pair (X, f2)) and forgetPair() when `forget`: its field into *field, and into *with the blocks away from the edges that
+	// have the motion.
+	auto last = [&](int before, uint64_t a_id, bool forget, std::vector<MotionVector> *field, size_t *with) {
+		gen.forgetPair();
+		bool ok = true;
+		if (before == 1)
+			ok = gen.computeMotion(f[0].srv.Get(), f[1].srv.Get(), FrameGenerator::PairKey(1, 2)) &&
+			     gen.computeMotion(f[1].srv.Get(), f[2].srv.Get(), FrameGenerator::PairKey(2, 3));
+		else if (before == 2)
+			ok = gen.computeMotion(cut_x.srv.Get(), f[2].srv.Get(), FrameGenerator::PairKey(5, 3));
+		if (forget)
+			gen.forgetPair();
+		ok = ok && gen.computeMotion(f[2].srv.Get(), f[3].srv.Get(), FrameGenerator::PairKey(a_id, 4)) &&
+		     gen.readMotion(field, &bw, &bh);
+		size_t total = 0;
+		std::string other;
+		*with = ok ? CountVector(*field, bw, 8, (int)bw - 8, 8, (int)bh - 8, kStep, 0, std::function<bool(int, int)>(), &total, &other)
+			   : 0;
+		return ok;
+	};
+	std::vector<MotionVector> none, consecutive, stale, after_cut, after_forget;
+	size_t with_none = 0, with_consecutive = 0, with_stale = 0, with_cut = 0, with_forget = 0;
+	// The A ids: 900 (no pair before it), 3 (the frame the pair before it ended at), 9 (another frame on the same view).
+	const bool ok = last(0, 900, false, &none, &with_none) && last(1, 3, false, &consecutive, &with_consecutive) &&
+			last(1, 9, false, &stale, &with_stale) && last(2, 3, false, &after_cut, &with_cut) &&
+			last(1, 3, true, &after_forget, &with_forget);
+	char line[720];
+	std::snprintf(line, sizeof(line), "generator bench, the temporal prediction follows frames: in the pair (f2, f3) the blocks away "
+		      "from the edges with (%d, 0) are, after no pair %zu, after the consecutive pairs %zu, after pairs of which the last "
+		      "B is the same view but another frame %zu, after a scene cut %zu, after the pair was forgotten %zu; the field of "
+		      "each against the one after no pair: the consecutive %s, the same-view %s, the cut %s, the forgotten %s", kStep,
+		      with_none, with_consecutive, with_stale, with_cut, with_forget, SameField(consecutive, none) ? "the same" : "another",
+		      SameField(stale, none) ? "the same" : "another", SameField(after_cut, none) ? "the same" : "another",
+		      SameField(after_forget, none) ? "the same" : "another");
+	Line(line);
+	Check(ok && !consecutive.empty() && !SameField(consecutive, none),
+	      "the temporal prediction shows: the field of a pair that follows another differs from the one after no pair (the control "
+	      "of the lines below)");
+	Check(ok && SameField(stale, none),
+	      "a pair whose A is the view the previous pair's B was but another frame (a refilled slot) has no prediction: its field is "
+	      "the one after no pair");
+	Check(ok && SameField(after_cut, none),
+	      "a pair after a scene cut has no prediction: its field is the one after no pair");
+	Check(ok && SameField(after_forget, none),
+	      "a pair after the previous pair was forgotten (Adaptive stopped) has no prediction: its field is the one after no pair");
 }
 
 // Printed, not judged: pixel art drawn 4.5 times larger (nearest; flat colours with hard edges), moving 2 of its pixels (9
@@ -2524,6 +2614,7 @@ void CheckGeneratorBench()
 	CheckSubPixel(bench, scenes);
 	CheckNoisyPatch(bench, scenes);
 	CheckPeriodicScrolls(bench);
+	CheckTemporalFollows(bench);
 	PrintPixelArt(bench);
 	MeasurePanMargins(bench, scenes);
 	CheckFrameTiming(bench, scenes);

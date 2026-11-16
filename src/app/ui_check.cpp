@@ -107,7 +107,7 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 			    "ms of graphics-card time (the last %3 of %4 measured since Adaptive started; printed, not judged)")
 		     .arg(after.generator_new_pair_median_ms, 0, 'f', 3)
 		     .arg(after.generator_new_pair_max_ms, 0, 'f', 3)
-		     .arg(std::min<uint64_t>(after.generator_new_pair_timed, 64))
+		     .arg(std::min<uint64_t>(after.generator_new_pair_timed, FrameStats::kSamples))
 		     .arg(after.generator_new_pair_timed));
 	Check(refresh_ms > 0.0 && after.displayed > 0 && std::abs(after.display_interval_ms - refresh_ms) <= 0.5 &&
 		      after.display_missed * 100 <= after.displayed,

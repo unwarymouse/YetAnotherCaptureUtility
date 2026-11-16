@@ -994,6 +994,7 @@ void OutputStage::updateGenerationState()
 		last_new_capture_ns_ = 0;
 		frame_times_.reset();
 		last_refresh_ns_ = 0;
+		late_wakes_ = 0;
 		have_show_ = false;
 		pictures_since_present_ = 0;
 		std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -1109,6 +1110,13 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 	// thread took late, or a refresh the compositor signalled late, does not move the moment shown off the refreshes.
 	const uint64_t refresh_ns = RefreshTime(woke_ns, last_refresh_ns_, grid_period_ns);
 	last_refresh_ns_ = refresh_ns;
+	// Two late wakes in a row (more than the grid's re-anchoring allowance after their refresh) may mean the composition's period
+	// changed (the window moved to another screen) and the grid is stale: it is read again at once, not within a second.
+	late_wakes_ = woke_ns > refresh_ns + kRefreshReanchorNs ? late_wakes_ + 1 : 0;
+	if (late_wakes_ >= 2) {
+		late_wakes_ = 0;
+		next_refresh_check_ns_ = 0;
+	}
 	bool new_slot = false;
 	const uint64_t frame_ns = frame_times_.onRefresh(refresh_ns, fps, hz, &new_slot);
 	bool new_picture = false;

@@ -83,6 +83,9 @@ struct StatsSnapshot {
 // the owner guards it.
 class FrameStats {
 public:
+	// How many of the last values each rolling mean, median and largest covers (the generator's times, the delays).
+	static constexpr std::size_t kSamples = 64;
+
 	void onPresent(uint64_t pickup_ns, uint64_t present_ns);
 	// An in-between frame of frame generation was presented: it counts in the present intervals (fps and
 	// jitter), not in `presented` or the delay mean. generate_ms is the generator's time for its source frame.
@@ -145,7 +148,7 @@ private:
 		double largest() const;
 
 	private:
-		static constexpr std::size_t kSamples = 64;
+		static constexpr std::size_t kSamples = FrameStats::kSamples;
 		std::array<double, kSamples> values_{};
 		std::size_t next_ = 0;
 		std::size_t count_ = 0;
