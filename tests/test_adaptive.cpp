@@ -310,7 +310,7 @@ TEST(adaptive_timeline_follows_the_capture_times_of_uneven_repeats)
 	sim.runUntil(kStart + 3 * kSecond);
 	const std::vector<AdaptiveShow> shows = sim.from(kStart + 1500 * kMs);
 	CHECK(shows.size() > 80);
-	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000); // the longest wait, 50 ms, plus 4 ms
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000); // waits of 33 and 50 ms, half each: the 90th percentile is 50 ms, plus 4 ms
 	bool saw_short = false, saw_long = false;
 	for (size_t i = 0; i < shows.size(); ++i) {
 		const AdaptiveShow &s = shows[i];
@@ -327,21 +327,156 @@ TEST(adaptive_timeline_follows_the_capture_times_of_uneven_repeats)
 	CHECK(saw_short && saw_long);
 }
 
-TEST(adaptive_delay_grows_at_once_and_shrinks_slowly)
+TEST(adaptive_delay_grows_as_soon_as_the_percentile_moves_and_shrinks_slowly)
 {
 	Sim sim;
-	// The new frame due at picture 120 (2 s) does not come: the next one arrives 100 ms after the one before.
-	sim.is_new = [](uint64_t k) { return k % 3 == 0 && k != 120; };
+	// D is the 90th percentile of the waits (decisions 20 and 21 as the owner changed them on 2026-11-16; it was the longest
+	// wait): one long wait does not move it, a tenth of the waits being long does. A 20 fps game (50 ms waits) for 2 seconds,
+	// then 2 seconds of a game with a new frame every 100 ms (pictures 120 to 240), then 20 fps again.
+	sim.is_new = [](uint64_t k) { return k < 120 ? k % 3 == 0 : k < 240 ? k % 6 == 0 : k % 3 == 0; };
 	sim.runUntil(kStart + 120 * kP + 10 * kMs);
 	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
-	const uint64_t late_arrival = kStart + 123 * kP + 5 * kMs;
-	sim.runUntil(late_arrival + kP); // a decision after the late frame arrived
-	CHECK(sim.timeline.delayNs() >= 103'990'000 && sim.timeline.delayNs() <= 104'010'000); // its 100 ms wait plus 4 ms, at once
-	sim.runUntil(late_arrival + kSecond);
-	CHECK(sim.timeline.delayNs() >= 103'990'000 && sim.timeline.delayNs() <= 104'010'000); // still in the 2 second window
-	sim.runUntil(late_arrival + 2500 * kMs);
-	CHECK(sim.timeline.delayNs() >= 98'500'000 && sim.timeline.delayNs() <= 99'500'000); // 10 ms a second for half a second
-	sim.runUntil(late_arrival + 8 * kSecond);
+	// The first 100 ms wait arrives with picture 126: 1 long wait of about 31 does not move the percentile.
+	sim.runUntil(kStart + 126 * kP + 5 * kMs + kP);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
+	// By the fifth (picture 150) the long waits are 5 of about 35 (14 %, above a tenth): D is the 100 ms wait plus 4 ms, at once.
+	sim.runUntil(kStart + 150 * kP + 5 * kMs + kP);
+	CHECK(sim.timeline.delayNs() >= 103'990'000 && sim.timeline.delayNs() <= 104'010'000);
+	sim.runUntil(kStart + 240 * kP + 5 * kMs + kSecond); // 1 s after the last long wait: 10 of 30 waits in the window are long
+	CHECK(sim.timeline.delayNs() >= 103'990'000 && sim.timeline.delayNs() <= 104'010'000);
+	// Back at 20 fps: the percentile falls once the long waits are under a tenth of the window (1.75 s after the last of them:
+	// 3 long of 38), and D shrinks by 10 ms a second from there, so 0.75 s on it is about 7.5 ms below its 104 ms.
+	sim.runUntil(kStart + 240 * kP + 5 * kMs + 2500 * kMs);
+	CHECK(sim.timeline.delayNs() >= 94'500'000 && sim.timeline.delayNs() <= 97'500'000);
+	sim.runUntil(kStart + 240 * kP + 8 * kSecond);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
+}
+
+TEST(adaptive_one_long_gap_does_not_raise_d_the_last_picture_is_held_and_the_step_returns)
+{
+	Sim sim;
+	// A 20 fps game with one gap of 5 pictures (83 ms) between the frames of pictures 117 and 122. The longest-wait rule made D
+	// 87.33 ms here (the wait of 83.33 ms plus 4 ms); the 90th percentile is the regular 50 ms wait, so D stays 54 ms.
+	sim.is_new = [](uint64_t k) { return k <= 117 ? k % 3 == 0 : k >= 122 && (k - 122) % 3 == 0; };
+	const uint64_t last_id = 40; // pictures 0, 3, ..., 117
+	sim.runUntil(kStart + 122 * kP + 4 * kMs); // up to just before the late frame's arrival (122 pictures + 5 ms)
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
+	// The newest picture is held while the next new frame is late: the refreshes at 2020 and 2036.7 ms are after the moment
+	// reached picture 117 (1950 ms + D 54 ms + the 5 ms offset = 2009 ms) and before the late frame's arrival (2038.3 ms).
+	CHECK_EQ(sim.timeline.hitches(), 2u);
+	size_t held = 0;
+	for (const auto &s : sim.shows)
+		if (s.second.hitch) {
+			CHECK(s.second.kind == AdaptiveKind::Real);
+			CHECK_EQ(s.second.a, last_id);
+			CHECK_EQ(s.second.moment_ns, kStart + 117 * kP);
+			++held;
+		}
+	CHECK_EQ(held, 2u);
+	const uint64_t late_arrival = kStart + 122 * kP + 5 * kMs;
+	sim.runUntil(late_arrival + 2 * kP);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000); // the long wait did not raise it
+	sim.runUntil(kStart + 6 * kSecond);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
+	CHECK_EQ(sim.timeline.hitches(), 2u);
+	// The moment never goes back, and after the late frame the timeline goes on from where the moment is: the pair of frames
+	// 117 and 122 is entered part-way (t = 0.53), not at its start.
+	for (size_t i = 1; i < sim.shows.size(); ++i)
+		if (sim.shows[i].second.kind != AdaptiveKind::Nothing && sim.shows[i - 1].second.kind != AdaptiveKind::Nothing)
+			CHECK(sim.shows[i].second.moment_ns >= sim.shows[i - 1].second.moment_ns);
+	size_t resumed = 0;
+	for (size_t i = 1; i < sim.shows.size(); ++i)
+		if (sim.shows[i - 1].second.hitch && !sim.shows[i].second.hitch) {
+			CHECK(sim.shows[i].second.kind == AdaptiveKind::Between);
+			CHECK(sim.shows[i].second.t > 0.4 && sim.shows[i].second.t < 0.65);
+			++resumed;
+		}
+	CHECK_EQ(resumed, 1u);
+	// Then the step is a third of the game's step per refresh again (pairs of 3 pictures, from the pair after the long one).
+	const std::vector<AdaptiveShow> shows = sim.from(late_arrival + 500 * kMs);
+	CHECK(shows.size() > 180);
+	for (size_t i = 1; i < shows.size(); ++i) {
+		CHECK(shows[i].kind == AdaptiveKind::Between);
+		CHECK(!shows[i].hitch);
+		CHECK(shows[i].a == shows[i - 1].a || shows[i].a == shows[i - 1].b);
+		const double step = shows[i].a == shows[i - 1].a ? shows[i].t - shows[i - 1].t : shows[i].t + 1.0 - shows[i - 1].t;
+		CHECK_NEAR(step, 1.0 / 3.0, 1e-6);
+	}
+}
+
+TEST(adaptive_an_irregular_game_gets_the_delay_of_its_typical_wait)
+{
+	Sim sim;
+	// Gaps of 2 pictures (33.3 ms) 14 times and then one of 5 pictures (83.3 ms): 1 gap in 15 is long. The longest-wait rule made
+	// D 87.33 ms; the 90th percentile of the waits is the 33.33 ms wait (the long waits are 3 or 4 of about 54 in 2 s, under a
+	// tenth), so D is 37.33 ms. (A game with exactly a tenth of its gaps long has the percentile on its edge, where D would
+	// jump between the two: the next test pins the rule there.)
+	sim.is_new = [](uint64_t k) {
+		const uint64_t in_cycle = k % 33; // frames at 0, 2, ..., 28, then the next cycle's at 33
+		return in_cycle <= 28 && in_cycle % 2 == 0;
+	};
+	sim.runUntil(kStart + 8 * kSecond);
+	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000); // 33.33 ms plus 4 ms
+	// The long gaps are held for a moment (a short hitch), and the moment never goes back.
+	CHECK(sim.timeline.hitches() > 0u);
+	for (size_t i = 1; i < sim.shows.size(); ++i)
+		if (sim.shows[i].second.kind != AdaptiveKind::Nothing && sim.shows[i - 1].second.kind != AdaptiveKind::Nothing)
+			CHECK(sim.shows[i].second.moment_ns >= sim.shows[i - 1].second.moment_ns);
+}
+
+TEST(adaptive_the_delay_is_the_wait_9_in_10_of_the_new_frames_arrive_within)
+{
+	// The rule at its edge, fed directly: new frames whose gaps (and so waits, with no lateness) are listed, in ms.
+	auto delay_of = [](const std::vector<uint64_t> &gaps_ms) {
+		AdaptiveTimeline timeline;
+		uint64_t capture = kStart;
+		timeline.onPicture(capture, capture + 3 * kMs, capture + 5 * kMs);
+		timeline.onNewFrame(1, capture, capture + 5 * kMs);
+		uint64_t id = 2;
+		for (const uint64_t gap : gaps_ms) {
+			capture += gap * kMs;
+			timeline.onPicture(capture, capture + 3 * kMs, capture + 5 * kMs);
+			timeline.onNewFrame(id++, capture, capture + 5 * kMs);
+		}
+		timeline.decide(capture + 30 * kMs, (uint64_t)kGeneratorAllowanceNs);
+		return timeline.delayNs();
+	};
+	// 10 waits, 9 of 33 ms and 1 of 90 ms: 9 of 10 arrive within 33 ms.
+	CHECK_EQ(delay_of({33, 33, 33, 33, 90, 33, 33, 33, 33, 33}), 37'000'000);
+	// 2 of 10 long: only 8 of 10 arrive within 33 ms, so the 90th percentile is the long wait.
+	CHECK_EQ(delay_of({33, 33, 33, 90, 33, 33, 90, 33, 33, 33}), 94'000'000);
+	// 11 waits, 1 long: 10 of 11 (91 %) arrive within 33 ms. 11 waits, 2 long: 9 of 11 (82 %) do not.
+	CHECK_EQ(delay_of({33, 33, 33, 33, 90, 33, 33, 33, 33, 33, 33}), 37'000'000);
+	CHECK_EQ(delay_of({33, 33, 33, 33, 90, 33, 33, 33, 90, 33, 33}), 94'000'000);
+	// Few waits: the smallest wait at or above 90 % of them by count.
+	CHECK_EQ(delay_of({40}), 44'000'000);
+	CHECK_EQ(delay_of({40, 60}), 64'000'000);
+	CHECK_EQ(delay_of({}), (int64_t)kGeneratorAllowanceNs); // no wait yet: the allowance
+	// A wait above the 150 ms cap is a stall and left out, as before.
+	CHECK_EQ(delay_of({33, 33, 400, 33}), 37'000'000);
+}
+
+TEST(adaptive_a_game_that_slows_from_30_to_20_fps_gets_the_longer_delay_within_a_fraction_of_a_second)
+{
+	Sim sim;
+	sim.is_new = [](uint64_t k) { return k < 180 ? k % 2 == 0 : k % 3 == 0; }; // 30 fps for 3 seconds, then 20 fps
+	sim.runUntil(kStart + 180 * kP);
+	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000); // the 33.3 ms wait plus 4 ms
+	CHECK_EQ(sim.timeline.hitches(), 0u);
+	// The first 50 ms waits are longer than D: the last picture is held, and D does not follow at once (after 0.15 s there
+	// have been 3 of them, 3 of about 58 waits; the longest-wait rule had D at 54 ms from the first).
+	sim.runUntil(kStart + 180 * kP + 150 * kMs);
+	CHECK(sim.timeline.hitches() > 0u);
+	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000);
+	// Once they are a tenth of the waits in the window (the sixth, 6 of about 57, arrives 0.3 s after the change) D is the 50 ms
+	// wait plus 4 ms.
+	sim.runUntil(kStart + 180 * kP + 500 * kMs);
+	CHECK(sim.timeline.hitches() > 0u);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
+	// And the holds stop.
+	const uint64_t hitches = sim.timeline.hitches();
+	sim.runUntil(kStart + 180 * kP + 3 * kSecond);
+	CHECK_EQ(sim.timeline.hitches(), hitches);
 	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
 }
 
@@ -369,17 +504,19 @@ TEST(adaptive_hitch_shows_the_newest_frame_again)
 TEST(adaptive_moment_never_goes_back)
 {
 	Sim sim;
-	sim.is_new = [](uint64_t k) { return k % 3 == 0 && k != 120 && k != 240; }; // two late frames: D grows twice
+	sim.is_new = [](uint64_t k) { return k % 3 == 0 && k != 120 && k != 240; }; // two late frames (100 ms waits)
 	sim.runUntil(kStart + 6 * kSecond);
 	for (size_t i = 1; i < sim.shows.size(); ++i)
 		CHECK(sim.shows[i].second.moment_ns >= sim.shows[i - 1].second.moment_ns);
-	// After the first late frame the last picture is held while the timeline catches up with the larger D.
+	// While each late frame is awaited (the owner's 2026-11-16 rule: D does not grow for one long wait) the last picture is held.
 	bool held = false;
 	for (size_t i = 1; i < sim.shows.size(); ++i)
-		if (sim.shows[i].first > kStart + 123 * kP && sim.shows[i].second.kind == AdaptiveKind::Real &&
-		    sim.shows[i - 1].second.kind == AdaptiveKind::Real && sim.shows[i].second.a == sim.shows[i - 1].second.a)
+		if (sim.shows[i].first > kStart + 117 * kP && sim.shows[i].first < kStart + 123 * kP + 5 * kMs &&
+		    sim.shows[i].second.kind == AdaptiveKind::Real && sim.shows[i - 1].second.kind == AdaptiveKind::Real &&
+		    sim.shows[i].second.a == sim.shows[i - 1].second.a && sim.shows[i].second.hitch)
 			held = true;
 	CHECK(held);
+	CHECK(sim.timeline.delayNs() >= 53'990'000 && sim.timeline.delayNs() <= 54'010'000);
 }
 
 TEST(adaptive_below_10_new_frames_a_second_only_real_frames_are_shown)
@@ -498,20 +635,22 @@ TEST(adaptive_clock_offset_follows_a_smaller_latency_by_2_ms_a_second)
 	CHECK_EQ(sim.timeline.offsetNs(), (int64_t)(5 * kMs));
 }
 
-TEST(adaptive_the_longest_wait_counts_for_the_full_2_seconds_at_60_new_frames_a_second)
+TEST(adaptive_the_long_waits_count_for_the_full_2_seconds_at_60_new_frames_a_second)
 {
 	Sim sim;
-	sim.is_new = [](uint64_t k) { return k != 120; }; // 60 new frames a second; picture 120 is a repeat: one 33 ms wait
+	// 60 new frames a second, except that pictures 121 to 151 (odd) are repeats: 16 waits of 33 ms (the owner's 2026-11-16 rule
+	// takes D from the 90th percentile, so a single long wait would not show; 16 of about 114 do).
+	sim.is_new = [](uint64_t k) { return k < 120 || k >= 152 || k % 2 == 0; };
 	sim.runUntil(kStart + 119 * kP + 10 * kMs);
 	CHECK(sim.timeline.delayNs() >= 20'660'000 && sim.timeline.delayNs() <= 20'680'000); // 16.67 ms wait plus 4 ms
-	const uint64_t late_arrival = kStart + 121 * kP + 5 * kMs;
-	sim.runUntil(late_arrival + kP);
-	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000); // 33.33 ms wait plus 4 ms, at once
-	sim.runUntil(late_arrival + 1900 * kMs); // 64 new frames later (the old wait ring's size) and still within 2 seconds
-	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000);
-	sim.runUntil(late_arrival + 2500 * kMs); // 0.5 s after it left the window: 5 ms of shrinking
-	CHECK(sim.timeline.delayNs() >= 31'800'000 && sim.timeline.delayNs() <= 32'900'000);
-	sim.runUntil(late_arrival + 6 * kSecond);
+	const uint64_t first_long = kStart + 122 * kP + 5 * kMs; // the first 33 ms wait arrives
+	sim.runUntil(first_long + 1900 * kMs); // 114 new frames later (the old wait ring held 64) and still within 2 seconds
+	CHECK(sim.timeline.delayNs() >= 37'320'000 && sim.timeline.delayNs() <= 37'340'000); // 33.33 ms wait plus 4 ms
+	// The long waits leave the window from 2 s after the first (the percentile falls once 11 of them are left, 2.17 s after the
+	// first), and D then shrinks by 10 ms a second.
+	sim.runUntil(first_long + 2500 * kMs);
+	CHECK(sim.timeline.delayNs() >= 33'000'000 && sim.timeline.delayNs() <= 35'500'000);
+	sim.runUntil(first_long + 6 * kSecond);
 	CHECK(sim.timeline.delayNs() >= 20'660'000 && sim.timeline.delayNs() <= 20'680'000);
 }
 
@@ -534,7 +673,8 @@ TEST(adaptive_timeline_with_a_jittering_arrival_keeps_the_later_frame_of_a_pair_
 	sim.arrival_delay = [](uint64_t k) { return (5 + (k * 7) % 9) * kMs; }; // 5 to 13 ms late; the new frames 5, 8 or 11 ms
 	sim.runUntil(kStart + 4 * kSecond);
 	CHECK(sim.timeline.offsetNs() == (int64_t)(5 * kMs)); // the smallest arrival delay
-	// The longest wait: the game's gap (50 ms) plus the largest lateness above the smallest (6 ms), plus the 4 ms allowance.
+	// The waits are the game's gap (50 ms) plus the lateness above the smallest (0, 3 or 6 ms, a third each): the 90th percentile
+	// is the largest, 56 ms, plus the 4 ms allowance (as the longest wait was before the owner's 2026-11-16 rule).
 	CHECK(sim.timeline.delayNs() >= 59'990'000 && sim.timeline.delayNs() <= 60'010'000);
 	const std::vector<AdaptiveShow> shows = sim.from(kStart + 2 * kSecond);
 	CHECK(shows.size() > 100);

@@ -388,12 +388,14 @@ fail with it. Find the cause before the next plan relies on these checks.
     one field, a fixed 24 level agreement and one cost per pixel, plan decisions 5 to 10) was replaced by this during the
     task's six fix rounds (last commit 6b98095); decision 7 (smoothing) was replaced too, decision 13 now reads "setting
     values change only by the controller" (the bench's `generator setting` line prints the values in use) and decision 14's
-    timing lines judge the minimum of 7 back-to-back runs, with the median and the maximum printed. Three more plan
-    decisions changed later and the plan's text no longer holds for them: 28 (the history holds 16 new frames, not 8, so the
+    timing lines judge the minimum of 7 back-to-back runs, with the median and the maximum printed. Five more plan
+    decisions changed later and the plan's text no longer holds for them: 20 and 21 (the owner's decision of 2026-11-16,
+    "Lower delay": D is the wait within which 9 in 10 of the last 2 seconds' new frames arrived, plus 4 ms, not the longest
+    wait; see "The timeline" below), 28 (the history holds 16 new frames, not 8, so the
     pair of a moment D late is kept for games up to about 100 new frames a second), 39 (the scenarios judge the bar's
     positions within 1 pixel; the screen intervals and missed refreshes are printed, not judged, because they depend on the
-    compositor; the hitch is judged as the design states it: D at least the hitch's wait plus 4 ms, and the last picture
-    held, instead of D's growth of at least 30 ms) and 40 (the longer look: the window for the next repeat is 2.5 times the
+    compositor; the hitch is judged by the rule of 2026-11-16: the last picture held, the moment never back and D within
+    the regular wait's range, instead of D's growth of at least 30 ms, and for a while D at least the hitch's wait) and 40 (the longer look: the window for the next repeat is 2.5 times the
     current interval between skips, not a fixed 2.5 s, and the back-off is released after 30 s without a skip; see "Catching
     up"). Decision 22 (a moment within 1 ms of a real frame shows that frame) is kept.
   - Repeat detection (`src/output/repeat_detector`): each captured picture is compared with the one before on the graphics
@@ -406,11 +408,18 @@ fail with it. Find the cause before the next plan relies on these checks.
   - The timeline (`src/core/adaptive.h`, `AdaptiveTimeline`): the game's new frames with their capture times (the newest 16
     are kept); for each frame time the moment "frame time minus D" is mapped onto the capture clock by the smallest
     arrival-minus-capture time of the last 2 seconds (followed at once for 2 seconds, then at most 2 ms a second); the pair
-    around the moment and its t are shown (a moment within 1 ms of a real frame shows that frame). D is the longest wait of
-    the last 2 seconds (from a new frame's moment to the next one's arrival) plus 4 ms for the generator, at most 150 ms; it
-    grows at once and shrinks by at most 10 ms a second. The moment never goes back (after D grows the last picture is shown
-    again) and never goes beyond the newest real frame (a hitch: that frame is shown again). Below 10 new frames a second
-    (counted over the last second) only real frames are shown.
+    around the moment and its t are shown (a moment within 1 ms of a real frame shows that frame). D (decisions 20 and 21 as
+    the owner changed them on 2026-11-16, choosing "Lower delay") is the wait within which 9 in 10 of the new frames of the
+    last 2 seconds arrived (a wait is the time from a new frame's moment to the next one's arrival; the smallest wait at or
+    above 90 % of them by count) plus 4 ms for the generator, at most 150 ms (a wait above the cap is a stall and is left
+    out); it grows at once when that percentile rises and shrinks by at most 10 ms a second. A wait longer than D is not
+    covered: when the moment reaches the newest real frame before the next one has arrived (a hitch) that frame is shown
+    again, the moment never goes back, and when the late frame arrives the timeline goes on from where the moment is (the
+    moments in between are not shown). One long wait does not raise D; a tenth of the waits being long does (a game that
+    slows from 30 to 20 fps gets its new D within about 0.3 s, with a few held frame times meanwhile). Before 2026-11-16 D
+    was the longest wait of the last 2 seconds; the figures of `live-adaptive-60` and `-40` below were taken with that
+    rule. The moment also never goes back after D grows. Below 10 new frames a second (counted over the last second) only
+    real frames are shown.
   - The target: 0 is the monitor's rate, or 30 to 240, held to the panel's rate (`EffectiveTargetFps`). At the monitor's
     rate (within 0.5 %) every refresh is a frame time; below it the frame times lie on a grid of 1 / target that shows
     unevenly when it does not divide the monitor's rate. The output presents once per monitor refresh (the output thread waits
@@ -453,8 +462,8 @@ fail with it. Find the cause before the next plan relies on these checks.
     Adaptive scenarios on the output stage (a test pattern with repeated pictures and a hitch); the UI check's Adaptive
     section; the live check's `adaptive:` lines (below). What they measured is under "The program's own frame generator: what
     the bench measured". The self-test's screen intervals and missed refreshes depend on the compositor and are printed, not
-    judged (the owner's rule from plan 7); the hitch is judged as the design states it (D at least the hitch's wait plus 4 ms,
-    and the last picture held).
+    judged (the owner's rule from plan 7); the hitch is judged by the rule of 2026-11-16 (the last picture held, the moment never
+    back, and D within the regular wait's range: one hitch does not raise it to cover itself).
 - Built-in frame generation (plan 2b): AMD frame rate conversion (`FRC_x2_PRESENT`, profile high,
   fallback off, submit twice) on the app's own Direct3D 11 device. Status bar field `Frame gen:` with
   the values `off`, `x2`, `auto (idle)` (Auto, capture rate too high for the monitor), `starting`,
@@ -885,8 +894,10 @@ plan's tasks measured the same things within the ranges named in the paragraphs 
   (mean 71.7), generator 1.534 ms, 1 missed refresh in 146 intervals (printed, not judged), `acquire()` at most 0.177 ms. In
   all three the bar's position in the presents is within 1 pixel of its real frames' positions mixed by t (judged), and the
   thread woke at most 4 ms late for each refresh (judged; the largest difference from whole refreshes was 0.26, 0.07 and
-  0.08 ms). A hitch of 50 ms in a 20 fps game: the hitch's wait 100.8 ms, D 58.4 ms before it and up to 104.8 ms after it
-  (judged: at least the wait plus 4 ms), 2 frame times showed the real frame (held). Adaptive with AMD FSR 1 drawing larger:
+  0.08 ms). A hitch of 50 ms in a 20 fps game (taken with the old rule, D from the longest wait; the check now judges the rule
+  of 2026-11-16 and its figures are to be measured again): the hitch's wait 100.8 ms, D 58.4 ms before it and up to 104.8 ms
+  after it (then judged: at least the wait plus 4 ms), 2 frame times showed the real frame (held). The D figures of the other
+  scenarios above (58 to 73 ms) are also from the old rule. Adaptive with AMD FSR 1 drawing larger:
   106 presents (93 made), 4 screenshots, 0 textures made by the scaling chain in the 2 seconds.
 - Not measured, and not run: Adaptive on the capture card (with a real game, with the console's own noise, on the 42 Hz
   panel); the generator at 4K; any of this by eye.
@@ -1153,9 +1164,12 @@ How frames are returned:
     look (the bench's checks are numeric, on a bar, a pan, boxes and grain).
   - The repeat threshold (2 levels of 255) is a starting value, to be set from the live check's `repeat figures:`
     distribution on the owner's console (repeats should sit at 0 or near it, the game's new frames above the threshold).
-  - D adds about one game frame plus up to the engine's tick of lateness (the self-test's scenarios: D 58 to 71 ms for 20 to
-    30 fps games on the test pattern); the delay measured on the card is the controller's (Live runs of plan 8). The sound's
-    delay with Adaptive (D plus half a refresh) is a starting rule.
+  - D adds about a typical wait between the game's new frames (the wait 9 in 10 of them arrive within) plus 4 ms; the
+    self-test's scenarios (D 58 to 71 ms for 20 to 30 fps games on the test pattern) and the live runs (`live-adaptive-60`: D
+    94.2 ms, 132.8 ms pickup to screen) were taken with the earlier rule, the longest wait, and are to be measured again. When
+    the game pauses for longer than D (a wait above that percentile: in an idle or slow scene, or after a long gap) the last
+    picture is held until the next new frame arrives, a short stutter: the owner chose this over a higher delay on
+    2026-11-16. The sound's delay with Adaptive (D plus half a refresh) is a starting rule.
   - A game at the target's own rate (for example 60 fps on a 60 Hz monitor) is shown through the generator at a fixed point
     between its frames, not as its real frames.
   - The motion search does not find a moving object that is itself low-contrast on a grainy picture (a printed bench line:
@@ -1556,10 +1570,11 @@ the same as the composition rate); they were not repeated with fix 1's extra lin
   does not settle whether x2's audio delay should use the panel's rate (the rule gives 26.8 ms) or the composition rate
   (19.7 ms): left on the panel's rate, open.
 - Findings: with this game Adaptive's delay is about 86 ms more than Off's (132.8 against 46.7 ms at a 60 fps capture),
-  because D follows the longest wait between the game's new frames in the last 2 seconds (about 90 ms here: the standing
-  character's picture changes irregularly); a still or slowly changing scene raises D toward its 150 ms cap. That is how the
-  design's rule behaves (it never runs out of frames); whether the owner wants a lower delay at the cost of more held
-  pictures is an open question for the owner. Nobody has judged how Adaptive looks.
+  because D (then) followed the longest wait between the game's new frames in the last 2 seconds (about 90 ms here: the
+  standing character's picture changes irregularly); a still or slowly changing scene raised D toward its 150 ms cap. The
+  owner chose a lower delay on 2026-11-16 (D from the wait 9 in 10 new frames arrive within, with a short held picture when
+  the game pauses longer; Task 10): the two runs above and these findings are of the old rule, and the live runs are to be
+  repeated with the new one. Nobody has judged how Adaptive looks.
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is

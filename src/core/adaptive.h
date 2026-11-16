@@ -108,9 +108,9 @@ double FallingEdge(const uint8_t *row, uint32_t width, int channel, double level
 // New frames kept (the presenter keeps as many textures): 16, so that the pair of a moment D late is still kept for a game
 // at up to about 100 new frames a second with D at its 150 ms (8 were too few above about 53).
 constexpr std::size_t kAdaptiveHistory = 16;
-constexpr int64_t kAdaptiveWindowNs = 2'000'000'000;  // "recent": the waits D is made from, and the clocks' offset
+constexpr int64_t kAdaptiveWindowNs = 2'000'000'000;  // "recent": the waits D's percentile is taken of, and the clocks' offset
 constexpr int64_t kRateWindowNs = 1'000'000'000;      // the real rate: the new frames of the last second
-constexpr int64_t kMaxDelayNs = 150'000'000;          // D at most; a longer wait is a stall, not a frame rate
+constexpr int64_t kMaxDelayNs = 150'000'000;          // D at most; a longer wait is a stall, not a frame rate (left out)
 constexpr int64_t kShrinkNsPerSecond = 10'000'000;    // D shrinks by at most 10 ms a second
 constexpr int64_t kSnapNs = 1'000'000;                // a moment within 1 ms of a real frame shows that frame
 constexpr int64_t kOffsetSlewNsPerSecond = 2'000'000; // after the first 2 seconds the clocks' offset moves at most 2 ms a second
@@ -137,9 +137,12 @@ struct AdaptiveShow {
 
 // The game's timeline, shown late by D. The capture times come from the source's own clock; the moment shown for a frame
 // time (the NowNs() clock) is "frame time minus D", mapped onto the source's clock by the smallest arrival-minus-capture
-// time of the last 2 seconds. D is the longest recent wait (how long after the moment of a new frame the next new frame
-// arrived: their gap plus its lateness) plus an allowance for the generator; it grows at once and shrinks slowly. The
-// moment never goes back (after D grew the last picture is shown again) and never past the newest real frame (a hitch).
+// time of the last 2 seconds. D is a typical recent wait (the wait within which 9 in 10 of the new frames of the last 2
+// seconds arrived; a wait is how long after the moment of a new frame the next new frame arrived: their gap plus its
+// lateness; the owner's choice of 2026-11-16, it was the longest wait) plus an allowance for the generator; it grows at
+// once and shrinks slowly. The moment never goes back (after D grew the last picture is shown again) and never past the
+// newest real frame: while a wait is longer than D the newest picture is held (a hitch) and the timeline goes on from
+// where the moment is when the late frame arrives.
 // Below 10 new frames a second only real frames are shown. Not thread-safe: the output thread owns it.
 class AdaptiveTimeline {
 public:

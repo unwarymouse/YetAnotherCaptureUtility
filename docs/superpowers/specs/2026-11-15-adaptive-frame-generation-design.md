@@ -74,6 +74,15 @@ and 42 Hz; the capture card GC573, used at 1080p30 so far and able to deliver 60
   frame of the pair has always arrived. D grows at once when gaps grow and shrinks slowly (over a few seconds) when
   they get shorter. The audio delay follows D as it follows the delay of x2 today. About one game frame: about 50 ms
   for a 20 fps game, about 33 ms for 30 fps.
+  *Note, 2026-11-16 (the owner's decision, chosen from three options: "Lower delay"):* the longest gap made D follow a
+  scene's rare long gaps (in the first live run of a platform game with the character mostly standing, about 90 ms, so D
+  was 95 ms and Adaptive added about 86 ms over Off). D is now taken from a typical gap: the wait within which 9 in 10 of
+  the new frames of the last 2 seconds arrived (the smallest wait at or above 90 % of them by count; a wait is a new
+  frame's gap since the previous one plus its lateness) plus the generator's time, at most 150 ms, with a wait above the
+  cap left out as a stall. D still grows at once when that percentile rises and shrinks slowly. A wait longer than D is
+  not covered: the newest real picture is held until the late frame arrives (a short stutter, mostly in idle or slow
+  scenes), the shown moment never goes back, and the timeline then goes on from where the moment is. The text above is
+  kept as it was written.
 - **A hitch** (a new frame later than D allows): the last picture is shown again and D grows. Nothing is drawn beyond
   the newest real frame.
 - **The target**: frames are made for every 1/target of a second and each is shown at the next monitor refresh

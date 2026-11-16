@@ -253,12 +253,20 @@ AdaptiveShow AdaptiveTimeline::decide(uint64_t frame_time_ns, uint64_t allowance
 		return show;
 	const int64_t frame_ns = (int64_t)frame_time_ns;
 	const int64_t allowance = (int64_t)allowance_ns;
-	// D: the longest wait of the last 2 seconds plus the allowance for the generator, at most kMaxDelayNs; it grows at once
-	// and shrinks by at most kShrinkNsPerSecond.
-	int64_t wanted = allowance;
+	// D: the wait within which 9 in 10 of the new frames of the last 2 seconds arrived (the smallest wait at or above 90 % of
+	// them by count) plus the allowance for the generator, at most kMaxDelayNs; it grows at once and shrinks by at most
+	// kShrinkNsPerSecond. A longer wait is held through (the newest picture shown again), not covered.
+	std::array<int64_t, kWaitRing> recent;
+	std::size_t recent_count = 0;
 	for (std::size_t i = 0; i < waits_count_; ++i)
 		if (frame_ns - waits_[i].arrival <= kAdaptiveWindowNs)
-			wanted = std::max(wanted, waits_[i].wait + allowance);
+			recent[recent_count++] = waits_[i].wait;
+	int64_t wanted = allowance;
+	if (recent_count > 0) {
+		const std::size_t rank = (9 * recent_count + 9) / 10 - 1; // ceil(0.9 * count), as an index
+		std::nth_element(recent.begin(), recent.begin() + (std::ptrdiff_t)rank, recent.begin() + (std::ptrdiff_t)recent_count);
+		wanted = recent[rank] + allowance;
+	}
 	wanted = std::min(wanted, kMaxDelayNs);
 	if (!have_decided_ || wanted >= delay_ns_) {
 		delay_ns_ = wanted;

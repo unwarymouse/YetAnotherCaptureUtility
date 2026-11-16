@@ -1941,6 +1941,8 @@ struct AdaptiveFigures {
 	double delay_before_hitch_ms = -1.0; // D at the last present before the first hitch
 	double delay_after_hitch_ms = -1.0;  // the largest D from the first hitch on
 	double longest_wait_ms = -1.0;       // the longest wait a new frame's arrival made for D (the hitch's, in its scenario)
+	double median_wait_ms = -1.0;        // the median of those waits: the game's regular wait
+	uint64_t moment_back = 0;            // presents whose moment is before the previous present's (never expected)
 	uint64_t hitches_real = 0;           // presents of a hitch that showed a real frame as it is (the last picture held)
 	// What the output thread pays per captured picture: the time acquire() took (the copy out of the ring and the start of
 	// the comparison with the previous picture, which is not waited for).
@@ -1965,9 +1967,16 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refr
 {
 	std::map<uint64_t, double> bar_at; // every kept frame by capture time; -1 where its row was not read
 	AdaptiveFigures a;
+	std::vector<double> waits;
 	for (const OutputStage::AdaptiveFrameRecord &f : records.frames) {
 		bar_at[f.capture_ns] = f.probe_x;
 		a.longest_wait_ms = std::max(a.longest_wait_ms, f.wait_ms);
+		if (f.wait_ms >= 0.0)
+			waits.push_back(f.wait_ms);
+	}
+	if (!waits.empty()) {
+		std::sort(waits.begin(), waits.end());
+		a.median_wait_ms = waits[waits.size() / 2];
 	}
 	auto bar_of_pair = [&](uint64_t capture_ns, double *x) {
 		const auto it = bar_at.find(capture_ns);
@@ -1996,6 +2005,8 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refr
 	double previous_x = 0.0;
 	double previous_expected = 0.0;
 	bool hitch_seen = false;
+	bool have_moment = false;
+	uint64_t last_moment_ns = 0;
 	const OutputStage::AdaptivePresentRecord *last = nullptr;
 	for (const OutputStage::AdaptivePresentRecord &p : records.presents) {
 		++a.presents;
@@ -2005,6 +2016,12 @@ AdaptiveFigures Analyse(const OutputStage::AdaptiveRecords &records, double refr
 			++a.real;
 		if (!p.new_picture)
 			++a.held;
+		if (p.kind != AdaptiveKind::Nothing) {
+			if (have_moment && p.moment_ns < last_moment_ns)
+				++a.moment_back;
+			have_moment = true;
+			last_moment_ns = p.moment_ns;
+		}
 		if (p.hitch) {
 			++a.hitches;
 			if (p.kind == AdaptiveKind::Real)
@@ -2510,23 +2527,28 @@ void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
 		hitch.hitch_ms = 50;
 		sized = RunScenario(stage, engine, hitch, 3000, &s, &records);
 		a = Analyse(records, refresh_ms);
-		// Judged as the design states it: during the hitch the last real picture is shown (held), and after it D is at least
-		// the hitch's wait (the late frame's gap plus its lateness) plus the generator's allowance. This replaces decision 39's
-		// "D grows by at least 30 ms", which depended on D before the hitch (still shrinking from the start of the scenario's
-		// new source: once 81.9 ms, which could not grow by 30 ms).
+		// Judged as the owner's decision of 2026-11-16 states it (D from the wait 9 in 10 new frames arrive within, not the
+		// longest wait): during the hitch the last real picture is shown (held) and the moment never goes back, and one hitch
+		// does not raise D to cover itself: after it D is still within the regular wait's range (the median wait of the
+		// scenario's new frames, plus the generator's allowance and 15 ms for the jitter of the test pattern's frame times).
+		// This replaces the rule "D at least the hitch's wait plus the allowance" of Task 6 fix 1b, itself a replacement of
+		// decision 39's "D grows by at least 30 ms".
 		const double allowance_ms = (double)kGeneratorAllowanceNs / 1e6;
-		const double wanted_ms = std::min(a.longest_wait_ms + allowance_ms, (double)kMaxDelayNs / 1e6);
+		const double regular_limit_ms = a.median_wait_ms + allowance_ms + 15.0;
 		std::snprintf(line, sizeof(line), "Adaptive, a hitch of 50 ms in a 20 fps game: %llu frame times with a hitch (%llu showing "
-			      "a real frame as it is), %llu held presents; the hitch's wait %.1f ms, D %.1f ms before it and up to %.1f ms after it "
-			      "(at least the wait plus the %.0f ms allowance: %.1f ms)", (unsigned long long)a.hitches,
-			      (unsigned long long)a.hitches_real, (unsigned long long)a.held, a.longest_wait_ms, a.delay_before_hitch_ms,
-			      a.delay_after_hitch_ms, allowance_ms, wanted_ms);
+			      "a real frame as it is), %llu held presents, %llu presents whose moment went back; the hitch's wait %.1f ms, the "
+			      "regular wait %.1f ms, D %.1f ms before it and up to %.1f ms after it (within the regular wait plus the %.0f ms "
+			      "allowance and 15 ms: %.1f ms)", (unsigned long long)a.hitches, (unsigned long long)a.hitches_real,
+			      (unsigned long long)a.held, (unsigned long long)a.moment_back, a.longest_wait_ms, a.median_wait_ms,
+			      a.delay_before_hitch_ms, a.delay_after_hitch_ms, allowance_ms, regular_limit_ms);
 		Line(line);
 		Check(sized && a.hitches >= 1 && a.hitches_real == a.hitches,
 		      "a hitch shows the last real picture (every frame time of the hitch shows a real frame as it is)");
-		// The hitch's wait is seen (about 100 ms: the 50 ms gap of the game and the 50 ms hitch, against about 50 ms without it).
-		Check(sized && a.longest_wait_ms > 80.0 && a.delay_after_hitch_ms >= wanted_ms - 0.1,
-		      "after a hitch D is at least the hitch's wait (the late frame's gap plus its lateness) plus the generator's allowance");
+		Check(sized && a.moment_back == 0, "the moment shown never goes back across a hitch");
+		// The hitch's wait is seen (about 100 ms: the 50 ms gap of the game and the 50 ms hitch, against about 50 ms without it),
+		// and D does not cover it.
+		Check(sized && a.longest_wait_ms > 80.0 && a.delay_after_hitch_ms <= regular_limit_ms,
+		      "after one hitch D stays within the regular wait's range (it does not rise to cover the hitch's wait)");
 		CheckAdaptiveScalingTextures(stage);
 	}
 	stage.setGeneration(GenerationKind::Off, 0);
