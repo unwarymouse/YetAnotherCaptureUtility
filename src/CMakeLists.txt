@@ -41,7 +41,7 @@ add_library(yavcu_output STATIC
   output/scaling_hlsl.h
   output/scaling_chain.h output/scaling_chain.cpp
   output/scaling_amd.cpp output/scaling_nis_sgsr.cpp output/scaling_anime4k.cpp output/scaling_xbr.cpp
-  output/frame_generator.h output/frame_generator.cpp
+  output/frame_generator.h output/frame_generator.cpp output/frame_generator_hlsl.h output/frame_generator_hlsl.cpp
   output/repeat_detector.h output/repeat_detector.cpp
   output/monitor.h output/monitor.cpp
   output/output_stage.h output/output_stage.cpp

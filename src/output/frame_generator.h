@@ -31,10 +31,15 @@ struct GeneratorSetting {
 	static constexpr uint32_t kCutBlockSad = 20 * 64;
 	static constexpr uint32_t kPoorFloor = 64;
 	static constexpr float kPoorFraction = 0.5f;
-	static constexpr uint32_t kCutTenths = 7;         // a scene cut: more than 7 tenths of the blocks match badly
+	// A scene cut: more than 7 tenths of the smallest level's blocks match badly, in the forward field and in the backward
+	// field. A block of the smallest level covers 64 by 64 pixels of the frame, so grain and noise are averaged away there.
+	static constexpr uint32_t kCutTenths = 7;
 	// Two samples agree when red, green and blue differ by at most 24 in sum, once the block's brightness change is taken
-	// off the difference.
+	// off the difference; they agree well within 8. The frame takes samples that agree well before content it knows to be
+	// covered or uncovered, and samples that only agree after it (two samples of a smooth area also agree within 24 by
+	// chance, where blocks straddling an object's edge point at the wrong layer).
 	static constexpr float kAgreeLevels = 24.0f;
+	static constexpr float kAgreeWellLevels = 8.0f;
 	// The smoothing's 3 by 3 vector median replaces a block's own vector only if the block's mean-removed sum with the median
 	// is at most this much worse than with its own vector: 48, three quarters of a level a pixel over the block's 64. A small
 	// flat object (16 by 16 pixels, 2 by 2 blocks) matches itself exactly, and the median's zero costs it the variation of
@@ -47,9 +52,28 @@ struct GeneratorSetting {
 	// A block the other field does not answer lies inside an occluded area when at least 4 of its 8 neighbours are not
 	// answered either: then a match better than kPoorFraction (but above kPoorFloor) is taken for one won by chance too.
 	static constexpr int kOccludedNeighbours = 4;
+	// A block the other field answers is still taken as one with no true match when it matches badly, borders a block the
+	// other field does not answer, and matches well in none of its four 4 by 4 quarters: within 0.25 of the quarter's own
+	// variation (or a quarter of kPoorFloor). A block straddling an object's edge matches its part exactly and stays.
+	static constexpr float kPartFraction = 0.25f;
 	// Every level's field is smoothed before the next larger level refines it; the smaller levels (all but the frame's
 	// size) twice, so that a flat area is filled from its border two blocks deep.
 	static constexpr int kSmallLevelPasses = 2;
+	// A block with no true match takes the motion most of the area around it shows (two frames cannot tell which layer is in
+	// front at an occlusion, so the background is taken to be what surrounds it): the most common consistent vector of a
+	// square of 9 by 9 positions 4 blocks apart (33 by 33 blocks, about 260 pixels: larger than a moving object, so that a
+	// block beside one still sees mostly the area around it); when that square has none, of the square twice as wide.
+	static constexpr int kFillWindow = 9;
+	static constexpr int kFillStride = 4;
+	// The largest vector part a field can have: the full search at the smallest level, then doubled and one more pixel at each
+	// larger level (71 pixels for 4 levels and 8 pixels).
+	static constexpr int Reach()
+	{
+		int reach = kSearch;
+		for (int k = 1; k < kLevels; ++k)
+			reach = 2 * reach + 1;
+		return reach;
+	}
 };
 
 // One vector of a motion field: where the 8 by 8 block is in the other frame (pixels of the frame), the mean-removed sum
@@ -60,7 +84,7 @@ struct MotionVector {
 						     // (the block's own vector, or one the check's repair gave it)
 	static constexpr uint32_t kInconsistent = 1; // it does not; the block keeps its own vector
 	static constexpr uint32_t kFilled = 2;       // it does not and the block has no true match (it matches badly, or lies
-						     // inside an occluded area): it takes the background's vector
+						     // inside an occluded area): it takes the motion of the background beside it
 	int x = 0;
 	int y = 0;
 	uint32_t sad = 0;
@@ -69,10 +93,10 @@ struct MotionVector {
 };
 
 // The program's own frame generator (plan 8), written for this program. From two real frames A and B (8-bit BGRA textures
-// of the captured size on the presenter's device) it computes one motion field per pair (hierarchical block matching on
-// the brightness, then a smoothing pass) and, from it, the picture at any moment t between them. Each pair gets two fields
-// from the same kernels, A to B and B to A, and each field's blocks are checked against the other's: content seen in both
-// frames moves there and back with the same motion, content that one frame covers has no answer in the other. Compute
+// of the captured size on the presenter's device) it computes two motion fields per pair, A to B and B to A, with the same
+// kernels (hierarchical block matching on the brightness, each level smoothed) and, from them, the picture at any moment t
+// between them. Each field's blocks are checked against the other's: content seen in both frames moves there and back with
+// the same motion, content that one frame covers has no answer in the other. Compute
 // shaders, shader model 5, compiled on a worker thread of its own (CompileAhead) when the generator starts, never inside a
 // present. Every other call is made on the thread that owns the device context (the output thread, or the self-test's
 // bench).
@@ -99,8 +123,9 @@ public:
 	// The motion fields of the pair (a, b), both frames of the resize() size. `pair_key` names the pair: the same non-zero
 	// key as the last call reuses its fields (one pair of fields per pair); 0 always computes. False when not ready.
 	bool computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b, uint64_t pair_key);
-	// Checks: the last forward field, finished (one vector per block of the frame, row by row), and its scene-cut figures
-	// (the blocks that match badly, GeneratorSetting, and all blocks). Both wait for the graphics card.
+	// Checks: the last forward field, finished (one vector per block of the frame, row by row), and its figures at the
+	// frame's size (the blocks that match badly, GeneratorSetting, and all blocks; the scene-cut rule's own figures are in
+	// CheckFigures). Both wait for the graphics card.
 	bool readMotion(std::vector<MotionVector> *field, uint32_t *blocks_w, uint32_t *blocks_h);
 	bool readCutFigures(uint32_t *poor, uint32_t *blocks);
 	// Checks: one of the last pair's fields: the finished forward field (readMotion's), the finished backward field (B's
@@ -108,15 +133,15 @@ public:
 	// before the smoothing (the matching's own vectors). Waits for the graphics card.
 	enum class Field { Forward, Backward, ForwardSmoothed, BackwardSmoothed, ForwardMatched };
 	bool readField(Field which, std::vector<MotionVector> *field, uint32_t *blocks_w, uint32_t *blocks_h);
-	// Checks: the forward-backward figures of the last pair: the background's vector (the most common vector of the forward
-	// blocks the backward field answers) and how many blocks have it; for each direction (0 forward, 1 backward) the blocks
-	// that match badly, those the other field does not answer, those of them repaired (a neighbour's vector or the
-	// background's that the other field answers) and those that took the background's vector as content with no match.
+	// Checks: the last pair's figures, for each direction (0 forward, 1 backward): the frame-size blocks that match badly; the
+	// scene-cut rule's figures (the smallest level's blocks that match badly, and all its blocks) and whether the pair is a
+	// cut; the blocks the other field does not answer after the repair, those repaired (a neighbour's vector or zero that the
+	// other field answers) and those filled (no true match: the motion of the background beside them).
 	struct CheckFigures {
-		int background_x = 0;
-		int background_y = 0;
-		uint32_t background_blocks = 0;
 		uint32_t poor[2] = {};
+		uint32_t cut_poor[2] = {};
+		uint32_t cut_blocks[2] = {};
+		bool cut = false;
 		uint32_t unanswered[2] = {};
 		uint32_t repaired[2] = {};
 		uint32_t filled[2] = {};
@@ -161,15 +186,17 @@ private:
 	};
 	// One direction's field, from the pyramid `from` to the pyramid `to`: the search at the smallest level, the refinement at
 	// each larger one, each level matched into `matched` and smoothed into `smoothed` (which the next level refines); the
-	// blocks of the frame-size level that match badly are counted at `stats_offset` of the stats.
-	void motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed, uint32_t stats_offset);
+	// blocks that match badly are counted at `stats_offset` of the stats (the frame-size level) and at `cut_offset` (the
+	// smallest level, for the scene-cut rule).
+	void motionField(const Levels &from, const Levels &to, const Levels &matched, const Levels &smoothed, uint32_t stats_offset,
+			 uint32_t cut_offset);
 	void smoothLevel(int level, const Texture &from, const Texture &to, const Texture &matched, const Texture &smoothed,
 			 uint32_t stats_offset);
-	// One stage of the forward-backward check (`shader`: the repair or the fill) of one direction's field `own` against the
-	// other's, into `out` (`from_luma`, `to_luma`: the brightness of the frame `own` starts from and of the one it goes to;
-	// `background_sign`: 1 forward, -1 backward).
+	// One stage of the forward-backward check (`shader`: the repair, the answer or the fill) of one direction's field `own`
+	// against the other's, into `out` (`from_luma`, `to_luma`: the brightness of the frame `own` starts from and of the one it
+	// goes to).
 	void checkField(ID3D11ComputeShader *shader, const Texture &from_luma, const Texture &to_luma, const Texture &own,
-			const Texture &other, const Texture &out, int background_sign, uint32_t stats_offset);
+			const Texture &other, const Texture &out, uint32_t stats_offset);
 	// Where a field's blocks are when they have moved `t` of their vectors, into `keys`: one block key per cell (kNoBlock
 	// where none lands).
 	void splatInto(const Texture &keys, const Texture &field, float t);
@@ -198,19 +225,16 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> search_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> refine_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> smooth_cs_;
-	Microsoft::WRL::ComPtr<ID3D11ComputeShader> vote_cs_;
-	Microsoft::WRL::ComPtr<ID3D11ComputeShader> mode_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> repair_cs_;
+	Microsoft::WRL::ComPtr<ID3D11ComputeShader> answer_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> fill_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> splat_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> warp_cs_;
 	Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
 	Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_clamp_;
-	Microsoft::WRL::ComPtr<ID3D11Buffer> stats_; // raw: the counts and the background's vector (frame_generator.cpp, kStats...)
+	Microsoft::WRL::ComPtr<ID3D11Buffer> stats_; // raw: the counts (frame_generator.cpp, kStats...)
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stats_srv_;
 	Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> stats_uav_;
-	Microsoft::WRL::ComPtr<ID3D11Buffer> votes_; // raw: one count per vector of the vote's square
-	Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> votes_uav_;
 	// Made by resize().
 	Levels luma_a_;
 	Levels luma_b_;
@@ -221,6 +245,8 @@ private:
 	Levels field_scratch_;       // between two smoothing passes of a smaller level (either direction)
 	Texture field_repaired_;      // the forward field after the check's repair
 	Texture field_back_repaired_; // the backward field after it
+	Texture field_checked_;       // the forward field after the check's answer (blocks with no true match marked)
+	Texture field_back_checked_;  // the backward field after it
 	Texture field_final_;       // the forward field, finished: checked against the backward field
 	Texture field_back_final_;  // the backward field, finished
 	Texture keys_t_;      // R32_UINT, a cell per block: A's blocks at the frame's t
