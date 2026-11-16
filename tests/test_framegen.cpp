@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "check.h"
 #include <limits>
+#include <string>
 #include "core/framegen.h"
 
 using yavcu::AutomaticAudioDelayMs;
@@ -75,4 +76,22 @@ TEST(framegen_automatic_audio_delay_without_a_usable_rate_is_20_ms)
 	CHECK_EQ(AutomaticAudioDelayMs(std::numeric_limits<double>::quiet_NaN()), 20);
 	CHECK_EQ(AutomaticAudioDelayMs(std::numeric_limits<double>::infinity()), 20);
 	CHECK_EQ(AutomaticAudioDelayMs(-std::numeric_limits<double>::infinity()), 20);
+}
+
+TEST(framegen_adaptive_mode_name_round_trips)
+{
+	FrameGenMode parsed = FrameGenMode::Off;
+	CHECK(std::string(FrameGenModeName(FrameGenMode::Adaptive)) == "adaptive");
+	CHECK(ParseFrameGenMode("adaptive", &parsed));
+	CHECK(parsed == FrameGenMode::Adaptive);
+	parsed = FrameGenMode::Off;
+	CHECK(ParseFrameGenMode("ADAPTIVE", &parsed));
+	CHECK(parsed == FrameGenMode::Adaptive);
+}
+
+TEST(framegen_adaptive_is_active_whatever_the_rates)
+{
+	CHECK(FrameGenActive(FrameGenMode::Adaptive, 30.0, 60.0));
+	CHECK(FrameGenActive(FrameGenMode::Adaptive, 60.0, 60.0));
+	CHECK(FrameGenActive(FrameGenMode::Adaptive, 0.0, 0.0)); // Adaptive itself decides from the game's rate
 }

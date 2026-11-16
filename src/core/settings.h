@@ -37,6 +37,10 @@ struct Settings {
 	// delays the sound), -1000 to 1000.
 	FrameGenMode framegen_mode = FrameGenMode::Off;
 	bool framegen_vsync_notice_shown = false; // the one-time notice that frame generation always uses VSync
+	// Adaptive frame generation (core/adaptive.h): the target frame rate, 0 = the monitor's refresh rate, else 30 to 240;
+	// and the one-time notice that Adaptive adds delay.
+	int framegen_target_fps = 0;
+	bool framegen_adaptive_notice_shown = false;
 	int audio_sync_offset_ms = 0;
 	// Video: presenting with VSync (off: at once, may tear), and the pixels trimmed from each edge of the
 	// captured picture (core/crop.h), 0 to 8192 each.

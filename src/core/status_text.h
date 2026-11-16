@@ -51,4 +51,19 @@ std::string KeyChangedText(const std::string &action, const std::string &key);  
 std::string KeysChangedText(const std::string &raw, const std::string &processed, const std::string &both);
 std::string KeyInUseText(const std::string &key, const std::string &entry);            // "<key> is already used by <entry>."
 
+// Status bar messages of Adaptive frame generation (Video > Frame Generation). The monitor's rate is rounded; 0, a negative
+// rate or one that is not a number counts as not known.
+// "Frame generation adaptive, target 60 fps": the target in use (a custom target, or the monitor's rate for 0);
+// "Frame generation adaptive, target the monitor's refresh rate" while that is not known.
+std::string AdaptiveMessage(int target_fps, double monitor_hz);
+// "Target frame rate: monitor's refresh rate (60 fps)", "Target frame rate: monitor's refresh rate" (not known),
+// "Target frame rate: 72 fps".
+std::string TargetFrameRateMessage(int target_fps, double monitor_hz);
+// The one-time notice of Adaptive (the window adds "This message is shown once.").
+std::string AdaptiveNoticeText();
+// The Gen figure while Adaptive runs: "Gen 20 to 60 fps 1.2 ms": the game's real rate and the rate shown (whole numbers),
+// then the generator's graphics-card time per made frame (one decimal); "--" for the time before its first measurement
+// (timed 0) or a time that is no figure (also for the rate shown); "Gen --" while the real rate is not known (0 or no figure).
+std::string AdaptiveGeneratorText(double real_fps, double shown_fps, double generator_ms, uint64_t timed);
+
 } // namespace yavcu

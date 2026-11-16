@@ -587,3 +587,77 @@ TEST(settings_screenshot_keys_are_read_without_case_in_the_name_and_with_spaces)
 	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
 	CHECK(s.key_screenshot_raw == "F5" && s.key_screenshot_both == "F6" && s.key_screenshot_processed == "F12");
 }
+
+TEST(settings_framegen_adaptive_defaults)
+{
+	const Settings s;
+	CHECK_EQ(s.framegen_target_fps, 0);
+	CHECK_EQ(s.framegen_adaptive_notice_shown, false);
+}
+
+TEST(settings_framegen_adaptive_round_trips)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.framegen_mode = yavcu::FrameGenMode::Adaptive;
+	a.framegen_target_fps = 72;
+	a.framegen_adaptive_notice_shown = true;
+	CHECK(SaveSettings(path, a));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("[framegen]\nmode=adaptive\nvsync_notice_shown=false\ntarget_fps=72\nadaptive_notice_shown=true\n"));
+	CHECK(text.contains("; [framegen] mode: off, auto, always (x2 frame generation) or adaptive (to the target frame rate). "
+			    "target_fps: 0 (the monitor's refresh rate) or 30 to 240."));
+	Settings b;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+	CHECK(a == b);
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_framegen_target_fps_takes_0_and_30_to_240)
+{
+	for (const int value : {0, 30, 60, 144, 240}) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		CHECK(WriteBytes(path, QByteArray("[framegen]\ntarget_fps=") + QByteArray::number(value) + "\n"));
+		Settings s;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+		CHECK_EQ(s.framegen_target_fps, value);
+		CHECK(warnings.isEmpty());
+	}
+}
+
+TEST(settings_bad_framegen_target_fps_reads_as_0_with_a_warning)
+{
+	for (const char *value : {"29", "241", "-60", "sixty", "1", ""}) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		CHECK(WriteBytes(path, QByteArray("[framegen]\ntarget_fps=") + value + "\nadaptive_notice_shown=true\n"));
+		Settings s;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+		CHECK_EQ(s.framegen_target_fps, 0);
+		CHECK_EQ(s.framegen_adaptive_notice_shown, true); // the rest of the section is kept
+		CHECK_EQ(warnings.size(), 1);
+		CHECK(!warnings.isEmpty() && warnings.first().contains("framegen.target_fps=") && warnings.first().contains("30 to 240"));
+	}
+}
+
+TEST(settings_bad_framegen_mode_warning_names_the_four_modes)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[framegen]\nmode=sometimes\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
+	CHECK_EQ(warnings.size(), 1);
+	CHECK(!warnings.isEmpty() && warnings.first().contains("expected off, auto, always or adaptive"));
+}

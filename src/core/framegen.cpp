@@ -15,6 +15,8 @@ const char *FrameGenModeName(FrameGenMode mode)
 		return "auto";
 	case FrameGenMode::Always:
 		return "always";
+	case FrameGenMode::Adaptive:
+		return "adaptive";
 	}
 	return "off";
 }
@@ -23,7 +25,7 @@ bool ParseFrameGenMode(const std::string &text, FrameGenMode *mode)
 {
 	std::string lower = text;
 	std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-	for (FrameGenMode candidate : {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always}) {
+	for (FrameGenMode candidate : {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always, FrameGenMode::Adaptive}) {
 		if (lower == FrameGenModeName(candidate)) {
 			*mode = candidate;
 			return true;
@@ -38,6 +40,7 @@ bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz)
 	case FrameGenMode::Off:
 		return false;
 	case FrameGenMode::Always:
+	case FrameGenMode::Adaptive:
 		return true;
 	case FrameGenMode::Auto:
 		return capture_fps > 0.0 && monitor_hz > 0.0 && capture_fps * 2.0 <= monitor_hz * 1.03;

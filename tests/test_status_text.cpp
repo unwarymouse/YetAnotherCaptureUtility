@@ -195,3 +195,29 @@ TEST(status_text_several_changed_keys_are_one_message_naming_all_three)
 	CHECK(yavcu::KeysChangedText("Ctrl+F5", "", "Alt+F6") == "Screenshot keys: Raw Ctrl+F5, Processed None, Both Alt+F6");
 	CHECK(yavcu::KeysChangedText("", "", "") == "Screenshot keys: Raw None, Processed None, Both None");
 }
+
+TEST(status_text_adaptive_messages)
+{
+	CHECK(yavcu::AdaptiveMessage(0, 60.0) == "Frame generation adaptive, target 60 fps");
+	CHECK(yavcu::AdaptiveMessage(0, 59.94) == "Frame generation adaptive, target 60 fps");
+	CHECK(yavcu::AdaptiveMessage(72, 60.0) == "Frame generation adaptive, target 72 fps");
+	CHECK(yavcu::AdaptiveMessage(0, 0.0) == "Frame generation adaptive, target the monitor's refresh rate");
+	CHECK(yavcu::TargetFrameRateMessage(0, 60.0) == "Target frame rate: monitor's refresh rate (60 fps)");
+	CHECK(yavcu::TargetFrameRateMessage(0, 0.0) == "Target frame rate: monitor's refresh rate");
+	CHECK(yavcu::TargetFrameRateMessage(72, 144.0) == "Target frame rate: 72 fps");
+	CHECK(yavcu::AdaptiveNoticeText() ==
+	      "Adaptive frame generation adds delay: about one of the game's frames. It works best when the capture runs at the "
+	      "console's own rate, usually 60 fps (File > Capture Device).");
+}
+
+TEST(status_text_adaptive_generator_figure)
+{
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	CHECK(yavcu::AdaptiveGeneratorText(20.0, 60.0, 1.2, 5) == "Gen 20 to 60 fps 1.2 ms");
+	CHECK(yavcu::AdaptiveGeneratorText(19.6, 59.94, 1.25, 1) == "Gen 20 to 60 fps 1.3 ms");
+	CHECK(yavcu::AdaptiveGeneratorText(24.0, 60.0, 0.8, 0) == "Gen 24 to 60 fps --"); // not measured yet
+	CHECK(yavcu::AdaptiveGeneratorText(8.0, 8.0, 0.0, 0) == "Gen 8 to 8 fps --");    // below 10: no frame is made
+	CHECK(yavcu::AdaptiveGeneratorText(0.0, 60.0, 1.0, 3) == "Gen --");              // no real rate yet
+	CHECK(yavcu::AdaptiveGeneratorText(30.0, 60.0, nan, 3) == "Gen 30 to 60 fps --");
+	CHECK(yavcu::AdaptiveGeneratorText(30.0, 1e30, 1e30, 3) == "Gen 30 to 9999 fps 9999.0 ms");
+}

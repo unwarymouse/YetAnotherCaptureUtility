@@ -47,6 +47,12 @@ std::string Hundredths(double value)
 	return std::to_string(hundredths / 100) + "." + (fraction < 10 ? "0" : "") + std::to_string(fraction);
 }
 
+// The monitor's rate rounded, or 0 when it is not known.
+long long RoundedHz(double hz)
+{
+	return Measurable(hz) && hz > 0.0 ? std::llround(std::min(hz, kLargest)) : 0;
+}
+
 } // namespace
 
 std::string ToScreenText(double display_delay_ms, uint64_t displayed)
@@ -186,6 +192,41 @@ std::string KeysChangedText(const std::string &raw, const std::string &processed
 std::string KeyInUseText(const std::string &key, const std::string &entry)
 {
 	return key + " is already used by " + entry + ".";
+}
+
+std::string AdaptiveMessage(int target_fps, double monitor_hz)
+{
+	if (target_fps > 0)
+		return Format("Frame generation adaptive, target %d fps", target_fps);
+	const long long hz = RoundedHz(monitor_hz);
+	if (hz <= 0)
+		return "Frame generation adaptive, target the monitor's refresh rate";
+	return Format("Frame generation adaptive, target %lld fps", hz);
+}
+
+std::string TargetFrameRateMessage(int target_fps, double monitor_hz)
+{
+	if (target_fps > 0)
+		return Format("Target frame rate: %d fps", target_fps);
+	const long long hz = RoundedHz(monitor_hz);
+	if (hz <= 0)
+		return "Target frame rate: monitor's refresh rate";
+	return Format("Target frame rate: monitor's refresh rate (%lld fps)", hz);
+}
+
+std::string AdaptiveNoticeText()
+{
+	return "Adaptive frame generation adds delay: about one of the game's frames. It works best when the capture runs at "
+	       "the console's own rate, usually 60 fps (File > Capture Device).";
+}
+
+std::string AdaptiveGeneratorText(double real_fps, double shown_fps, double generator_ms, uint64_t timed)
+{
+	if (!Measurable(real_fps) || real_fps <= 0.0)
+		return "Gen --";
+	const std::string shown = Measurable(shown_fps) ? Whole(shown_fps) : std::string("--");
+	const std::string time = timed > 0 && Measurable(generator_ms) ? Tenths(generator_ms) + " ms" : std::string("--");
+	return "Gen " + Whole(real_fps) + " to " + shown + " fps " + time;
 }
 
 } // namespace yavcu

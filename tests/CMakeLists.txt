@@ -11,6 +11,7 @@ add_executable(yavcu_tests
   test_settings.cpp
   test_display_choice.cpp
   test_framegen.cpp
+  test_adaptive.cpp
   test_crop.cpp
   test_scaling.cpp
   test_screenshot.cpp
