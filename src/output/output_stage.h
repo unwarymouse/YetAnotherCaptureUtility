@@ -65,6 +65,9 @@ public:
 	void setFrameGeneration(bool on);
 	bool frameGenerationActive() const { return fg_on_; }
 	std::string frameGenerationError() const;
+	// Why repeat detection could not work while setRepeatFigures(true) asks for it (its shader or the copy of the previous
+	// picture could not be made); empty otherwise. The first such error is also logged, once.
+	std::string repeatError() const;
 
 	// Display timing (checks and measurements; off by default): while on, the output thread asks the
 	// presenter every 2 ms which present has reached the screen, and stats() has the display figures
@@ -170,6 +173,8 @@ private:
 	uint32_t fg_applied_request_ = 0;    // output thread: the last request passed to the presenter
 	std::string fg_error_seen_;  // output thread: the last presenter error passed on
 	std::string fg_error_;       // under error_mutex_
+	std::string repeat_error_seen_; // output thread: the last repeat detection error passed on
+	std::string repeat_error_;      // under error_mutex_
 	std::atomic<uint64_t> pending_size_{0}; // (width << 32) | height; 0 = none
 	std::atomic<bool> display_timing_{false};
 	// Output thread: the presenter's count and the pickup time of the last real frames presented, to find

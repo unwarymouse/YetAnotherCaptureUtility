@@ -1822,6 +1822,11 @@ void MainWindow::setRepeatFiguresForCheck(bool on)
 		stage_->setRepeatFigures(on);
 }
 
+QString MainWindow::repeatErrorForCheck() const
+{
+	return stage_ ? QString::fromStdString(stage_->repeatError()) : QString();
+}
+
 std::vector<PaceRecord> MainWindow::paceTrace() const
 {
 	return stage_ ? stage_->paceTrace() : std::vector<PaceRecord>();

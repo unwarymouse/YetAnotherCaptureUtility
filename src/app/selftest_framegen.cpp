@@ -15,6 +15,7 @@
 #include <vector>
 #include "app/selftest_common.h"
 #include "core/adaptive.h"
+#include "core/clock.h"
 #include "output/frame_generator.h"
 #include "output/output_stage.h"
 #include "output/repeat_detector.h"
@@ -1686,24 +1687,25 @@ void CheckRepeatBench(OutputStage &stage)
 		Line("repeat detection bench: " + (detector.error().empty() ? std::string("no device, or not built within 10 s") : detector.error()));
 	Check(ready, "the repeat detection's shader is compiled ahead");
 	if (ready) {
-		auto upload = [&](const std::vector<uint8_t> &bgra, BenchFrame *frame) {
+		auto upload = [&](const std::vector<uint8_t> &bgra, uint32_t width, uint32_t height, BenchFrame *frame) {
 			D3D11_TEXTURE2D_DESC td = {};
-			td.Width = kW;
-			td.Height = kH;
+			td.Width = width;
+			td.Height = height;
 			td.MipLevels = 1;
 			td.ArraySize = 1;
 			td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 			td.SampleDesc.Count = 1;
 			td.Usage = D3D11_USAGE_DEFAULT;
 			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			const D3D11_SUBRESOURCE_DATA data = {bgra.data(), kW * 4, 0};
+			const D3D11_SUBRESOURCE_DATA data = {bgra.data(), width * 4, 0};
 			return SUCCEEDED(device->CreateTexture2D(&td, &data, &frame->texture)) &&
 			       SUCCEEDED(device->CreateShaderResourceView(frame->texture.Get(), nullptr, &frame->srv));
 		};
 		const std::vector<uint8_t> base = CropCanvas(PatternCanvas(kCanvasW, kCanvasH, 5, 40.0, 175.0), 32, 16);
 		BenchFrame a, same, patch, cursor, noise;
-		const bool made = upload(base, &a) && upload(base, &same) && upload(Brightened(base, 1000, 496, 4, 4, 100), &patch) &&
-				  upload(Brightened(base, 300, 200, 2, 2, 40), &cursor) && upload(Noisy(base), &noise);
+		const bool made = upload(base, kW, kH, &a) && upload(base, kW, kH, &same) &&
+				  upload(Brightened(base, 1000, 496, 4, 4, 100), kW, kH, &patch) &&
+				  upload(Brightened(base, 300, 200, 2, 2, 40), kW, kH, &cursor) && upload(Noisy(base), kW, kH, &noise);
 		Check(made, "the repeat detection bench's pictures are made");
 		if (made) {
 			struct Case {
@@ -1714,14 +1716,12 @@ void CheckRepeatBench(OutputStage &stage)
 					      {"a cursor of 2 by 2 pixels brighter by 40", &cursor}, {"one level of noise on every pixel", &noise}};
 			BlockDiffFigures figures[4];
 			bool compared[4] = {};
-			char line[320];
+			char line[480];
 			for (int i = 0; i < 4; ++i) {
-				const ULONGLONG before = GetTickCount64();
 				compared[i] = detector.compare(cases[i].picture->srv.Get(), a.srv.Get(), kW, kH, &figures[i]);
 				std::snprintf(line, sizeof(line), "repeat detection, %s: %u blocks, the largest block figure %u (a mean of %.2f "
-					      "levels), %u changed blocks: %s; %llu ms with the read-back", cases[i].name, figures[i].blocks,
-					      figures[i].largest, figures[i].largest / 64.0, figures[i].changed,
-					      IsRepeat(figures[i]) ? "a repeat" : "a new frame", (unsigned long long)(GetTickCount64() - before));
+					      "levels), %u changed blocks: %s", cases[i].name, figures[i].blocks, figures[i].largest,
+					      figures[i].largest / 64.0, figures[i].changed, IsRepeat(figures[i]) ? "a repeat" : "a new frame");
 				Line(line);
 			}
 			Check(compared[0] && figures[0].blocks == 240u * 135u && figures[0].largest == 0 && IsRepeat(figures[0]),
@@ -1730,6 +1730,54 @@ void CheckRepeatBench(OutputStage &stage)
 			      "a picture with one changed 4 by 4 patch reads as a new frame, with one changed block");
 			Check(compared[2] && !IsRepeat(figures[2]), "a change of 2 by 2 pixels by 40 levels (a cursor) reads as a new frame");
 			Check(compared[3] && IsRepeat(figures[3]), "one level of noise on every pixel reads as a repeat");
+
+			// The cost of one comparison with its read-back wait on the output thread (one untimed run first).
+			BlockDiffFigures ignored;
+			detector.compare(patch.srv.Get(), a.srv.Get(), kW, kH, &ignored);
+			std::vector<double> ms;
+			for (int i = 0; i < 7; ++i) {
+				const uint64_t before = NowNs();
+				const bool ok = detector.compare(patch.srv.Get(), a.srv.Get(), kW, kH, &ignored);
+				ms.push_back(ok ? (double)(NowNs() - before) / 1e6 : -1.0);
+			}
+			std::sort(ms.begin(), ms.end());
+			std::snprintf(line, sizeof(line), "repeat detection, the cost of one comparison of 1920x1080 pictures with its read-back "
+				      "(printed, not judged): min %.3f ms, median %.3f ms, max %.3f ms of 7", ms.front(), ms[ms.size() / 2],
+				      ms.back());
+			Line(line);
+
+			// A size that is not a multiple of 8: 1366 by 768 has a last, partial column of blocks (x 1360 to 1365).
+			constexpr uint32_t kEdgeW = 1366;
+			constexpr uint32_t kEdgeH = 768;
+			std::vector<uint8_t> odd((size_t)kEdgeW * kEdgeH * 4);
+			for (uint32_t y = 0; y < kEdgeH; ++y)
+				std::memcpy(&odd[(size_t)y * kEdgeW * 4], &base[(size_t)y * kW * 4], (size_t)kEdgeW * 4);
+			std::vector<uint8_t> odd_patch = odd;
+			for (uint32_t y = 300; y < 302; ++y)
+				for (uint32_t x = 1362; x < 1364; ++x)
+					for (uint32_t ch = 0; ch < 3; ++ch) {
+						uint8_t &v = odd_patch[((size_t)y * kEdgeW + x) * 4 + ch];
+						v = (uint8_t)std::min(255, v + 40);
+					}
+			BenchFrame odd_a, odd_same, odd_changed;
+			const bool odd_made = upload(odd, kEdgeW, kEdgeH, &odd_a) && upload(odd, kEdgeW, kEdgeH, &odd_same) &&
+					      upload(odd_patch, kEdgeW, kEdgeH, &odd_changed);
+			Check(odd_made, "the repeat detection bench's pictures of 1366x768 are made");
+			if (odd_made) {
+				BlockDiffFigures same_figures, changed_figures;
+				const bool same_ok = detector.compare(odd_same.srv.Get(), odd_a.srv.Get(), kEdgeW, kEdgeH, &same_figures);
+				const bool changed_ok = detector.compare(odd_changed.srv.Get(), odd_a.srv.Get(), kEdgeW, kEdgeH, &changed_figures);
+				std::snprintf(line, sizeof(line), "repeat detection at 1366x768 (171 by 96 blocks, the last column 6 pixels wide): "
+					      "identical pictures: %u blocks, largest figure %u, %s; a 2 by 2 patch brighter by 40 at x 1362: %u blocks, "
+					      "largest figure %u, %u changed blocks, %s", same_figures.blocks, same_figures.largest,
+					      IsRepeat(same_figures) ? "a repeat" : "a new frame", changed_figures.blocks, changed_figures.largest,
+					      changed_figures.changed, IsRepeat(changed_figures) ? "a repeat" : "a new frame");
+				Line(line);
+				Check(same_ok && same_figures.blocks == 171u * 96u && same_figures.largest == 0 && IsRepeat(same_figures),
+				      "at 1366x768 identical pictures read as a repeat with a largest figure of 0");
+				Check(changed_ok && changed_figures.blocks == 171u * 96u && changed_figures.changed == 1 && !IsRepeat(changed_figures),
+				      "at 1366x768 a changed 2 by 2 patch in the last, partial column of blocks is found as one changed block");
+			}
 		}
 	}
 	detector.release();
@@ -1751,6 +1799,35 @@ void CheckRepeatBench(OutputStage &stage)
 	Line(line);
 	Check(s.repeat_compared >= 30 && repeats == 0 && news == s.repeat_compared,
 	      "on the output stage every picture of the moving test pattern reads as a new frame");
+
+	// What Task 6 pays on the output thread: the time acquire() takes (the pacing trace's popped to acquired) with the
+	// comparison off and on, over at least 60 pictures each.
+	for (int pass = 0; pass < 2; ++pass) {
+		const bool on = pass == 1;
+		stage.setRepeatFigures(on);
+		PumpFor(1500); // the detector is built and the first pictures are past
+		stage.setDisplayTiming(true); // clears the pacing trace
+		std::vector<double> times;
+		for (int step = 0; step < 16 && times.size() < 60; ++step) {
+			PumpFor(500);
+			times.clear();
+			for (const PaceRecord &r : stage.paceTrace())
+				if (r.popped_ns && r.acquired_ns >= r.popped_ns)
+					times.push_back((double)(r.acquired_ns - r.popped_ns) / 1e6);
+		}
+		const StatsSnapshot cost = stage.stats();
+		stage.setDisplayTiming(false);
+		stage.setRepeatFigures(false);
+		std::sort(times.begin(), times.end());
+		const std::string compared = on ? ", " + std::to_string(cost.repeat_compared) + " pictures compared" : std::string();
+		char cost_line[300];
+		std::snprintf(cost_line, sizeof(cost_line), "repeat detection on the output stage, acquire() with the comparison %s "
+			      "(printed, not judged): %zu pictures, median %.3f ms, max %.3f ms%s", on ? "on" : "off", times.size(),
+			      times.empty() ? 0.0 : times[times.size() / 2], times.empty() ? 0.0 : times.back(), compared.c_str());
+		Line(cost_line);
+		Check(times.size() >= 60, on ? "the cost of acquire() with the comparison on is measured over at least 60 pictures"
+					     : "the cost of acquire() with the comparison off is measured over at least 60 pictures");
+	}
 }
 
 } // namespace yavcu

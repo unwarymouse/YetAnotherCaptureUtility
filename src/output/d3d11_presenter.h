@@ -43,6 +43,7 @@ public:
 	void prepareScaling(ScalingFilter chosen) override;
 	void setRepeatDetection(bool on) override;
 	bool repeatFigures(BlockDiffFigures *figures) override;
+	std::string repeatError() const override;
 
 private:
 	void releaseAll();
@@ -64,6 +65,7 @@ private:
 	bool have_previous_ = false;
 	bool repeat_wanted_ = false;
 	bool repeat_compared_ = false;
+	std::string previous_error_; // why the copy of the previous picture could not be made
 	BlockDiffFigures repeat_figures_;
 
 	std::unique_ptr<AmfFrc> frc_;

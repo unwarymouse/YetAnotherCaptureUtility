@@ -125,6 +125,9 @@ public:
 		(void)figures;
 		return false;
 	}
+	// Why repeat detection cannot work (its shader or the copy of the previous picture could not be made); empty while it
+	// can, or is not asked for. Output thread.
+	virtual std::string repeatError() const { return std::string(); }
 	virtual const char *apiName() const = 0;
 };
 

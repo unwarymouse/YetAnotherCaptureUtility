@@ -33,6 +33,7 @@ void D3D11Presenter::releaseAll()
 	previous_ = OwnTexture{};
 	have_previous_ = false;
 	repeat_compared_ = false;
+	previous_error_.clear();
 	target_.Reset();
 	captured_.Reset();
 	captured_raw_.Reset();
@@ -194,10 +195,9 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 		have_frame_ = false;
 		previous_ = OwnTexture{};
 		have_previous_ = false;
-		if (detectionWanted()) {
-			std::string ignored; // without the copy nothing is compared; the next size tries again
-			ensurePrevious(&ignored);
-		}
+		previous_error_.clear();
+		if (detectionWanted())
+			ensurePrevious(&previous_error_); // without the copy nothing is compared; the next size tries again
 		if (fg_wanted_) {
 			std::string text;
 			if (!buildGeneration(&text)) {
@@ -345,6 +345,7 @@ void D3D11Presenter::prepareScaling(ScalingFilter chosen)
 void D3D11Presenter::setRepeatDetection(bool on)
 {
 	repeat_wanted_ = on;
+	previous_error_.clear();
 	if (!detectionWanted()) {
 		detector_.release();
 		previous_ = OwnTexture{};
@@ -354,9 +355,15 @@ void D3D11Presenter::setRepeatDetection(bool on)
 	}
 	if (device_) {
 		detector_.start(device_.Get(), context_.Get());
-		std::string ignored; // without the copy nothing is compared
-		ensurePrevious(&ignored);
+		ensurePrevious(&previous_error_); // without the copy nothing is compared
 	}
+}
+
+std::string D3D11Presenter::repeatError() const
+{
+	if (!detectionWanted())
+		return std::string();
+	return previous_error_.empty() ? detector_.error() : previous_error_;
 }
 
 bool D3D11Presenter::repeatFigures(BlockDiffFigures *figures)

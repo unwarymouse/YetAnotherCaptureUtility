@@ -173,6 +173,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	RunFor(options.seconds * 1000);
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
+	const QString repeat_error = repeat_figures ? window.repeatErrorForCheck() : QString(); // before the figures are switched off
 	window.setDisplayTimingForCheck(false);
 	window.setScalingTimingForCheck(false);
 	if (repeat_figures)
@@ -228,7 +229,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(after.scaling_ms, 0, 'f', 3)
 			     .arg(after.scaling_timed)
 			     .arg(FailedFilters(after.scaling_failed)));
-		if (repeat_figures)
+		if (repeat_figures && !repeat_error.isEmpty())
+			Line(QStringLiteral("repeat detection failed: %1").arg(repeat_error));
+		else if (repeat_figures)
 			Line(RepeatFiguresLine(after));
 		else
 			Line(QStringLiteral("repeat figures: not measured (with x2 frame generation the comparison would change its timing)"));

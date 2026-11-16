@@ -86,6 +86,8 @@ public:
 	void setScalingTimingForCheck(bool on);
 	// Checks: the repeat figures of the output stage (OutputStage::setRepeatFigures): each picture compared with the one before.
 	void setRepeatFiguresForCheck(bool on);
+	// Checks: why the repeat figures could not be made (OutputStage::repeatError); empty when they could.
+	QString repeatErrorForCheck() const;
 	// Checks: the output stage's pacing trace of the period since display timing was last turned on
 	// (OutputStage::paceTrace).
 	std::vector<yavcu::PaceRecord> paceTrace() const;

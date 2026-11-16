@@ -350,6 +350,12 @@ void OutputStage::traceDisplayed(uint32_t present_count, uint64_t display_ns)
 	}
 }
 
+std::string OutputStage::repeatError() const
+{
+	std::lock_guard<std::mutex> lock(error_mutex_);
+	return repeat_error_;
+}
+
 std::string OutputStage::frameGenerationError() const
 {
 	std::lock_guard<std::mutex> lock(error_mutex_);
@@ -620,6 +626,20 @@ void OutputStage::run()
 		if (repeat_wanted != repeat_figures_applied_ && !needs_rebuild) {
 			presenter_->setRepeatDetection(repeat_wanted);
 			repeat_figures_applied_ = repeat_wanted;
+			repeat_error_seen_.clear(); // a repeated identical error is passed on and logged again
+		}
+		{
+			// The reason repeat detection cannot work (the shader is built ahead, so this may come a moment later).
+			const std::string text = repeat_figures_applied_ ? presenter_->repeatError() : std::string();
+			if (text != repeat_error_seen_) {
+				repeat_error_seen_ = text;
+				{
+					std::lock_guard<std::mutex> lock(error_mutex_);
+					repeat_error_ = text;
+				}
+				if (!text.empty() && log_)
+					log_("Repeat detection: " + text);
+			}
 		}
 
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
