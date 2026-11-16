@@ -41,6 +41,7 @@ add_library(yavcu_output STATIC
   output/scaling_hlsl.h
   output/scaling_chain.h output/scaling_chain.cpp
   output/scaling_amd.cpp output/scaling_nis_sgsr.cpp output/scaling_anime4k.cpp output/scaling_xbr.cpp
+  output/frame_generator.h output/frame_generator.cpp
   output/monitor.h output/monitor.cpp
   output/output_stage.h output/output_stage.cpp
   output/amf_frc.h output/amf_frc.cpp)
@@ -78,6 +79,7 @@ add_executable(yavcu
   app/check_harness.h app/check_harness.cpp
   app/selftest.h app/selftest.cpp
   app/selftest_common.h app/selftest_scaling.h app/selftest_scaling.cpp
+  app/selftest_framegen.h app/selftest_framegen.cpp
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_video.cpp app/ui_check_status.cpp

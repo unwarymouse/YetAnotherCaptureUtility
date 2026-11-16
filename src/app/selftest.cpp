@@ -11,6 +11,7 @@
 #include <vector>
 #include "app/foreground_watch.h"
 #include "app/selftest_common.h"
+#include "app/selftest_framegen.h"
 #include "app/selftest_scaling.h"
 #include "core/clock.h"
 #include "core/crop.h"
@@ -758,6 +759,9 @@ int RunSelfTest(const std::string &report_path)
 	// The scaling filters (selftest_scaling.cpp). After the clean run: compiling a filter's shaders the first time
 	// can take long enough for the output to log a slow present.
 	CheckScaling(stage);
+
+	// The program's own frame generator on still frames, on a device of its own (selftest_framegen.cpp).
+	CheckGeneratorBench();
 
 	// Frame generation on the 30 fps pattern for 3 seconds, on display times. Whether the
 	// generator can run depends on the graphics driver, so only the pickup to the screen is judged here, and
