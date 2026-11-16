@@ -46,6 +46,7 @@ public:
 	void setRepeatDetection(bool on) override;
 	bool takeRepeatResult(RepeatResult *result) override;
 	uint32_t repeatPending() const override;
+	uint64_t lastAcquireSerial() const override { return acquired_; }
 	std::string repeatError() const override;
 	void setAdaptive(bool on) override;
 	bool adaptiveReady() const override;

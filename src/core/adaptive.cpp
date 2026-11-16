@@ -75,6 +75,18 @@ double EffectiveTargetFps(int target_fps, double monitor_hz)
 	return monitor_known ? std::min((double)target_fps, monitor_hz) : (double)target_fps;
 }
 
+uint64_t RefreshTime(uint64_t wake_ns, uint64_t last_refresh_ns, uint64_t period_ns)
+{
+	if (!period_ns || !last_refresh_ns || wake_ns < last_refresh_ns + period_ns)
+		return wake_ns; // no grid yet, or a wake on time or early: the grid moves to it
+	// The refresh on the grid the wake is for: a wake up to kRefreshEarlyNs before one is that one's (at least the first).
+	const uint64_t periods = (wake_ns - last_refresh_ns + kRefreshEarlyNs) / period_ns;
+	const uint64_t on_grid = last_refresh_ns + periods * period_ns;
+	if (wake_ns <= on_grid)
+		return wake_ns; // a little before it: the grid moves to the wake
+	return on_grid + std::min<uint64_t>(wake_ns - on_grid, kRefreshSlewNs);
+}
+
 void TargetFrameTimes::reset()
 {
 	*this = TargetFrameTimes();

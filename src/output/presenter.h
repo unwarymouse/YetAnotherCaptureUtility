@@ -144,6 +144,8 @@ public:
 		return false;
 	}
 	virtual uint32_t repeatPending() const { return 0; }
+	// The number of the last successful acquire() (the `picture` its repeat result will carry); 0 before the first.
+	virtual uint64_t lastAcquireSerial() const { return 0; }
 	// Why repeat detection cannot work (its shader or the copy of the previous picture could not be made); empty while it
 	// can, or is not asked for. Output thread.
 	virtual std::string repeatError() const { return std::string(); }

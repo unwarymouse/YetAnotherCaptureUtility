@@ -11,8 +11,6 @@ namespace {
 
 constexpr uint64_t kRebuildIntervalNs = 1'000'000'000ull; // at most one rebuild attempt a second
 constexpr uint64_t kSlowCallNs = 1'000'000'000ull; // a call that keeps the output thread this long is logged
-// Adaptive: how far one late wake moves the refresh times on (see OutputStage::adaptivePresent).
-constexpr uint64_t kRefreshSlewNs = 250'000;
 
 // Waits for handle at most timeout_ms (INFINITE: no limit) while delivering the messages other
 // threads send to this thread's windows: the output thread's DXGI calls (swap chain creation,
@@ -650,6 +648,9 @@ void OutputStage::run()
 					prepared_scaling_ = -1; // the new device compiles the chosen filter again
 					presented_frames_ = {}; // and its swap chain counts its presents from the start
 					pace_signal_taken_ = false; // and its frame-latency object starts afresh
+					// Adaptive runs again once the new presenter is ready (updateGenerationState): this pass must not present
+					// on the new swap chain without waiting on its frame-latency object.
+					adaptive_running_ = false;
 					resetCatchUp();         // the lags of the old output say nothing about the new one
 					next_refresh_check_ns_ = 0; // the window may be on another monitor now
 					{
@@ -1002,7 +1003,6 @@ void OutputStage::afterAcquire(const FrameMessage &frame, uint64_t acquire_ns)
 {
 	last_pickup_ns_ = frame.pickup_ns;
 	++pictures_since_present_;
-	++acquires_;
 	if (adaptive_running_ && adaptive_recording_) {
 		std::lock_guard<std::mutex> lock(records_mutex_);
 		if (records_.acquire_ms.size() < kAdaptiveRecords)
@@ -1013,7 +1013,8 @@ void OutputStage::afterAcquire(const FrameMessage &frame, uint64_t acquire_ns)
 		return;
 	if (awaiting_.size() >= kAwaitingPictures)
 		awaiting_.pop_front();
-	awaiting_.push_back(AwaitingPicture{acquires_, frame.capture_ts_ns, frame.pickup_ns, adaptive_running_});
+	awaiting_.push_back(
+		AwaitingPicture{presenter_->lastAcquireSerial(), frame.capture_ts_ns, frame.pickup_ns, adaptive_running_});
 }
 
 void OutputStage::takeRepeatResults()
@@ -1076,19 +1077,9 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 {
 	const double hz = refresh_period_ns_ ? 1e9 / (double)refresh_period_ns_ : 0.0;
 	const double fps = EffectiveTargetFps(adaptive_target_fps_, hz);
-	// The time of the refresh this present is for. The frame-latency object is signalled at the refresh, but the thread can
-	// take the signal late when the pass before it was still at work: an acquire() whose comparison waited 2 to 7 ms for the
-	// graphics card's read-back was measured just before a refresh (2026-11-16, self-test), and with the wake time as the
-	// frame time the moment shown, and with it the motion, jumped by as much. So a wake later than the last refresh time plus
-	// one period, by less than a period, moves the refresh time on by that period plus at most kRefreshSlewNs (enough to
-	// follow a true period a little longer than the one known); a wake on time or early is the refresh time itself, as is a
-	// wake without a known period or after a refresh with no present.
-	uint64_t refresh_ns = woke_ns;
-	if (refresh_period_ns_ && last_refresh_ns_) {
-		const uint64_t expected = last_refresh_ns_ + refresh_period_ns_;
-		if (woke_ns > expected && woke_ns - expected < refresh_period_ns_)
-			refresh_ns = expected + std::min<uint64_t>(woke_ns - expected, kRefreshSlewNs);
-	}
+	// The time of the refresh this present is for, on the grid of the last one (RefreshTime, core/adaptive.h): a wake the
+	// thread took late, or a refresh the compositor signalled late, does not move the moment shown off the refreshes.
+	const uint64_t refresh_ns = RefreshTime(woke_ns, last_refresh_ns_, refresh_period_ns_);
 	last_refresh_ns_ = refresh_ns;
 	bool new_slot = false;
 	const uint64_t frame_ns = frame_times_.onRefresh(refresh_ns, fps, hz, &new_slot);
@@ -1165,6 +1156,7 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 		AdaptivePresentRecord r;
 		r.present_ns = now;
 		r.frame_ns = frame_ns;
+		r.late_ms = (double)(woke_ns - refresh_ns) / 1e6;
 		r.kind = show_.kind;
 		r.a = show_.a;
 		r.b = show_.b;

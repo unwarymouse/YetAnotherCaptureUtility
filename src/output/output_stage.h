@@ -131,6 +131,7 @@ public:
 	struct AdaptivePresentRecord {
 		uint64_t present_ns = 0; // NowNs() after the present call
 		uint64_t frame_ns = 0;   // the frame time (TargetFrameTimes)
+		double late_ms = 0.0;    // how late the thread woke for its refresh: the wake minus the refresh time (RefreshTime)
 		AdaptiveKind kind = AdaptiveKind::Nothing;
 		uint64_t a = 0;
 		uint64_t b = 0;
@@ -218,7 +219,7 @@ private:
 	// The pictures acquired while their repeat results are wanted (repeat figures or Adaptive), oldest first, until their
 	// results come back (IPresenter::takeRepeatResult): at most kAwaitingPictures.
 	struct AwaitingPicture {
-		uint64_t serial = 0; // the acquire's number (IPresenter::RepeatResult::picture)
+		uint64_t serial = 0; // the acquire's number (IPresenter::lastAcquireSerial, as RepeatResult::picture carries it)
 		uint64_t capture_ns = 0;
 		uint64_t pickup_ns = 0;
 		bool adaptive = false; // acquired while Adaptive ran: counted in `presented` when its result comes
@@ -275,7 +276,6 @@ private:
 	uint64_t last_pickup_ns_ = 0;   // the last acquired picture's pickup
 	uint64_t last_new_capture_ns_ = 0; // the capture time of the newest frame given to the timeline; 0: none since it started
 	std::deque<AwaitingPicture> awaiting_;
-	uint64_t acquires_ = 0; // successful acquire() calls since the stage was made (the presenter counts the same)
 	// A frame-latency signal that Adaptive's wait took in the pass Adaptive stopped in, with no present after it: the next
 	// present of the other paths goes without its wait (the object keeps one signal per present; with one lost that wait
 	// would run into its time limit).

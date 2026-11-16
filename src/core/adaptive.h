@@ -47,6 +47,20 @@ bool ValidTargetFps(int target_fps);
 // monitor's rate. A custom target with no known monitor rate is used as it is; 0 when nothing is known.
 double EffectiveTargetFps(int target_fps, double monitor_hz);
 
+// The time of the refresh a present is for (the time TargetFrameTimes::onRefresh is given), from the time the output thread
+// woke for it. The swap chain signals at a refresh, but the thread can take the signal late (an acquire() that waited for the
+// graphics card was measured just before a refresh, 2026-11-16), and the compositor can signal a refresh late or skip one;
+// with the wake time itself the moment shown, and with it the motion, jumps by as much. So the refresh times stay on the
+// grid of the last one: a wake k >= 1 whole periods after the last refresh time plus a remainder is the refresh k periods
+// on, plus at most kRefreshSlewNs of the remainder (enough to follow a true period a little longer than the one known); a
+// wake less than one period after it, or up to kRefreshEarlyNs before the k-th refresh on the grid (the wakes jitter around
+// the refreshes, and the grid can lie a little after them), is the refresh time itself (the grid moves to it). Without a
+// known period or a last refresh time (0), the wake time. The output stage records wake minus refresh time per present (a
+// stall stays visible).
+constexpr uint64_t kRefreshSlewNs = 250'000;
+constexpr uint64_t kRefreshEarlyNs = 1'000'000;
+uint64_t RefreshTime(uint64_t wake_ns, uint64_t last_refresh_ns, uint64_t period_ns);
+
 // The frame times of a target. The output thread calls onRefresh once per monitor refresh (when the swap chain can take a
 // frame) with the time it woke for it. With a target at the monitor's rate (within 0.5 %), or no known rate, every
 // refresh is a frame time of its own: the wake time. Below it the frame times lie on a grid of 1 / effective_fps seconds

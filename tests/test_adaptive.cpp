@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "check.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -192,6 +193,44 @@ TEST(adaptive_target_that_does_not_divide_the_monitor_rate_shows_unevenly)
 	}
 	CHECK(fresh_count >= 40 && fresh_count <= 42);
 	CHECK(saw_one && saw_two && !saw_other);
+}
+
+TEST(adaptive_refresh_time_of_a_wake_late_by_less_than_a_refresh_moves_on_by_one_period)
+{
+	CHECK_EQ(RefreshTime(kStart, 0, kP), kStart);                                 // no refresh before: the wake
+	CHECK_EQ(RefreshTime(kStart + kP + 3 * kMs, kStart, 0), kStart + kP + 3 * kMs); // no period known: the wake
+	CHECK_EQ(RefreshTime(kStart + kP + 3 * kMs, kStart, kP), kStart + kP + kRefreshSlewNs); // the thread was 3 ms late
+	CHECK_EQ(RefreshTime(kStart + kP - kMs, kStart, kP), kStart + kP - kMs);      // early: the refresh time itself
+}
+
+TEST(adaptive_refresh_times_stay_on_the_grid_after_a_refresh_signalled_late)
+{
+	// The compositor signals one refresh late, and 2 ms after that refresh; then the wakes are on time again. Every interval
+	// of the refresh times is a whole number of refreshes (within 0.5 ms), the late one two refreshes on.
+	const uint64_t wakes[] = {kStart, kStart + kP, kStart + 3 * kP + 2 * kMs, kStart + 4 * kP + kMs / 20, kStart + 5 * kP + kMs / 20};
+	std::vector<uint64_t> times;
+	uint64_t last = 0;
+	for (const uint64_t wake : wakes) {
+		last = RefreshTime(wake, last, kP);
+		times.push_back(last);
+	}
+	CHECK(times[2] >= kStart + 3 * kP && times[2] <= kStart + 3 * kP + kRefreshSlewNs);
+	for (std::size_t i = 1; i < times.size(); ++i) {
+		const double interval = (double)(times[i] - times[i - 1]);
+		const double refreshes = std::max(1.0, std::round(interval / (double)kP));
+		CHECK(std::fabs(interval - refreshes * (double)kP) <= 0.5 * (double)kMs);
+	}
+}
+
+TEST(adaptive_refresh_signalled_late_just_before_two_periods_is_that_refresh)
+{
+	// The wakes jitter around the refreshes, and the grid can lie a little after them (the slew): a refresh signalled late
+	// whose wake comes 0.3 ms before the second refresh on the grid is that refresh, not one taken 16.4 ms late.
+	const uint64_t last = kStart + kRefreshSlewNs;
+	const uint64_t wake = last + 2 * kP - kMs * 3 / 10;
+	CHECK_EQ(RefreshTime(wake, last, kP), wake);
+	// A wake 2 ms before it is a wake of the first refresh, taken late (the thread's own lateness stays visible).
+	CHECK_EQ(RefreshTime(last + 2 * kP - 2 * kMs, last, kP), last + kP + kRefreshSlewNs);
 }
 
 TEST(adaptive_frames_are_made_from_10_new_frames_a_second)
