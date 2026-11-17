@@ -3,6 +3,7 @@
 // (split out of main_window.cpp in plan 9).
 #include "ui/main_window.h"
 #include <cmath>
+#include <QStackedWidget>
 #include <vector>
 #include "output/output_stage.h"
 
@@ -83,4 +84,16 @@ qint64 MainWindow::firstPictureMs() const
 uint64_t MainWindow::captureIntervalNs() const
 {
 	return stage_ok_ ? stage_->captureIntervalNs() : 0;
+}
+
+void MainWindow::focusPictureForCheck()
+{
+	stack_->currentWidget()->setFocus();
+}
+
+bool MainWindow::pictureHasFocusForCheck() const
+{
+	QWidget *page = stack_->currentWidget();
+	QWidget *focus = focusWidget(); // the window is never activated in a check
+	return page && focus && (focus == page || page->isAncestorOf(focus));
 }

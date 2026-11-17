@@ -25,6 +25,7 @@ class QMenu;
 class QScreen;
 class QStackedWidget;
 class VideoWidget;
+class VolumeControl;
 
 namespace yavcu {
 class Engine;
@@ -61,6 +62,11 @@ public:
 	// The warnings the window itself wrote to the log (a screenshot key it could not use); kept only in a check's window.
 	QStringList logForCheck() const { return log_for_check_; }
 	void clearMessagesForCheck() { messages_for_check_.clear(); }
+	// Checks: the status bar's volume control; the keyboard focus to the page (message or picture) and whether it or a child of it
+	// has the focus.
+	VolumeControl *volumeControlForCheck() const { return volume_control_; }
+	void focusPictureForCheck();
+	bool pictureHasFocusForCheck() const;
 	// Restarts the current capture as a plain restart: nothing is shown as a device change, and
 	// the result is "Picture shown" or the "No picture" message, as after the first start.
 	void restartCaptureForCheck();
@@ -153,6 +159,7 @@ protected:
 
 private:
 	void buildMenus();
+	void buildAudioMenu(); // main_window_audio.cpp
 	void buildStatusBar();
 	void buildAdvancedStatusBar();
 	// Fills the advanced bar's figures that are cheap to read, every poll: from the snapshot and the count of
@@ -272,7 +279,10 @@ private:
 	static QString saveFailureNoticeText();
 	void rebuildOutputDevices(QMenu *menu);
 	void changeVolume(int delta);
+	// Mute on or off: the setting, the engine, the menu's tick and the volume control's button; with_message shows it.
+	void applyMute(bool muted, bool with_message);
 	void applySoundDevice();
+	bool volumeControlHasFocus() const;
 	void feedback(const QString &text); // the one way to tell the user something: the status bar for 3 seconds
 	// Asks again whether Windows high contrast is on; when that changed, applies the theme (the system's
 	// colours, or the program's as the setting says), updates View > Dark Mode and says so with feedback().
@@ -305,6 +315,8 @@ private:
 	QAction *advanced_action_ = nullptr;
 	QAction *dark_action_ = nullptr;
 	QAction *sharpness_action_ = nullptr;
+	QAction *mute_action_ = nullptr;
+	VolumeControl *volume_control_ = nullptr;
 	QAction *screenshot_actions_[3] = {}; // raw, processed, both
 	QString screenshot_folder_;           // checks only: where a check's window saves; empty = beside the program
 	QDateTime screenshot_time_for_check_;

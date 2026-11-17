@@ -4,14 +4,17 @@
 #include "ui/main_window.h"
 #include <QFrame>
 #include <QLabel>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QVBoxLayout>
 #include <algorithm>
 #include "core/crop.h"
 #include "core/status_text.h"
+#include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/flow_layout.h"
 #include "ui/video_widget.h"
+#include "ui/volume_control.h"
 
 using namespace yavcu;
 
@@ -29,6 +32,20 @@ void MainWindow::buildStatusBar()
 	capture_label_ = new QLabel(this);
 	capture_label_->setAccessibleDescription(tr("Capture device and format"));
 	statusBar()->addWidget(capture_label_, 1);
+	// The volume control (plan 10): a normal widget, like the capture field, so it gives its room to a 3-second message and
+	// sits just before the permanent fields (the capture field's stretch pushes it there).
+	volume_control_ = new VolumeControl(this);
+	volume_control_->setObjectName(QStringLiteral("volumeControl"));
+	volume_control_->setVolume(settings_.volume_percent);
+	volume_control_->setMuted(settings_.muted);
+	statusBar()->addWidget(volume_control_, 0);
+	connect(volume_control_, &VolumeControl::volumeChosen, this, [this](int percent) {
+		settings_.volume_percent = percent;
+		engine_.setVolume(percent);
+		scheduleSave();
+	});
+	connect(volume_control_, &VolumeControl::muteChosen, this, [this](bool muted) { applyMute(muted, false); });
+	connect(volume_control_, &VolumeControl::leaveRequested, this, [this] { stack_->currentWidget()->setFocus(); });
 	output_label_ = make(tr("Output rate"));
 	framegen_label_ = make(tr("Frame generation"));
 	api_label_ = make(tr("Renderer"));

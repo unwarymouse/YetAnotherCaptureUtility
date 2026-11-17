@@ -17,7 +17,6 @@
 #include "ui/scale_factor_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/sharpness_dialog.h"
-#include "ui/sync_offset_dialog.h"
 #include "ui/target_frame_rate_dialog.h"
 #include "ui/theme.h"
 
@@ -277,44 +276,8 @@ void MainWindow::buildMenus()
 	});
 	updateSharpnessAction();
 
-	QMenu *audio = menuBar()->addMenu(tr("&Audio"));
-	QMenu *devices = audio->addMenu(tr("&Output Device"));
-	devices->setObjectName(QStringLiteral("outputDevice"));
-	connect(devices, &QMenu::aboutToShow, this, [this, devices] { rebuildOutputDevices(devices); });
-	audio->addSeparator();
-	QAction *volume_up = audio->addAction(tr("Volume &Up"));
-	volume_up->setObjectName(QStringLiteral("volumeUp"));
-	volume_up->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Up));
-	connect(volume_up, &QAction::triggered, this, [this] { changeVolume(5); });
-	QAction *volume_down = audio->addAction(tr("Volume &Down"));
-	volume_down->setObjectName(QStringLiteral("volumeDown"));
-	volume_down->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Down));
-	connect(volume_down, &QAction::triggered, this, [this] { changeVolume(-5); });
-	QAction *mute = audio->addAction(tr("&Mute"));
-	mute->setObjectName(QStringLiteral("mute"));
-	mute->setCheckable(true);
-	mute->setChecked(settings_.muted);
-	mute->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
-	mute->setAutoRepeat(false); // holding Ctrl+M must not flip it back and forth
-	connect(mute, &QAction::toggled, this, [this](bool on) {
-		settings_.muted = on;
-		engine_.setMuted(on);
-		feedback(on ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent));
-		scheduleSave();
-	});
-
-	audio->addSeparator();
-	QAction *sync_offset = audio->addAction(tr("&Sync Offset..."));
-	sync_offset->setObjectName(QStringLiteral("syncOffset"));
-	connect(sync_offset, &QAction::triggered, this, [this] {
-		SyncOffsetDialog dialog(settings_.audio_sync_offset_ms, this);
-		if (dialog.exec() != QDialog::Accepted || dialog.offsetMs() == settings_.audio_sync_offset_ms)
-			return;
-		settings_.audio_sync_offset_ms = dialog.offsetMs();
-		applyAudioDelay(true);
-		feedback(tr("Sync offset %1 ms").arg(settings_.audio_sync_offset_ms));
-		scheduleSave();
-	});
+	buildAudioMenu();
+	QMenu *audio = menuBar()->actions().last()->menu(); // the menu buildAudioMenu added
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
 	QAction *about = help->addAction(tr("&About"));

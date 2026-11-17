@@ -38,6 +38,7 @@
 #include "ui/key_capture_dialog.h"
 #include "ui/theme.h"
 #include "ui/video_widget.h"
+#include "ui/volume_control.h"
 
 using namespace yavcu;
 
@@ -660,8 +661,20 @@ void MainWindow::focusCurrentPage()
 	stack_->currentWidget()->setFocus();
 }
 
+// The keyboard focus is on the volume control's button or slider. A check's window is never activated, so there the window's
+// own focus widget counts; otherwise the application's.
+bool MainWindow::volumeControlHasFocus() const
+{
+	QWidget *focus = checks_only_ ? focusWidget() : QApplication::focusWidget();
+	return volume_control_ && focus && volume_control_->isAncestorOf(focus);
+}
+
 void MainWindow::feedback(const QString &text)
 {
+	// While the keyboard focus is on the volume control, no message is shown: a message hides the status bar's normal widgets,
+	// and the focused control shows the change itself (plan 10).
+	if (volumeControlHasFocus())
+		return;
 	statusBar()->showMessage(text, 3000);
 	if (checks_only_)
 		messages_for_check_ << text;
@@ -739,6 +752,8 @@ void MainWindow::changeVolume(int delta)
 {
 	settings_.volume_percent = qBound(0, settings_.volume_percent + delta, 100);
 	engine_.setVolume(settings_.volume_percent);
+	if (volume_control_)
+		volume_control_->setVolume(settings_.volume_percent);
 	feedback(settings_.muted ? tr("Volume %1 %, muted").arg(settings_.volume_percent)
 				 : tr("Volume %1 %").arg(settings_.volume_percent));
 	scheduleSave();

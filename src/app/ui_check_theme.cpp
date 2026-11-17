@@ -291,24 +291,6 @@ bool FramesFlow(MainWindow &window, quint64 *count)
 	return *count > 0;
 }
 
-// The six status bar fields, left to right, found by their accessible descriptions (missing ones are
-// null).
-QList<QLabel *> StatusFields(MainWindow &window)
-{
-	const QStringList descriptions = {QStringLiteral("Capture device and format"), QStringLiteral("Output rate"),
-					  QStringLiteral("Frame generation"),          QStringLiteral("Renderer"),
-					  QStringLiteral("Delay from capture pickup to screen"), QStringLiteral("Dropped frames")};
-	const QList<QLabel *> labels = window.statusBar()->findChildren<QLabel *>();
-	QList<QLabel *> fields;
-	for (const QString &description : descriptions) {
-		QLabel *found = nullptr;
-		for (QLabel *label : labels)
-			if (label->accessibleDescription() == description)
-				found = label;
-		fields << found;
-	}
-	return fields;
-}
 
 // The palette is the program's own dark or light one in its main roles.
 bool IsProgramPalette(const QPalette &p, bool dark)
@@ -542,6 +524,25 @@ void CheckMessagePage(Engine &engine, MainWindow &window, const QString &theme)
 }
 
 } // namespace
+
+// The six status bar fields, left to right, found by their accessible descriptions (missing ones are
+// null).
+QList<QLabel *> StatusFields(MainWindow &window)
+{
+	const QStringList descriptions = {QStringLiteral("Capture device and format"), QStringLiteral("Output rate"),
+					  QStringLiteral("Frame generation"),          QStringLiteral("Renderer"),
+					  QStringLiteral("Delay from capture pickup to screen"), QStringLiteral("Dropped frames")};
+	const QList<QLabel *> labels = window.statusBar()->findChildren<QLabel *>();
+	QList<QLabel *> fields;
+	for (const QString &description : descriptions) {
+		QLabel *found = nullptr;
+		for (QLabel *label : labels)
+			if (label->accessibleDescription() == description)
+				found = label;
+		fields << found;
+	}
+	return fields;
+}
 
 void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 {

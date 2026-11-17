@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <QList>
 #include <QRect>
 #include <QString>
 #include <QStringList>
@@ -126,6 +127,13 @@ void CheckDeviceDialog(yavcu::Engine &engine, MainWindow &window);
 // window handle and frames through every switch (also in fullscreen). Saves the window's grab in
 // each theme as <report_path>.dark.png and <report_path>.light.png.
 void CheckTheme(MainWindow &window, yavcu::Engine &engine, const QString &report_path);
+// The six status bar fields, left to right, found by their accessible descriptions (missing ones are null).
+QList<QLabel *> StatusFields(MainWindow &window);
+
+// The status bar's volume control (plan 10), test-pattern mode: its place before the permanent fields, the mute button's and the
+// slider's names and keys, the slider and Volume Up, the focus rule (no message while the control has the focus), Escape, and
+// the button and Audio > Mute agreeing both ways. Puts the volume, the mute state and the focus back.
+void CheckVolumeControl(MainWindow &window);
 // Status bar messages, test-pattern mode: a 3 second message (Volume Down while muted) is shown in
 // full in the room the capture field leaves, the six fields are still returned by statusTexts() while it shows, and the
 // capture field comes back after it. Saves the window's grab with the message as
