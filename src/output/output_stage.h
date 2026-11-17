@@ -67,8 +67,10 @@ public:
 	// monitor's refresh rate): the output presents once per monitor refresh and shows the game's timeline late by D
 	// (core/adaptive.h). Active only while the presenter's generator runs (Adaptive: its shaders compiled and its textures
 	// made); the error is the reason it could not start or stopped (empty otherwise). Called again with Adaptive while
-	// Adaptive is on, it changes only the target.
-	void setGeneration(GenerationKind kind, int target_fps);
+	// Adaptive is on, it changes only the target. multiplier (plan 9): 0 for Adaptive's target_fps; 3 or 4 for x3 and x4,
+	// whose target is that many times the game's real rate, held to the monitor's rate (core/adaptive.h, MultipliedTarget),
+	// target_fps unused; ignored for other kinds.
+	void setGeneration(GenerationKind kind, int target_fps, int multiplier = 0);
 	// AMD's x2 on or off: setGeneration(on ? AmdX2 : Off, 0), as before plan 8.
 	void setFrameGeneration(bool on);
 	bool frameGenerationActive() const { return fg_on_; }
@@ -260,6 +262,7 @@ private:
 	bool repeat_figures_applied_ = false; // output thread: what the presenter was last told
 	std::atomic<int> fg_kind_{0};         // GenerationKind of the last setGeneration
 	std::atomic<int> adaptive_target_fps_{0};
+	std::atomic<int> adaptive_multiplier_{0}; // 0, 3 or 4
 	std::atomic<bool> fg_on_{false};
 	std::atomic<uint32_t> fg_request_{0}; // counts setGeneration calls
 	uint32_t fg_applied_request_ = 0;    // output thread: the last request passed to the presenter
@@ -276,6 +279,7 @@ private:
 	uint32_t adaptive_epoch_ = 0;   // IPresenter::adaptiveEpoch when the timeline last started
 	AdaptiveTimeline timeline_;
 	TargetFrameTimes frame_times_;
+	MultipliedTarget multiplied_;   // x3 and x4: the target from the game's rate (output thread)
 	uint64_t last_refresh_ns_ = 0;  // the refresh time of the last present (adaptivePresent); 0: none since the start
 	uint32_t late_wakes_ = 0;       // the wakes in a row that were late by more than kRefreshReanchorNs (adaptivePresent)
 	AdaptiveShow show_;             // the last decision

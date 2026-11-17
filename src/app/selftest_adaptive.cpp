@@ -348,6 +348,67 @@ void CheckAdaptiveScalingTextures(OutputStage &stage)
 	PumpFor(300);
 }
 
+// x3 and x4 (plan 9) on Adaptive's machinery: the target is the multiplier times the game's rate, held to the monitor's rate.
+// Each scenario's target, hold and rate shown are judged against what the multiplier calls for at this monitor's rate; where
+// the target is the monitor's rate the scenario is judged as Adaptive's are (JudgeScenario: one frame per refresh, the frame
+// times the refreshes' own, the bar where its frames and moment put it, the steps). Below the monitor's rate the frame times
+// lie on the target's own grid, which JudgeScenario's refresh lines do not describe: there frames made is judged, the rest
+// printed. Called while Adaptive runs; leaves Adaptive at the monitor's rate (no multiplier).
+void CheckMultipliers(OutputStage &stage, Engine &engine, double monitor_hz)
+{
+	Line("x3 and x4 frame generation on the output stage: the test pattern at 60 fps and 1280x720 carrying a slower game");
+	const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
+	struct Scenario {
+		int multiplier;
+		uint32_t repeats; // each game frame this many times in the 60 fps pattern
+		double game_fps;
+		const char *name;
+	};
+	const Scenario scenarios[] = {
+		{3, 3, 20.0, "x3, a 20 fps game in the 60 fps pattern"},
+		{4, 3, 20.0, "x4, a 20 fps game in the 60 fps pattern"},
+		{4, 4, 15.0, "x4, a 15 fps game in the 60 fps pattern"},
+		{3, 4, 15.0, "x3, a 15 fps game in the 60 fps pattern"},
+	};
+	for (const Scenario &c : scenarios) {
+		stage.setGeneration(GenerationKind::Adaptive, 0, c.multiplier);
+		TestPatternMotion motion;
+		motion.step = kGameStep;
+		motion.repeats = {c.repeats};
+		StatsSnapshot s;
+		OutputStage::AdaptiveRecords records;
+		const bool sized = RunScenario(stage, engine, motion, 2500, &s, &records);
+		const AdaptiveFigures a = Analyse(records, refresh_ms);
+		const double wanted = c.multiplier * c.game_fps;
+		const bool held = monitor_hz > 0.0 && wanted > monitor_hz * 1.005;
+		const double expected = monitor_hz > 0.0 ? std::min(wanted, monitor_hz) : wanted;
+		const bool at_monitor_rate = monitor_hz > 0.0 && expected >= monitor_hz * 0.995;
+		char line[600];
+		std::snprintf(line, sizeof(line), "%s: real %.1f fps, the stage's target %.2f fps (held %s), shown %.1f fps, D %.1f ms; "
+			      "%d times %.0f is %.0f, the monitor %.2f Hz: expected %.2f fps, held %s; %llu presents, %llu made",
+			      c.name, s.adaptive_real_fps, s.adaptive_target_fps, s.adaptive_held ? "yes" : "no", s.adaptive_shown_fps,
+			      s.adaptive_delay_ms, c.multiplier, c.game_fps, wanted, monitor_hz, expected, held ? "yes" : "no",
+			      (unsigned long long)a.presents, (unsigned long long)a.made);
+		Line(line);
+		std::snprintf(line, sizeof(line), "%s: the target is %.2f fps, %d times the game's rate%s, and the stage reports the hold "
+			      "as %s", c.name, expected, c.multiplier, held ? " held to the monitor's rate" : "", held ? "held" : "not held");
+		Check(sized && std::fabs(s.adaptive_target_fps - expected) <= 0.01 && s.adaptive_held == held, line);
+		std::snprintf(line, sizeof(line), "%s: the rate shown is %.0f fps (within 1)", c.name, expected);
+		Check(sized && std::fabs(s.adaptive_shown_fps - expected) <= 1.0, line);
+		if (at_monitor_rate) {
+			JudgeScenario(c.name, s, a, monitor_hz, c.game_fps, sized);
+		} else {
+			std::snprintf(line, sizeof(line), "%s: frames are made between the game's frames", c.name);
+			Check(sized && a.made > 0, line);
+			std::snprintf(line, sizeof(line), "%s: below the monitor's rate the frame times lie on the target's grid; the bar's "
+				      "largest distance from its place %.2f pixel over %llu presents (printed, not judged)", c.name, a.worst,
+				      (unsigned long long)a.checked);
+			Line(line);
+		}
+	}
+	stage.setGeneration(GenerationKind::Adaptive, 0);
+}
+
 } // namespace
 
 void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
@@ -437,6 +498,7 @@ void CheckAdaptiveOnStage(OutputStage &stage, Engine &engine, double monitor_hz)
 		a = Analyse(records, refresh_ms);
 		JudgeScenario("a 20 fps game after the source was opened again at the same size (its clock starting again near 0)", s, a,
 			      monitor_hz, 20.0, sized);
+		CheckMultipliers(stage, engine, monitor_hz);
 		CheckAdaptiveScalingTextures(stage);
 	}
 	stage.setGeneration(GenerationKind::Off, 0);

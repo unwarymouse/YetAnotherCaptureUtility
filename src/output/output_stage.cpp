@@ -190,9 +190,10 @@ void OutputStage::rebuild()
 	SetEvent(static_cast<HANDLE>(wake_));
 }
 
-void OutputStage::setGeneration(GenerationKind kind, int target_fps)
+void OutputStage::setGeneration(GenerationKind kind, int target_fps, int multiplier)
 {
 	adaptive_target_fps_ = target_fps;
+	adaptive_multiplier_ = kind == GenerationKind::Adaptive ? multiplier : 0;
 	fg_kind_ = (int)kind;
 	++fg_request_;
 	SetEvent(static_cast<HANDLE>(wake_));
@@ -918,7 +919,7 @@ void OutputStage::applyGenerationRequest(bool needs_rebuild)
 		return;
 	fg_applied_request_ = request;
 	const GenerationKind kind = (GenerationKind)fg_kind_.load();
-	// Only the target changed: the next present uses it. After a failure (the reason is passed on as the error) Adaptive is
+	// Only the target or the multiplier changed: the next present uses it. After a failure (the reason is passed on as the error) Adaptive is
 	// built again.
 	if (kind == GenerationKind::Adaptive && applied_kind_ == GenerationKind::Adaptive && fg_error_seen_.empty())
 		return;
@@ -999,6 +1000,7 @@ void OutputStage::updateGenerationState()
 		timeline_.reset();
 		last_new_capture_ns_ = 0;
 		frame_times_.reset();
+		multiplied_.reset();
 		last_refresh_ns_ = 0;
 		late_wakes_ = 0;
 		have_show_ = false;
@@ -1111,7 +1113,13 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 	const double monitor_hz = refresh_period_ns_ ? 1e9 / (double)refresh_period_ns_ : 0.0;
 	const uint64_t grid_period_ns = gridPeriodNs();
 	const double hz = grid_period_ns ? 1e9 / (double)grid_period_ns : 0.0;
-	const double fps = EffectiveTargetFps(adaptive_target_fps_, monitor_hz);
+	// x3 and x4 (plan 9): the target is the multiplier times the game's real rate, held to the panel's rate; Adaptive: its
+	// target. The rest of the path is the same.
+	const int multiplier = adaptive_multiplier_;
+	MultipliedRate target{EffectiveTargetFps(adaptive_target_fps_, monitor_hz), false};
+	if (multiplier)
+		target = multiplied_.onRealFps(timeline_.realFps(), multiplier, monitor_hz);
+	const double fps = target.fps;
 	// The time of the refresh this present is for, on the grid of the last one (RefreshTime, core/adaptive.h): a wake the
 	// thread took late, or a refresh the compositor signalled late, does not move the moment shown off the refreshes.
 	const uint64_t refresh_ns = RefreshTime(woke_ns, last_refresh_ns_, grid_period_ns);
@@ -1195,6 +1203,7 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 			stats_.onGeneratorTime(gpu_ms, gpu_new_pair);
 		stats_.setAdaptiveFigures(timeline_.realFps(), (uint64_t)timeline_.delayNs(), timeline_.generating(),
 					  timeline_.hitches());
+		stats_.setAdaptiveTarget(fps, target.held);
 	}
 	if (ok && adaptive_recording_) {
 		AdaptivePresentRecord r;

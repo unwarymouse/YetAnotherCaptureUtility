@@ -1003,10 +1003,10 @@ int RunSelfTest(const std::string &report_path)
 		taken += (taken.empty() ? "" : "; ") + a;
 	Line("windows of the check that took the keyboard focus: " + (taken.empty() ? std::string("none") : taken));
 	Check(foreground_watch.installed() && activations.empty(), "no window of the check took the keyboard focus");
-	// The run time (printed, not judged): ctest and run-check.ps1 allow the self-test 150 s; above 100 s it is told here.
+	// The run time (printed, not judged): ctest and run-check.ps1 allow the self-test 180 s; above 150 s it is told here.
 	const double took_s = (double)(GetTickCount64() - started_ms) / 1000.0;
 	std::snprintf(line, sizeof(line), "the self-test took %.1f s%s", took_s,
-		      took_s > 100.0 ? ", more than 100 s (the time limits are 150 s)" : "");
+		      took_s > 150.0 ? ", more than 150 s (the time limits are 180 s)" : "");
 	Line(line);
 	return Finish();
 }
