@@ -4,6 +4,8 @@
 #include "ui/main_window.h"
 #include <QFrame>
 #include <QLabel>
+#include <QPainter>
+#include <QStyle>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QVBoxLayout>
@@ -18,8 +20,35 @@
 
 using namespace yavcu;
 
+namespace {
+
+// The capture field: when the status bar is too narrow it gives way first and is cut with an ellipsis. text() stays the full
+// text (statusTexts() and the accessible name read it); only the drawing is cut.
+class ElidedLabel : public QLabel {
+public:
+	explicit ElidedLabel(QWidget *parent) : QLabel(parent)
+	{
+		setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	}
+	QSize minimumSizeHint() const override { return QSize(0, QLabel::minimumSizeHint().height()); }
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter painter(this);
+		const QRect area = contentsRect();
+		const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, area.width());
+		style()->drawItemText(&painter, area, alignment(), palette(), isEnabled(), shown, foregroundRole());
+	}
+};
+
+} // namespace
+
 void MainWindow::buildStatusBar()
 {
+	// No size grip: it takes about 20 pixels of the bar that a message needs. The window still resizes from its edges and
+	// corners, and with the keyboard (Alt+Space, Size) like any window.
+	statusBar()->setSizeGripEnabled(false);
 	auto make = [this](const QString &description) {
 		QLabel *label = new QLabel(this);
 		label->setAccessibleDescription(description);
@@ -29,7 +58,7 @@ void MainWindow::buildStatusBar()
 	// The capture field is a normal status bar widget, the others are permanent: QStatusBar hides
 	// normal widgets while a temporary message shows, so a message such as "Muted" gets the capture
 	// field's room and is shown in full. statusTexts() still reads it while it is hidden.
-	capture_label_ = new QLabel(this);
+	capture_label_ = new ElidedLabel(this);
 	capture_label_->setAccessibleDescription(tr("Capture device and format"));
 	statusBar()->addWidget(capture_label_, 1);
 	// The volume control (plan 10): a normal widget, like the capture field, so it gives its room to a 3-second message and
@@ -45,7 +74,7 @@ void MainWindow::buildStatusBar()
 		scheduleSave();
 	});
 	connect(volume_control_, &VolumeControl::muteChosen, this, [this](bool muted) { applyMute(muted, false); });
-	connect(volume_control_, &VolumeControl::leaveRequested, this, [this] { stack_->currentWidget()->setFocus(); });
+	connect(volume_control_, &VolumeControl::leaveRequested, this, [this] { focusCurrentPage(); });
 	output_label_ = make(tr("Output rate"));
 	framegen_label_ = make(tr("Frame generation"));
 	api_label_ = make(tr("Renderer"));

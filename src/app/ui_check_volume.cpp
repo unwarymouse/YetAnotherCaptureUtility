@@ -50,6 +50,16 @@ void CheckVolumeControl(MainWindow &window)
 	      "the mute button is a toggle named Mute and the slider is named Volume, 0 to 100 in steps of 1 and 5");
 	Check(control->isVisible() && fields.value(1) && control->x() < fields[1]->x(),
 	      "the volume control is on the status bar, before the five permanent fields");
+	Line(QStringLiteral("volume control layout: status bar %1 px wide, control from x %2 to %3, slider from x %4 to %5 (width %6), Out field at x %7")
+		     .arg(window.statusBar()->width())
+		     .arg(control->geometry().left())
+		     .arg(control->geometry().right())
+		     .arg(slider->geometry().left())
+		     .arg(slider->geometry().right())
+		     .arg(slider->width())
+		     .arg(fields.value(1) ? fields[1]->x() : -1));
+	Check(fields.value(1) && control->geometry().right() < fields[1]->x() && control->rect().contains(slider->geometry()),
+	      "at this width the control ends before the Out field and the slider lies inside the control");
 	Check((button->focusPolicy() & Qt::TabFocus) && (slider->focusPolicy() & Qt::TabFocus),
 	      "both the mute button and the slider are reachable with Tab");
 

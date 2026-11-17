@@ -88,7 +88,7 @@ uint64_t MainWindow::captureIntervalNs() const
 
 void MainWindow::focusPictureForCheck()
 {
-	stack_->currentWidget()->setFocus();
+	focusCurrentPage();
 }
 
 bool MainWindow::pictureHasFocusForCheck() const

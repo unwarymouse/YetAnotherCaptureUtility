@@ -2,6 +2,7 @@
 #include "ui/volume_control.h"
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QSizePolicy>
 #include <QSlider>
 #include <QStyle>
 #include <QToolButton>
@@ -23,7 +24,10 @@ VolumeControl::VolumeControl(QWidget *parent) : QWidget(parent)
 	slider_->setRange(0, 100);
 	slider_->setSingleStep(1);
 	slider_->setPageStep(5);
-	slider_->setFixedWidth(100);
+	// About 100 pixels wide; on a narrow status bar it shrinks to 40 so the control never overlaps the fields beside it.
+	slider_->setMinimumWidth(40);
+	slider_->setMaximumWidth(100);
+	slider_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	slider_->setAccessibleName(tr("Volume"));
 	slider_->setToolTip(tr("Volume (Ctrl+Up, Ctrl+Down)"));
 	slider_->setFocusPolicy(Qt::StrongFocus);

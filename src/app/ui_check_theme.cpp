@@ -291,7 +291,6 @@ bool FramesFlow(MainWindow &window, quint64 *count)
 	return *count > 0;
 }
 
-
 // The palette is the program's own dark or light one in its main roles.
 bool IsProgramPalette(const QPalette &p, bool dark)
 {
