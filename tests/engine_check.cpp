@@ -8,6 +8,7 @@
 #include <vector>
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
+#include "engine/loopback_capture.h"
 
 static int g_failures = 0;
 
@@ -518,6 +519,27 @@ int main()
 	tap.cancelSyncMark();
 	Check(tap.armSyncMark(), "a cancelled mark can be armed again at once");
 	tap.cancelSyncMark();
+
+	// Plan 10: the loopback recorder on the default output device. On a PC whose device cannot be recorded it must say why.
+	{
+		yavcu::LoopbackRecorder recorder;
+		std::string loopback_error;
+		const bool opened = recorder.start("default", 600, &loopback_error);
+		if (opened) {
+			Sleep(700);
+			recorder.stop();
+			const yavcu::TimedSamples s = recorder.take();
+			bool rising = true;
+			for (size_t i = 1; i < s.anchors.size(); ++i)
+				rising = rising && s.anchors[i].first > s.anchors[i - 1].first && s.anchors[i].second > s.anchors[i - 1].second;
+			std::printf("loopback: rate %u, %zu samples, %zu packets\n", s.rate, s.mono.size(), s.anchors.size());
+			Check(s.rate > 0 && rising && !recorder.running(),
+			      "the loopback recorder records the default output device with rising packet times and stops");
+		} else {
+			std::printf("loopback: not opened: %s\n", loopback_error.c_str());
+			Check(!loopback_error.empty(), "the loopback recorder says why it could not open the default output device");
+		}
+	}
 
 	engine.clearCapture();
 	Check(!engine.hasSource(), "no source after clearCapture");
