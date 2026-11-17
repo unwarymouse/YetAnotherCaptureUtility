@@ -45,7 +45,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive] [display 0|1|2] [scaling filter] [target fps]\n"
+			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps]\n"
 			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
@@ -173,7 +173,7 @@ int main(int argc, char **argv)
 	}
 	yavcu::FrameGenMode framegen = yavcu::FrameGenMode::Off;
 	if (live_check && argc >= 7 && !yavcu::ParseFrameGenMode(argv[6], &framegen)) {
-		std::fprintf(stderr, "The frame generation mode %s is not off, auto, always or adaptive.\n", argv[6]);
+		std::fprintf(stderr, "The frame generation mode %s is not off, auto, always, adaptive, x3 or x4.\n", argv[6]);
 		PrintUsage();
 		return 2;
 	}

@@ -6,14 +6,47 @@ was merged on 2026-11-15 at 2c607b6 and plan 8 on 2026-11-16 at d69076b, both by
 The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
 that as "merged into `master` since".
 
-Plan 9 (Fixed x3 and x4 frame generation) is started on the branch `plan-9-fixed-x3-x4` (from `master` f79f6d8): only its
-design is written so far, `docs/superpowers/specs/2026-11-16-fixed-x3-x4-design.md` (committed fbf2697); no plan and no code
-yet. The owner's choices in the brainstorm of 2026-11-16: the owner has no screen faster than 60 Hz and plans none, and chose
-to build x3 and x4 anyway, for parity with Lossless Scaling's fixed multipliers (offered instead: polishing Adaptive, or the
-next roadmap item); frames the screen cannot show are not made ("make only what shows"); x3 and x4 run on Adaptive's
-machinery with the target set to 3 or 4 times the game's real rate, held to the panel's refresh rate, so on the owner's
-screens x3 and x4 of games above 20 or 15 fps look the same as Adaptive. Video > Frame Generation gets `Always x&3` and
-`Always x&4` after Always x2; Always x2 stays on AMD's generator. Next: the owner reviews the design, then the plan.
+Plan 9 (Fixed x3 and x4 frame generation) is built on the branch `plan-9-fixed-x3-x4` (from `master` f79f6d8) and not merged.
+Design `docs/superpowers/specs/2026-11-16-fixed-x3-x4-design.md`, plan
+`docs/superpowers/plans/2026-11-16-yavcu-plan-9-fixed-x3-x4.md`. The owner's choices of 2026-11-16: the owner has no screen
+faster than 60 Hz and plans none, and chose to build x3 and x4 anyway, for parity with Lossless Scaling's fixed multipliers;
+frames the screen cannot show are not made ("make only what shows"); Always x2 stays on AMD's generator. What the owner gets:
+Video > Frame Generation > `Always x&3` and `Always x&4` (after Always x2; access keys 3 and 4); the status messages "Frame
+generation always x3" and "... x4"; the status bar's field "Frame gen: x3" or "Frame gen: x4"; the advanced status bar's Gen
+figure ("Gen 20 x3 to 60 fps 2.1 ms", or "Gen 30 x3, held to 60 fps 2.1 ms" while 3 times the game's rate is above the
+monitor's); the Adaptive notice once across Adaptive, x3 and x4; Target Frame Rate... answering that the target is used with
+Adaptive while x3 or x4 runs (its value is kept for Adaptive); `yavcu.ini`'s `[framegen] mode` takes `x3` and `x4`; the live
+check and `scriptsun-check.ps1 -FrameGen` take `x3` and `x4`. How it works: they run on Adaptive's path (the same generator,
+timeline and output stage, `setGeneration(GenerationKind::Adaptive, 0, multiplier)`) with the target set to N times the game's
+real rate, as a whole number that changes only when the real rate is 0.75 fps or more away (`MultipliedTarget`,
+`core/adaptive.h`), held to the panel's refresh rate (held means more than 0.5 % above it); below 10 fps, or before the real
+rate is known, the target is the monitor's rate, as Adaptive's rule is. The stage reports the target and the hold
+(`StatsSnapshot::adaptive_target_fps`, `adaptive_held`), and the window's Gen figure and the checks read them. Files split in
+Tasks 1 and 2 before they were added to (no change in behaviour): `src/ui/main_window.cpp` (947 lines) with
+`main_window_menus.cpp` (340), `main_window_status.cpp` (199), `main_window_video.cpp` (294), `main_window_screenshots.cpp`
+(246), `main_window_checks.cpp` (86) and `main_window_notices.cpp` (99); `src/app/selftest_scaling.cpp` (238) with
+`selftest_scaling_bench.cpp` (1215); Adaptive's stage section moved from `selftest_framegen.cpp` (now 2499 lines) to
+`selftest_adaptive.cpp` (514, with the x3 and x4 scenarios). The last full `.uild.bat` (Task 7, 2026-11-16, log
+`.superpowers\sdd\plan-9-build.log` in an ignored folder; the self-test and UI check reports are kept as
+`.superpowers\sdd\p9-task-7-selftest.txt` and `p9-task-7-ui.txt`): no compiler warning at /W4; 5 entries, 4 passed and 1
+failed: `unit` passed (345 tests), `frc` passed, `engine` FAILED on its sound-device line only (`audio_monitor_init_wasapi:
+Failed to initialize: 8889000A`), `selftest` PASSED (680 checks passed, 0 failed, 136.4 s; ctest limit 180 s), `ui` PASSED (452
+checks passed, 0 failed, 204.8 s of its 300 s; the check's window opened on the 42 Hz RTK UHD, where both x3 and x4 are held
+to 42 fps: the UI check's "Gen 30 x3, held to 42 fps 0.8 ms" line; the branch that is not held was not exercised in it). The
+self-test's x3 and x4 section (the test pattern at 60 fps and 1280x720 carrying a slower game, four scenarios, each with the
+target, hold and rate-shown lines and, for the three that reach the screen's rate, Adaptive's judged scenario lines): x3 of a 20 fps game: target 60.00 fps (3 times 20 is 60,
+not held), shown 60.0, D 55.0 ms, 150 presents all made; x4 of a 20 fps game: target 60.00 (4 times 20 is 80, held), shown 60.0,
+D 55.4 ms; x4 of a 15 fps game: target 60.00 (not held), shown 60.0, D 72.5 ms; x3 of a 15 fps game: target 45.00 fps, shown 45.3
+fps, D 72.1 ms, frames made between the game's, the bar's largest distance from its place 0.07 pixel over 104 presents
+(printed, not judged); the 33 `[PASS]` lines whose text begins with x3, x4 or "Adaptive, x3" or "Adaptive, x4" all passed, none failed. Earlier runs on this branch (Tasks 5 and 6, reports kept
+as `.superpowers\sdd\p9-task-5-*` and `p9-task-6-*`): `selftest` 680 PASS in full runs, 137 to 146 s; `ui` 452 PASS, 218 s.
+Lines that depend on the load of this PC, which failed in some runs on this branch and passed on rerun: "the frame generator's
+shaders are compiled ahead and its textures made for 1920x1080" (not ready within 10 s: the generator bench then returns early
+and its other 294 checks are skipped, so such a run counts about 385 passed), and in the same runs Adaptive's own scenario lines
+"the presents' frame times are the refreshes' own" and "the output thread woke for each refresh at most 4 ms late"; also "no
+window of the check took the keyboard focus" when another program's window (a download manager, Copilot) took the focus. The
+live runs are the controller's (section "Live runs of plan 9", not run yet); the first-run check was not run. Nobody has seen
+or heard x3 or x4 (owner step 48).
 
 Merged `master`, 2026-11-16 (d69076b, full `.\build.bat`, log `.superpowers\sdd\plan-8-merged-master-build.log` in an
 ignored folder): `unit`, `selftest` (114 s), `ui` (211 s of its 240 s limit; the check window opened on the larger screen
@@ -693,7 +726,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   check was run by the controller (section "Live runs of plan 7").
 - `run.bat` starts the viewer (`dist\bin\64bit\yavcu.exe`); arguments are passed on.
 - `scripts\run-check.ps1 -Mode <selftest|ui|live|first-run> [-Seconds n] [-Device text] [-Fps n]
-  [-FrameGen off|auto|always|adaptive] [-Display 0|1|2] [-Filter <filter>] [-Target <fps>] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
+  [-FrameGen off|auto|always|adaptive|x3|x4] [-Display 0|1|2] [-Filter <filter>] [-Target <fps>] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
   otherwise), prints the report and returns its exit code (0 passed, 1 failed, 2 wrong arguments,
   3 a stop() watchdog fired, 4 refused, 5 time limit). It refuses the card modes while OBS Studio
   runs and keeps the report's companion files (`.png`, `.log`, `.run1.*`, `.run2.*`,
@@ -701,11 +734,15 @@ fail with it. Find the cause before the next plan relies on these checks.
   -Report build\final-runs\live-600-final.txt`. `-Filter` (a `yavcu.ini` value: bilinear, nearest, integer,
   sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr) needs `-Display` (and so `-Fps` and
   `-FrameGen`: the program takes them in order); anything else is refused with exit code 4 before the program
-  starts. `-Target` (0, the monitor's refresh rate, or 30 to 240) needs `-FrameGen adaptive` and `-Display`, and the script passes
+  starts. `-Target` (0, the monitor's refresh rate, or 30 to 240) needs `-FrameGen adaptive` (x3 and x4 have no target: `-FrameGen x3 -Target 40` is refused with exit code 4) and `-Display`, and the script passes
   `bilinear` in place of a missing `-Filter` (the program takes its arguments in order); `-Mode live ... -FrameGen adaptive
-  -Display 1 [-Target 40]`. The self-test's time limit in the script is 150 seconds plus 120 (plan 8's generator and Adaptive sections made
-  the self-test take about 109 s; it prints a line when it takes more than 100 s; the scaling section alone had made
-  it about 44 to 47 s). The `ui` check takes about 158 s of its 240 s (180 s until the final fix pass of plan 8, which raised the limit because of plan 8's Adaptive section).
+  -Display 1 [-Target 40]`. The self-test's ctest limit is 180 s (150 s before plan 9; plan 8's generator and Adaptive sections had made the self-test take
+  about 109 s, plan 9's x3 and x4 scenarios about 22 s more: 136.4 s in the last full build, 137 to 146 s in earlier runs on the
+  branch; it prints a line when it takes more than 100 s; the scaling section alone had made it about 44 to 47 s); the script's
+  duration for it is 180 s plus the 120 s it adds to every limit. The `ui` check's ctest limit is 300 s (240 s before plan 9, 180 s
+  before plan 8's final fix pass); it took 204.8 s in the last full build (218 s in Task 6's; 211 s on plan 8's merged
+  `master`), with plan 9's section in it (the generator started once more, two more windows). Plan 9's last full build: see the
+  plan 9 paragraph at the top.
 
 ## Verified
 From the reports of 2026-11-14 in `build\final-runs\` (ignored build output; figures copied into
@@ -1332,6 +1369,20 @@ How frames are returned:
     self-test's new generator lines (the bench timing, judged on the minimum of 7 runs, "the frame generator's shaders were
     ready within 10 s", Adaptive starting within 10 s) can fail under load from other programs: Task 10's three self-test
     runs, two failed on those (a generator timing line, the shaders within 10 s) and one passed. Rerun up to three times.
+- Fixed x3 and x4 (plan 9). They run on Adaptive's machinery (the same generator, timeline and output stage) with the target
+  set to 3 or 4 times the game's rate, so Adaptive's limits above (the seven-second start, the sound, the holds) apply to them
+  by the code's path; none was measured for x3 or x4. On the owner's screens (60 Hz, and 42 Hz composed at 60) x3 of a game above 20 fps and x4 of a game above 15 fps are
+  held to the screen's rate and look the same as Adaptive at its default target. Below the monitor's rate (for example x3 of a
+  15 fps game on a 60 Hz screen: 45 fps) the self-test judges the target, the hold, the rate shown and that frames are made,
+  not the bar's positions (printed). The program makes nothing above the screen's rate ("make only what shows", the owner's
+  choice of 2026-11-16). The target is 3 or 4 times the game's
+  real rate as a whole number that changes only when the real rate is 0.75 fps or more away (a steadier grid of frame times; it
+  follows a changed game rate within about a second), and below 10 fps, or before the real rate is known, the monitor's rate
+  (Adaptive's default target). "Held" means the multiplied rate is more than 0.5 % above the monitor's. Target Frame Rate...
+  keeps its value for Adaptive and says so while x3 or x4 runs. Never seen by anyone: how x3 and x4 look or sound, and a screen
+  faster than 60 Hz (the owner has none, so a target below the screen's rate ran only in the self-test's 45 fps scenario).
+  The live runs are not made yet ("Live runs of plan 9"). The live check judges x3 and x4 with Adaptive's lines (`JudgeAdaptive`)
+  and prints the multiplier's target and hold (not judged).
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
@@ -1579,6 +1630,17 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     the Filter figure read.
 47. Restart the viewer with Adaptive and a target of 40 chosen: both are kept (Alt+D, G: Adaptive is ticked; the dialog shows
     Custom 40), and the notice does not come back.
+48. Fixed x3 and x4 (plan 9), with a game above 20 fps (the Gen figure for x4 is expected the same above 15 fps) and the capture
+    at 60 fps. Turn the advanced status bar on (Alt+V, A, if it is not ticked yet). Alt+D, G, 3 chooses Always x3: the status
+    bar shows "Frame generation always x3"; the Adaptive notice box comes the first time only (once across Adaptive, x3 and x4:
+    if it came for Adaptive before, it does not come again); the Frame gen field reads "Frame gen: starting" for about 7
+    seconds and then "Frame gen: x3". NVDA+End: the Gen figure is expected to read "Gen <the game's rate> x3, held to 60 fps
+    ..." for a game above 20 fps (for a game of exactly 20 fps "Gen 20 x3 to 60 fps ..."; the generator's time follows). The
+    picture is expected to move as smoothly as with Adaptive (needs sight). Then Alt+D, G, 4 chooses Always x4 and the same is
+    expected with "x4". Alt+D, G, T (Target Frame Rate...) while x3 or x4 runs: a message on the status bar says the target is
+    used with Adaptive and that x3 and x4 follow the game's rate; the dialog's value is kept for Adaptive. Choose Adaptive
+    again: the Gen figure goes back to its own text. Restart the viewer with Always x3 chosen: it is kept (Alt+D, G: Always x3
+    is ticked). Report what the Gen figure reads and the messages' wording as the screen reader gives them.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -1765,6 +1827,25 @@ wait); the p90 run is under the owner's rule.
   second); a still or slowly changing scene raised D toward its 150 ms cap under the old rule and now holds the last picture
   instead. Nobody has judged how Adaptive looks, and no pacing trace was taken with Adaptive.
 
+## Live runs of plan 9 (for the controller)
+Not run yet. The implementers do not run them; the controller does, on the GC573 with the console on (a game with motion
+above 20 fps, so that x3 and x4 are held to the screen's rate; the saved picture of every run is looked at), `-Display 1`
+(the owner's 60 Hz primary) and `-Display 2` (the 42 Hz panel, composed at 60 Hz). From PowerShell in the repository folder:
+
+    scriptsun-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x3 -Display 1 -Report build\plan9\live-x3.txt
+    scriptsun-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x4 -Display 1 -Report build\plan9\live-x4.txt
+    scriptsun-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x3 -Display 2 -Report build\plan9\live-x3-42.txt
+
+What to read: the judged lines are Adaptive's (`JudgeAdaptive`: one frame shown per refresh of the desktop's composition, at most
+1 % of the screen intervals off one refresh, 0 frames dropped by the output, the mean pickup to screen at most the mean D plus 3
+refreshes plus 5 ms, the generator at most 8 ms per made frame), with the `adaptive:` line's target reading "x3 (3 times the
+game's rate, held to the monitor's rate)" (or x4), and, for x3 and x4 only, the `x3:` (or `x4:`) line: the target the frames
+were made for (in fps), whether it was held to the monitor's rate, and the Gen figure's text (printed, not judged). The report
+says "the program's own generator started N s after the warm-up" (about 7 s). `-Target` is not for x3 and x4. Read the Gen
+figure against the game's real rate on the `adaptive:` line: on the 60 Hz primary the target is expected to read 60.00 and the
+hold "yes" for a game above 20 fps with x3, and above 15 fps with x4; on the 42 Hz panel the shown rate is expected near 41.7
+(the panel's rate), as Adaptive's was in plan 8's run.
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -1789,9 +1870,10 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    generator's 2 ms. Also: one unexplained self-test failure in the rebuild section during
    plan 3 (0 frames in 1.5 s after a rebuild, a stop of 7.8 s), not seen again in 39 runs.
 0b. The scaling filter chain is built (plan 7); Adaptive frame generation with a target frame rate and the program's own
-   generator are built (plan 8). Next, plan 9: Fixed x3 and x4 with the program's generator; its design is written (see the
-   plan 9 paragraph at the top of this file); split `main_window.cpp`, now about 2100 lines, and `selftest_scaling.cpp`
-   before it adds to them. Left from the Lossless Scaling list after that: HDR, the
+   generator are built (plan 8). Plan 9, Fixed x3 and x4 with the program's generator, is built on the branch
+   `plan-9-fixed-x3-x4` and not merged (see the plan 9 paragraph at the top of this file; its live runs and the owner's step 48
+   are open); `main_window.cpp` and `selftest_scaling.cpp` were split in it. Next, the follow-ups below and then the next roadmap
+   item. Left from the Lossless Scaling list after that: HDR, the
    preferred GPU, quality settings of the generator; LS1 and LSFG are not possible (proprietary).
    The follow-ups plan 8 leaves, in the order they matter: (1) the audio with Adaptive: measure what is heard against the
    picture (owner step 44's Sync Offset sweep, or a loopback measurement) and fix the delay rule (Known limits, "The sound

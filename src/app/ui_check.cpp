@@ -25,6 +25,7 @@
 #include "core/pace_trace.h"
 #include "core/scaling.h"
 #include "core/settings.h"
+#include "core/status_text.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/monitor.h"
@@ -66,7 +67,8 @@ QString RepeatFiguresLine(const StatsSnapshot &s)
 		.arg(kRepeatThresholdLevels, 0, 'f', 1);
 }
 
-// The live check's Adaptive lines (plan 8). Judged: one frame shown per refresh of the desktop's composition; no frame dropped by the output; the
+// The live check's Adaptive lines (plan 8), also for x3 and x4 (plan 9: the same judged lines; multiplier is 3 or 4 for them,
+// 0 for Adaptive, and only the target's text and one printed line differ). Judged: one frame shown per refresh of the desktop's composition; no frame dropped by the output; the
 // added delay at most D plus one refresh, judged against Off's path (a real frame on the screen 1 to 2 refreshes plus 1 ms
 // after its pickup): the mean pickup to screen (the pickup of the moment each present shows) at most the mean D plus 3
 // refreshes plus 5 ms, the 5 ms for the time from the pickup to the output thread and the generator's own. Starting limits:
@@ -78,7 +80,7 @@ QString RepeatFiguresLine(const StatsSnapshot &s)
 // the screen intervals between successive presents over the whole period (counted as the screen times arrive,
 // MainWindow::adaptiveScreenIntervalsForCheck).
 void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, double panel_hz, quint64 stage_dropped,
-		   int target_fps, uint64_t intervals, uint64_t off_refresh)
+		   int target_fps, uint64_t intervals, uint64_t off_refresh, int multiplier)
 {
 	const double composition_hz = CompositionRefreshHz();
 	const double monitor_hz = composition_hz > 0.0 ? composition_hz : panel_hz;
@@ -88,7 +90,9 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 			    "generator %6 ms per made frame (%7 measured), %8 frames made in the period, %9 frame times with a hitch since Adaptive "
 			    "started, %10 repeats and %11 new frames since Adaptive started; monitor %12 Hz (MonitorRefreshHz), desktop composed "
 			    "at %13 Hz (CompositionRefreshHz)")
-		     .arg(target_fps > 0 ? QStringLiteral("%1 fps").arg(target_fps) : QStringLiteral("the monitor's refresh rate"))
+		     .arg(multiplier ? QStringLiteral("x%1 (%1 times the game's rate, held to the monitor's rate)").arg(multiplier)
+				     : target_fps > 0 ? QStringLiteral("%1 fps").arg(target_fps)
+						      : QStringLiteral("the monitor's refresh rate"))
 		     .arg(after.adaptive_real_fps, 0, 'f', 1)
 		     .arg(after.adaptive_shown_fps, 0, 'f', 1)
 		     .arg(after.adaptive_delay_ms, 0, 'f', 1)
@@ -101,6 +105,15 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 		     .arg(after.adaptive_new_frames)
 		     .arg(panel_hz, 0, 'f', 2)
 		     .arg(composition_hz, 0, 'f', 2));
+	if (multiplier)
+		Line(QStringLiteral("x%1: frames made for %2 fps, held to the monitor's rate: %3; the Gen figure reads \"%4\" (printed, "
+				    "not judged)")
+			     .arg(multiplier)
+			     .arg(after.adaptive_target_fps, 0, 'f', 2)
+			     .arg(check::YesNo(after.adaptive_held))
+			     .arg(QString::fromStdString(MultipliedGeneratorText(after.adaptive_real_fps, multiplier,
+										 after.adaptive_shown_fps, after.adaptive_held,
+										 after.generator_ms, after.generator_timed))));
 	// The mean above is mostly frames made from fields already made; a frame that computed its pair's motion fields is the
 	// costly one on the output thread's present path.
 	Line(QStringLiteral("adaptive: the made frames that computed their pair's motion fields took a median of %1 ms and at most %2 "
@@ -237,14 +250,14 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	MainWindow window(engine, settings, temp.filePath("yavcu.ini"), temp.path(), !options.live, true);
 	window.show();
 	RunFor(2000); // warm up
-	// Adaptive starts about 7 seconds after it is asked for (its shaders compile on a worker thread; real frames are shown
+	// Adaptive, x3 and x4 start about 7 seconds after they are asked for (their shaders compile on a worker thread; real frames are shown
 	// meanwhile): the measuring period starts when the generator runs (at most 30 seconds are waited), then 2 seconds more for D
 	// to settle. A generator that never starts is reported by the frame generation check below.
-	if (options.live && options.framegen == yavcu::FrameGenMode::Adaptive) {
+	if (options.live && yavcu::UsesOwnGenerator(options.framegen)) {
 		const uint64_t wait_start_ns = NowNs();
 		while (!window.frameGenerationActive() && NowNs() - wait_start_ns < 30'000'000'000ull)
 			RunFor(100);
-		Line(QStringLiteral("adaptive started %1 s after the warm-up (running: %2)")
+		Line(QStringLiteral("the program's own generator started %1 s after the warm-up (running: %2)")
 			     .arg((double)(NowNs() - wait_start_ns) / 1e9, 0, 'f', 1)
 			     .arg(check::YesNo(window.frameGenerationActive())));
 		RunFor(2000);
@@ -252,13 +265,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	window.setDisplayTimingForCheck(true); // the display figures cover the period that starts here
 	window.setScalingTimingForCheck(true); // the scaling line below prints the time
 	window.setGeneratorTimingForCheck(true); // the adaptive line prints and judges the generator's time
-	// The repeat figures of the period (plan 8), in live runs with frame generation Off or Adaptive (with x2 the comparison
-	// would change its timing).
+	// The repeat figures of the period (plan 8), in live runs with frame generation Off, Adaptive, x3 or x4 (with x2 the
+	// comparison would change its timing).
 	const bool repeat_figures = options.live && (options.framegen == yavcu::FrameGenMode::Off ||
-						     options.framegen == yavcu::FrameGenMode::Adaptive);
+						     yavcu::UsesOwnGenerator(options.framegen));
 	if (repeat_figures)
 		window.setRepeatFiguresForCheck(true);
-	const bool adaptive_check = options.live && options.framegen == yavcu::FrameGenMode::Adaptive;
+	const bool adaptive_check = options.live && yavcu::UsesOwnGenerator(options.framegen);
 	if (adaptive_check)
 		window.setAdaptiveRecordingForCheck(true); // the screen intervals of the whole period
 	const uint64_t period_start_ns = NowNs();
@@ -364,8 +377,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		figures_hz = figures.refresh_hz;
 		// Frame generation forced on a monitor that cannot show twice the capture rate: its output
 		// drops are not judged.
-		// Adaptive presents once per refresh and never doubles the output: its drops are judged.
-		figures.output_drops_expected = options.live && options.framegen != yavcu::FrameGenMode::Adaptive &&
+		// Adaptive, x3 and x4 present once per refresh and never double the output: their drops are judged.
+		figures.output_drops_expected = options.live && !yavcu::UsesOwnGenerator(options.framegen) &&
 							window.frameGenerationActive() && figures.chosen_fps > 0.0 &&
 							figures.refresh_hz < figures.chosen_fps * 2.0 * 0.97;
 		figures.min_share = 0.9;
@@ -451,12 +464,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 									     : QStringLiteral(": ") + window.frameGenerationError());
 			Check(window.frameGenerationActive() == expect_generating, fg_message);
 		}
-		if (window.frameGenerationActive() && options.framegen == yavcu::FrameGenMode::Adaptive) {
+		if (window.frameGenerationActive() && yavcu::UsesOwnGenerator(options.framegen)) {
 			// The panel's rate as the output reads it (the target is held to it); Qt's figure when that is not known. The
 			// judged rate is the composition rate (see JudgeAdaptive).
 			const double panel_hz = window.monitorHzForCheck();
 			JudgeAdaptive(before, after, panel_hz > 0.0 ? panel_hz : monitor_hz, stage_dropped, options.target_fps,
-				      screen_intervals, screen_off_refresh);
+				      screen_intervals, screen_off_refresh, yavcu::FrameGenMultiplier(options.framegen));
 		} else if (window.frameGenerationActive()) {
 			const quint64 generated = after.generated - before.generated;
 			Check(generated * 10 >= presented * 9, "in-between frames were presented for at least 90 % of the real frames");

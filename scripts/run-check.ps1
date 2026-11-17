@@ -3,10 +3,10 @@
 #   scripts\run-check.ps1 -Mode selftest  [-Report path]
 #   scripts\run-check.ps1 -Mode ui        [-Report path]
 #   scripts\run-check.ps1 -Mode live      [-Seconds n] [-Device text] [-Fps n] [-Report path]
-#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always|adaptive [-Display 0|1|2]]] [-Report path]
+#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always|adaptive|x3|x4 [-Display 0|1|2]]] [-Report path]
 #       -Display: the screen of the check's window: 0 Windows chooses (it differs from run to run),
 #       1 the primary, 2 the next one. Timing figures depend on the screen's refresh rate.
-#   ... -Mode live ... -FrameGen off|auto|always|adaptive -Display 0|1|2 [-Filter <filter>] [-Target <fps>]
+#   ... -Mode live ... -FrameGen off|auto|always|adaptive|x3|x4 -Display 0|1|2 [-Filter <filter>] [-Target <fps>]
 #       -Filter: the window's scaling filter by its yavcu.ini value (bilinear, nearest, integer, sharp_bilinear,
 #       lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k, xbr); needs -Display (the program takes them in order).
 #       -Target: Adaptive's target frame rate, 0 (the monitor's refresh rate) or 30 to 240; needs -FrameGen adaptive and
@@ -56,8 +56,8 @@ if ($frameGenGiven -and $Mode -ne 'live') {
     Write-Host "-FrameGen applies to the live mode only. The check was not started."
     exit 4
 }
-if ($frameGenGiven -and (@('off', 'auto', 'always', 'adaptive') -notcontains $FrameGen.ToLower())) {
-    Write-Host "-FrameGen must be off, auto, always or adaptive. The check was not started."
+if ($frameGenGiven -and (@('off', 'auto', 'always', 'adaptive', 'x3', 'x4') -notcontains $FrameGen.ToLower())) {
+    Write-Host "-FrameGen must be off, auto, always, adaptive, x3 or x4. The check was not started."
     exit 4
 }
 $displayGiven = $PSBoundParameters.ContainsKey('Display')
