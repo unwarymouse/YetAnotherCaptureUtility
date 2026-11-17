@@ -276,8 +276,7 @@ void MainWindow::buildMenus()
 	});
 	updateSharpnessAction();
 
-	buildAudioMenu();
-	QMenu *audio = menuBar()->actions().last()->menu(); // the menu buildAudioMenu added
+	QMenu *audio = buildAudioMenu();
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
 	QAction *about = help->addAction(tr("&About"));

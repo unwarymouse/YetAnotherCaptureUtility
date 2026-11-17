@@ -26,6 +26,12 @@ public:
 	bool running() const; // the thread records
 	TimedSamples take();  // the recording so far (call after stop()); empties it
 
+	// The device's own timing, read after Initialize; valid after a successful start(), 0 before. The recording's packet times are
+	// when Windows mixed the sound, so the device's playback delay (about the stream latency) is not in them.
+	double devicePeriodMs() const { return device_period_ms_; }        // the default period of the engine's passes
+	double minimumPeriodMs() const { return minimum_period_ms_; }      // the shortest period the device allows
+	double streamLatencyMs() const { return stream_latency_ms_; }      // the latency of the stream, as the audio client states it
+
 private:
 	void run(std::string device_id, uint32_t max_ms);
 
@@ -37,6 +43,10 @@ private:
 	// The open result, from the thread to start(): 0 waiting, 1 opened, 2 failed (open_error_).
 	std::atomic<int> open_state_{0};
 	std::string open_error_; // written before open_state_ is set to 2
+	// Written by the thread before open_state_ is set to 1, read after start() has returned true.
+	double device_period_ms_ = 0.0;
+	double minimum_period_ms_ = 0.0;
+	double stream_latency_ms_ = 0.0;
 };
 
 } // namespace yavcu

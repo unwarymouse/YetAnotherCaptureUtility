@@ -36,8 +36,9 @@ set_tests_properties(engine PROPERTIES TIMEOUT 120)
 add_test(NAME selftest
   COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
-# 180 s: plan 9's x3 and x4 scenarios made the self-test take about 140 s (it prints its time); plan 8's had made it 100 to 115 s.
-set_tests_properties(selftest PROPERTIES TIMEOUT 180)
+# 240 s: plan 10's sync section added about 14 s, so the self-test takes about 148 to 159 s (it prints its time); plan 9's x3 and x4
+# scenarios had made it about 140 s and plan 8's 100 to 115 s.
+set_tests_properties(selftest PROPERTIES TIMEOUT 240)
 add_test(NAME ui
   COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")

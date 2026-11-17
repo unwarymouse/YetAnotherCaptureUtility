@@ -27,8 +27,10 @@ failed); `selftest` passed (693 checks, 150.0 s); `ui` passed (471 checks, 200.4
 ms` and `sync mark, x3: ... display - pickup 87.8 ms` (every one with present and screen time measured, nothing missed; the
 heard time is not measured there). The engine check's lines: `loopback: rate 48000, 28800 samples, 60 packets, first packet 12.1 ms,
 last packet 602.2 ms from the start` and `sync mark: beep ... ns, frame ... ns, frame - beep 16.9 ms, beep done yes, marked messages
-1`. The limit: both times are taken before the hardware (the screen's scan-out, the mixing for the sound device), so the monitor's
-own delay and the speakers' are not in the figure. The controller's live runs are not run yet (see "Live runs of plan 10").
+1`. The limit: the heard time is when Windows mixes the sound for the device (the recording's packet time), so the device's own
+playback delay (often 10 to 30 ms; the logged device period and stream latency show its size) is not in it, while the screen time
+is the start of the scan-out; the figure leans toward "sound early" by about that much. The monitor's own delay and the speakers'
+are not in the figure either. The controller's live runs are not run yet (see "Live runs of plan 10").
 Decisions made during the build: (1) the beep is mixed by a second, sound-only libobs filter (`yavcu_sync_beep`) attached only to
 sources that have sound, because libobs refuses a filter with both video and audio flags on a video-only source (the test pattern
 without sound lost its tap); a source without sound gives "Sync test: the source has no sound". (2) The output stage compares on
@@ -37,7 +39,8 @@ newer one. (3) The status bar has no size grip any more (the window resizes from
 cut with "…"; the slider is 40 to 100 px; the volume control is a normal status bar widget just before "Out", so it gives way to a
 3-second message, and no message is shown while it has the keyboard focus. "The message fits the room ..." now passes on the
 800x600 primary too (a 110 px message, 128 px of room at a 480 px bar); it was the known failure of plans 5, 8 and 9. (4) The
-self-test now takes about 148 to 159 s (its sync section adds about 14 s; ctest's limit is 180 s, the notice above 150 s). (5) In the
+self-test now takes about 148 to 159 s (its sync section adds about 14 s; ctest's limit is 240 s since the final fix pass of plan 10,
+180 s before it; the notice is still above 150 s). (5) In the
 build of Task 8 the self-test's sync section on the test pattern measured the gray frame from pickup to the screen as Off 33.5
 ms, x2 49.4 ms, Adaptive 78.1 ms and x3 77.4 ms (this build: 27.5, 43.4, 88.5, 87.8; they move from run to run; the heard time is
 not measured there, the live check does it). Owner steps 49 (F8) and 50 (the volume control) are below.
@@ -784,10 +787,10 @@ fail with it. Find the cause before the next plan relies on these checks.
   `-FrameGen`: the program takes them in order); anything else is refused with exit code 4 before the program
   starts. `-Target` (0, the monitor's refresh rate, or 30 to 240) needs `-FrameGen adaptive` (x3 and x4 have no target: `-FrameGen x3 -Target 40` is refused with exit code 4) and `-Display`, and the script passes
   `bilinear` in place of a missing `-Filter` (the program takes its arguments in order); `-Mode live ... -FrameGen adaptive
-  -Display 1 [-Target 40]`. The self-test's ctest limit is 180 s (150 s before plan 9; plan 8's generator and Adaptive sections had made the self-test take
+  -Display 1 [-Target 40]`. The self-test's ctest limit is 240 s (180 s before the final fix pass of plan 10, plan 10's sync section having added about 14 s; 150 s before plan 9; plan 8's generator and Adaptive sections had made the self-test take
   about 109 s, plan 9's x3 and x4 scenarios about 22 s more: 136.4 s in the last full build, 137 to 146 s in earlier runs on the
   branch; it prints a line when it takes more than 150 s; the scaling section alone had made it about 44 to 47 s); the script's
-  duration for it is 180 s plus the 120 s it adds to every limit. The `ui` check's ctest limit is 300 s (240 s before plan 9, 180 s
+  duration for it is 240 s plus the 120 s it adds to every limit. The `ui` check's ctest limit is 300 s (240 s before plan 9, 180 s
   before plan 8's final fix pass); it took 204.8 s in the last full build (218 s in Task 6's; 211 s on plan 8's merged
   `master`), with plan 9's section in it (the generator started once more, two more windows). Plan 9's last full build: see the
   plan 9 paragraph at the top.
@@ -1694,7 +1697,9 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     status bar says "Sound N ms early", "Sound N ms late" or "Sound and picture in step" (NVDA+End reads it; with the advanced
     status bar on, its last figure "Sync" keeps the number). Report the message for each mode and whether the beep and the flash
     seemed together to you. The number leaves out your monitor's own delay and your speakers' (or receiver's): a TV in a slow
-    picture mode shows the picture later than measured. File > Settings... has its key (Sync Test, F8).
+    picture mode shows the picture later than measured. The heard time is when Windows mixes the sound for the device, so the
+    device's own playback delay (often 10 to 30 ms; the log's device period and stream latency show its size) is not in it,
+    while the screen time is the start of the scan-out: the figure leans toward "sound early" by about that much. File > Settings... has its key (Sync Test, F8).
 50. The volume control on the status bar (just before "Out 60 fps"): Tab from the picture reaches the mute button ("Mute, toggle
     button") and then the slider ("Volume, slider, 100"); the arrow keys move it by 1, Page Up and Down by 5, Home and End to 0
     and 100, and the sound follows; Escape returns to the picture. Ctrl+Up while the slider has the focus moves it with no status
@@ -1935,8 +1940,12 @@ volume (the run is muted otherwise, and unmutes only for the five tests). From P
     scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen adaptive -Display 1 -SyncTest -Report build\plan10\live-sync-adaptive.txt
     scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen x3 -Display 1 -SyncTest -Report build\plan10\live-sync-x3.txt
 
-What to read: the five `sync k:` lines (the message and the times) and the `sync:` line's median; the saved picture is the game. The
-medians go into this file; they decide plan 8's follow-up (1) (Known limits, "The sound with Adaptive": the code reading expects the
+What to read: the five `sync k:` lines (the message and the times) and the `sync:` line's median; the saved picture is the game.
+Record each run's five gaps (the spread), not only the median. The heard time is when Windows mixes the sound for the device, so the
+device's own playback delay (often 10 to 30 ms; the logged device period and stream latency show its size) is not in it, while the
+screen time is the start of the scan-out: the figure leans toward "sound early" by about that much. If the log shows the audio monitor
+failing to start (`audio_monitor_init_wasapi`), all five tests read "no beep heard": check the log before reading anything into that.
+The medians go into this file; they decide plan 8's follow-up (1) (Known limits, "The sound with Adaptive": the code reading expects the
 sound about 40 to 60 ms early with Adaptive and x3, and near 0 with Off and x2).
 
 ## Next plans, in order

@@ -38,6 +38,10 @@ protected:
 		QPainter painter(this);
 		const QRect area = contentsRect();
 		const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, area.width());
+		// The full text as the tooltip while the text is cut, none otherwise.
+		const QString tip = shown == text() ? QString() : text();
+		if (toolTip() != tip)
+			setToolTip(tip);
 		style()->drawItemText(&painter, area, alignment(), palette(), isEnabled(), shown, foregroundRole());
 	}
 };

@@ -15,7 +15,7 @@
 
 using namespace yavcu;
 
-void MainWindow::buildAudioMenu()
+QMenu *MainWindow::buildAudioMenu()
 {
 	QMenu *audio = menuBar()->addMenu(tr("&Audio"));
 	QMenu *devices = audio->addMenu(tr("&Output Device"));
@@ -61,6 +61,7 @@ void MainWindow::buildAudioMenu()
 	sync_timer_.setSingleShot(true);
 	sync_timer_.setInterval(2500);
 	connect(&sync_timer_, &QTimer::timeout, this, &MainWindow::finishSyncTest);
+	return audio;
 }
 
 // Mute on or off: the setting, the engine, the menu's tick and the button agree; with_message shows "Muted" or "Sound on,
@@ -76,7 +77,7 @@ void MainWindow::applyMute(bool muted, bool with_message)
 	if (volume_control_)
 		volume_control_->setMuted(muted);
 	if (with_message)
-		feedback(muted ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent));
+		feedback(muted ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent), true);
 	scheduleSave();
 }
 
@@ -101,8 +102,10 @@ void MainWindow::startSyncTest()
 		feedback(QString::fromStdString(SyncRefusalMessage(SyncRefusal::NoRecorder)));
 		return;
 	}
-	// The order matters: a gray frame chosen before a cancel could otherwise be taken by the new watch.
-	engine_.tap().cancelSyncMark(); // a mark left from an earlier test that gave up
+	// The order is cancel, watch, arm. The cancel lets the arm succeed after an earlier test that gave up. The watch comes before
+	// the arm so that the new gray frame is not missed. A gray frame chosen in the tick just before the cancel can still be
+	// published; that is rare, because a mark's frame is chosen about 150 to 200 ms after the arm and the cancel comes at 2.5 s.
+	engine_.tap().cancelSyncMark();
 	stage_->watchSyncMark();
 	engine_.tap().armSyncMark();
 	sync_running_ = true;
@@ -116,6 +119,8 @@ void MainWindow::finishSyncTest()
 	sync_running_ = false;
 	sync_recorder_->stop();
 	const TimedSamples samples = sync_recorder_->take();
+	const double device_period_ms = sync_recorder_->devicePeriodMs();
+	const double stream_latency_ms = sync_recorder_->streamLatencyMs();
 	sync_recorder_.reset();
 	const FrameTap::SyncMark mark = engine_.tap().syncMark();
 	engine_.tap().cancelSyncMark();
@@ -130,7 +135,8 @@ void MainWindow::finishSyncTest()
 	sync_last_ = outcome;
 	has_sync_last_ = true;
 	sync_detail_ = QStringLiteral("beep at %1 ns, gray frame at %2 ns (%3 ms after), screen time %4 ns (present %5%6), "
-				      "beep heard at %7 ns (%8 samples at %9 Hz in %10 packets), gap %11 ms")
+				      "beep heard at %7 ns (%8 samples at %9 Hz in %10 packets), device period %11 ms, stream latency %12 ms, "
+				      "gap %13 ms")
 			       .arg(mark.beep_ns)
 			       .arg(mark.frame_ns)
 			       .arg(mark.frame_ns >= mark.beep_ns && mark.beep_ns ? (double)(mark.frame_ns - mark.beep_ns) / 1e6 : -1.0, 0,
@@ -142,6 +148,8 @@ void MainWindow::finishSyncTest()
 			       .arg(samples.mono.size())
 			       .arg(samples.rate)
 			       .arg(samples.anchors.size())
+			       .arg(device_period_ms, 0, 'f', 1)
+			       .arg(stream_latency_ms, 0, 'f', 1)
 			       .arg(outcome.result == SyncResult::Measured ? QString::number(outcome.gap_ms, 'f', 1) : QStringLiteral("--"));
 	engine_.log("Sync test: " + sync_detail_.toStdString() + "; " + SyncMessage(outcome));
 	feedback(QString::fromStdString(SyncMessage(outcome)));

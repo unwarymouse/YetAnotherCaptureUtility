@@ -171,7 +171,7 @@ protected:
 
 private:
 	void buildMenus();
-	void buildAudioMenu(); // main_window_audio.cpp
+	QMenu *buildAudioMenu(); // main_window_audio.cpp; returns the menu it added
 	void buildStatusBar();
 	void buildAdvancedStatusBar();
 	// Fills the advanced bar's figures that are cheap to read, every poll: from the snapshot and the count of
@@ -300,7 +300,10 @@ private:
 	void abortSyncTest();
 	void applySoundDevice();
 	bool volumeControlHasFocus() const;
-	void feedback(const QString &text); // the one way to tell the user something: the status bar for 3 seconds
+	// The one way to tell the user something: the status bar for 3 seconds. about_volume: a volume or mute message, which is not
+	// shown while the volume control has the focus (the control shows the change); any other message then moves the focus to the
+	// picture first.
+	void feedback(const QString &text, bool about_volume = false);
 	// Asks again whether Windows high contrast is on; when that changed, applies the theme (the system's
 	// colours, or the program's as the setting says), updates View > Dark Mode and says so with feedback().
 	void checkHighContrast();

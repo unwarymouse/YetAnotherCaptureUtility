@@ -119,6 +119,23 @@ void CheckVolumeControl(MainWindow &window)
 		RunFor(100);
 		Check(window.messagesForCheck().value(0) == QStringLiteral("Sync test: unmute the sound first"),
 		      "Sync Test while muted shows \"Sync test: unmute the sound first\" and does not run");
+		// Any other message than the control's own takes the focus back to the picture: with the slider focused and the sound
+		// muted, Sync Test shows its refusal (the message above hides the control, so it is cleared first).
+		window.statusBar()->clearMessage();
+		RunFor(100);
+		slider->setFocus();
+		if (!window.settings().muted)
+			mute_action->trigger(); // its own message is not shown while the slider has the focus
+		window.clearMessagesForCheck();
+		sync->trigger();
+		RunFor(100);
+		Line(QStringLiteral("sync test refused with the slider focused: messages [%1], status bar \"%2\", picture has the focus %3")
+			     .arg(window.messagesForCheck().join(QStringLiteral(" | ")), window.statusBar()->currentMessage())
+			     .arg(check::YesNo(window.pictureHasFocusForCheck())));
+		Check(window.messagesForCheck().value(0) == QStringLiteral("Sync test: unmute the sound first") &&
+			      window.statusBar()->currentMessage() == QStringLiteral("Sync test: unmute the sound first") &&
+			      window.pictureHasFocusForCheck(),
+		      "with the slider focused and the sound muted, Sync Test shows its message and the focus is back on the picture");
 		if (!muted_now)
 			mute_action->trigger();
 	}

@@ -47,6 +47,7 @@ bool LoopbackRecorder::start(const std::string &device_id, uint32_t max_ms, std:
 		samples_ = TimedSamples{};
 	}
 	stop_requested_ = false;
+	device_period_ms_ = minimum_period_ms_ = stream_latency_ms_ = 0.0;
 	open_state_ = 0;
 	open_error_.clear();
 	running_ = true;
@@ -147,6 +148,14 @@ void LoopbackRecorder::run(std::string device_id, uint32_t max_ms)
 			std::lock_guard<std::mutex> lock(mutex_);
 			samples_.rate = rate;
 		}
+		// The device's own timing, in 100 ns units; a call that fails leaves its figure at 0.
+		REFERENCE_TIME default_period = 0, minimum_period = 0, latency = 0;
+		if (SUCCEEDED(client->GetDevicePeriod(&default_period, &minimum_period))) {
+			device_period_ms_ = (double)default_period / 10'000.0;
+			minimum_period_ms_ = (double)minimum_period / 10'000.0;
+		}
+		if (SUCCEEDED(client->GetStreamLatency(&latency)))
+			stream_latency_ms_ = (double)latency / 10'000.0;
 		open_state_ = 1;
 		const uint64_t end_ns = NowNs() + (uint64_t)max_ms * 1'000'000ull;
 		while (!stop_requested_.load() && NowNs() < end_ns) {

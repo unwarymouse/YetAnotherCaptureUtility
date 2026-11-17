@@ -102,6 +102,7 @@ struct FrameTap::Impl {
 	std::atomic<bool> sync_active{false};
 	mutable std::mutex sync_mutex;
 	bool sync_armed = false; // waiting for the first sound packet
+	bool sync_audio_info_logged = false; // obs_get_audio_info failure was logged for this mark
 	FrameTap::SyncMark sync; // the current or last mark
 	// Graphics thread only: the serial of the pickup that is the gray frame (0: none). Set by TapFilterVideo, used and
 	// cleared by OnMainRendered.
@@ -604,6 +605,10 @@ obs_audio_data *TapFilterAudio(void *data, obs_audio_data *audio)
 				planes[c] = reinterpret_cast<float *>(audio->data[c]);
 			d->sync.beep_done =
 				MixBeep(planes, channels, audio->frames, audio->timestamp, info.samples_per_sec, d->sync.beep_ns);
+		} else if (!d->sync_audio_info_logged) {
+			// Once per mark: without the audio format no beep can be mixed, and the test reads "no beep heard".
+			d->sync_audio_info_logged = true;
+			blog(LOG_WARNING, "YAVCU sync beep: the audio format could not be read (obs_get_audio_info failed); no beep is mixed");
 		}
 		if (d->sync.beep_done && d->sync.frame_ns)
 			d->sync_active.store(false, std::memory_order_release);
@@ -845,6 +850,7 @@ bool FrameTap::armSyncMark()
 		return false;
 	d->sync = SyncMark{};
 	d->sync_armed = true;
+	d->sync_audio_info_logged = false;
 	d->sync_active.store(true, std::memory_order_release);
 	return true;
 }

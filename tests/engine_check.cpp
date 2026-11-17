@@ -392,9 +392,6 @@ int main()
 	      "a frame pending when the source is cleared is cancelled or published before clearCapture returns, and "
 	      "nothing of the source follows");
 
-	// The sound path: a source with (silent) audio, so monitors are created, moved between devices,
-	// switched off by mute and on again. clearCapture switches monitoring off and releases the source
-	// before the engine stops, so no monitor is live at stop. Nothing is heard: every sample is zero.
 	// Plan 10: a source without sound still has the video tap (the frames above), and a sync mark armed on it never gets a
 	// beep time, because there is no sound packet to take it from.
 	engine.setTestPattern(640, 360, 30);
@@ -420,6 +417,10 @@ int main()
 		Check(silent_frames && silent_armed && silent_mark.beep_ns == 0 && silent_mark.frame_ns == 0,
 		      "a source without sound still publishes frames, and a sync mark armed on it gets no beep time in 500 ms");
 	}
+
+	// The sound path: a source with (silent) audio, so monitors are created, moved between devices,
+	// switched off by mute and on again. clearCapture switches monitoring off and releases the source
+	// before the engine stops, so no monitor is live at stop. Nothing is heard: every sample is zero.
 	engine.setTestPattern(640, 360, 30, true);
 	// The second steady phase: the whole sound block, with one source and no canvas change.
 	const uint64_t steady_two_start = tap.loss().upstream_gaps;
