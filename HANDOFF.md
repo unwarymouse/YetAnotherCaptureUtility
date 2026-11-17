@@ -16,7 +16,7 @@ generation always x3" and "... x4"; the status bar's field "Frame gen: x3" or "F
 figure ("Gen 20 x3 to 60 fps 2.1 ms", or "Gen 30 x3, held to 60 fps 2.1 ms" while 3 times the game's rate is above the
 monitor's); the Adaptive notice once across Adaptive, x3 and x4; Target Frame Rate... answering that the target is used with
 Adaptive while x3 or x4 runs (its value is kept for Adaptive); `yavcu.ini`'s `[framegen] mode` takes `x3` and `x4`; the live
-check and `scriptsun-check.ps1 -FrameGen` take `x3` and `x4`. How it works: they run on Adaptive's path (the same generator,
+check and `scripts\run-check.ps1 -FrameGen` take `x3` and `x4`. How it works: they run on Adaptive's path (the same generator,
 timeline and output stage, `setGeneration(GenerationKind::Adaptive, 0, multiplier)`) with the target set to N times the game's
 real rate, as a whole number that changes only when the real rate is 0.75 fps or more away (`MultipliedTarget`,
 `core/adaptive.h`), held to the panel's refresh rate (held means more than 0.5 % above it); below 10 fps, or before the real
@@ -26,7 +26,7 @@ Tasks 1 and 2 before they were added to (no change in behaviour): `src/ui/main_w
 `main_window_menus.cpp` (340), `main_window_status.cpp` (199), `main_window_video.cpp` (294), `main_window_screenshots.cpp`
 (246), `main_window_checks.cpp` (86) and `main_window_notices.cpp` (99); `src/app/selftest_scaling.cpp` (238) with
 `selftest_scaling_bench.cpp` (1215); Adaptive's stage section moved from `selftest_framegen.cpp` (now 2499 lines) to
-`selftest_adaptive.cpp` (514, with the x3 and x4 scenarios). The last full `.uild.bat` (Task 7, 2026-11-16, log
+`selftest_adaptive.cpp` (514, with the x3 and x4 scenarios). The last full `.\build.bat` (Task 7, 2026-11-16, log
 `.superpowers\sdd\plan-9-build.log` in an ignored folder; the self-test and UI check reports are kept as
 `.superpowers\sdd\p9-task-7-selftest.txt` and `p9-task-7-ui.txt`): no compiler warning at /W4; 5 entries, 4 passed and 1
 failed: `unit` passed (345 tests), `frc` passed, `engine` FAILED on its sound-device line only (`audio_monitor_init_wasapi:
@@ -1832,9 +1832,9 @@ Not run yet. The implementers do not run them; the controller does, on the GC573
 above 20 fps, so that x3 and x4 are held to the screen's rate; the saved picture of every run is looked at), `-Display 1`
 (the owner's 60 Hz primary) and `-Display 2` (the 42 Hz panel, composed at 60 Hz). From PowerShell in the repository folder:
 
-    scriptsun-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x3 -Display 1 -Report build\plan9\live-x3.txt
-    scriptsun-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x4 -Display 1 -Report build\plan9\live-x4.txt
-    scriptsun-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x3 -Display 2 -Report build\plan9\live-x3-42.txt
+    scripts\run-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x3 -Display 1 -Report build\plan9\live-x3.txt
+    scripts\run-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x4 -Display 1 -Report build\plan9\live-x4.txt
+    scripts\run-check.ps1 -Mode live -Seconds 60 -Device GC573 -Fps 60 -FrameGen x3 -Display 2 -Report build\plan9\live-x3-42.txt
 
 What to read: the judged lines are Adaptive's (`JudgeAdaptive`: one frame shown per refresh of the desktop's composition, at most
 1 % of the screen intervals off one refresh, 0 frames dropped by the output, the mean pickup to screen at most the mean D plus 3
