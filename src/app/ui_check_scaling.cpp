@@ -49,16 +49,6 @@ bool Matches(const QString &text, const QString &pattern)
 	return QRegularExpression(QStringLiteral("^(?:%1)$").arg(pattern)).match(text).hasMatch();
 }
 
-// The notices recorded from position `from` on that contain `text`.
-int NoticesWith(const MainWindow &window, int from, const QString &text)
-{
-	const QStringList notices = window.noticesForCheck();
-	int n = 0;
-	for (int i = from; i < notices.size(); ++i)
-		n += notices[i].contains(text) ? 1 : 0;
-	return n;
-}
-
 // The advanced status bar's twelfth text; empty while the bar is off.
 QString FilterFigure(const MainWindow &window)
 {

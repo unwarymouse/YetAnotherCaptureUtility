@@ -56,6 +56,12 @@ QString AccessKey(const QString &text);
 bool UniqueKeys(const QStringList &texts, QStringList *keys);
 QStringList EntryTexts(const QMenu &menu);
 QStringList WithoutAmpersand(QStringList texts);
+// Helpers of the frame generation sections (ui_check_adaptive.cpp): the notices recorded from position `from` on that contain
+// `text`; the advanced status bar's sixth text, the Gen figure (empty while the bar is off); its seventh, the Audio figure,
+// as a number of ms (INT_MIN when it is not that text).
+int NoticesWith(const MainWindow &window, int from, const QString &text);
+QString GenFigure(const MainWindow &window);
+int AudioFigureMs(const MainWindow &window);
 
 // The Video menu on the test pattern: its place and entries, unique access keys (also of the menu bar),
 // VSync off and on, the Crop dialog's controls, names, tab order and Reset, and a crop applied through
@@ -83,6 +89,18 @@ void CheckAdaptive(MainWindow &window);
 // Test-pattern mode, after the check's window closed: a window started with Adaptive and a target ticks Adaptive and keeps
 // the target.
 void CheckAdaptiveRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+
+// Video > Frame Generation > Always x3 and Always x4 on the test pattern (plan 9): their place after Always x2, texts, access
+// keys and ticks; their messages and settings; no notice once Adaptive's was shown; x3 running on the 30 fps pattern (the
+// field, the Gen figure with its multiplier and hold, the stats' target, the Audio figure following D); x4 while x3 runs
+// (the generator keeps running); Target Frame Rate... while x4 runs (saved, its message says it is not used); the settings'
+// round trip. Runs after CheckAdaptive (whose notice flag it expects set). Leaves frame generation off, the monitor's rate as
+// the target and the advanced bar off.
+void CheckMultipliers(MainWindow &window);
+// Test-pattern mode, after the check's window closed: windows started with x3 and with x4 tick their entry and show no
+// notice; in a window whose notice flag is clear, the first of Always x4, Always x3 and Adaptive records the notice and the
+// others do not.
+void CheckMultipliersRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
 
 // View > Take Screenshot (Raw, Processed, Both) and File > Settings... on the test pattern: the entries, their keys and
 // access keys; the Settings dialog's controls, names, tab order, the Change... box (keys not accepted, refused keys, Esc),

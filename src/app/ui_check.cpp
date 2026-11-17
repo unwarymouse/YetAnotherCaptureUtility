@@ -589,6 +589,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckScaling(window);
 		uicheck::CheckScreenshots(engine, window);
 		uicheck::CheckAdaptive(window);
+		uicheck::CheckMultipliers(window);
 		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckStatusMessage(window, options.report_path);
@@ -624,6 +625,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckScalingRestored(engine, settings, temp.path());
 		uicheck::CheckScreenshotKeysRestored(engine, settings, temp.path());
 		uicheck::CheckAdaptiveRestored(engine, settings, temp.path());
+		uicheck::CheckMultipliersRestored(engine, settings, temp.path());
 	}
 
 	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")

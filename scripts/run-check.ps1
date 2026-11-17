@@ -139,12 +139,11 @@ function Quote([string]$text) {
     return '"' + $out.ToString() + '"'
 }
 # The mode's own duration in seconds: the self-test 180 (it takes about 140 with plan 9's x3 and x4 scenarios; the same as
-# ctest's limit), the UI check 90 (it takes about 158 s with plan 8's Adaptive section;
-# the limit below is this plus 120 s), the first-run check two runs of 8 seconds plus their start and stop,
+# ctest's limit), the UI check 180 (it takes about 230 s with plan 9's section; the limit below is this plus 120 s), the first-run check two runs of 8 seconds plus their start and stop,
 # the live check its measuring time plus its warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {
     'selftest' { $arguments = @('--selftest', $Report); $duration = 180 }
-    'ui' { $arguments = @('--ui-check', $Report); $duration = 90 }
+    'ui' { $arguments = @('--ui-check', $Report); $duration = 180 }
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)
         if ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device

@@ -185,6 +185,7 @@ private:
 	bool frame_gen_wanted_ = false;   // the output stage was last asked for frame generation (x2 or Adaptive)
 	yavcu::GenerationKind requested_kind_ = yavcu::GenerationKind::Off; // what the output stage was last asked for
 	int requested_target_ = 0;        // and Adaptive's target with it
+	int requested_multiplier_ = 0;    // and x3's or x4's multiplier (0 for Adaptive's target and the others)
 	bool frame_gen_failed_ = false;   // the generator could not run: no new attempt until the mode is changed
 	int applied_audio_delay_ms_ = 0;  // what the engine was last given: the automatic part plus the Sync Offset
 	bool audio_delay_has_auto_ = false; // that value included the delay frame generation adds

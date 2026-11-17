@@ -31,6 +31,25 @@ namespace uicheck {
 
 namespace {
 
+// The monitor's rate from the one source the window and the output use (MonitorRefreshHz on the picture window).
+double ScreenHz(const MainWindow &window)
+{
+	return window.monitorHzForCheck();
+}
+
+// The widgets of `visual` in the order Tab reaches them from the first one.
+QList<QWidget *> TabChain(const QList<QWidget *> &visual)
+{
+	QList<QWidget *> chain;
+	QWidget *w = visual.first();
+	for (int i = 0; i < 64 && chain.size() < visual.size(); ++i, w = w->nextInFocusChain())
+		if (visual.contains(w) && !chain.contains(w))
+			chain << w;
+	return chain;
+}
+
+} // namespace
+
 // The notices recorded from position `from` on that contain `text`.
 int NoticesWith(const MainWindow &window, int from, const QString &text)
 {
@@ -39,12 +58,6 @@ int NoticesWith(const MainWindow &window, int from, const QString &text)
 	for (int i = from; i < notices.size(); ++i)
 		n += notices[i].contains(text) ? 1 : 0;
 	return n;
-}
-
-// The monitor's rate from the one source the window and the output use (MonitorRefreshHz on the picture window).
-double ScreenHz(const MainWindow &window)
-{
-	return window.monitorHzForCheck();
 }
 
 // The advanced status bar's seventh text, the Audio figure, as a number of ms; INT_MIN when it is not that text.
@@ -63,38 +76,25 @@ QString GenFigure(const MainWindow &window)
 	return t.size() == 12 ? t[5] : QString();
 }
 
-// The widgets of `visual` in the order Tab reaches them from the first one.
-QList<QWidget *> TabChain(const QList<QWidget *> &visual)
-{
-	QList<QWidget *> chain;
-	QWidget *w = visual.first();
-	for (int i = 0; i < 64 && chain.size() < visual.size(); ++i, w = w->nextInFocusChain())
-		if (visual.contains(w) && !chain.contains(w))
-			chain << w;
-	return chain;
-}
-
-} // namespace
-
 void CheckAdaptive(MainWindow &window)
 {
-	// The submenu: Off, Auto, Always x2, Adaptive, a separator, Target Frame Rate...
+	// The submenu: Off, Auto, Always x2, Always x3, Always x4 (plan 9), Adaptive, a separator, Target Frame Rate...
 	QMenu *framegen = window.findChild<QMenu *>(QStringLiteral("frameGen"));
 	Check(framegen != nullptr, "Video > Frame Generation exists");
 	if (!framegen)
 		return;
 	const QStringList expected = {QStringLiteral("&Off"), QStringLiteral("&Auto (x2 when the capture is at most half the monitor rate)"),
-				      QStringLiteral("Always &x2"), QStringLiteral("A&daptive (to the target frame rate)"),
-				      QStringLiteral("&Target Frame Rate...")};
+				      QStringLiteral("Always &x2"), QStringLiteral("Always x&3"), QStringLiteral("Always x&4"),
+				      QStringLiteral("A&daptive (to the target frame rate)"), QStringLiteral("&Target Frame Rate...")};
 	const QStringList entries = EntryTexts(*framegen);
 	Line(QStringLiteral("Frame Generation entries: %1").arg(WithoutAmpersand(entries).join(QStringLiteral(" | "))));
-	Check(entries == expected, "Frame Generation holds Off, Auto, Always x2, Adaptive and Target Frame Rate..., with the design's "
-				   "access keys");
+	Check(entries == expected, "Frame Generation holds Off, Auto, Always x2, Always x3, Always x4, Adaptive and Target Frame "
+				   "Rate..., with the design's access keys");
 	const QList<QAction *> actions = framegen->actions();
-	Check(actions.size() == 6 && actions[4]->isSeparator(), "a separator stands between Adaptive and Target Frame Rate...");
+	Check(actions.size() == 8 && actions[6]->isSeparator(), "a separator stands between Adaptive and Target Frame Rate...");
 	QStringList keys;
-	Check(UniqueKeys(entries, &keys), "every Frame Generation entry has an access key and no two share one (D for Adaptive, T for "
-					  "Target Frame Rate...)");
+	Check(UniqueKeys(entries, &keys), "every Frame Generation entry has an access key and no two share one (3 and 4 for Always "
+					  "x3 and x4, D for Adaptive, T for Target Frame Rate...)");
 	Line(QStringLiteral("Frame Generation access keys: %1").arg(keys.join(QStringLiteral(", "))));
 	QAction *off = window.findChild<QAction *>(QStringLiteral("frameGen0"));
 	QAction *adaptive = window.findChild<QAction *>(QStringLiteral("frameGen3"));

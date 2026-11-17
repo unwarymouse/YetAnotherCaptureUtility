@@ -35,7 +35,10 @@ QString MainWindow::frameGenerationText() const
 	if (frame_gen_wanted_) {
 		if (!stage_ || !stage_->frameGenerationActive())
 			return QStringLiteral("Frame gen: starting");
-		return requested_kind_ == GenerationKind::Adaptive ? QStringLiteral("Frame gen: adaptive") : QStringLiteral("Frame gen: x2");
+		if (requested_kind_ != GenerationKind::Adaptive)
+			return QStringLiteral("Frame gen: x2");
+		return requested_multiplier_ ? QStringLiteral("Frame gen: x%1").arg(requested_multiplier_)
+					     : QStringLiteral("Frame gen: adaptive");
 	}
 	return settings_.framegen_mode == FrameGenMode::Auto ? QStringLiteral("Frame gen: auto (idle)")
 							     : QStringLiteral("Frame gen: off");
@@ -57,7 +60,8 @@ double MainWindow::monitorHzForCheck() const
 
 // Called at every poll and when the mode or the target changes: asks the output stage for frame generation when the mode
 // and the two rates say so (the capture rate from the capture timestamps, the monitor rate of the screen the window is on):
-// AMD's x2 for Auto and Always x2, the program's own generator for Adaptive (with its target). Tells the owner once when it
+// AMD's x2 for Auto and Always x2, the program's own generator for Adaptive (with its target) and for x3 and x4 (with their
+// multiplier). Tells the owner once when it
 // could not start, and keeps the field and the audio delay in step.
 void MainWindow::updateFrameGeneration()
 {
@@ -66,15 +70,18 @@ void MainWindow::updateFrameGeneration()
 	const uint64_t interval_ns = stage_->captureIntervalNs();
 	const double capture_fps = interval_ns ? 1e9 / (double)interval_ns : 0.0;
 	const bool want = !frame_gen_failed_ && FrameGenActive(settings_.framegen_mode, capture_fps, monitorHz());
+	const int multiplier = FrameGenMultiplier(settings_.framegen_mode);
 	const GenerationKind kind = !want ? GenerationKind::Off
-				    : settings_.framegen_mode == FrameGenMode::Adaptive ? GenerationKind::Adaptive
-											: GenerationKind::AmdX2;
-	const int target = kind == GenerationKind::Adaptive ? settings_.framegen_target_fps : 0;
-	if (kind != requested_kind_ || target != requested_target_) {
+				    : UsesOwnGenerator(settings_.framegen_mode) ? GenerationKind::Adaptive
+										: GenerationKind::AmdX2;
+	const int target = kind == GenerationKind::Adaptive && !multiplier ? settings_.framegen_target_fps : 0;
+	const int applied_multiplier = kind == GenerationKind::Adaptive ? multiplier : 0;
+	if (kind != requested_kind_ || target != requested_target_ || applied_multiplier != requested_multiplier_) {
 		requested_kind_ = kind;
 		requested_target_ = target;
+		requested_multiplier_ = applied_multiplier;
 		frame_gen_wanted_ = kind != GenerationKind::Off;
-		stage_->setGeneration(kind, target);
+		stage_->setGeneration(kind, target, applied_multiplier);
 	}
 	// A generator that could not start (no AMD driver, a shader that does not compile) or stopped: say it once and stop
 	// trying until the mode is changed; the picture keeps showing without it, and the saved setting stays.
@@ -84,6 +91,7 @@ void MainWindow::updateFrameGeneration()
 		frame_gen_wanted_ = false;
 		requested_kind_ = GenerationKind::Off;
 		requested_target_ = 0;
+		requested_multiplier_ = 0;
 		stage_->setGeneration(GenerationKind::Off, 0);
 		feedback(tr("Frame generation could not run: %1").arg(error));
 	}
@@ -99,11 +107,13 @@ void MainWindow::applyFrameGenMode(FrameGenMode mode)
 	feedback(mode == FrameGenMode::Off      ? tr("Frame generation off")
 		 : mode == FrameGenMode::Auto   ? tr("Frame generation automatic")
 		 : mode == FrameGenMode::Always ? tr("Frame generation always x2")
+		 : FrameGenMultiplier(mode)     ? QString::fromStdString(MultiplierMessage(FrameGenMultiplier(mode)))
 						: QString::fromStdString(AdaptiveMessage(settings_.framegen_target_fps, monitorHz())));
 	scheduleSave();
 	if (mode != FrameGenMode::Off)
 		showFrameGenVsyncNoticeOnce();
-	if (mode == FrameGenMode::Adaptive)
+	// x3 and x4 have Adaptive's caveat (about one game frame of delay): its notice, once across the three.
+	if (UsesOwnGenerator(mode))
 		showAdaptiveNoticeOnce();
 }
 
@@ -111,7 +121,10 @@ void MainWindow::applyTargetFps(int target_fps)
 {
 	settings_.framegen_target_fps = ValidTargetFps(target_fps) ? target_fps : 0;
 	updateFrameGeneration();
-	feedback(QString::fromStdString(TargetFrameRateMessage(settings_.framegen_target_fps, monitorHz())));
+	// x3 and x4 follow the game's rate: the value is kept for Adaptive, and the message says so.
+	feedback(FrameGenMultiplier(settings_.framegen_mode)
+			 ? QString::fromStdString(TargetFrameRateUnusedMessage())
+			 : QString::fromStdString(TargetFrameRateMessage(settings_.framegen_target_fps, monitorHz())));
 	scheduleSave();
 }
 

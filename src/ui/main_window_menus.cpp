@@ -174,6 +174,20 @@ void MainWindow::buildMenus()
 		const FrameGenMode mode = framegen_modes[i];
 		connect(choice, &QAction::triggered, this, [this, mode] { applyFrameGenMode(mode); });
 	}
+	// Always x3 and Always x4 (plan 9): the program's own generator at 3 or 4 times the game's rate, held to the monitor's.
+	for (const int n : {3, 4}) {
+		const FrameGenMode mode = n == 3 ? FrameGenMode::X3 : FrameGenMode::X4;
+		QAction *fixed = framegen_menu->addAction(n == 3 ? tr("Always x&3") : tr("Always x&4"));
+		fixed->setObjectName(QStringLiteral("frameGen%1").arg(n + 1)); // frameGen4, frameGen5
+		fixed->setCheckable(true);
+		framegen_group->addAction(fixed);
+		fixed->setChecked(settings_.framegen_mode == mode);
+		fixed->setStatusTip(n == 3 ? tr("The program's own frame generator shows three frames for each of the game's, at most the "
+						 "monitor's refresh rate, a game frame later.")
+					   : tr("The program's own frame generator shows four frames for each of the game's, at most the "
+						 "monitor's refresh rate, a game frame later."));
+		connect(fixed, &QAction::triggered, this, [this, mode] { applyFrameGenMode(mode); });
+	}
 	QAction *adaptive = framegen_menu->addAction(tr("A&daptive (to the target frame rate)"));
 	adaptive->setObjectName(QStringLiteral("frameGen3"));
 	adaptive->setCheckable(true);
