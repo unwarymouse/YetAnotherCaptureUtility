@@ -17,7 +17,8 @@ add_executable(yavcu_tests
   test_screenshot.cpp
   test_status_text.cpp
   test_pace_trace.cpp
-  test_pace_catch_up.cpp)
+  test_pace_catch_up.cpp
+  test_sync_tone.cpp)
 target_link_libraries(yavcu_tests PRIVATE yavcu_core)
 yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)
