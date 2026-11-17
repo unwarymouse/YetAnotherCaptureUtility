@@ -66,4 +66,15 @@ std::string AdaptiveNoticeText();
 // (timed 0) or a time that is no figure (also for the rate shown); "Gen --" while the real rate is not known (0 or no figure).
 std::string AdaptiveGeneratorText(double real_fps, double shown_fps, double generator_ms, uint64_t timed);
 
+// Status bar messages of Always x3 and Always x4 (plan 9): "Frame generation always x3".
+std::string MultiplierMessage(int multiplier);
+// The message when Target Frame Rate... is used while x3 or x4 runs (the value is kept for Adaptive).
+std::string TargetFrameRateUnusedMessage();
+// The Gen figure while x3 or x4 runs: "Gen 20 x3 to 60 fps 2.1 ms", or "Gen 30 x3, held to 60 fps 2.1 ms" while 3 times the
+// game's rate is above the monitor's rate: the game's real rate, the multiplier, the rate shown (whole numbers) and the
+// generator's time as in AdaptiveGeneratorText ("--" before its first measurement or for a time or rate that is no figure);
+// "Gen --" while the real rate is not known.
+std::string MultipliedGeneratorText(double real_fps, int multiplier, double shown_fps, bool held, double generator_ms,
+				    uint64_t timed);
+
 } // namespace yavcu

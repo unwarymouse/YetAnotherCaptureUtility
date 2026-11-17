@@ -238,6 +238,12 @@ void FrameStats::setAdaptiveFigures(double real_fps, uint64_t delay_ns, bool gen
 	adaptive_hitches_ = hitches;
 }
 
+void FrameStats::setAdaptiveTarget(double target_fps, bool held)
+{
+	adaptive_target_fps_ = target_fps;
+	adaptive_held_ = held;
+}
+
 void FrameStats::restartAdaptive()
 {
 	adaptive_ = false;
@@ -245,6 +251,8 @@ void FrameStats::restartAdaptive()
 	adaptive_delay_ns_ = 0;
 	adaptive_generating_ = false;
 	adaptive_hitches_ = 0;
+	adaptive_target_fps_ = 0.0;
+	adaptive_held_ = false;
 	adaptive_repeats_ = 0;
 	adaptive_new_ = 0;
 	adaptive_delay_sum_ms_ = 0.0;
@@ -298,6 +306,8 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	s.adaptive_delay_mean_ms = adaptive_delay_count_ ? adaptive_delay_sum_ms_ / (double)adaptive_delay_count_ : 0.0;
 	s.adaptive_generating = adaptive_generating_;
 	s.adaptive_hitches = adaptive_hitches_;
+	s.adaptive_target_fps = adaptive_target_fps_;
+	s.adaptive_held = adaptive_held_;
 	s.adaptive_repeats = adaptive_repeats_;
 	s.adaptive_new_frames = adaptive_new_;
 	s.generator_ms = generator_.mean();

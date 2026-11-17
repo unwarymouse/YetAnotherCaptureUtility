@@ -229,4 +229,24 @@ std::string AdaptiveGeneratorText(double real_fps, double shown_fps, double gene
 	return "Gen " + Whole(real_fps) + " to " + shown + " fps " + time;
 }
 
+std::string MultiplierMessage(int multiplier)
+{
+	return Format("Frame generation always x%d", multiplier);
+}
+
+std::string TargetFrameRateUnusedMessage()
+{
+	return "The target frame rate is used with Adaptive; x3 and x4 follow the game's rate.";
+}
+
+std::string MultipliedGeneratorText(double real_fps, int multiplier, double shown_fps, bool held, double generator_ms,
+				    uint64_t timed)
+{
+	if (!Measurable(real_fps) || real_fps <= 0.0)
+		return "Gen --";
+	const std::string shown = Measurable(shown_fps) ? Whole(shown_fps) : std::string("--");
+	const std::string time = timed > 0 && Measurable(generator_ms) ? Tenths(generator_ms) + " ms" : std::string("--");
+	return "Gen " + Whole(real_fps) + Format(" x%d", multiplier) + (held ? ", held to " : " to ") + shown + " fps " + time;
+}
+
 } // namespace yavcu

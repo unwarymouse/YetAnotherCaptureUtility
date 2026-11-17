@@ -583,6 +583,22 @@ TEST(frame_stats_adaptive_figures_and_generator_time_restart_with_adaptive)
 	CHECK_EQ(stats.snapshot(1'000'000'000ull).generator_timed, 0u);
 }
 
+TEST(frame_stats_adaptive_target_and_hold_restart_with_adaptive)
+{
+	FrameStats stats;
+	StatsSnapshot s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.adaptive_target_fps, 0.0);
+	CHECK(!s.adaptive_held);
+	stats.setAdaptiveTarget(60.0, true);
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_NEAR(s.adaptive_target_fps, 60.0, 1e-9);
+	CHECK(s.adaptive_held);
+	stats.restartAdaptive();
+	s = stats.snapshot(1'000'000'000ull);
+	CHECK_EQ(s.adaptive_target_fps, 0.0);
+	CHECK(!s.adaptive_held);
+}
+
 TEST(frame_stats_generator_times_of_new_pair_frames_have_their_own_median_and_largest)
 {
 	// A frame that computed its pair's motion fields costs more than one made from fields already made: the times of those

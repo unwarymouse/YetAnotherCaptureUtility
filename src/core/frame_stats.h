@@ -67,6 +67,10 @@ struct StatsSnapshot {
 	uint64_t adaptive_hitches = 0;
 	uint64_t adaptive_repeats = 0;
 	uint64_t adaptive_new_frames = 0;
+	// x3 and x4 (plan 9): the rate frames are made for and whether it is held to the monitor's rate (MultipliedTarget), as
+	// the output thread last passed them; with Adaptive the target in use and false. 0 and false after restartAdaptive().
+	double adaptive_target_fps = 0.0;
+	bool adaptive_held = false;
 	// The program's own generator's graphics-card time per made frame: the mean of the last 64 measured (0 before the first),
 	// while OutputStage::setGeneratorTiming is on.
 	double generator_ms = 0.0;
@@ -134,6 +138,7 @@ public:
 	void restartGeneratorTime();         // the generator timing was switched: the measured times start again
 	// The timeline's figures as the output thread last saw them.
 	void setAdaptiveFigures(double real_fps, uint64_t delay_ns, bool generating, uint64_t hitches);
+	void setAdaptiveTarget(double target_fps, bool held);
 	void restartAdaptive(); // Adaptive (re)started: its figures start again (`presented` and `generated` are running counts)
 	StatsSnapshot snapshot(uint64_t now_ns) const;
 
@@ -205,6 +210,8 @@ private:
 	uint64_t adaptive_delay_ns_ = 0;
 	bool adaptive_generating_ = false;
 	uint64_t adaptive_hitches_ = 0;
+	double adaptive_target_fps_ = 0.0;
+	bool adaptive_held_ = false;
 	uint64_t adaptive_repeats_ = 0;
 	uint64_t adaptive_new_ = 0;
 	double adaptive_delay_sum_ms_ = 0.0; // since restartDisplay() or restartAdaptive()

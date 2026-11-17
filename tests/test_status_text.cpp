@@ -221,3 +221,21 @@ TEST(status_text_adaptive_generator_figure)
 	CHECK(yavcu::AdaptiveGeneratorText(30.0, 60.0, nan, 3) == "Gen 30 to 60 fps --");
 	CHECK(yavcu::AdaptiveGeneratorText(30.0, 1e30, 1e30, 3) == "Gen 30 to 9999 fps 9999.0 ms");
 }
+
+TEST(status_text_multiplier_messages)
+{
+	CHECK(yavcu::MultiplierMessage(3) == "Frame generation always x3");
+	CHECK(yavcu::MultiplierMessage(4) == "Frame generation always x4");
+	CHECK(yavcu::TargetFrameRateUnusedMessage() == "The target frame rate is used with Adaptive; x3 and x4 follow the game's rate.");
+}
+
+TEST(status_text_multiplied_generator_figure)
+{
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	CHECK(yavcu::MultipliedGeneratorText(20.0, 3, 60.0, false, 2.1, 5) == "Gen 20 x3 to 60 fps 2.1 ms");
+	CHECK(yavcu::MultipliedGeneratorText(30.0, 3, 60.0, true, 2.1, 5) == "Gen 30 x3, held to 60 fps 2.1 ms");
+	CHECK(yavcu::MultipliedGeneratorText(15.0, 4, 59.94, false, 1.25, 1) == "Gen 15 x4 to 60 fps 1.3 ms");
+	CHECK(yavcu::MultipliedGeneratorText(15.0, 3, 45.0, false, 0.8, 0) == "Gen 15 x3 to 45 fps --"); // not measured yet
+	CHECK(yavcu::MultipliedGeneratorText(0.0, 3, 60.0, false, 1.0, 3) == "Gen --");                   // no real rate yet
+	CHECK(yavcu::MultipliedGeneratorText(30.0, 4, nan, true, nan, 3) == "Gen 30 x4, held to -- fps --");
+}
