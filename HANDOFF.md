@@ -7,6 +7,41 @@ owner's choice, as fast-forwards).
 The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
 that as "merged into `master` since".
 
+Plan 10 (the sync test and the status bar's volume control) was built on the branch `plan-10-sync-test-volume` (from `master`) and
+is not merged. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan
+`docs/superpowers/plans/2026-11-17-yavcu-plan-10-sync-test-and-volume.md`. What the owner gets: Audio > Sync Test (F8): one gray
+frame is shown and a short beep is mixed in at its time, and the status bar says "Sound N ms early", "Sound N ms late" or "Sound and
+picture in step" about 2.5 seconds later (or why no test was made: "Sync test: unmute the sound first", "... no picture", "... the
+source has no sound", "... no beep heard (muted, volume 0, or another sound device)", "... the frame was not shown"); the advanced
+status bar's last figure "Sync" keeps the number; File > Settings... has the key (`[keys] sync_test`, default F8). The status bar has
+a mute button and a volume slider just before the permanent fields; the control gives its room to a 3-second message, and no message
+is shown while it has the keyboard focus. How it works: the beep's time B is the first sound packet's time after F8 plus 150 ms, the
+first video frame at or after B is made gray (48, 48, 48) and the gap has T minus B (T the gray frame's time) taken out; the
+frame's screen time is the screen time of the first present that shows it (the output stage's present statistics); the sound's
+time is found in a WASAPI loopback recording of the monitoring device with the 2 kHz detector (its rule is in the design). The
+last full build of this branch (`.\build.bat`, with the last change of Task 9, 2026-11-17): no compiler warning; `unit` passed (360
+tests, 0 failures); `engine` failed on its sound-device line only (`audio_monitor_init_wasapi` 8889000A; 49 checks passed, that one
+failed); `selftest` passed (693 checks, 150.0 s); `ui` passed (471 checks, 200.4 s, the window opened on the 60 Hz primary);
+`frc` passed; every entry passed on the first run. The self-test's four lines: `sync mark, off: ... frame - beep 16.9 ms ... display
+- pickup 27.5 ms ... gray level 48`, `sync mark, x2: ... display - pickup 43.4 ms`, `sync mark, Adaptive: ... display - pickup 88.5
+ms` and `sync mark, x3: ... display - pickup 87.8 ms` (every one with present and screen time measured, nothing missed; the
+heard time is not measured there). The engine check's lines: `loopback: rate 48000, 28800 samples, 60 packets, first packet 12.1 ms,
+last packet 602.2 ms from the start` and `sync mark: beep ... ns, frame ... ns, frame - beep 16.9 ms, beep done yes, marked messages
+1`. The limit: both times are taken before the hardware (the screen's scan-out, the mixing for the sound device), so the monitor's
+own delay and the speakers' are not in the figure. The controller's live runs are not run yet (see "Live runs of plan 10").
+Decisions made during the build: (1) the beep is mixed by a second, sound-only libobs filter (`yavcu_sync_beep`) attached only to
+sources that have sound, because libobs refuses a filter with both video and audio flags on a video-only source (the test pattern
+without sound lost its tap); a source without sound gives "Sync test: the source has no sound". (2) The output stage compares on
+the capture clock (the shown moment's capture time, at least the gray frame's) and keeps a gray frame that arrived together with a
+newer one. (3) The status bar has no size grip any more (the window resizes from its edges); the capture field shrinks first and is
+cut with "…"; the slider is 40 to 100 px; the volume control is a normal status bar widget just before "Out", so it gives way to a
+3-second message, and no message is shown while it has the keyboard focus. "The message fits the room ..." now passes on the
+800x600 primary too (a 110 px message, 128 px of room at a 480 px bar); it was the known failure of plans 5, 8 and 9. (4) The
+self-test now takes about 148 to 159 s (its sync section adds about 14 s; ctest's limit is 180 s, the notice above 150 s). (5) In the
+build of Task 8 the self-test's sync section on the test pattern measured the gray frame from pickup to the screen as Off 33.5
+ms, x2 49.4 ms, Adaptive 78.1 ms and x3 77.4 ms (this build: 27.5, 43.4, 88.5, 87.8; they move from run to run; the heard time is
+not measured there, the live check does it). Owner steps 49 (F8) and 50 (the volume control) are below.
+
 Merged `master`, 2026-11-16 (5a3cf75, full `.\build.bat`, log `.superpowers\sdd\plan-9-merged-master-build.log` in an
 ignored folder): no compiler warning; `unit`, `selftest` (132 s) and `frc` passed; `engine` failed on its sound-device line
 only; `ui` failed in all three runs (the build's and two reruns of the entry alone, logs `plan-9-merged-master-ui-rerun.log`
@@ -1654,6 +1689,18 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     value or Cancel shows no message, as with Adaptive): a message on the status bar says the target is used with Adaptive and that x3 and x4 follow the game's rate; the dialog's value is kept for Adaptive. Choose Adaptive
     again: the Gen figure goes back to its own text. Restart the viewer with Always x3 chosen: it is kept (Alt+D, G: Always x3
     is ticked). Report what the Gen figure reads and the messages' wording as the screen reader gives them.
+49. Sync test (F8), with a game and sound on (not muted, volume at a level you can hear): press F8 once in each frame generation
+    mode you use (Off, Always x2, Adaptive, x3). One gray frame flashes and a short beep plays; after about 2.5 seconds the
+    status bar says "Sound N ms early", "Sound N ms late" or "Sound and picture in step" (NVDA+End reads it; with the advanced
+    status bar on, its last figure "Sync" keeps the number). Report the message for each mode and whether the beep and the flash
+    seemed together to you. The number leaves out your monitor's own delay and your speakers' (or receiver's): a TV in a slow
+    picture mode shows the picture later than measured. File > Settings... has its key (Sync Test, F8).
+50. The volume control on the status bar (just before "Out 60 fps"): Tab from the picture reaches the mute button ("Mute, toggle
+    button") and then the slider ("Volume, slider, 100"); the arrow keys move it by 1, Page Up and Down by 5, Home and End to 0
+    and 100, and the sound follows; Escape returns to the picture. Ctrl+Up while the slider has the focus moves it with no status
+    message; Ctrl+Up from the picture shows "Volume N %" and the slider follows. Space on the mute button mutes (the icon changes,
+    Audio > Mute is ticked, no message). The status bar has no resize grip any more (the window resizes from its edges). Report
+    what NVDA reads for both controls.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -1879,6 +1926,19 @@ figure against the game's real rate on the `adaptive:` line: on the 60 Hz primar
 hold "yes" for a game above 20 fps with x3, and above 15 fps with x4; on the 42 Hz panel the shown rate is expected near 41.7
 (the panel's rate), as Adaptive's was in plan 8's run.
 
+## Live runs of plan 10 (for the controller)
+Not run yet. The controller runs them on the GC573 with the console on and sound playing; the PC beeps five times per run at half
+volume (the run is muted otherwise, and unmutes only for the five tests). From PowerShell in the repository folder:
+
+    scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -SyncTest -Report build\plan10\live-sync-off.txt
+    scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen always -Display 1 -SyncTest -Report build\plan10\live-sync-x2.txt
+    scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen adaptive -Display 1 -SyncTest -Report build\plan10\live-sync-adaptive.txt
+    scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen x3 -Display 1 -SyncTest -Report build\plan10\live-sync-x3.txt
+
+What to read: the five `sync k:` lines (the message and the times) and the `sync:` line's median; the saved picture is the game. The
+medians go into this file; they decide plan 8's follow-up (1) (Known limits, "The sound with Adaptive": the code reading expects the
+sound about 40 to 60 ms early with Adaptive and x3, and near 0 with Off and x2).
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -1908,10 +1968,9 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    are done); `main_window.cpp` and `selftest_scaling.cpp` were split in it. Next, the follow-ups below and then the next roadmap
    item. Left from the Lossless Scaling list after that: HDR, the
    preferred GPU, quality settings of the generator; LS1 and LSFG are not possible (proprietary).
-   The follow-ups plan 8 leaves, in the order they matter: (1) the audio with Adaptive: measure what is heard against the
-   picture (owner step 44's Sync Offset sweep, or a loopback measurement) and fix the delay rule (Known limits, "The sound
-   with Adaptive"); (2) keep the compiled shaders across Adaptive off and on and across a rebuild (about 7 s each time now),
-   and let a release abandon a running compile instead of waiting for it; (3) the status bar's "fits the room" line on an 800
+   The follow-ups plan 8 leaves, in the order they matter: (1) the audio with Adaptive: measure with plan 10's sync test (live runs of plan 10), then fix the delay rule if the medians say so
+   (Known limits, "The sound with Adaptive"); (2) keep the compiled shaders across Adaptive off and on and across a rebuild (about 7 s each time now),
+   and let a release abandon a running compile instead of waiting for it; (3) (done in plan 10: the line passes on the 800x600 primary) the status bar's "fits the room" line on an 800
    logical pixel screen (the `ui` line "the message fits the room the five permanent fields leave": a limit of plan 5's status
    bar, not plan 8's); (4) a frame-tap line for the `ui` check that does not fail on late copies (the known "the frame tap
    skipped no frame during the check" line); (5) a fake-presenter harness for the rebuild race of the compile-ahead and the

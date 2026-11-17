@@ -134,6 +134,10 @@ QList<QLabel *> StatusFields(MainWindow &window);
 // slider's names and keys, the slider and Volume Up, the focus rule (no message while the control has the focus), Escape, and
 // the button and Audio > Mute agreeing both ways. Puts the volume, the mute state and the focus back.
 void CheckVolumeControl(MainWindow &window);
+
+// Live check with --sync-test (plan 10): at half volume and unmuted, five sync tests 3 s apart; each test's message and times and
+// the median gap are printed on "sync" lines, not judged. Restores the volume and the mute afterwards.
+void RunSyncMarks(MainWindow &window);
 // Status bar messages, test-pattern mode: a 3 second message (Volume Down while muted) is shown in
 // full in the room the capture field leaves, the six fields are still returned by statusTexts() while it shows, and the
 // capture field comes back after it. Saves the window's grab with the message as

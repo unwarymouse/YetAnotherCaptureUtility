@@ -72,7 +72,11 @@ public:
 	// Checks: the thirteen advanced figures' texts whether the bar is shown or not; starts a sync test and waits for it (at most
 	// 5 s), false when it was refused; the last test's times as the log has them.
 	QStringList advancedStatusTextsAlwaysForCheck() const;
+	// Starts a sync test and waits up to 5 s for its result: true with *out when it ran; false when it was refused (the message
+	// says why) or did not end within 5 s (then it is aborted).
 	bool runSyncTestForCheck(yavcu::SyncOutcome *out);
+	void setVolumeForCheck(int percent);
+	void setMutedForCheck(bool muted) { applyMute(muted, false); }
 	QString syncDetailForCheck() const { return sync_detail_; }
 	bool pictureHasFocusForCheck() const;
 	// Restarts the current capture as a plain restart: nothing is shown as a device change, and

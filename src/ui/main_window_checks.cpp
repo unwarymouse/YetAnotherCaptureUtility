@@ -5,7 +5,9 @@
 #include <cmath>
 #include <QStackedWidget>
 #include <vector>
+#include "engine/engine.h"
 #include "output/output_stage.h"
+#include "ui/volume_control.h"
 
 using namespace yavcu;
 
@@ -17,6 +19,16 @@ StatsSnapshot MainWindow::stats() const
 uint64_t MainWindow::firstPresentNs() const
 {
 	return stage_ok_ ? stage_->firstPresentNs() : 0;
+}
+
+// The same as the slider: the setting, the engine and the slider.
+void MainWindow::setVolumeForCheck(int percent)
+{
+	settings_.volume_percent = percent;
+	engine_.setVolume(percent);
+	if (volume_control_)
+		volume_control_->setVolume(percent);
+	scheduleSave();
 }
 
 void MainWindow::setDisplayTimingForCheck(bool on)

@@ -296,6 +296,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		window.setRepeatFiguresForCheck(false);
 	// The pacing trace of the period (a later section may turn display timing on again, which clears it).
 	const std::vector<PaceRecord> pace_trace = options.live ? window.paceTrace() : std::vector<PaceRecord>();
+	// Plan 10: the sync test after the measuring period, so its gray frames and beeps touch no judged figure.
+	if (options.live && options.sync_test)
+		uicheck::RunSyncMarks(window);
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.

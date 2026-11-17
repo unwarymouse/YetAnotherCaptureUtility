@@ -45,7 +45,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps]\n"
+			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
@@ -135,6 +135,12 @@ static bool DataFolder(QString *folder, QString *error)
 
 int main(int argc, char **argv)
 {
+	// --sync-test (plan 10): only as the last argument of --live-check; taken off before the positional arguments are read.
+	bool sync_test = false;
+	if (argc >= 5 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 1]) == "--sync-test") {
+		sync_test = true;
+		--argc;
+	}
 	// Only no arguments at all starts the viewer; any other command line must be a complete check
 	// mode, or the program ends before it opens anything.
 	const std::string mode = argc >= 2 ? argv[1] : "";
@@ -278,6 +284,7 @@ int main(int argc, char **argv)
 	options.display = display;
 	options.scaling = scaling;
 	options.target_fps = target_fps;
+	options.sync_test = sync_test;
 	const int result = RunUiCheck(engine, options);
 	engine.stop();
 	if (live_check) {

@@ -161,6 +161,7 @@ void MainWindow::abortSyncTest()
 // Checks: starts a test and waits for it, at most 5 s; false when it was refused.
 bool MainWindow::runSyncTestForCheck(SyncOutcome *out)
 {
+	clearMessagesForCheck();
 	startSyncTest();
 	if (!sync_running_)
 		return false;
@@ -168,8 +169,10 @@ bool MainWindow::runSyncTestForCheck(SyncOutcome *out)
 	waited.start();
 	while (sync_running_ && waited.elapsed() < 5000)
 		QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-	if (sync_running_)
+	if (sync_running_) {
 		abortSyncTest();
+		return false; // no result within 5 s
+	}
 	if (out)
 		*out = sync_last_;
 	return true;

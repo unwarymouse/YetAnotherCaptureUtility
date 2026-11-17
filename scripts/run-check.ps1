@@ -11,6 +11,8 @@
 #       lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k, xbr); needs -Display (the program takes them in order).
 #       -Target: Adaptive's target frame rate, 0 (the monitor's refresh rate) or 30 to 240; needs -FrameGen adaptive and
 #       -Display; without -Filter, bilinear is passed in its place (the program takes the arguments in order).
+#   ... -Mode live ... -Display 0|1|2 [-Filter <filter>] [-Target <fps>] [-SyncTest]
+#       -SyncTest: five sync tests after the measuring period: the PC beeps five times at half volume; printed, not judged.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -36,6 +38,7 @@ param(
     [int]$Display = 0,
     [string]$Filter = '',
     [int]$Target = 0,
+    [switch]$SyncTest,
     [string]$Report = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -90,6 +93,11 @@ if ($targetGiven -and ($Mode -ne 'live' -or -not $displayGiven -or $FrameGen.ToL
 }
 if ($targetGiven -and $Target -ne 0 -and ($Target -lt 30 -or $Target -gt 240)) {
     Write-Host "-Target must be 0 (the monitor's refresh rate) or a whole number from 30 to 240. The check was not started."
+    exit 4
+}
+
+if ($SyncTest -and $Mode -ne 'live') {
+    Write-Host "-SyncTest applies to the live mode only. The check was not started."
     exit 4
 }
 
@@ -153,6 +161,7 @@ switch ($Mode) {
         if ($filterGiven) { $arguments += $Filter.ToLower() } elseif ($targetGiven) { $arguments += 'bilinear' }
         if ($targetGiven) { $arguments += [string]$Target }
         $duration = $Seconds + 90
+        if ($SyncTest) { $arguments += '--sync-test'; $duration += 25 }
     }
     'first-run' {
         $arguments = @('--first-run-check', $Report)
