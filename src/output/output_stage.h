@@ -190,6 +190,22 @@ public:
 	// allocated and written then, at the cost of one lock per present and per 2 ms poll. (Adaptive's presents
 	// are not traced: they are not source frames.)
 	std::vector<PaceRecord> paceTrace() const;
+	// The sync test (plan 10), from any thread. watchSyncMark starts afresh: the output thread watches for the next frame
+	// published with FrameMessage::sync_mark, then for the first present whose picture is that frame or a moment after it
+	// (its pickup time at least the marked frame's, in every mode), then for that present's screen time. While watching, the
+	// screen times are asked for every 2 ms even when display timing is off (the display figures are not touched then). Only
+	// the exact present count counts: when a later present's time comes first, `missed` is set. With frame generation off,
+	// gray_level is the green value at the centre of the marked picture as acquired (the checks' proof of the gray).
+	struct SyncSeen {
+		uint64_t pickup_ns = 0;     // the marked frame's pickup; 0: not acquired yet
+		uint32_t present_count = 0; // the first present showing it; 0: none yet
+		uint64_t display_ns = 0;    // that present's screen time; 0: not yet
+		bool missed = false;
+		int gray_level = -1;
+	};
+	void watchSyncMark();
+	void stopSyncWatch();
+	SyncSeen syncSeen() const;
 	const char *apiName() const { return presenter_->apiName(); }
 	IPresenter &presenter() { return *presenter_; } // direct calls only after stop()
 
@@ -204,8 +220,8 @@ private:
 	static constexpr uint8_t kCaptureProcessed = 1;
 	static constexpr uint8_t kCaptureRaw = 2;
 	// Output thread: asks for the newest shown present. A real present that was recorded gives the display
-	// rule of the catch-up its leg (present end to screen); `statistics` (display timing on) also passes the
-	// present to the statistics and the trace.
+	// rule of the catch-up its leg (present end to screen) and the sync test its screen time; `statistics` (display
+	// timing on) also passes the present to the statistics and the trace.
 	void pollDisplayed(bool statistics);
 	// Output thread, at most once a second: the panel's refresh period (the display rule, Adaptive's target) and the desktop's
 	// composition period (Adaptive's refresh grid).
@@ -238,7 +254,9 @@ private:
 	static constexpr std::size_t kAwaitingPictures = 16;
 	void takeRepeatResults(); // every result that has come back, without waiting: the statistics and Adaptive's timeline
 	void adaptivePicture(const AwaitingPicture &picture, const BlockDiffFigures &figures, bool compared);
-	bool adaptivePresent(uint64_t woke_ns, bool display_timing); // false when the present failed
+	// poll: ask for the screen times after the present (display timing on, or the sync test watching); display_timing: pass
+	// them to the statistics. False when the present failed.
+	bool adaptivePresent(uint64_t woke_ns, bool display_timing, bool poll);
 	void takeScalingResults(const PresentParams &params, bool ok); // a present's scaling failures, filter and time
 	void takeRowProbes();
 
@@ -273,6 +291,18 @@ private:
 	std::string repeat_error_;      // under error_mutex_
 	std::atomic<uint64_t> pending_size_{0}; // (width << 32) | height; 0 = none
 	std::atomic<bool> display_timing_{false};
+	// The sync test (plan 10). sync_request_ counts watchSyncMark calls; the output thread starts afresh when it differs from
+	// sync_applied_. sync_watch_ is true while watching. The result is under sync_mutex_; the output thread's working copy
+	// is sync_work_.
+	std::atomic<uint32_t> sync_request_{0};
+	uint32_t sync_applied_ = 0;
+	std::atomic<bool> sync_watch_{false};
+	mutable std::mutex sync_mutex_;
+	SyncSeen sync_seen_;  // under sync_mutex_
+	SyncSeen sync_work_;  // output thread
+	bool sync_done_ = false; // output thread: the screen time or the miss is known
+	void publishSync();   // output thread: sync_work_ to sync_seen_
+	void noteSyncPresent(uint64_t shown_pickup_ns); // output thread, after a successful present
 	// Adaptive (plan 8), output thread.
 	bool adaptive_wanted_ = false;  // asked for: the presenter builds its generator
 	bool adaptive_running_ = false; // the generator is ready: the output presents once per refresh

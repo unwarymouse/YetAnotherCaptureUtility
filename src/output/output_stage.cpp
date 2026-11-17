@@ -253,6 +253,48 @@ void OutputStage::setDisplayTiming(bool on)
 	SetEvent(static_cast<HANDLE>(wake_));
 }
 
+void OutputStage::watchSyncMark()
+{
+	{
+		// Under the lock with the count, so that the result of an earlier watch is not published over the cleared one
+		// (publishSync).
+		std::lock_guard<std::mutex> lock(sync_mutex_);
+		sync_seen_ = SyncSeen{};
+		sync_request_.fetch_add(1);
+	}
+	sync_watch_ = true;
+	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+void OutputStage::stopSyncWatch()
+{
+	sync_watch_ = false;
+}
+
+OutputStage::SyncSeen OutputStage::syncSeen() const
+{
+	std::lock_guard<std::mutex> lock(sync_mutex_);
+	return sync_seen_;
+}
+
+void OutputStage::publishSync()
+{
+	std::lock_guard<std::mutex> lock(sync_mutex_);
+	if (sync_applied_ == sync_request_.load()) // a newer watch the thread has not started yet is not this one's
+		sync_seen_ = sync_work_;
+}
+
+void OutputStage::noteSyncPresent(uint64_t shown_pickup_ns)
+{
+	if (!sync_work_.pickup_ns || sync_work_.present_count || shown_pickup_ns < sync_work_.pickup_ns)
+		return;
+	const uint32_t count = presenter_->lastPresentCount();
+	if (!count)
+		return; // not known: a later present will be the one
+	sync_work_.present_count = count;
+	publishSync();
+}
+
 void OutputStage::pollDisplayed(bool statistics)
 {
 	DisplayedPresent shown;
@@ -273,6 +315,19 @@ void OutputStage::pollDisplayed(bool statistics)
 	if (present_end_ns && shown.display_ns > present_end_ns && gridPeriodNs()) {
 		catch_up_.onDisplayLeg(shown.display_ns - present_end_ns, present_end_ns, gridPeriodNs(), from_pair);
 		publishCatchUp();
+	}
+	// The sync test: the screen time of the present that first showed the gray frame. The presenter reports only the newest
+	// shown present, so when a later one comes first, that present's own time is lost (a miss, not a guess).
+	if (sync_work_.present_count && !sync_done_) {
+		if (shown.present_count == sync_work_.present_count) {
+			sync_work_.display_ns = shown.display_ns;
+			sync_done_ = true;
+			publishSync();
+		} else if (shown.present_count > sync_work_.present_count) {
+			sync_work_.missed = true;
+			sync_done_ = true;
+			publishSync();
+		}
 	}
 	if (!statistics)
 		return;
@@ -615,6 +670,15 @@ void OutputStage::run()
 		// on the object (pace_signal_taken_). While a repeat comparison's result is pending, the thread looks for it every
 		// millisecond.
 		const bool display_timing = display_timing_;
+		// The sync test (watchSyncMark): a new request starts afresh; while it watches and its screen time is not known, the
+		// screen times are asked for as with display timing (statistics only with display timing itself).
+		const uint32_t sync_request = sync_request_.load();
+		if (sync_request != sync_applied_) {
+			sync_applied_ = sync_request;
+			sync_work_ = SyncSeen{};
+			sync_done_ = false;
+		}
+		const bool sync_polling = sync_watch_.load() && !sync_done_;
 		const bool adaptive = adaptive_running_;
 		HANDLE pace = adaptive ? static_cast<HANDLE>(presenter_->paceHandle()) : nullptr;
 		const bool wait_pace = pace && !pace_signal_taken_;
@@ -624,7 +688,7 @@ void OutputStage::run()
 			handles[handle_count++] = pace;
 		handles[handle_count++] = static_cast<HANDLE>(source_.frameEvent());
 		handles[handle_count++] = static_cast<HANDLE>(wake_);
-		DWORD timeout = adaptive ? (wait_pace ? 100 : (pace ? 0 : 2)) : (display_timing ? 2 : 100);
+		DWORD timeout = adaptive ? (wait_pace ? 100 : (pace ? 0 : 2)) : (display_timing || sync_polling ? 2 : 100);
 		if (presenter_->repeatPending())
 			timeout = std::min<DWORD>(timeout, 1);
 		const DWORD waited = WaitForMultipleObjects(handle_count, handles, FALSE, timeout);
@@ -641,8 +705,8 @@ void OutputStage::run()
 		if (wait_pace && waited == WAIT_OBJECT_0)
 			pace_signal_taken_ = true;
 		const bool refresh_due = adaptive && (!pace || pace_signal_taken_);
-		if (display_timing)
-			pollDisplayed(true);
+		if (display_timing || sync_polling)
+			pollDisplayed(display_timing);
 
 		bool draw = redraw_.exchange(false);
 		const uint64_t size = pending_size_.exchange(0);
@@ -703,7 +767,7 @@ void OutputStage::run()
 		if (adaptive_running_ && refresh_due && !needs_rebuild) {
 			takeRepeatResults();
 			pace_signal_taken_ = false;
-			if (!adaptivePresent(woke_ns, display_timing))
+			if (!adaptivePresent(woke_ns, display_timing, display_timing || sync_polling))
 				needs_rebuild = true;
 		}
 
@@ -751,6 +815,17 @@ void OutputStage::run()
 		updateGenerationState();
 		if (new_frame)
 			afterAcquire(newest, acquired_ns - popped_ns);
+		// The sync test: the gray frame is taken. With frame generation off its picture as acquired is read back (the checks'
+		// proof of the gray); readPixel reads the presenter's own texture, once per test.
+		if (new_frame && newest.sync_mark && sync_watch_.load() && !sync_work_.pickup_ns) {
+			sync_work_.pickup_ns = newest.pickup_ns;
+			if (applied_kind_ == GenerationKind::Off) {
+				uint8_t px[4] = {0, 0, 0, 0};
+				if (presenter_->readPixel(newest.width / 2, newest.height / 2, px))
+					sync_work_.gray_level = px[1];
+			}
+			publishSync();
+		}
 		takeRepeatResults(); // also those of earlier pictures that have come back since
 		takeRowProbes();
 
@@ -779,8 +854,8 @@ void OutputStage::run()
 		// The time from a real present's end to the screen is watched for the display rule of the catch-up while
 		// the frame has an in-between frame (with generation, the polls below and the recording of the real
 		// present with its end time), whether or not display timing is on. Everything that feeds the
-		// statistics and the trace stays tied to display timing.
-		const bool poll_display = display_timing || shown == 2;
+		// statistics and the trace stays tied to display timing. The sync test, while it watches, polls as well.
+		const bool poll_display = display_timing || shown == 2 || sync_polling;
 		// The pacing trace: one record per new source frame, pushed now and completed present by present.
 		const bool trace = new_frame && display_timing;
 		if (trace) {
@@ -866,6 +941,8 @@ void OutputStage::run()
 					presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
 				}
 			}
+			if (ok && new_frame && !generated && sync_watch_.load())
+				noteSyncPresent(newest.pickup_ns);
 			if (trace && index < 2) {
 				PacePresent traced;
 				traced.wait_start_ns = present_start_ns;
@@ -1105,7 +1182,7 @@ void OutputStage::adaptivePicture(const AwaitingPicture &picture, const BlockDif
 	}
 }
 
-bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
+bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing, bool poll)
 {
 	// The target follows the panel's scan-out rate (the monitor's rate the owner sees); the refresh grid follows the rate the
 	// presents are paced at, the desktop's composition (the panel's rate when that is not known). The two differ when the
@@ -1186,8 +1263,10 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing)
 			presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
 		}
 	}
-	if (display_timing)
-		pollDisplayed(true);
+	if (ok && sync_watch_.load())
+		noteSyncPresent(pickup_ns);
+	if (poll)
+		pollDisplayed(display_timing);
 	if (capture_taken)
 		finishCapture(ok, capture_taken);
 	double gpu_ms = 0.0;

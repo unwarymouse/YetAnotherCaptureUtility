@@ -14,6 +14,7 @@
 #include "app/selftest_framegen.h"
 #include "app/selftest_adaptive.h"
 #include "app/selftest_scaling.h"
+#include "app/selftest_sync.h"
 #include "core/clock.h"
 #include "core/crop.h"
 #include "core/geometry.h"
@@ -887,6 +888,9 @@ int RunSelfTest(const std::string &report_path)
 		stage.setFrameGeneration(false);
 		PumpFor(300);
 	}
+
+	// The sync test's mark on the output stage (selftest_sync.cpp): the gray frame, its present and its screen time.
+	CheckSyncMark(stage, engine);
 
 	// Adaptive frame generation on the output stage (selftest_adaptive.cpp): the pattern at 60 fps with repeated pictures.
 	CheckAdaptiveOnStage(stage, engine, monitor_hz);
