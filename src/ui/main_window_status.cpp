@@ -143,6 +143,8 @@ void MainWindow::buildAdvancedStatusBar()
 	}
 	adv_filter_ = make(QString::fromStdString(FilterText(ScalingFilter::Bilinear, 0.0, 0)), widest_filter,
 			   tr("Scaling filter in use and its graphics-card time per present"));
+	adv_sync_ = make(QStringLiteral("Sync --"), QStringLiteral("Sync -1000 ms"),
+			 tr("Sound minus picture at the last sync test (F8); negative: the sound is early"));
 	static_cast<QVBoxLayout *>(centralWidget()->layout())->addWidget(advanced_bar_);
 	advanced_bar_->setVisible(settings_.advanced_status_bar);
 	advanced_timer_.setInterval(2000);
@@ -217,15 +219,22 @@ void MainWindow::updateAdvancedStatus(const StatsSnapshot &s, quint64 late)
 		CropText(settings_.crop_top, settings_.crop_bottom, settings_.crop_left, settings_.crop_right)));
 	adv_late_->setText(QString::fromStdString(LateText(std::max<quint64>(late, late_at_start_) - late_at_start_)));
 	adv_filter_->setText(QString::fromStdString(FilterText(s.scaling_filter, s.scaling_ms, s.scaling_timed)));
+	adv_sync_->setText(QString::fromStdString(SyncFigureText(has_sync_last_ ? &sync_last_ : nullptr)));
 }
 
 QStringList MainWindow::advancedStatusTexts() const
 {
 	if (!settings_.advanced_status_bar)
 		return {};
-	return {adv_to_screen_->text(), adv_jitter_->text(), adv_rate_->text(),  adv_monitor_->text(),
-		adv_scale_->text(),     adv_gen_->text(),    adv_audio_->text(), adv_vsync_->text(),
-		adv_crop_->text(),      adv_late_->text(),   adv_unseen_->text(), adv_filter_->text()};
+	return advancedStatusTextsAlwaysForCheck();
+}
+
+// The Sync figure is the last one, so the figures that checks read by position keep their places.
+QStringList MainWindow::advancedStatusTextsAlwaysForCheck() const
+{
+	return {adv_to_screen_->text(), adv_jitter_->text(), adv_rate_->text(),   adv_monitor_->text(), adv_scale_->text(),
+		adv_gen_->text(),       adv_audio_->text(),  adv_vsync_->text(),  adv_crop_->text(),    adv_late_->text(),
+		adv_unseen_->text(),    adv_filter_->text(), adv_sync_->text()};
 }
 
 QString MainWindow::statusBarReadout() const

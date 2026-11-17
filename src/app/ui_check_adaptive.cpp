@@ -61,11 +61,12 @@ int NoticesWith(const MainWindow &window, int from, const QString &text)
 }
 
 // The advanced status bar's seventh text, the Audio figure, as a number of ms; INT_MIN when it is not that text.
+// (Plan 10: the bar has thirteen texts, the Sync figure being the last.)
 int AudioFigureMs(const MainWindow &window)
 {
 	const QStringList t = window.advancedStatusTexts();
 	const QRegularExpressionMatch m =
-		QRegularExpression(QStringLiteral("^Audio ([+-]?\\d+) ms$")).match(t.size() == 12 ? t[6] : QString());
+		QRegularExpression(QStringLiteral("^Audio ([+-]?\\d+) ms$")).match(t.size() == 13 ? t[6] : QString());
 	return m.hasMatch() ? m.captured(1).toInt() : INT_MIN;
 }
 
@@ -73,7 +74,7 @@ int AudioFigureMs(const MainWindow &window)
 QString GenFigure(const MainWindow &window)
 {
 	const QStringList t = window.advancedStatusTexts();
-	return t.size() == 12 ? t[5] : QString();
+	return t.size() == 13 ? t[5] : QString();
 }
 
 void CheckAdaptive(MainWindow &window)

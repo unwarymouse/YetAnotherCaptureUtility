@@ -49,11 +49,11 @@ bool Matches(const QString &text, const QString &pattern)
 	return QRegularExpression(QStringLiteral("^(?:%1)$").arg(pattern)).match(text).hasMatch();
 }
 
-// The advanced status bar's twelfth text; empty while the bar is off.
+// The advanced status bar's twelfth text; empty while the bar is off. (Plan 10: the bar has thirteen texts, the Sync figure last.)
 QString FilterFigure(const MainWindow &window)
 {
 	const QStringList t = window.advancedStatusTexts();
-	return t.size() == 12 ? t[11] : QString();
+	return t.size() == 13 ? t[11] : QString();
 }
 
 // Chooses a filter as its menu entry does and waits for the output's next presents.
@@ -177,8 +177,11 @@ void CheckScaling(MainWindow &window)
 	Check(Matches(FilterFigure(window), QStringLiteral("Filter Nearest \\d+\\.\\d ms")),
 	      "with Nearest the Filter figure reads \"Filter Nearest <time> ms\"");
 	const QString readout = window.statusBarReadout();
-	Check(!FilterFigure(window).isEmpty() && readout.endsWith(FilterFigure(window)),
-	      "the Filter figure is not empty and is the last part of the status bar's accessible name");
+	// Plan 10: the Sync figure is the bar's last text, so the Filter figure is followed by it and by nothing else.
+	const QString sync_figure = window.advancedStatusTexts().value(12);
+	Check(!FilterFigure(window).isEmpty() && !sync_figure.isEmpty() &&
+		      readout.endsWith(FilterFigure(window) + QStringLiteral(", ") + sync_figure),
+	      "the Filter figure is not empty and is the last part of the status bar's accessible name but the Sync figure");
 
 	// A filter that cannot be built (made to fail by the check, through the normal path): Bilinear is drawn, a
 	// message box names the filter once per run, the setting is kept.

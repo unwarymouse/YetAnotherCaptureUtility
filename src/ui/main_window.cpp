@@ -116,7 +116,7 @@ namespace {
 
 // The accessible interface of this window's status bar. It is the status bar's usual one (role StatusBar,
 // the six fields as children) except for the name: that is the window's status bar readout, the current
-// message and then, while the advanced bar is on, its twelve figures. A screen reader's "read status bar"
+// message and then, while the advanced bar is on, its thirteen figures. A screen reader's "read status bar"
 // command finds the status bar object and reads its name and its children, so this is how the figures
 // reach it. The name is worked out when asked; no event announces a change of it.
 class StatusBarAccessible : public QAccessibleWidget {
@@ -293,6 +293,7 @@ MainWindow::~MainWindow()
 {
 	poll_timer_.stop();
 	advanced_timer_.stop();
+	abortSyncTest();
 	if (stage_)
 		stage_->stop();
 }
@@ -933,6 +934,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	poll_timer_.stop();
 	save_timer_.stop();
 	advanced_timer_.stop();
+	abortSyncTest(); // a running sync test stops before the stage does
 	stage_->setDisplayTiming(false);
 	stage_->setScalingTiming(false);
 	stage_->setGeneratorTiming(false);

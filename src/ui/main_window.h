@@ -16,6 +16,9 @@
 #include "core/scaling.h"
 #include "core/screenshot.h"
 #include "core/settings.h"
+#include "core/sync_test.h"
+#include "core/sync_tone.h"
+#include "engine/loopback_capture.h"
 #include "ui/settings_dialog.h"
 
 class QAction;
@@ -66,6 +69,11 @@ public:
 	// has the focus.
 	VolumeControl *volumeControlForCheck() const { return volume_control_; }
 	void focusPictureForCheck();
+	// Checks: the thirteen advanced figures' texts whether the bar is shown or not; starts a sync test and waits for it (at most
+	// 5 s), false when it was refused; the last test's times as the log has them.
+	QStringList advancedStatusTextsAlwaysForCheck() const;
+	bool runSyncTestForCheck(yavcu::SyncOutcome *out);
+	QString syncDetailForCheck() const { return sync_detail_; }
 	bool pictureHasFocusForCheck() const;
 	// Restarts the current capture as a plain restart: nothing is shown as a device change, and
 	// the result is "Picture shown" or the "No picture" message, as after the first start.
@@ -281,6 +289,11 @@ private:
 	void changeVolume(int delta);
 	// Mute on or off: the setting, the engine, the menu's tick and the volume control's button; with_message shows it.
 	void applyMute(bool muted, bool with_message);
+	// Audio > Sync Test (plan 10): starts a test (a gray frame and a beep, the recording of the sound device); the timer ends it
+	// after 2.5 s and finishSyncTest shows the message. abortSyncTest ends a test that runs without a message (the window closes).
+	void startSyncTest();
+	void finishSyncTest();
+	void abortSyncTest();
 	void applySoundDevice();
 	bool volumeControlHasFocus() const;
 	void feedback(const QString &text); // the one way to tell the user something: the status bar for 3 seconds
@@ -316,6 +329,13 @@ private:
 	QAction *dark_action_ = nullptr;
 	QAction *sharpness_action_ = nullptr;
 	QAction *mute_action_ = nullptr;
+	QAction *sync_action_ = nullptr;
+	QTimer sync_timer_;
+	bool sync_running_ = false;
+	std::unique_ptr<yavcu::LoopbackRecorder> sync_recorder_;
+	yavcu::SyncOutcome sync_last_;
+	bool has_sync_last_ = false;
+	QString sync_detail_;
 	VolumeControl *volume_control_ = nullptr;
 	QAction *screenshot_actions_[3] = {}; // raw, processed, both
 	QString screenshot_folder_;           // checks only: where a check's window saves; empty = beside the program
@@ -351,6 +371,7 @@ private:
 	QLabel *adv_late_ = nullptr;
 	QLabel *adv_unseen_ = nullptr;
 	QLabel *adv_filter_ = nullptr;
+	QLabel *adv_sync_ = nullptr;
 	QTimer advanced_timer_; // the 2 second cycle of the display figures
 	quint64 late_at_start_ = 0; // late copies when the capture started
 

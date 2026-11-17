@@ -106,6 +106,24 @@ void CheckVolumeControl(MainWindow &window)
 	RunFor(100);
 	Check(window.settings().muted == was_muted && button->isChecked() == was_muted,
 	      "Audio > Mute switches mute back and the button follows");
+	// Audio > Sync Test (plan 10): the entry, its key, the refusals the test pattern allows to check.
+	QAction *sync = window.findChild<QAction *>(QStringLiteral("syncTest"));
+	Check(sync && sync->text() == QStringLiteral("Sync &Test") && sync->shortcut() == QKeySequence(Qt::Key_F8),
+	      "Audio > Sync Test exists with the access key T and the key F8");
+	if (sync) {
+		const bool muted_now = window.settings().muted;
+		if (!muted_now)
+			mute_action->trigger();
+		window.clearMessagesForCheck();
+		sync->trigger();
+		RunFor(100);
+		Check(window.messagesForCheck().value(0) == QStringLiteral("Sync test: unmute the sound first"),
+		      "Sync Test while muted shows \"Sync test: unmute the sound first\" and does not run");
+		if (!muted_now)
+			mute_action->trigger();
+	}
+	Check(window.advancedStatusTextsAlwaysForCheck().value(12) == QStringLiteral("Sync --"),
+	      "the advanced status bar's last figure reads \"Sync --\" before the first sync test");
 	// Put back what the check found (the checks stay silent).
 	slider->setValue(volume_before);
 	if (window.settings().muted != muted_before)

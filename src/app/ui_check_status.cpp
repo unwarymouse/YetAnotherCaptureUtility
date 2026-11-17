@@ -50,7 +50,7 @@ bool Matches(const QString &text, const QString &pattern)
 	return QRegularExpression(QStringLiteral("^(?:%1)$").arg(pattern)).match(text).hasMatch();
 }
 
-// The twelve labels of the bar, in their order.
+// The thirteen labels of the bar, in their order (plan 10: the Sync figure).
 QList<QLabel *> BarLabels(const QFrame &bar)
 {
 	return bar.findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
@@ -166,8 +166,8 @@ void CheckAdvancedStatusBar(MainWindow &window)
 	      "the entry is a tick entry and starts unticked, as the setting's default says");
 
 	// The bar cannot be moved or hidden by any route other than the entry.
-	Check(bar->contextMenuPolicy() == Qt::PreventContextMenu && BarLabels(*bar).size() == 12,
-	      "the bar has no context menu of its own and holds twelve labels");
+	Check(bar->contextMenuPolicy() == Qt::PreventContextMenu && BarLabels(*bar).size() == 13, // plan 10: the Sync figure
+	      "the bar has no context menu of its own and holds thirteen labels");
 	const QRect geometry_before = window.geometry();
 	const bool fullscreen_before = window.isFullScreen();
 
@@ -224,12 +224,12 @@ void CheckAdvancedStatusBar(MainWindow &window)
 	RunFor(100);
 	const QList<QRect> places_at_start = LabelGeometries(*bar);
 	Line(QStringLiteral("advanced texts at once: %1").arg(at_once.join(QStringLiteral(" | "))));
-	Check(at_once.size() == 12 && at_once[0] == QStringLiteral("To screen --") && at_once[1] == QStringLiteral("Jitter --") &&
+	Check(at_once.size() == 13 && at_once[0] == QStringLiteral("To screen --") && at_once[1] == QStringLiteral("Jitter --") &&
 		      at_once[10] == QStringLiteral("Unseen --") && Matches(at_once[3], QStringLiteral("Monitor \\d+ Hz")) &&
 		      at_once[7] == QStringLiteral("VSync on") && at_once[8] == QStringLiteral("Crop off") &&
-		      at_once[11].startsWith(QStringLiteral("Filter ")),
+		      at_once[11].startsWith(QStringLiteral("Filter ")) && at_once[12] == QStringLiteral("Sync --"),
 	      "turning it on fills the cheap figures at once and shows \"--\" for the display figures, including Unseen; "
-	      "the twelfth (Filter) is filled");
+	      "the twelfth (Filter) is filled and the thirteenth (Sync) reads \"Sync --\"");
 	Line(QStringLiteral("Advanced Status Bar on: message \"%1\", setting %2, bar visible %3")
 		     .arg(window.messagesForCheck().join(QStringLiteral(" | ")), check::YesNo(window.settings().advanced_status_bar),
 			  check::YesNo(window.advancedStatusBarVisibleForCheck())));
@@ -241,8 +241,8 @@ void CheckAdvancedStatusBar(MainWindow &window)
 	RunFor(3000);
 	const QStringList t = window.advancedStatusTexts();
 	Line(QStringLiteral("advanced texts after 3 seconds: %1").arg(t.join(QStringLiteral(" | "))));
-	Check(t.size() == 12, "the bar has twelve texts");
-	if (t.size() == 12) {
+	Check(t.size() == 13, "the bar has thirteen texts"); // plan 10: the Sync figure
+	if (t.size() == 13) {
 		bool none_empty = true;
 		for (const QString &s : t)
 			none_empty = none_empty && !s.trimmed().isEmpty();
@@ -283,19 +283,20 @@ void CheckAdvancedStatusBar(MainWindow &window)
 		Check(Matches(t[10], QStringLiteral("Unseen \\d+")), "the eleventh text is \"Unseen <number>\" (a number, not \"--\", after 3 seconds)");
 		Check(Matches(t[11], QStringLiteral("Filter Bilinear \\d+\\.\\d ms")),
 		      "the twelfth text is \"Filter Bilinear <time> ms\" (the filter in use, measured, after 3 seconds)");
+		Check(t[12] == QStringLiteral("Sync --"), "the thirteenth text is \"Sync --\" (no sync test has run)");
 	}
 	// The figures are part of the status bar's accessible name, after the message, in their order.
-	if (t.size() == 12) {
+	if (t.size() == 13) {
 		const QString name_plain = AccessibleName(status_iface);
 		status_bar->showMessage(probe_message, 0);
 		const QString name_message = AccessibleName(status_iface);
 		status_bar->clearMessage();
 		Line(QStringLiteral("status bar accessible name with the bar on: \"%1\"").arg(name_message));
 		Check(ContainsInOrder(name_plain, t) && name_plain == t.join(QStringLiteral(", ")),
-		      "with the bar on the status bar's accessible name holds all twelve texts in their order, separated by \", \"");
+		      "with the bar on the status bar's accessible name holds all thirteen texts in their order, separated by \", \"");
 		Check(name_message.startsWith(probe_message + QStringLiteral(", ")) &&
 			      ContainsInOrder(name_message.mid(probe_message.size()), t),
-		      "with a message showing the name is the message, then the twelve texts in their order");
+		      "with a message showing the name is the message, then the thirteen texts in their order");
 		QStringList child_names_on;
 		for (int i = 0; status_iface && i < status_iface->childCount(); ++i)
 			child_names_on << AccessibleName(status_iface->child(i));
@@ -314,32 +315,32 @@ void CheckAdvancedStatusBar(MainWindow &window)
 		const QList<QRect> places_now = LabelGeometries(*bar);
 		Line(QStringLiteral("label places at the start and after 3 seconds are the same: %1")
 			     .arg(check::YesNo(places_now == places_at_start)));
-		Check(places_now.size() == 12 && places_now == places_at_start,
+		Check(places_now.size() == 13 && places_now == places_at_start,
 		      "the figures coming in neither move nor resize any label of the bar");
 	}
 
-	// All twelve figures are visible and inside the bar, in the window as it is and in a narrow one, where the
+	// All thirteen figures are visible and inside the bar, in the window as it is and in a narrow one, where the
 	// bar wraps onto more rows.
 	int inside = 0, rows_wide = 0;
 	MeasureBar(*bar, &inside, &rows_wide);
-	Line(QStringLiteral("bar %1 in a window of %2: %3 of 12 labels visible and inside it, %4 rows")
+	Line(QStringLiteral("bar %1 in a window of %2: %3 of 13 labels visible and inside it, %4 rows")
 		     .arg(SizeText(bar->size()), SizeText(window.size()))
 		     .arg(inside)
 		     .arg(rows_wide));
-	Check(inside == 12, "all twelve labels are visible and lie inside the bar");
+	Check(inside == 13, "all thirteen labels are visible and lie inside the bar");
 	{
 		const QRect keep = window.geometry();
 		window.resize(420, keep.height()); // 420 device-independent pixels; the window is not activated
 		RunFor(200);
 		int inside_narrow = 0, rows_narrow = 0;
 		MeasureBar(*bar, &inside_narrow, &rows_narrow);
-		Line(QStringLiteral("narrow window %1 (asked for 420 wide): bar %2, %3 of 12 labels visible and inside it, %4 rows (%5 before)")
+		Line(QStringLiteral("narrow window %1 (asked for 420 wide): bar %2, %3 of 13 labels visible and inside it, %4 rows (%5 before)")
 			     .arg(SizeText(window.size()), SizeText(bar->size()))
 			     .arg(inside_narrow)
 			     .arg(rows_narrow)
 			     .arg(rows_wide));
-		Check(inside_narrow == 12, "in a narrow window all twelve labels are visible and lie inside the bar");
-		// 420 pixels cannot hold the twelve labels in one row: a bar that did not wrap would have one row (and
+		Check(inside_narrow == 13, "in a narrow window all thirteen labels are visible and lie inside the bar");
+		// 420 pixels cannot hold the thirteen labels in one row: a bar that did not wrap would have one row (and
 		// labels outside it), so at least 2 rows and a height that follows the width show the wrapping.
 		Check(rows_narrow >= 2 && rows_narrow >= rows_wide, "in a narrow window the bar wraps onto at least 2 rows, and no fewer than in the wide one");
 		Check(bar->height() == bar->heightForWidth(bar->width()),

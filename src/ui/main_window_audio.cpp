@@ -2,10 +2,14 @@
 // MainWindow: the Audio menu, the status bar's volume control and the sync test (plan 10).
 #include "ui/main_window.h"
 #include <QAction>
+#include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QMenu>
 #include <QMenuBar>
 #include <QSignalBlocker>
 #include "engine/engine.h"
+#include "engine/frame_tap.h"
+#include "output/output_stage.h"
 #include "ui/sync_offset_dialog.h"
 #include "ui/volume_control.h"
 
@@ -47,6 +51,15 @@ void MainWindow::buildAudioMenu()
 		feedback(tr("Sync offset %1 ms").arg(settings_.audio_sync_offset_ms));
 		scheduleSave();
 	});
+	// Audio > Sync Test (plan 10): a gray frame and a beep, measured at the screen and at the sound device.
+	sync_action_ = audio->addAction(tr("Sync &Test"));
+	sync_action_->setObjectName(QStringLiteral("syncTest"));
+	sync_action_->setShortcut(QKeySequence(Qt::Key_F8));
+	sync_action_->setAutoRepeat(false);
+	connect(sync_action_, &QAction::triggered, this, &MainWindow::startSyncTest);
+	sync_timer_.setSingleShot(true);
+	sync_timer_.setInterval(2500);
+	connect(&sync_timer_, &QTimer::timeout, this, &MainWindow::finishSyncTest);
 }
 
 // Mute on or off: the setting, the engine, the menu's tick and the button agree; with_message shows "Muted" or "Sound on,
@@ -64,4 +77,99 @@ void MainWindow::applyMute(bool muted, bool with_message)
 	if (with_message)
 		feedback(muted ? tr("Muted") : tr("Sound on, volume %1 %").arg(settings_.volume_percent));
 	scheduleSave();
+}
+
+void MainWindow::startSyncTest()
+{
+	if (sync_running_)
+		return; // a second F8 while a test runs is ignored
+	if (!stage_ || !engine_.hasSource() || source_w_ == 0) {
+		feedback(QString::fromStdString(SyncRefusalMessage(SyncRefusal::NoPicture)));
+		return;
+	}
+	if (settings_.muted) {
+		feedback(QString::fromStdString(SyncRefusalMessage(SyncRefusal::Muted)));
+		return;
+	}
+	sync_recorder_ = std::make_unique<LoopbackRecorder>();
+	std::string error;
+	if (!sync_recorder_->start(settings_.monitor_id.toStdString(), 3000, &error)) {
+		logWarning(QStringLiteral("Sync test: the sound device \"%1\" could not be recorded: %2")
+				   .arg(settings_.monitor_name, QString::fromStdString(error)));
+		sync_recorder_.reset();
+		feedback(QString::fromStdString(SyncRefusalMessage(SyncRefusal::NoRecorder)));
+		return;
+	}
+	// The order matters: a gray frame chosen before a cancel could otherwise be taken by the new watch.
+	engine_.tap().cancelSyncMark(); // a mark left from an earlier test that gave up
+	stage_->watchSyncMark();
+	engine_.tap().armSyncMark();
+	sync_running_ = true;
+	sync_timer_.start();
+}
+
+void MainWindow::finishSyncTest()
+{
+	if (!sync_running_)
+		return;
+	sync_running_ = false;
+	sync_recorder_->stop();
+	const TimedSamples samples = sync_recorder_->take();
+	sync_recorder_.reset();
+	const FrameTap::SyncMark mark = engine_.tap().syncMark();
+	engine_.tap().cancelSyncMark();
+	OutputStage::SyncSeen seen;
+	if (stage_) {
+		seen = stage_->syncSeen();
+		stage_->stopSyncWatch();
+	}
+	size_t start = 0;
+	const uint64_t heard_ns = FindBeepStart(samples.mono, samples.rate, &start) ? SampleTimeNs(samples, start) : 0;
+	const SyncOutcome outcome = EvaluateSync({mark.beep_ns, mark.frame_ns, seen.missed ? 0 : seen.display_ns, heard_ns});
+	sync_last_ = outcome;
+	has_sync_last_ = true;
+	sync_detail_ = QStringLiteral("beep at %1 ns, gray frame at %2 ns (%3 ms after), screen time %4 ns (present %5%6), "
+				      "beep heard at %7 ns (%8 samples at %9 Hz in %10 packets), gap %11 ms")
+			       .arg(mark.beep_ns)
+			       .arg(mark.frame_ns)
+			       .arg(mark.frame_ns >= mark.beep_ns && mark.beep_ns ? (double)(mark.frame_ns - mark.beep_ns) / 1e6 : -1.0, 0,
+				    'f', 1)
+			       .arg(seen.display_ns)
+			       .arg(seen.present_count)
+			       .arg(seen.missed ? QStringLiteral(", missed") : QString())
+			       .arg(heard_ns)
+			       .arg(samples.mono.size())
+			       .arg(samples.rate)
+			       .arg(samples.anchors.size())
+			       .arg(outcome.result == SyncResult::Measured ? QString::number(outcome.gap_ms, 'f', 1) : QStringLiteral("--"));
+	engine_.log("Sync test: " + sync_detail_.toStdString() + "; " + SyncMessage(outcome));
+	feedback(QString::fromStdString(SyncMessage(outcome)));
+}
+
+// Ends a test that runs, without a result or a message: the window closes.
+void MainWindow::abortSyncTest()
+{
+	sync_timer_.stop();
+	sync_running_ = false;
+	sync_recorder_.reset();
+	engine_.tap().cancelSyncMark();
+	if (stage_)
+		stage_->stopSyncWatch();
+}
+
+// Checks: starts a test and waits for it, at most 5 s; false when it was refused.
+bool MainWindow::runSyncTestForCheck(SyncOutcome *out)
+{
+	startSyncTest();
+	if (!sync_running_)
+		return false;
+	QElapsedTimer waited;
+	waited.start();
+	while (sync_running_ && waited.elapsed() < 5000)
+		QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+	if (sync_running_)
+		abortSyncTest();
+	if (out)
+		*out = sync_last_;
+	return true;
 }
