@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "engine/loopback_capture.h"
+#include "core/clock.h"
 
 static int g_failures = 0;
 
@@ -524,17 +525,30 @@ int main()
 	{
 		yavcu::LoopbackRecorder recorder;
 		std::string loopback_error;
+		const uint64_t before_ns = yavcu::NowNs();
 		const bool opened = recorder.start("default", 600, &loopback_error);
 		if (opened) {
 			Sleep(700);
 			recorder.stop();
+			const uint64_t after_ns = yavcu::NowNs();
 			const yavcu::TimedSamples s = recorder.take();
 			bool rising = true;
 			for (size_t i = 1; i < s.anchors.size(); ++i)
 				rising = rising && s.anchors[i].first > s.anchors[i - 1].first && s.anchors[i].second > s.anchors[i - 1].second;
-			std::printf("loopback: rate %u, %zu samples, %zu packets\n", s.rate, s.mono.size(), s.anchors.size());
-			Check(s.rate > 0 && rising && !recorder.running(),
-			      "the loopback recorder records the default output device with rising packet times and stops");
+			// Every packet time must fall between the start and the stop, with 50 ms of slack on each side.
+			bool on_clock = true;
+			for (const auto &anchor : s.anchors)
+				on_clock = on_clock && anchor.second + 50'000'000ull >= before_ns && anchor.second <= after_ns + 50'000'000ull;
+			if (s.anchors.empty()) {
+				std::printf("loopback: rate %u, %zu samples, %zu packets, no packets\n", s.rate, s.mono.size(), s.anchors.size());
+			} else {
+				const double first_ms = (double)(int64_t)(s.anchors.front().second - before_ns) / 1e6;
+				const double last_ms = (double)(int64_t)(s.anchors.back().second - before_ns) / 1e6;
+				std::printf("loopback: rate %u, %zu samples, %zu packets, first packet %.1f ms, last packet %.1f ms from the start\n",
+				            s.rate, s.mono.size(), s.anchors.size(), first_ms, last_ms);
+			}
+			Check(s.rate > 0 && rising && on_clock && !recorder.running(),
+			      "the loopback recorder records the default output device with rising packet times on the program's clock, and stops");
 		} else {
 			std::printf("loopback: not opened: %s\n", loopback_error.c_str());
 			Check(!loopback_error.empty(), "the loopback recorder says why it could not open the default output device");

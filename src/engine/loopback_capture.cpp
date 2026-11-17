@@ -4,7 +4,6 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
-#include <chrono>
 #include <cstdio>
 #include "core/clock.h"
 
@@ -167,7 +166,9 @@ void LoopbackRecorder::run(std::string device_id, uint32_t max_ms)
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				// The packet's first sample's time: the counter's value in 100 ns units.
-				samples_.anchors.emplace_back(samples_.mono.size(), (uint64_t)qpc * 100ull);
+				// A packet with a timestamp error gets no anchor; its samples are timed from the previous anchor.
+				if (!(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR))
+					samples_.anchors.emplace_back(samples_.mono.size(), (uint64_t)qpc * 100ull);
 				for (UINT32 i = 0; i < frames; ++i) {
 					float sum = 0.0f;
 					if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
