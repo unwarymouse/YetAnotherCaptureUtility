@@ -21,16 +21,20 @@
 
 using namespace yavcu;
 
-// The keys the settings gave the screenshot actions, judged as the Change... box judges a key: one that another entry of the
+// The keys the settings gave the screenshot actions and Audio > Sync Test, judged as the Change... box judges a key: one that another entry of the
 // window has, or that an earlier screenshot action has, is not used. The action falls back to its default key, and when that
-// is taken too, to no key; the log names the key and what has it. The actions were built with the keys as read.
+// is taken too, to no key; the log names the key and what has it. The actions were built with the keys as read. Sync Test
+// comes last, so it is judged against the screenshot actions too.
 void MainWindow::checkScreenshotKeys()
 {
-	QString *texts[3] = {&settings_.key_screenshot_raw, &settings_.key_screenshot_processed, &settings_.key_screenshot_both};
-	const char *names[3] = {"screenshot_raw", "screenshot_processed", "screenshot_both"};
-	const char *defaults[3] = {yavcu::kDefaultKeyRaw, yavcu::kDefaultKeyProcessed, yavcu::kDefaultKeyBoth};
+	QString *texts[4] = {&settings_.key_screenshot_raw, &settings_.key_screenshot_processed, &settings_.key_screenshot_both,
+			     &settings_.key_sync_test};
+	const char *names[4] = {"screenshot_raw", "screenshot_processed", "screenshot_both", "sync_test"};
+	const char *defaults[4] = {yavcu::kDefaultKeyRaw, yavcu::kDefaultKeyProcessed, yavcu::kDefaultKeyBoth,
+				   yavcu::kDefaultKeySyncTest};
+	QAction *const actions[4] = {screenshot_actions_[0], screenshot_actions_[1], screenshot_actions_[2], sync_action_};
 	std::vector<yavcu::KeyUse> uses = shortcutUses();
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < 4; ++i) {
 		const QString user = QString::fromStdString(yavcu::KeyConflict(texts[i]->toStdString(), uses));
 		if (!user.isEmpty()) {
 			const QString taken = *texts[i];
@@ -44,8 +48,8 @@ void MainWindow::checkScreenshotKeys()
 								      .arg(QString::fromLatin1(defaults[i]))
 							      : QStringLiteral("the default %1 is used").arg(chosen)));
 			*texts[i] = chosen;
-			screenshot_actions_[i]->setShortcut(chosen.isEmpty() ? QKeySequence()
-									     : QKeySequence::fromString(chosen, QKeySequence::PortableText));
+			actions[i]->setShortcut(chosen.isEmpty() ? QKeySequence()
+								 : QKeySequence::fromString(chosen, QKeySequence::PortableText));
 		}
 		uses.push_back({texts[i]->toStdString(), SettingsDialog::ActionName(i).toStdString()});
 	}
@@ -53,7 +57,8 @@ void MainWindow::checkScreenshotKeys()
 
 ScreenshotKeys MainWindow::screenshotKeys() const
 {
-	return {settings_.key_screenshot_raw, settings_.key_screenshot_processed, settings_.key_screenshot_both};
+	return {settings_.key_screenshot_raw, settings_.key_screenshot_processed, settings_.key_screenshot_both,
+		settings_.key_sync_test};
 }
 
 void MainWindow::applyScreenshotKeys(const ScreenshotKeys &keys)
@@ -64,22 +69,28 @@ void MainWindow::applyScreenshotKeys(const ScreenshotKeys &keys)
 	settings_.key_screenshot_raw = keys.raw;
 	settings_.key_screenshot_processed = keys.processed;
 	settings_.key_screenshot_both = keys.both;
-	const QString now[3] = {keys.raw, keys.processed, keys.both};
-	const QString was[3] = {before.raw, before.processed, before.both};
+	settings_.key_sync_test = keys.sync_test;
+	const QString now[4] = {keys.raw, keys.processed, keys.both, keys.sync_test};
+	const QString was[4] = {before.raw, before.processed, before.both, before.sync_test};
+	QAction *const actions[4] = {screenshot_actions_[0], screenshot_actions_[1], screenshot_actions_[2], sync_action_};
 	int changed = 0, last_changed = 0;
-	for (int i = 0; i < 3; ++i) {
-		screenshot_actions_[i]->setShortcut(now[i].isEmpty() ? QKeySequence()
-								     : QKeySequence::fromString(now[i], QKeySequence::PortableText));
+	for (int i = 0; i < 4; ++i) {
+		actions[i]->setShortcut(now[i].isEmpty() ? QKeySequence()
+							 : QKeySequence::fromString(now[i], QKeySequence::PortableText));
 		if (now[i] != was[i]) {
 			++changed;
 			last_changed = i;
 		}
 	}
-	// One message: a later one would replace an earlier one on the status bar, so with several changed keys it names all three.
+	// One message: a later one would replace an earlier one on the status bar, so with several changed keys it names all three
+	// screenshot keys, and Sync Test's too when that changed.
 	auto readable = [&now](int i) { return KeyCaptureDialog::ReadableKey(now[i]).toStdString(); };
-	if (changed > 1)
-		feedback(QString::fromStdString(yavcu::KeysChangedText(readable(0), readable(1), readable(2))));
-	else if (changed == 1)
+	if (changed > 1) {
+		QString text = QString::fromStdString(yavcu::KeysChangedText(readable(0), readable(1), readable(2)));
+		if (now[3] != was[3])
+			text += QStringLiteral(", %1 %2").arg(SettingsDialog::ActionName(3), QString::fromStdString(readable(3)));
+		feedback(text);
+	} else if (changed == 1)
 		feedback(QString::fromStdString(
 			yavcu::KeyChangedText(SettingsDialog::ActionName(last_changed).toStdString(), readable(last_changed))));
 	// OK saves at once, not with the delay of the other settings.
@@ -92,7 +103,7 @@ std::vector<yavcu::KeyUse> MainWindow::shortcutUses() const
 	std::vector<yavcu::KeyUse> uses;
 	for (const QAction *action : findChildren<QAction *>()) {
 		if (action->isSeparator() || action == screenshot_actions_[0] || action == screenshot_actions_[1] ||
-		    action == screenshot_actions_[2])
+		    action == screenshot_actions_[2] || action == sync_action_)
 			continue;
 		const std::string title = yavcu::PlainEntryTitle(action->text().toStdString());
 		for (const QKeySequence &shortcut : action->shortcuts())

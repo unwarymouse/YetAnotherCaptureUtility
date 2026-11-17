@@ -144,7 +144,7 @@ void MainWindow::buildAdvancedStatusBar()
 	adv_filter_ = make(QString::fromStdString(FilterText(ScalingFilter::Bilinear, 0.0, 0)), widest_filter,
 			   tr("Scaling filter in use and its graphics-card time per present"));
 	adv_sync_ = make(QStringLiteral("Sync --"), QStringLiteral("Sync -1000 ms"),
-			 tr("Sound minus picture at the last sync test (F8); negative: the sound is early"));
+			 tr("Sound minus picture at the last sync test (Audio > Sync Test); negative: the sound is early"));
 	static_cast<QVBoxLayout *>(centralWidget()->layout())->addWidget(advanced_bar_);
 	advanced_bar_->setVisible(settings_.advanced_status_bar);
 	advanced_timer_.setInterval(2000);

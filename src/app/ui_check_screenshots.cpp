@@ -277,15 +277,16 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 	// ---- the Settings dialog: built as the window builds it and inspected without exec() or activation ---------------
 	{
 		SettingsDialog dialog(window.screenshotKeys(), window.shortcutUses(), &window);
-		const char *field_names[3] = {"keyRaw", "keyProcessed", "keyBoth"};
-		const char *button_names[3] = {"changeKeyRaw", "changeKeyProcessed", "changeKeyBoth"};
-		const QString actions[3] = {QStringLiteral("Take Screenshot (Raw)"), QStringLiteral("Take Screenshot (Processed)"),
-					    QStringLiteral("Take Screenshot (Both)")};
-		const QString defaults[3] = {QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10")};
-		QLineEdit *fields[3] = {};
-		QPushButton *buttons[3] = {};
+		// Plan 10 added the Sync Test row: the dialog has four rows now (three before).
+		const char *field_names[4] = {"keyRaw", "keyProcessed", "keyBoth", "keySyncTest"};
+		const char *button_names[4] = {"changeKeyRaw", "changeKeyProcessed", "changeKeyBoth", "changeKeySyncTest"};
+		const QString actions[4] = {QStringLiteral("Take Screenshot (Raw)"), QStringLiteral("Take Screenshot (Processed)"),
+					    QStringLiteral("Take Screenshot (Both)"), QStringLiteral("Sync Test")};
+		const QString defaults[4] = {QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")};
+		QLineEdit *fields[4] = {};
+		QPushButton *buttons[4] = {};
 		bool found = true;
-		for (int i = 0; i < 3; ++i) {
+		for (int i = 0; i < 4; ++i) {
 			fields[i] = dialog.findChild<QLineEdit *>(QString::fromLatin1(field_names[i]));
 			buttons[i] = dialog.findChild<QPushButton *>(QString::fromLatin1(button_names[i]));
 			found = found && fields[i] && buttons[i];
@@ -296,15 +297,15 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		QPushButton *cancel = box ? box->button(QDialogButtonBox::Cancel) : nullptr;
 		QGroupBox *group = dialog.findChild<QGroupBox *>(QStringLiteral("screenshotKeys"));
 		Check(found && reset && ok && cancel && group && dialog.windowTitle() == QStringLiteral("Settings") &&
-			      group->title() == QStringLiteral("Screenshot keys"),
-		      "the Settings dialog has its title, the group \"Screenshot keys\", three key fields with Change... buttons, "
-		      "Reset to Defaults, OK and Cancel");
+			      group->title() == QStringLiteral("Keys"),
+		      "the Settings dialog has its title, the group \"Keys\" (plan 10 retitled it and added the Sync Test row), four key "
+		      "fields with Change... buttons, Reset to Defaults, OK and Cancel");
 		if (!found || !reset || !ok || !cancel || !group)
 			return;
 		bool names_ok = true, read_only = true, shows_keys = true;
 		QStringList label_texts;
 		bool buddies_ok = true;
-		for (int i = 0; i < 3; ++i) {
+		for (int i = 0; i < 4; ++i) {
 			names_ok = names_ok && fields[i]->accessibleName() == QStringLiteral("Key for %1").arg(actions[i]) &&
 				   buttons[i]->accessibleName() == QStringLiteral("Change the key for %1").arg(actions[i]) &&
 				   buttons[i]->text() == QStringLiteral("Change...");
@@ -321,7 +322,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		}
 		Check(names_ok, "each field has the accessible name \"Key for <action>\" and each button \"Change the key for <action>\"; "
 				"the buttons read \"Change...\"");
-		Check(read_only && shows_keys, "the three key fields are read-only and show F11, F12 and F10");
+		Check(read_only && shows_keys, "the four key fields are read-only and show F11, F12, F10 and F8 (plan 10 added the Sync Test row)");
 		Check(buddies_ok, "each field has a label with an access key, naming the action, as its buddy");
 		QStringList dialog_keys;
 		label_texts << reset->text();
@@ -330,11 +331,12 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		Check(reset->accessibleName().isEmpty() || reset->accessibleName().contains(QStringLiteral("Reset to Defaults")),
 		      "Reset to Defaults's accessible name contains its visible label");
 		Line(QStringLiteral("Settings dialog access keys: %1").arg(dialog_keys.join(QStringLiteral(", "))));
-		Check(TabOrderIs(fields[0], {fields[0], buttons[0], fields[1], buttons[1], fields[2], buttons[2], reset, ok, cancel}),
+		Check(TabOrderIs(fields[0], {fields[0], buttons[0], fields[1], buttons[1], fields[2], buttons[2], fields[3], buttons[3], reset,
+				       ok, cancel}),
 		      "the Settings dialog's tab order is each row's field and Change... button, Reset to Defaults, OK, Cancel");
 		Check(ok->isDefault() && dialog.focusWidget() == fields[0],
 		      "OK is the Settings dialog's default button and the first row's field has the focus");
-		Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10")}),
+		Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")}),
 		      "the dialog starts with the window's keys");
 
 		// A key not accepted is ignored; the box goes on waiting until a key is.
@@ -430,7 +432,9 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 				{Qt::Key_1, Qt::AltModifier, "Alt+1 is already used by Zoom 50 %."},
 				{Qt::Key_F10, Qt::NoModifier, "F10 is already used by Take Screenshot (Both)."},
 				{Qt::Key_5, Qt::ControlModifier | Qt::ShiftModifier,
-				 "Ctrl+Shift+5 is already used by Take Screenshot (Processed)."}};
+				 "Ctrl+Shift+5 is already used by Take Screenshot (Processed)."},
+				// Plan 10: the Sync Test row's key is refused in the screenshot rows.
+				{Qt::Key_F8, Qt::NoModifier, "F8 is already used by Sync Test."}};
 			bool refused = true;
 			QStringList seen;
 			for (const Case &c : cases) {
@@ -451,20 +455,25 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			Line(QStringLiteral("refusals: %1").arg(seen.join(QStringLiteral(" | "))));
 			Check(refused, "a key another entry has (a shortcut, a menu's Alt+letter, another row) is refused with \"<key> is already "
 				       "used by <entry>.\" and the box stays open until Esc");
-			Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F6"), QStringLiteral("Ctrl+Shift+5"), QStringLiteral("F10")}),
+			Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F6"), QStringLiteral("Ctrl+Shift+5"), QStringLiteral("F10"),
+							      QStringLiteral("F8")}),
 			      "a refused key changes none of the rows");
 		}
 		// A row's own key can be pressed again.
 		{
 			const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F6, Qt::NoModifier}});
 			Check(run.accepted && dialog.keys().raw == QStringLiteral("F6"), "a row's own key is not refused when pressed again");
+			// Plan 10: the same for the Sync Test row (the window's own list must not hold the action's key).
+			const BoxRun sync_run = ChangeKey(dialog, "changeKeySyncTest", {{Qt::Key_F8, Qt::NoModifier}});
+			Check(sync_run.accepted && dialog.keys().sync_test == QStringLiteral("F8"),
+			      "the Sync Test row's own key F8 is not refused when pressed again");
 		}
 		// Reset to Defaults.
 		reset->click();
-		Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10")}) &&
+		Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")}) &&
 			      fields[0]->text() == QStringLiteral("F11") && fields[1]->text() == QStringLiteral("F12") &&
-			      fields[2]->text() == QStringLiteral("F10"),
-		      "Reset to Defaults sets the three keys and their fields to F11, F12 and F10");
+			      fields[2]->text() == QStringLiteral("F10") && fields[3]->text() == QStringLiteral("F8"),
+		      "Reset to Defaults sets the four keys and their fields to F11, F12, F10 and F8 (plan 10 added the Sync Test row)");
 
 		// OK applies: the actions' shortcuts, the settings and a message for each changed key; and a save restores them.
 		const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F5, Qt::NoModifier}});
@@ -488,11 +497,12 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			const bool saved = dir.isValid() && SaveSettings(path, window.settings());
 			const bool read = saved && LoadSettings(path, &loaded) == LoadResult::Loaded;
 			Check(read && loaded.key_screenshot_raw == QStringLiteral("F5") && loaded.key_screenshot_processed == QStringLiteral("F12") &&
-				      loaded.key_screenshot_both == QStringLiteral("F10") && loaded == window.settings(),
+				      loaded.key_screenshot_both == QStringLiteral("F10") && loaded.key_sync_test == QStringLiteral("F8") &&
+				      loaded == window.settings(),
 			      "the changed key is written by a save and read back by a load, with the others");
 		}
 		// A key taken away and an empty key: no key.
-		window.applyScreenshotKeysForCheck({QString(), QStringLiteral("F12"), QStringLiteral("F10")});
+		window.applyScreenshotKeysForCheck({QString(), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")});
 		Check(raw->shortcut().isEmpty() && window.settings().key_screenshot_raw.isEmpty() &&
 			      window.screenshotKeys().raw.isEmpty(),
 		      "an empty key means the action has no key");
@@ -501,11 +511,11 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		Check(none && none->text() == QStringLiteral("None"), "a row without a key shows \"None\"");
 		// Several keys changed at once (OK, or Reset to Defaults) give one message that names all three.
 		window.clearMessagesForCheck();
-		window.applyScreenshotKeysForCheck({QStringLiteral("F5"), QStringLiteral("F6"), QStringLiteral("F8")});
+		window.applyScreenshotKeysForCheck({QStringLiteral("F5"), QStringLiteral("F6"), QStringLiteral("F8"), QStringLiteral("F8")});
 		const QStringList several = window.messagesForCheck();
 		// Back to the defaults for what follows.
 		window.clearMessagesForCheck();
-		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10")});
+		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")});
 		Line(QStringLiteral("messages after three keys changed: %1 | %2")
 			     .arg(several.join(QStringLiteral(" || ")), window.messagesForCheck().join(QStringLiteral(" || "))));
 		Check(several == QStringList({QStringLiteral("Screenshot keys: Raw F5, Processed F6, Both F8")}) &&
@@ -513,6 +523,28 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		      "when OK or Reset to Defaults changes several screenshot keys, one message names all three");
 		Check(raw->shortcut() == QKeySequence(Qt::Key_F11) && window.settings().key_screenshot_raw == QStringLiteral("F11"),
 		      "the keys are back at F11, F12 and F10");
+		// Plan 10: the Sync Test key changes like the others, can be no key, and is back at F8 after.
+		QAction *sync = window.findChild<QAction *>(QStringLiteral("syncTest"));
+		window.clearMessagesForCheck();
+		window.applyScreenshotKeysForCheck(
+			{QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("Ctrl+F8")});
+		const QStringList sync_changed = window.messagesForCheck();
+		const bool sync_set = sync && sync->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F8) &&
+				      window.settings().key_sync_test == QStringLiteral("Ctrl+F8") &&
+				      ObjectNamesWithShortcut(window, QKeySequence(Qt::Key_F8)).isEmpty();
+		window.clearMessagesForCheck();
+		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QString()});
+		const QStringList sync_none = window.messagesForCheck();
+		const bool sync_empty = sync && sync->shortcut().isEmpty() && window.settings().key_sync_test.isEmpty();
+		window.clearMessagesForCheck();
+		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")});
+		Line(QStringLiteral("messages after the Sync Test key changed: %1 | %2")
+			     .arg(sync_changed.join(QStringLiteral(" || ")), sync_none.join(QStringLiteral(" || "))));
+		Check(sync_set && sync_changed == QStringList({QStringLiteral("Key for Sync Test: Ctrl+F8")}) && sync_empty &&
+			      sync_none == QStringList({QStringLiteral("Key for Sync Test: None")}) &&
+			      sync->shortcut() == QKeySequence(Qt::Key_F8) && window.settings().key_sync_test == QStringLiteral("F8"),
+		      "OK changes Audio > Sync Test's key in the action and the settings (\"Key for Sync Test: Ctrl+F8\"), an empty key "
+		      "means no key (\"Key for Sync Test: None\"), and F8 comes back");
 	}
 
 	// ---- the screenshots: into a temporary folder -------------------------------------------------------------------------
@@ -910,6 +942,47 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 		      third.logForCheck()[0].contains(QStringLiteral("no key")),
 	      "when the default key is taken too, the action has no key, and the log says so");
 	third.close();
+
+	// Plan 10: the Sync Test key is judged like the screenshot keys, and last: F11 is Take Screenshot (Raw)'s, so Sync Test
+	// reads as its default F8 and the log says so; an unreadable key reads as the default too; an empty key is no key.
+	Settings sync_clash = settings;
+	sync_clash.window_geometry.clear();
+	sync_clash.key_sync_test = QStringLiteral("F11");
+	MainWindow fourth(engine, sync_clash, QString(), folder, true, true);
+	fourth.show();
+	RunFor(300);
+	QAction *sync4 = fourth.findChild<QAction *>(QStringLiteral("syncTest"));
+	Line(QStringLiteral("a window started with the Sync Test key F11 has: %1; log: %2")
+		     .arg(fourth.settings().key_sync_test, fourth.logForCheck().join(QStringLiteral(" | "))));
+	Check(sync4 && fourth.settings().key_sync_test == QStringLiteral("F8") && sync4->shortcut() == QKeySequence(Qt::Key_F8) &&
+		      fourth.settings().key_screenshot_raw == QStringLiteral("F11") && fourth.logForCheck().size() == 1 &&
+		      fourth.logForCheck()[0].contains(QStringLiteral("\"F11\" for sync_test")) &&
+		      fourth.logForCheck()[0].contains(QStringLiteral("already used by Take Screenshot (Raw)")),
+	      "a Sync Test key that a screenshot action has reads as F8, with a log warning that names the key and the action");
+	fourth.close();
+
+	Settings sync_odd = settings;
+	sync_odd.window_geometry.clear();
+	sync_odd.key_sync_test = QStringLiteral("Ctrl+Banana");
+	MainWindow fifth(engine, sync_odd, QString(), folder, true, true);
+	fifth.show();
+	RunFor(300);
+	QAction *sync5 = fifth.findChild<QAction *>(QStringLiteral("syncTest"));
+	Check(sync5 && fifth.settings().key_sync_test == QStringLiteral("F8") && sync5->shortcut() == QKeySequence(Qt::Key_F8) &&
+		      fifth.logForCheck().size() == 1 && fifth.logForCheck()[0].contains(QStringLiteral("\"Ctrl+Banana\" for sync_test")),
+	      "a Sync Test key that is not a key reads as F8, with a log warning that names the key and the setting");
+	fifth.close();
+
+	Settings sync_none = settings;
+	sync_none.window_geometry.clear();
+	sync_none.key_sync_test = QString();
+	MainWindow sixth(engine, sync_none, QString(), folder, true, true);
+	sixth.show();
+	RunFor(300);
+	QAction *sync6 = sixth.findChild<QAction *>(QStringLiteral("syncTest"));
+	Check(sync6 && sixth.settings().key_sync_test.isEmpty() && sync6->shortcut().isEmpty() && sixth.logForCheck().isEmpty(),
+	      "an empty Sync Test key is no key, and the log says nothing");
+	sixth.close();
 }
 
 } // namespace uicheck

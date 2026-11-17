@@ -34,8 +34,8 @@ static QByteArray ToIni(const Settings &s)
 				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
 				     "scale_mode: fit or custom. scale_percent: 25 to 800.\n"
 				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n"
-				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both: the key of each screenshot action, in Qt's text "
-				     "such as F11 or Ctrl+Shift+F5; empty = no key.\n");
+				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test: the key of each screenshot action and of "
+				     "Audio > Sync Test, in Qt's text such as F11 or Ctrl+Shift+F5; empty = no key.\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
 		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
@@ -89,6 +89,7 @@ static QByteArray ToIni(const Settings &s)
 	put("screenshot_raw", s.key_screenshot_raw);
 	put("screenshot_processed", s.key_screenshot_processed);
 	put("screenshot_both", s.key_screenshot_both);
+	put("sync_test", s.key_sync_test);
 	return out.toUtf8();
 }
 
@@ -293,6 +294,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.key_screenshot_raw = r.text(QStringLiteral("keys.screenshot_raw"), s.key_screenshot_raw);
 	s.key_screenshot_processed = r.text(QStringLiteral("keys.screenshot_processed"), s.key_screenshot_processed);
 	s.key_screenshot_both = r.text(QStringLiteral("keys.screenshot_both"), s.key_screenshot_both);
+	s.key_sync_test = r.text(QStringLiteral("keys.sync_test"), s.key_sync_test);
 	return s;
 }
 

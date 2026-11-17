@@ -155,7 +155,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	  checks_only_(show_without_activating)
 {
 	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
-	// A screenshot key that is not one key (a hand-edited file) reads as its default, and the log says so.
+	// A screenshot key or the Sync Test key that is not one key (a hand-edited file) reads as its default, and the log says so.
 	{
 		struct Key {
 			QString *text;
@@ -164,7 +164,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 		};
 		for (const Key &key : {Key{&settings_.key_screenshot_raw, "screenshot_raw", yavcu::kDefaultKeyRaw},
 				       Key{&settings_.key_screenshot_processed, "screenshot_processed", yavcu::kDefaultKeyProcessed},
-				       Key{&settings_.key_screenshot_both, "screenshot_both", yavcu::kDefaultKeyBoth}}) {
+				       Key{&settings_.key_screenshot_both, "screenshot_both", yavcu::kDefaultKeyBoth},
+				       Key{&settings_.key_sync_test, "sync_test", yavcu::kDefaultKeySyncTest}}) {
 			bool readable = false;
 			const QString text = ReadKeyText(*key.text, &readable);
 			if (!readable) {

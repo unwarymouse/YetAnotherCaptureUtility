@@ -14,6 +14,7 @@ enum class ScreenshotKind { Raw, Processed };
 inline constexpr const char *kDefaultKeyRaw = "F11";
 inline constexpr const char *kDefaultKeyProcessed = "F12";
 inline constexpr const char *kDefaultKeyBoth = "F10";
+inline constexpr const char *kDefaultKeySyncTest = "F8"; // Audio > Sync Test (plan 10)
 
 // "2026-11-15_14-30-05_raw.jpg" or "..._processed.jpg" for serial 1, "..._raw_2.jpg", "..._raw_3.jpg" for serial 2, 3
 // (the serial goes before ".jpg"; a serial below 1 counts as 1). The caller raises the serial until the name is free.

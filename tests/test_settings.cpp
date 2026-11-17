@@ -577,6 +577,36 @@ TEST(settings_screenshot_keys_round_trip_and_an_empty_key_means_no_key)
 	CHECK(warnings.isEmpty());
 }
 
+TEST(settings_sync_test_key_defaults_to_f8_and_round_trips)
+{
+	const Settings s;
+	CHECK(s.key_sync_test == "F8");
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("[keys]\nscreenshot_raw=F11\nscreenshot_processed=F12\nscreenshot_both=F10\nsync_test=F8\n"));
+	// A file without the key gives the default.
+	CHECK(WriteBytes(path, "[keys]\nscreenshot_raw=F5\n"));
+	Settings none;
+	none.key_sync_test = "Ctrl+9";
+	CHECK(LoadSettings(path, &none) == LoadResult::Loaded);
+	CHECK(none.key_sync_test == "F8");
+	// Saved and read back; an empty key (no key) too.
+	for (const QString &key : {QStringLiteral("Ctrl+F8"), QString()}) {
+		Settings a;
+		a.key_sync_test = key;
+		CHECK(SaveSettings(path, a));
+		CHECK(ReadBytes(path).contains(QByteArray("sync_test=") + key.toUtf8() + "\n"));
+		Settings b;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+		CHECK(b.key_sync_test == key);
+		CHECK(a == b);
+		CHECK(warnings.isEmpty());
+	}
+}
+
 TEST(settings_screenshot_keys_are_read_without_case_in_the_name_and_with_spaces)
 {
 	QTemporaryDir dir;

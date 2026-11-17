@@ -10,15 +10,16 @@ class KeyCaptureDialog;
 class QLineEdit;
 class QPushButton;
 
-// The keys of the three screenshot actions, in Qt's portable key text; empty = no key.
+// The keys of the three screenshot actions and of Audio > Sync Test, in Qt's portable key text; empty = no key.
 struct ScreenshotKeys {
 	QString raw;
 	QString processed;
 	QString both;
+	QString sync_test; // Audio > Sync Test (plan 10)
 	bool operator==(const ScreenshotKeys &) const = default;
 };
 
-// File > Settings...: a group "Screenshot keys" with one row for each screenshot action (its name, the key it has now in a
+// File > Settings...: a group "Keys" with one row for each screenshot action and one for Audio > Sync Test (its name, the key it has now in a
 // read-only field, and a Change... button that opens the KeyCaptureDialog), Reset to Defaults, OK and Cancel. OK keeps the
 // keys the rows show, Cancel changes nothing.
 class SettingsDialog : public QDialog {
@@ -29,7 +30,7 @@ public:
 	SettingsDialog(const ScreenshotKeys &keys, const std::vector<yavcu::KeyUse> &window_uses, QWidget *parent);
 
 	ScreenshotKeys keys() const;
-	// The names of the three actions, plain, in the order raw, processed, both.
+	// The names of the four actions, plain, in the order raw, processed, both, sync test.
 	static QString ActionName(int row);
 
 	// Checks: replaces what Change... does with the capture box (the box is run by exec() otherwise, which takes the
@@ -43,8 +44,8 @@ private:
 	QString entryUsing(int row, const QString &portable_key) const;
 
 	std::vector<yavcu::KeyUse> window_uses_;
-	QString keys_[3];
-	QLineEdit *fields_[3];
-	QPushButton *change_[3];
+	QString keys_[4];
+	QLineEdit *fields_[4];
+	QPushButton *change_[4];
 	std::function<bool(KeyCaptureDialog &)> runner_;
 };

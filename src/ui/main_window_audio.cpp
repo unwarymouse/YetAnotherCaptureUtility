@@ -54,7 +54,8 @@ void MainWindow::buildAudioMenu()
 	// Audio > Sync Test (plan 10): a gray frame and a beep, measured at the screen and at the sound device.
 	sync_action_ = audio->addAction(tr("Sync &Test"));
 	sync_action_->setObjectName(QStringLiteral("syncTest"));
-	sync_action_->setShortcut(QKeySequence(Qt::Key_F8));
+	if (!settings_.key_sync_test.isEmpty())
+		sync_action_->setShortcut(QKeySequence::fromString(settings_.key_sync_test, QKeySequence::PortableText));
 	sync_action_->setAutoRepeat(false);
 	connect(sync_action_, &QAction::triggered, this, &MainWindow::startSyncTest);
 	sync_timer_.setSingleShot(true);
@@ -82,7 +83,7 @@ void MainWindow::applyMute(bool muted, bool with_message)
 void MainWindow::startSyncTest()
 {
 	if (sync_running_)
-		return; // a second F8 while a test runs is ignored
+		return; // a second press of the key while a test runs is ignored
 	if (!stage_ || !engine_.hasSource() || source_w_ == 0) {
 		feedback(QString::fromStdString(SyncRefusalMessage(SyncRefusal::NoPicture)));
 		return;

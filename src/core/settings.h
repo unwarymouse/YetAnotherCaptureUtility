@@ -64,6 +64,8 @@ struct Settings {
 	QString key_screenshot_raw = QString::fromLatin1(kDefaultKeyRaw);
 	QString key_screenshot_processed = QString::fromLatin1(kDefaultKeyProcessed);
 	QString key_screenshot_both = QString::fromLatin1(kDefaultKeyBoth);
+	// The key of Audio > Sync Test (plan 10), in the same text; empty = no key.
+	QString key_sync_test = QString::fromLatin1(kDefaultKeySyncTest);
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {
