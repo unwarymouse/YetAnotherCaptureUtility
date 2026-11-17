@@ -393,6 +393,31 @@ int main()
 	// The sound path: a source with (silent) audio, so monitors are created, moved between devices,
 	// switched off by mute and on again. clearCapture switches monitoring off and releases the source
 	// before the engine stops, so no monitor is live at stop. Nothing is heard: every sample is zero.
+	// Plan 10: a source without sound still has the video tap (the frames above), and a sync mark armed on it never gets a
+	// beep time, because there is no sound packet to take it from.
+	engine.setTestPattern(640, 360, 30);
+	{
+		const uint64_t silent_handoffs_before = tap.handoffs();
+		const bool silent_frames = WaitFor([&] {
+			yavcu::FrameMessage drain;
+			while (tap.pop(&drain)) {
+			}
+			return tap.handoffs() - silent_handoffs_before >= 10;
+		}, 3000);
+		const bool silent_armed = tap.armSyncMark();
+		WaitFor([&] {
+			yavcu::FrameMessage drain;
+			while (tap.pop(&drain)) {
+			}
+			return false;
+		}, 500);
+		const yavcu::FrameTap::SyncMark silent_mark = tap.syncMark();
+		std::printf("sync mark on a source without sound: armed %s, beep %llu ns, frame %llu ns\n", silent_armed ? "yes" : "no",
+			    (unsigned long long)silent_mark.beep_ns, (unsigned long long)silent_mark.frame_ns);
+		tap.cancelSyncMark();
+		Check(silent_frames && silent_armed && silent_mark.beep_ns == 0 && silent_mark.frame_ns == 0,
+		      "a source without sound still publishes frames, and a sync mark armed on it gets no beep time in 500 ms");
+	}
 	engine.setTestPattern(640, 360, 30, true);
 	// The second steady phase: the whole sound block, with one source and no canvas change.
 	const uint64_t steady_two_start = tap.loss().upstream_gaps;
@@ -453,6 +478,46 @@ int main()
 		    (unsigned long long)reset_gaps);
 	Check(steady_one_gaps == 0 && steady_two_gaps == 0,
 	      "no upstream gap is estimated for the 30 fps test pattern in the phases without a canvas or source change");
+
+	// Plan 10: the sync mark on the test pattern with sound (silent samples, so the beep is the only sound).
+	engine.setTestPattern(640, 360, 30, true);
+	WaitFor([&] {
+		uint32_t w = 0, h = 0;
+		return engine.sourceSize(&w, &h) && w == 640 && h == 360;
+	}, 3000);
+	{
+		yavcu::FrameMessage drain;
+		while (tap.pop(&drain)) {
+		}
+	}
+	const bool armed = tap.armSyncMark();
+	const bool armed_again = tap.armSyncMark();
+	Check(armed && !armed_again, "the sync mark is armed once; a second arm while it is under way is ignored");
+	int marked_messages = 0;
+	auto drain_marks = [&] {
+		yavcu::FrameMessage m;
+		while (tap.pop(&m))
+			if (m.sync_mark)
+				++marked_messages;
+	};
+	const bool done = WaitFor([&] {
+		drain_marks();
+		const yavcu::FrameTap::SyncMark mark = tap.syncMark();
+		return mark.frame_ns && mark.beep_done && marked_messages > 0;
+	}, 3000);
+	WaitFor([&] { drain_marks(); return false; }, 500); // half a second more: no second marked frame
+	const yavcu::FrameTap::SyncMark mark = tap.syncMark();
+	std::printf("sync mark: beep %llu ns, frame %llu ns, frame - beep %.1f ms, beep done %s, marked messages %d\n",
+		    (unsigned long long)mark.beep_ns, (unsigned long long)mark.frame_ns,
+		    mark.frame_ns >= mark.beep_ns ? (double)(mark.frame_ns - mark.beep_ns) / 1e6 : -1.0,
+		    mark.beep_done ? "yes" : "no", marked_messages);
+	Check(done && mark.beep_ns != 0 && mark.frame_ns >= mark.beep_ns && mark.frame_ns - mark.beep_ns <= 34'000'000,
+	      "the marked frame is the first at or after the beep's time (within one frame interval at 30 fps)");
+	Check(marked_messages == 1, "exactly one published message carries the sync mark");
+	Check(tap.armSyncMark(), "a new mark can be armed once the last one is done");
+	tap.cancelSyncMark();
+	Check(tap.armSyncMark(), "a cancelled mark can be armed again at once");
+	tap.cancelSyncMark();
 
 	engine.clearCapture();
 	Check(!engine.hasSource(), "no source after clearCapture");

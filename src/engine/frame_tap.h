@@ -45,6 +45,20 @@ public:
 	// For the engine check only: how many frames are waiting for their GPU copy now. Any thread.
 	uint32_t pendingForCheck() const;
 
+	// The sync test (plan 10). armSyncMark (any thread): the next sound packet the filter sees sets the beep's time B (that
+	// packet's time plus kBeepLeadNs, core/sync_tone.h), the beep is mixed into the source's sound from B, and the first video
+	// frame whose capture time is at least B is published as a solid gray frame (48, 48, 48) with FrameMessage::sync_mark.
+	// False (nothing changes) while a mark is under way: armed, or its beep or frame not done yet. cancelSyncMark ends a mark
+	// that is under way (the test gave up); syncMark is the last mark's state.
+	struct SyncMark {
+		uint64_t beep_ns = 0;   // B on the source's clock; 0: no sound packet since the arm
+		uint64_t frame_ns = 0;  // T, the gray frame's capture time; 0: not taken yet
+		bool beep_done = false; // the whole beep has been mixed
+	};
+	bool armSyncMark();
+	SyncMark syncMark() const;
+	void cancelSyncMark();
+
 	struct Impl; // public only so the file-local libobs callbacks in frame_tap.cpp can name it
 
 private:

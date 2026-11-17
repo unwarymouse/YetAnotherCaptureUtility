@@ -38,6 +38,8 @@ struct FrameMessage {
 	uint64_t serial = 0;        // counts frames picked up from the capture source
 	uint64_t capture_ts_ns = 0; // the source's own timestamp (not a system clock)
 	uint64_t pickup_ns = 0;     // NowNs() when the engine picked the frame up
+	// The sync test (plan 10): this frame is the test's gray frame (FrameTap::armSyncMark); at most one per test.
+	bool sync_mark = false;
 };
 
 // The ring of shared textures a FrameMessage refers to. The handles are NT
