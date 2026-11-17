@@ -10,7 +10,6 @@ class Engine;
 
 struct UiCheckOptions {
 	QString report_path;
-	bool sync_test = false; // Live only: 5 sync tests after the measuring period (plan 10)
 	bool live = false;   // false: test pattern; true: a real capture device
 	int seconds = 4;     // measuring time after a 2 second warm-up
 	QString device_text; // live only: part of the device name; empty = first device
@@ -27,6 +26,8 @@ struct UiCheckOptions {
 	// Live only: the window's Adaptive target (Settings::framegen_target_fps): 0, the monitor's refresh rate (the default), or
 	// 30 to 240.
 	int target_fps = 0;
+	// Live only: 5 sync tests after the measuring period (plan 10).
+	bool sync_test = false;
 };
 
 // Opens the real main window, lets it run, and checks what it shows. Uses a

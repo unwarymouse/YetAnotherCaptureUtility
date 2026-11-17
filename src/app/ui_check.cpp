@@ -296,9 +296,6 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		window.setRepeatFiguresForCheck(false);
 	// The pacing trace of the period (a later section may turn display timing on again, which clears it).
 	const std::vector<PaceRecord> pace_trace = options.live ? window.paceTrace() : std::vector<PaceRecord>();
-	// Plan 10: the sync test after the measuring period, so its gray frames and beeps touch no judged figure.
-	if (options.live && options.sync_test)
-		uicheck::RunSyncMarks(window);
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
@@ -589,6 +586,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Check(!window.findChild<QAction *>(QStringLiteral("announceStatus")), "View has no action \"announceStatus\"");
 	Check(f10_owners == QStringList({QStringLiteral("screenshotBoth")}),
 	      "F10 is the key of Take Screenshot (Both) and of no other action");
+
+	// Plan 10: the sync test after the measuring period, once every figure and judged line of the period has been taken (the loss,
+	// handoff and frame count figures, the status bar, the messages "Picture shown" check), so its gray frames and beeps touch
+	// none of them; it clears the recorded messages and leaves the sound muted at the volume it found. The restarts, the
+	// audio checks and the dialog checks that follow do not read the period.
+	if (options.live && options.sync_test)
+		uicheck::RunSyncMarks(window);
 
 	if (!options.live)
 		uicheck::CheckWindowBehaviour(engine, window, message, rate);

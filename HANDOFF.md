@@ -46,7 +46,7 @@ Merged `master`, 2026-11-16 (5a3cf75, full `.\build.bat`, log `.superpowers\sdd\
 ignored folder): no compiler warning; `unit`, `selftest` (132 s) and `frc` passed; `engine` failed on its sound-device line
 only; `ui` failed in all three runs (the build's and two reruns of the entry alone, logs `plan-9-merged-master-ui-rerun.log`
 and `-rerun2.log` in the same folder; 450, 449 and 448 checks passed, 187 to 196 s) on "fits the room" every time (the
-check's window opened on the 800x600 primary each time, the known limit of plan 5's status bar). The other lines that failed
+check's window opened on the 800x600 primary each time, the known limit of plan 5's status bar; fixed in plan 10: no size grip). The other lines that failed
 each passed in the other runs: "no window of the check took the keyboard focus" in runs 1 and 3 (run 1: a program that was
 not responding gave the focus up; run 3: the PC was in use, the last input 31 to 78 ms before, and two menu-focus lines failed
 with it); in run 2 Adaptive's Gen figure read "Gen 30 to 55 fps 3.0 ms" (shown 55 against 60, the generator at 3.0 ms against
@@ -134,7 +134,7 @@ of plan 5's status bar, not plan 8's; this time the frame-tap line passed, 0 ski
 `.superpowers\sdd\final-fix-8-C-ui.txt`). The `ui` check does not run the live check's Adaptive lines (`JudgeAdaptive`), so
 those are judged only in the controller's live runs. The self-test and `ui` take long (about 115 s and 155 s). Known results
 that are not plan 8's: the sound-device line; the frame-tap line (also on the commit before plan 8; it failed in part B's runs
-and passed in this one); "fits the room" whenever the check window opens on the 800x600 primary. Plan 8's own lines that can
+and passed in this one); "fits the room" whenever the check window opens on the 800x600 primary (fixed in plan 10: no size grip). Plan 8's own lines that can
 fail under load from other programs: the self-test's generator bench lines (judged on the minimum of 7 runs), "the frame
 generator's shaders were not ready within 10 s" and Adaptive starting within 10 s; the self-test's median-lag line (see
 "Catching up"). Rerun the self-test up to three times before looking further.
@@ -232,7 +232,7 @@ difference; see "Catching up". What is not verified is listed under Known limits
 Environment notes of plan 8 (2026-11-16): the `ui` line "the message fits the room the five permanent fields leave" fails
 whenever the check's window opens on the primary screen, which Qt reports as 800x600 (1600x1200 at 200 %): the message
 "Volume 95 %, muted" is 110 px wide against 104 px of room; it is a limit of the status bar from plan 5, not plan 8's, and a
-follow-up. The self-test's generator timing lines have failed once each under heavy load from other programs; rerun it.
+follow-up (fixed in plan 10: no size grip). The self-test's generator timing lines have failed once each under heavy load from other programs; rerun it.
 
 Known weakness of the checks: the line "the frame tap skipped no frame during the check" of `ui` fails in
 most runs of 2026-11-15 on this PC (14 to 25 frames skipped). It also failed once on the commit before this
