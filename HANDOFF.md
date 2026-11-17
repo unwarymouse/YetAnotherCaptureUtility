@@ -1,12 +1,17 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 7 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6 and 7 are merged too, and their branches are gone; plan 7
-was merged on 2026-11-15 at 2c607b6, by the owner's choice, as a fast-forward). The paragraphs below about those plans
-were written before the merge and say "built on the branch ... not merged"; read that as "merged into `master` since".
+State: `master` holds plans 1 to 8 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7 and 8 are merged too, and their branches are gone; plan 7
+was merged on 2026-11-15 at 2c607b6 and plan 8 on 2026-11-16 at d69076b, both by the owner's choice, as fast-forwards).
+The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
+that as "merged into `master` since".
 
-Plan 8 (Adaptive frame generation and the program's own frame generator) is built on the branch
-`plan-8-adaptive-frame-generation`, not merged: Video > Frame Generation > Adaptive (to the target frame rate) and Target
+Merged `master`, 2026-11-16 (d69076b, full `.\build.bat`, log `.superpowers\sdd\plan-8-merged-master-build.log` in an
+ignored folder): `unit`, `selftest` (114 s), `ui` (211 s of its 240 s limit; the check window opened on the larger screen
+this time, so "fits the room" passed) and `frc` passed; `engine` failed on its sound-device line only.
+
+Plan 8 (Adaptive frame generation and the program's own frame generator) was built on the branch
+`plan-8-adaptive-frame-generation` and merged into `master` on 2026-11-16: Video > Frame Generation > Adaptive (to the target frame rate) and Target
 Frame Rate..., the program's own shader-based generator, repeat detection, compile ahead for the scaling filters, and x2's
 catch-up backing off under graphics-card load. Design `docs/superpowers/specs/2026-11-15-adaptive-frame-generation-design.md`,
 plan `docs/superpowers/plans/2026-11-15-yavcu-plan-8-adaptive-frame-generation.md`. The unit, selftest, ui and frc checks pass
