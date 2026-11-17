@@ -61,8 +61,7 @@ double MainWindow::monitorHzForCheck() const
 // Called at every poll and when the mode or the target changes: asks the output stage for frame generation when the mode
 // and the two rates say so (the capture rate from the capture timestamps, the monitor rate of the screen the window is on):
 // AMD's x2 for Auto and Always x2, the program's own generator for Adaptive (with its target) and for x3 and x4 (with their
-// multiplier). Tells the owner once when it
-// could not start, and keeps the field and the audio delay in step.
+// multiplier). Tells the owner once when it could not start, and keeps the field and the audio delay in step.
 void MainWindow::updateFrameGeneration()
 {
 	if (!stage_ || !stage_ok_)

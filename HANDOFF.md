@@ -738,7 +738,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   `bilinear` in place of a missing `-Filter` (the program takes its arguments in order); `-Mode live ... -FrameGen adaptive
   -Display 1 [-Target 40]`. The self-test's ctest limit is 180 s (150 s before plan 9; plan 8's generator and Adaptive sections had made the self-test take
   about 109 s, plan 9's x3 and x4 scenarios about 22 s more: 136.4 s in the last full build, 137 to 146 s in earlier runs on the
-  branch; it prints a line when it takes more than 100 s; the scaling section alone had made it about 44 to 47 s); the script's
+  branch; it prints a line when it takes more than 150 s; the scaling section alone had made it about 44 to 47 s); the script's
   duration for it is 180 s plus the 120 s it adds to every limit. The `ui` check's ctest limit is 300 s (240 s before plan 9, 180 s
   before plan 8's final fix pass); it took 204.8 s in the last full build (218 s in Task 6's; 211 s on plan 8's merged
   `master`), with plan 9's section in it (the generator started once more, two more windows). Plan 9's last full build: see the
@@ -1637,8 +1637,8 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     seconds and then "Frame gen: x3". NVDA+End: the Gen figure is expected to read "Gen <the game's rate> x3, held to 60 fps
     ..." for a game above 20 fps (for a game of exactly 20 fps "Gen 20 x3 to 60 fps ..."; the generator's time follows). The
     picture is expected to move as smoothly as with Adaptive (needs sight). Then Alt+D, G, 4 chooses Always x4 and the same is
-    expected with "x4". Alt+D, G, T (Target Frame Rate...) while x3 or x4 runs: a message on the status bar says the target is
-    used with Adaptive and that x3 and x4 follow the game's rate; the dialog's value is kept for Adaptive. Choose Adaptive
+    expected with "x4". Alt+D, G, T (Target Frame Rate...) while x3 or x4 runs, choose a different value and press OK (an unchanged
+    value or Cancel shows no message, as with Adaptive): a message on the status bar says the target is used with Adaptive and that x3 and x4 follow the game's rate; the dialog's value is kept for Adaptive. Choose Adaptive
     again: the Gen figure goes back to its own text. Restart the viewer with Always x3 chosen: it is kept (Alt+D, G: Always x3
     is ticked). Report what the Gen figure reads and the messages' wording as the screen reader gives them.
 
