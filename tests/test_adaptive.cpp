@@ -142,6 +142,61 @@ TEST(adaptive_effective_target_is_held_to_the_monitor_rate)
 	CHECK_EQ(EffectiveTargetFps(25, 60.0), 60.0); // not a valid target: the monitor's rate
 }
 
+TEST(adaptive_multiplied_target_is_n_times_the_game_rate_held_to_the_monitor)
+{
+	struct Case {
+		double real;
+		int multiplier;
+		double hz;
+		double fps;
+		bool held;
+	};
+	const Case cases[] = {
+		{20.0, 3, 60.0, 60.0, false},   // 3 x 20 is the monitor's rate: shown, not held
+		{30.0, 3, 60.0, 60.0, true},    // 90 held to 60
+		{20.0, 4, 60.0, 60.0, true},    // 80 held to 60
+		{15.0, 4, 60.0, 60.0, false},
+		{15.0, 3, 60.0, 45.0, false},   // below the monitor's rate: a grid of 45
+		{20.0, 3, 59.94, 59.94, false}, // 60 against 59.94 is within 0.5 %: not held
+		{14.985, 3, 60.0, 45.0, false}, // the game's rate as a whole number
+		{30.0, 4, 144.0, 120.0, false},
+		{30.0, 3, 41.7, 41.7, true},    // the owner's 42 Hz panel
+		{20.0, 3, 0.0, 60.0, false},    // no known monitor rate: as it is
+	};
+	for (const Case &c : cases) {
+		MultipliedTarget target;
+		const MultipliedRate rate = target.onRealFps(c.real, c.multiplier, c.hz);
+		CHECK_NEAR(rate.fps, c.fps, 1e-9);
+		CHECK_EQ(rate.held, c.held);
+	}
+}
+
+TEST(adaptive_multiplied_target_keeps_the_game_rate_through_jitter)
+{
+	MultipliedTarget target;
+	CHECK_NEAR(target.onRealFps(20.0, 3, 144.0).fps, 60.0, 1e-9);
+	CHECK_NEAR(target.onRealFps(20.6, 3, 144.0).fps, 60.0, 1e-9); // 0.6 away: the rate in use stays 20
+	CHECK_NEAR(target.onRealFps(19.3, 3, 144.0).fps, 60.0, 1e-9);
+	CHECK_EQ(target.gameFps(), 20.0);
+	CHECK_NEAR(target.onRealFps(19.2, 3, 144.0).fps, 57.0, 1e-9); // 0.8 away: 19
+	CHECK_EQ(target.gameFps(), 19.0);
+	CHECK_NEAR(target.onRealFps(24.0, 4, 144.0).fps, 96.0, 1e-9); // a changed rate, or multiplier, is followed at once
+	target.reset();
+	CHECK_EQ(target.gameFps(), 0.0);
+}
+
+TEST(adaptive_multiplied_target_below_10_fps_or_unknown_is_the_monitor_rate)
+{
+	MultipliedTarget target;
+	CHECK_NEAR(target.onRealFps(0.0, 3, 60.0).fps, 60.0, 1e-9); // the real rate is not known yet
+	CHECK(!target.onRealFps(0.0, 3, 60.0).held);
+	CHECK_NEAR(target.onRealFps(8.0, 4, 60.0).fps, 60.0, 1e-9); // below 10 Adaptive's rule stays: no frame is made
+	CHECK(!GeneratesFrames(8.0));
+	CHECK_NEAR(target.onRealFps(std::numeric_limits<double>::quiet_NaN(), 3, 60.0).fps, 60.0, 1e-9);
+	CHECK_EQ(MultipliedTarget().onRealFps(0.0, 3, 0.0).fps, 0.0);           // nothing known
+	CHECK_NEAR(MultipliedTarget().onRealFps(20.0, 2, 60.0).fps, 60.0, 1e-9); // not 3 or 4: the monitor's rate
+}
+
 TEST(adaptive_target_at_the_monitor_rate_makes_every_refresh_a_frame_time)
 {
 	TargetFrameTimes times;

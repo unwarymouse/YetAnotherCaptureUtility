@@ -47,6 +47,33 @@ bool ValidTargetFps(int target_fps);
 // monitor's rate. A custom target with no known monitor rate is used as it is; 0 when nothing is known.
 double EffectiveTargetFps(int target_fps, double monitor_hz);
 
+// ---- Fixed multipliers (plan 9) ------------------------------------------------------------------------------------
+
+// x3 and x4 run on Adaptive's machinery with one difference: the target is `multiplier` times the game's real rate, held to
+// the monitor's rate (nothing the screen cannot show is made: the owner's choice of 2026-11-16). The game's rate is used as
+// a whole number that changes only when the real rate is kMultiplierStepFps or more away from it: TargetFrameTimes starts a
+// new grid at every changed rate, and the real rate jitters by a fraction of a frame (20.0, 19.9, 20.1 for a 20 fps game).
+// While that whole number is below kMinGeneratingFps (no frame is made then; also before the real rate is known), and for a
+// multiplier other than 3 or 4, the target is the monitor's rate, as Adaptive's default target, so that rule stays as it is.
+constexpr double kMultiplierStepFps = 0.75;
+
+struct MultipliedRate {
+	double fps = 0.0;  // the rate frames are made for (what TargetFrameTimes is given); 0 when nothing is known
+	bool held = false; // multiplier times the game's rate is above the monitor's rate by more than 0.5 %: held to it
+};
+
+class MultipliedTarget {
+public:
+	void reset();
+	// At every frame time of x3 or x4: the game's real rate (AdaptiveTimeline::realFps), the multiplier and the monitor's
+	// (panel's) rate, 0 when not known. A monitor rate that is not known leaves the product as it is.
+	MultipliedRate onRealFps(double real_fps, int multiplier, double monitor_hz);
+	double gameFps() const { return game_fps_; } // the whole-number rate in use; 0 before the first
+
+private:
+	double game_fps_ = 0.0;
+};
+
 // The time of the refresh a present is for (the time TargetFrameTimes::onRefresh is given), from the time the output thread
 // woke for it. The swap chain signals at a refresh, but the thread can take the signal late (an acquire() that waited for the
 // graphics card was measured just before a refresh, 2026-11-16), and the compositor can signal a refresh late or skip one;

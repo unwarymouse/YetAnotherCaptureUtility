@@ -27,9 +27,9 @@ static QByteArray ToIni(const Settings &s)
 	QString out = QStringLiteral("; Yet Another Video Capture Utility settings.\n"
 				     "; Edit only while the program is closed: it rewrites this file.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
-				     "; [framegen] mode: off, auto, always (x2 frame generation) or adaptive (to the target frame rate). "
-				     "target_fps: 0 (the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown: "
-				     "true or false.\n"
+				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
+				     "most the monitor's refresh rate) or adaptive (to the target frame rate). target_fps (adaptive only): 0 "
+				     "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown: true or false.\n"
 				     "; [video] vsync: true or false. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
 				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
 				     "scale_mode: fit or custom. scale_percent: 25 to 800.\n"
@@ -255,7 +255,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 
 	const QString mode_text = r.text(QStringLiteral("framegen.mode"), QString::fromLatin1(FrameGenModeName(s.framegen_mode)));
 	if (!ParseFrameGenMode(mode_text.toStdString(), &s.framegen_mode))
-		warnings->append(QStringLiteral("framegen.mode=%1: expected off, auto, always or adaptive; the default is used").arg(mode_text));
+		warnings->append(QStringLiteral("framegen.mode=%1: expected off, auto, always, adaptive, x3 or x4; the default is used").arg(mode_text));
 
 	s.framegen_vsync_notice_shown = r.flag(QStringLiteral("framegen.vsync_notice_shown"), s.framegen_vsync_notice_shown);
 	// 0 (the monitor's refresh rate) or 30 to 240; anything else reads as 0, and the warning names what is accepted.

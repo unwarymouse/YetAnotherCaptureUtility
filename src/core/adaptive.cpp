@@ -75,6 +75,32 @@ double EffectiveTargetFps(int target_fps, double monitor_hz)
 	return monitor_known ? std::min((double)target_fps, monitor_hz) : (double)target_fps;
 }
 
+void MultipliedTarget::reset()
+{
+	*this = MultipliedTarget();
+}
+
+MultipliedRate MultipliedTarget::onRealFps(double real_fps, int multiplier, double monitor_hz)
+{
+	const double real = std::isfinite(real_fps) && real_fps > 0.0 ? real_fps : 0.0;
+	if (game_fps_ == 0.0 || std::fabs(real - game_fps_) >= kMultiplierStepFps)
+		game_fps_ = std::round(real);
+	const bool monitor_known = KnownRate(monitor_hz);
+	MultipliedRate rate;
+	if ((multiplier != 3 && multiplier != 4) || game_fps_ < kMinGeneratingFps) {
+		rate.fps = monitor_known ? monitor_hz : 0.0;
+		return rate;
+	}
+	const double wanted = (double)multiplier * game_fps_;
+	if (!monitor_known) {
+		rate.fps = wanted;
+		return rate;
+	}
+	rate.held = wanted > monitor_hz * 1.005;
+	rate.fps = std::min(wanted, monitor_hz);
+	return rate;
+}
+
 uint64_t RefreshTime(uint64_t wake_ns, uint64_t last_refresh_ns, uint64_t period_ns)
 {
 	if (!period_ns || !last_refresh_ns || wake_ns < last_refresh_ns + period_ns)

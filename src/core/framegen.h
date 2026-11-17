@@ -4,21 +4,26 @@
 
 namespace yavcu {
 
-enum class FrameGenMode { Off = 0, Auto = 1, Always = 2, Adaptive = 3 };
+enum class FrameGenMode { Off = 0, Auto = 1, Always = 2, Adaptive = 3, X3 = 4, X4 = 5 };
 
 // What frame generation the output stage runs (output/output_stage.h): none, AMD's x2 (Auto and Always x2), or the
-// program's own generator to a target frame rate (Adaptive).
+// program's own generator (Adaptive, x3 and x4: Adaptive's machinery, to a target frame rate or to 3 or 4 times the
+// game's rate).
 enum class GenerationKind { Off = 0, AmdX2 = 1, Adaptive = 2 };
 
-// "off", "auto", "always", "adaptive".
+// "off", "auto", "always", "adaptive", "x3", "x4".
 const char *FrameGenModeName(FrameGenMode mode);
 // Case-insensitive. False, with *mode unchanged, for any other text.
 bool ParseFrameGenMode(const std::string &text, FrameGenMode *mode);
+// The fixed multiplier of a mode (plan 9): 3 for X3, 4 for X4, 0 for every other mode (Always x2 is AMD's generator).
+int FrameGenMultiplier(FrameGenMode mode);
+// Whether a mode runs on the program's own generator (GenerationKind::Adaptive): Adaptive, X3 and X4.
+bool UsesOwnGenerator(FrameGenMode mode);
 
 // Whether frames are generated now.
-// Off: never. Always and Adaptive: always, also while the rates are not known yet (Adaptive decides itself, from the game's
-// rate, whether it makes frames; core/adaptive.h). Auto: when the capture rate is at most half the monitor's refresh rate
-// (with 3 % of slack, so 30 fps on a 59.94 Hz monitor qualifies); false while either rate is not known (0).
+// Off: never. Always, Adaptive, x3 and x4: always, also while the rates are not known yet (Adaptive decides itself, from
+// the game's rate, whether it makes frames; core/adaptive.h). Auto: when the capture rate is at most half the monitor's
+// refresh rate (with 3 % of slack, so 30 fps on a 59.94 Hz monitor qualifies); false while either rate is not known (0).
 bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz);
 
 // The sound's automatic delay in ms while frames are generated: one monitor refresh plus 3 ms, rounded to the

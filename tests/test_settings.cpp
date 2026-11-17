@@ -607,8 +607,9 @@ TEST(settings_framegen_adaptive_round_trips)
 	CHECK(SaveSettings(path, a));
 	const QByteArray text = ReadBytes(path);
 	CHECK(text.contains("[framegen]\nmode=adaptive\nvsync_notice_shown=false\ntarget_fps=72\nadaptive_notice_shown=true\n"));
-	CHECK(text.contains("; [framegen] mode: off, auto, always (x2 frame generation) or adaptive (to the target frame rate). "
-			    "target_fps: 0 (the monitor's refresh rate) or 30 to 240."));
+	CHECK(text.contains("; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, "
+			    "at most the monitor's refresh rate) or adaptive (to the target frame rate). target_fps (adaptive only): 0 "
+			    "(the monitor's refresh rate) or 30 to 240."));
 	Settings b;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
@@ -648,7 +649,7 @@ TEST(settings_bad_framegen_target_fps_reads_as_0_with_a_warning)
 	}
 }
 
-TEST(settings_bad_framegen_mode_warning_names_the_four_modes)
+TEST(settings_bad_framegen_mode_warning_names_the_six_modes)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
@@ -659,5 +660,39 @@ TEST(settings_bad_framegen_mode_warning_names_the_four_modes)
 	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
 	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
 	CHECK_EQ(warnings.size(), 1);
-	CHECK(!warnings.isEmpty() && warnings.first().contains("expected off, auto, always or adaptive"));
+	CHECK(!warnings.isEmpty() && warnings.first().contains("expected off, auto, always, adaptive, x3 or x4"));
+}
+
+TEST(settings_framegen_x3_and_x4_round_trip)
+{
+	const yavcu::FrameGenMode modes[2] = {yavcu::FrameGenMode::X3, yavcu::FrameGenMode::X4};
+	const char *names[2] = {"x3", "x4"};
+	for (int i = 0; i < 2; ++i) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		Settings a;
+		a.framegen_mode = modes[i];
+		a.framegen_target_fps = 72; // kept for Adaptive while x3 or x4 is chosen
+		CHECK(SaveSettings(path, a));
+		CHECK(ReadBytes(path).contains(QByteArray("[framegen]\nmode=") + names[i] + "\n"));
+		Settings b;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+		CHECK(a == b);
+		CHECK(warnings.isEmpty());
+	}
+}
+
+TEST(settings_framegen_x5_reads_as_off_with_a_warning)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[framegen]\nmode=x5\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
+	CHECK_EQ(warnings.size(), 1);
 }

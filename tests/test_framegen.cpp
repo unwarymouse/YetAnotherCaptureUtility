@@ -8,7 +8,9 @@ using yavcu::AutomaticAudioDelayMs;
 using yavcu::FrameGenActive;
 using yavcu::FrameGenMode;
 using yavcu::FrameGenModeName;
+using yavcu::FrameGenMultiplier;
 using yavcu::ParseFrameGenMode;
+using yavcu::UsesOwnGenerator;
 
 TEST(framegen_mode_names_round_trip)
 {
@@ -94,4 +96,43 @@ TEST(framegen_adaptive_is_active_whatever_the_rates)
 	CHECK(FrameGenActive(FrameGenMode::Adaptive, 30.0, 60.0));
 	CHECK(FrameGenActive(FrameGenMode::Adaptive, 60.0, 60.0));
 	CHECK(FrameGenActive(FrameGenMode::Adaptive, 0.0, 0.0)); // Adaptive itself decides from the game's rate
+}
+
+TEST(framegen_x3_and_x4_mode_names_round_trip)
+{
+	CHECK(std::string(FrameGenModeName(FrameGenMode::X3)) == "x3");
+	CHECK(std::string(FrameGenModeName(FrameGenMode::X4)) == "x4");
+	FrameGenMode parsed = FrameGenMode::Off;
+	CHECK(ParseFrameGenMode("x3", &parsed));
+	CHECK(parsed == FrameGenMode::X3);
+	CHECK(ParseFrameGenMode("X4", &parsed));
+	CHECK(parsed == FrameGenMode::X4);
+	CHECK(!ParseFrameGenMode("x2", &parsed)); // Always x2 is "always"
+	CHECK(!ParseFrameGenMode("x5", &parsed));
+	CHECK(parsed == FrameGenMode::X4); // unchanged
+}
+
+TEST(framegen_multiplier_of_each_mode)
+{
+	CHECK_EQ(FrameGenMultiplier(FrameGenMode::X3), 3);
+	CHECK_EQ(FrameGenMultiplier(FrameGenMode::X4), 4);
+	for (FrameGenMode m : {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always, FrameGenMode::Adaptive})
+		CHECK_EQ(FrameGenMultiplier(m), 0);
+}
+
+TEST(framegen_own_generator_modes_are_adaptive_x3_and_x4)
+{
+	CHECK(UsesOwnGenerator(FrameGenMode::Adaptive));
+	CHECK(UsesOwnGenerator(FrameGenMode::X3));
+	CHECK(UsesOwnGenerator(FrameGenMode::X4));
+	CHECK(!UsesOwnGenerator(FrameGenMode::Off));
+	CHECK(!UsesOwnGenerator(FrameGenMode::Auto));
+	CHECK(!UsesOwnGenerator(FrameGenMode::Always)); // x2 is AMD's
+}
+
+TEST(framegen_x3_and_x4_are_active_whatever_the_rates)
+{
+	CHECK(FrameGenActive(FrameGenMode::X3, 30.0, 60.0));
+	CHECK(FrameGenActive(FrameGenMode::X4, 60.0, 60.0));
+	CHECK(FrameGenActive(FrameGenMode::X3, 0.0, 0.0)); // the target follows the game's rate once it is known
 }

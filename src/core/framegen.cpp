@@ -17,6 +17,10 @@ const char *FrameGenModeName(FrameGenMode mode)
 		return "always";
 	case FrameGenMode::Adaptive:
 		return "adaptive";
+	case FrameGenMode::X3:
+		return "x3";
+	case FrameGenMode::X4:
+		return "x4";
 	}
 	return "off";
 }
@@ -25,7 +29,8 @@ bool ParseFrameGenMode(const std::string &text, FrameGenMode *mode)
 {
 	std::string lower = text;
 	std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-	for (FrameGenMode candidate : {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always, FrameGenMode::Adaptive}) {
+	for (FrameGenMode candidate : {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always, FrameGenMode::Adaptive,
+				    FrameGenMode::X3, FrameGenMode::X4}) {
 		if (lower == FrameGenModeName(candidate)) {
 			*mode = candidate;
 			return true;
@@ -41,11 +46,23 @@ bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz)
 		return false;
 	case FrameGenMode::Always:
 	case FrameGenMode::Adaptive:
+	case FrameGenMode::X3:
+	case FrameGenMode::X4:
 		return true;
 	case FrameGenMode::Auto:
 		return capture_fps > 0.0 && monitor_hz > 0.0 && capture_fps * 2.0 <= monitor_hz * 1.03;
 	}
 	return false;
+}
+
+int FrameGenMultiplier(FrameGenMode mode)
+{
+	return mode == FrameGenMode::X3 ? 3 : mode == FrameGenMode::X4 ? 4 : 0;
+}
+
+bool UsesOwnGenerator(FrameGenMode mode)
+{
+	return mode == FrameGenMode::Adaptive || FrameGenMultiplier(mode) > 0;
 }
 
 int AutomaticAudioDelayMs(double monitor_hz)
