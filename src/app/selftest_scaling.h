@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "core/scaling.h"
 
 namespace yavcu {
 class OutputStage;
@@ -10,5 +11,15 @@ class OutputStage;
 // (the picture's size, the filter in use, the graphics card's time per present). Leaves the stage with Bilinear,
 // fit, keep-aspect off and a 400x300 back buffer, as CheckCropAndVsync left it.
 void CheckScaling(OutputStage &stage);
+// The first part of CheckScaling: the filters on a still frame on a device of their own (selftest_scaling_bench.cpp).
+void CheckScalingBench();
+
+namespace selftest {
+// A scaling choice for the self-test's scaling sections (defined in selftest_scaling.cpp).
+ScalingChoice Choice(ScalingFilter filter, ScaleMode mode = ScaleMode::Fit, int percent = 100, int sharpness = 0);
+// The size of the test pattern's frame, which both parts of the scaling section use.
+constexpr int kPatternW = 640;
+constexpr int kPatternH = 360;
+} // namespace selftest
 
 } // namespace yavcu

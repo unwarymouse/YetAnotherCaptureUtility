@@ -12,6 +12,7 @@
 #include "app/foreground_watch.h"
 #include "app/selftest_common.h"
 #include "app/selftest_framegen.h"
+#include "app/selftest_adaptive.h"
 #include "app/selftest_scaling.h"
 #include "core/clock.h"
 #include "core/crop.h"
@@ -887,7 +888,7 @@ int RunSelfTest(const std::string &report_path)
 		PumpFor(300);
 	}
 
-	// Adaptive frame generation on the output stage (selftest_framegen.cpp): the pattern at 60 fps with repeated pictures.
+	// Adaptive frame generation on the output stage (selftest_adaptive.cpp): the pattern at 60 fps with repeated pictures.
 	CheckAdaptiveOnStage(stage, engine, monitor_hz);
 
 	{
