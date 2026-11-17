@@ -59,8 +59,7 @@ shaders are compiled ahead and its textures made for 1920x1080" (not ready withi
 and its other 294 checks are skipped, so such a run counts about 385 passed), and in the same runs Adaptive's own scenario lines
 "the presents' frame times are the refreshes' own" and "the output thread woke for each refresh at most 4 ms late"; also "no
 window of the check took the keyboard focus" when another program's window (a download manager, Copilot) took the focus. The
-live runs were made by the controller on 2026-11-16 (section "Live runs of plan 9": 3 of 4 passed, the failed one passed on rerun); the first-run check was not run. Nobody has seen
-or heard x3 or x4 (owner step 48).
+live runs were made by the controller on 2026-11-16 (section "Live runs of plan 9": 3 of 4 passed, the failed one passed on rerun); the first-run check was not run. The owner checked step 48 on 2026-11-17 with Super Mario 64: "framegen made it nice and smooth"; the owner noticed the delay rise to about 40 ms with x3 and x4, as expected (which figure was not said).
 
 Merged `master`, 2026-11-16 (d69076b, full `.\build.bat`, log `.superpowers\sdd\plan-8-merged-master-build.log` in an
 ignored folder): `unit`, `selftest` (114 s), `ui` (211 s of its 240 s limit; the check window opened on the larger screen
@@ -1860,7 +1859,7 @@ looked at: the game, clean, in all four):
   dropped.
 Open from these runs: the delay line with a slow game whose x3 target is not held (one failure, 6 ms over; one run only), and
 the game's real rate read at the end of a run moves a lot with a mostly standing character (12.2 to 34.0 fps in the two x3
-runs of the same scene). Nobody has watched or heard x3 or x4 (owner step 48).
+runs of the same scene). The owner checked step 48 on 2026-11-17 with Super Mario 64: "framegen made it nice and smooth"; the owner noticed the delay rise to about 40 ms with x3 and x4, as expected (which figure was not said).
 
 What was asked of the run: the implementers do not run them; the controller does, on the GC573 with the console on (a game with motion
 above 20 fps, so that x3 and x4 are held to the screen's rate; the saved picture of every run is looked at), `-Display 1`
@@ -1906,7 +1905,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
 0b. The scaling filter chain is built (plan 7); Adaptive frame generation with a target frame rate and the program's own
    generator are built (plan 8). Plan 9, Fixed x3 and x4 with the program's generator, is built and merged
    into `master` (2026-11-16, 5a3cf75; see the plan 9 paragraph at the top of this file; its live runs and the owner's step 48
-   are open); `main_window.cpp` and `selftest_scaling.cpp` were split in it. Next, the follow-ups below and then the next roadmap
+   are done); `main_window.cpp` and `selftest_scaling.cpp` were split in it. Next, the follow-ups below and then the next roadmap
    item. Left from the Lossless Scaling list after that: HDR, the
    preferred GPU, quality settings of the generator; LS1 and LSFG are not possible (proprietary).
    The follow-ups plan 8 leaves, in the order they matter: (1) the audio with Adaptive: measure what is heard against the
