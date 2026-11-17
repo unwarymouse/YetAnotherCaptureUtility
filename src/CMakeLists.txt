@@ -19,7 +19,8 @@ add_library(yavcu_core STATIC
   core/pace_trace.h core/pace_trace.cpp
   core/pace_catch_up.h core/pace_catch_up.cpp
   core/sound_device.h core/sound_device.cpp
-  core/sync_tone.h core/sync_tone.cpp)
+  core/sync_tone.h core/sync_tone.cpp
+  core/sync_test.h core/sync_test.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)
