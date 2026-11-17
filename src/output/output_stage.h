@@ -191,13 +191,18 @@ public:
 	// are not traced: they are not source frames.)
 	std::vector<PaceRecord> paceTrace() const;
 	// The sync test (plan 10), from any thread. watchSyncMark starts afresh: the output thread watches for the next frame
-	// published with FrameMessage::sync_mark, then for the first present whose picture is that frame or a moment after it
-	// (its pickup time at least the marked frame's, in every mode), then for that present's screen time. While watching, the
-	// screen times are asked for every 2 ms even when display timing is off (the display figures are not touched then). Only
-	// the exact present count counts: when a later present's time comes first, `missed` is set. With frame generation off,
-	// gray_level is the green value at the centre of the marked picture as acquired (the checks' proof of the gray).
+	// published with FrameMessage::sync_mark (from its pop, even when a newer frame of the same pass is the one acquired), then
+	// for the first present whose picture is that frame or a moment after it (the moment it shows captured no earlier than the
+	// marked frame, on the source's clock, in every mode), then for that present's screen time. While watching, the screen
+	// times are asked for every 2 ms even when display timing is off: the statistics and the pacing trace are not touched
+	// then, but with frame generation off the presents are recorded (presented_frames_) and their screen times feed the
+	// catch-up's display leg, as with display timing on (the catch-up starts again at every such frame). Only the exact
+	// present count counts: when a later present's time comes first, `missed` is set. After stopSyncWatch the result no
+	// longer changes. With frame generation off, gray_level is the green value at the centre of the marked picture as
+	// acquired (read after its present; the checks' proof of the gray).
 	struct SyncSeen {
-		uint64_t pickup_ns = 0;     // the marked frame's pickup; 0: not acquired yet
+		uint64_t pickup_ns = 0;     // the marked frame's pickup; 0: not taken yet
+		uint64_t capture_ns = 0;    // the marked frame's capture time (FrameMessage::capture_ts_ns, the source's clock)
 		uint32_t present_count = 0; // the first present showing it; 0: none yet
 		uint64_t display_ns = 0;    // that present's screen time; 0: not yet
 		bool missed = false;
@@ -302,7 +307,7 @@ private:
 	SyncSeen sync_work_;  // output thread
 	bool sync_done_ = false; // output thread: the screen time or the miss is known
 	void publishSync();   // output thread: sync_work_ to sync_seen_
-	void noteSyncPresent(uint64_t shown_pickup_ns); // output thread, after a successful present
+	void noteSyncPresent(uint64_t shown_capture_ns); // output thread, after a successful present: the capture time it shows
 	// Adaptive (plan 8), output thread.
 	bool adaptive_wanted_ = false;  // asked for: the presenter builds its generator
 	bool adaptive_running_ = false; // the generator is ready: the output presents once per refresh
@@ -318,6 +323,7 @@ private:
 	uint64_t present_serial_ = 0;   // the tag of the last decision's probe
 	uint32_t pictures_since_present_ = 0;
 	uint64_t last_pickup_ns_ = 0;   // the last acquired picture's pickup
+	uint64_t last_capture_ns_ = 0;  // and its capture time (the source's clock)
 	uint64_t last_new_capture_ns_ = 0; // the capture time of the newest frame given to the timeline; 0: none since it started
 	std::deque<AwaitingPicture> awaiting_;
 	// A frame-latency signal that Adaptive's wait took in the pass Adaptive stopped in, with no present after it: the next

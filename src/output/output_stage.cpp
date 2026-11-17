@@ -284,9 +284,11 @@ void OutputStage::publishSync()
 		sync_seen_ = sync_work_;
 }
 
-void OutputStage::noteSyncPresent(uint64_t shown_pickup_ns)
+void OutputStage::noteSyncPresent(uint64_t shown_capture_ns)
 {
-	if (!sync_work_.pickup_ns || sync_work_.present_count || shown_pickup_ns < sync_work_.pickup_ns)
+	// Compared on the source's clock in every mode: a present shows the marked frame or a moment after it when the moment it
+	// shows was captured no earlier than the marked frame.
+	if (!sync_work_.pickup_ns || sync_work_.present_count || shown_capture_ns < sync_work_.capture_ns)
 		return;
 	const uint32_t count = presenter_->lastPresentCount();
 	if (!count)
@@ -318,7 +320,7 @@ void OutputStage::pollDisplayed(bool statistics)
 	}
 	// The sync test: the screen time of the present that first showed the gray frame. The presenter reports only the newest
 	// shown present, so when a later one comes first, that present's own time is lost (a miss, not a guess).
-	if (sync_work_.present_count && !sync_done_) {
+	if (sync_watch_.load() && sync_work_.present_count && !sync_done_) {
 		if (shown.present_count == sync_work_.present_count) {
 			sync_work_.display_ns = shown.display_ns;
 			sync_done_ = true;
@@ -781,6 +783,13 @@ void OutputStage::run()
 		while (source_.pop(&message)) {
 			newest = message;
 			++popped;
+			// The sync test: the marked frame counts from its pop, even when a newer frame of this pass is the one acquired (that
+			// one's present then shows a moment after the mark) or nothing is acquired in this pass.
+			if (message.sync_mark && sync_watch_.load() && !sync_work_.pickup_ns) {
+				sync_work_.pickup_ns = message.pickup_ns;
+				sync_work_.capture_ns = message.capture_ts_ns;
+				publishSync();
+			}
 			if (last_capture_ts_ && message.capture_ts_ns > last_capture_ts_ && delta_count < deltas.size())
 				deltas[delta_count++] = message.capture_ts_ns - last_capture_ts_;
 			last_capture_ts_ = message.capture_ts_ns;
@@ -815,17 +824,6 @@ void OutputStage::run()
 		updateGenerationState();
 		if (new_frame)
 			afterAcquire(newest, acquired_ns - popped_ns);
-		// The sync test: the gray frame is taken. With frame generation off its picture as acquired is read back (the checks'
-		// proof of the gray); readPixel reads the presenter's own texture, once per test.
-		if (new_frame && newest.sync_mark && sync_watch_.load() && !sync_work_.pickup_ns) {
-			sync_work_.pickup_ns = newest.pickup_ns;
-			if (applied_kind_ == GenerationKind::Off) {
-				uint8_t px[4] = {0, 0, 0, 0};
-				if (presenter_->readPixel(newest.width / 2, newest.height / 2, px))
-					sync_work_.gray_level = px[1];
-			}
-			publishSync();
-		}
 		takeRepeatResults(); // also those of earlier pictures that have come back since
 		takeRowProbes();
 
@@ -942,7 +940,7 @@ void OutputStage::run()
 				}
 			}
 			if (ok && new_frame && !generated && sync_watch_.load())
-				noteSyncPresent(newest.pickup_ns);
+				noteSyncPresent(newest.capture_ts_ns);
 			if (trace && index < 2) {
 				PacePresent traced;
 				traced.wait_start_ns = present_start_ns;
@@ -955,6 +953,17 @@ void OutputStage::run()
 			}
 			if (poll_display)
 				pollDisplayed(display_timing);
+			// The sync test, with frame generation off: the marked frame itself was acquired and presented; its picture as
+			// acquired is read back (the checks' proof of the gray). After its present, so that the blocking read does not delay
+			// the measured present; the presenter's own texture holds that picture until the next acquire.
+			if (new_frame && !generated && newest.sync_mark && applied_kind_ == GenerationKind::Off && sync_watch_.load() &&
+			    sync_work_.gray_level < 0) {
+				uint8_t px[4] = {0, 0, 0, 0};
+				if (presenter_->readPixel(newest.width / 2, newest.height / 2, px)) {
+					sync_work_.gray_level = px[1];
+					publishSync();
+				}
+			}
 			if (capture_taken)
 				finishCapture(ok, capture_taken);
 			const uint64_t now = NowNs();
@@ -1103,6 +1112,7 @@ void OutputStage::updateGenerationState()
 void OutputStage::afterAcquire(const FrameMessage &frame, uint64_t acquire_ns)
 {
 	last_pickup_ns_ = frame.pickup_ns;
+	last_capture_ns_ = frame.capture_ts_ns;
 	++pictures_since_present_;
 	if (adaptive_running_ && adaptive_recording_) {
 		std::lock_guard<std::mutex> lock(records_mutex_);
@@ -1263,8 +1273,10 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing, bool po
 			presented_frames_next_ = (presented_frames_next_ + 1) % presented_frames_.size();
 		}
 	}
+	// The moment shown, on the source's clock: a real frame's capture time or the moment between two (Real, Between), or the
+	// newest picture's capture time (Nothing).
 	if (ok && sync_watch_.load())
-		noteSyncPresent(pickup_ns);
+		noteSyncPresent(show_.kind == AdaptiveKind::Nothing ? last_capture_ns_ : show_.moment_ns);
 	if (poll)
 		pollDisplayed(display_timing);
 	if (capture_taken)

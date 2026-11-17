@@ -64,17 +64,23 @@ void CheckSyncMark(OutputStage &stage, Engine &engine)
 		engine.tap().cancelSyncMark();
 		std::snprintf(line, sizeof(line),
 			      "sync mark, %s: armed %s, frame - beep %.1f ms, beep done %s, gray frame picked up %s, present %u, "
-			      "screen time %s, missed %s, gray level %d",
+			      "screen time %s, display - pickup %.1f ms, missed %s, gray level %d",
 			      mode.name, armed ? "yes" : "no",
 			      mark.frame_ns >= mark.beep_ns && mark.beep_ns ? (double)(mark.frame_ns - mark.beep_ns) / 1e6 : -1.0,
 			      mark.beep_done ? "yes" : "no", seen.pickup_ns ? "yes" : "no", seen.present_count,
-			      seen.display_ns ? "yes" : "no", seen.missed ? "yes" : "no", seen.gray_level);
+			      seen.display_ns ? "yes" : "no",
+			      seen.display_ns && seen.pickup_ns ? ((double)seen.display_ns - (double)seen.pickup_ns) / 1e6 : -1.0,
+			      seen.missed ? "yes" : "no", seen.gray_level);
 		Line(line);
 		const std::string name = std::string("sync mark, ") + mode.name + ": ";
 		Check(armed && mark.beep_ns && mark.frame_ns >= mark.beep_ns && mark.frame_ns - mark.beep_ns <= 34'000'000,
 		      name + "the gray frame is the first at or after the beep's time (within one frame interval)");
 		Check(seen.pickup_ns && seen.present_count && seen.display_ns && !seen.missed,
 		      name + "the gray frame's present and its time on the screen are measured");
+		// The screen time is of a present after the marked frame's pickup, within a quarter of a second (a later present
+		// counted by mistake, or a time from another clock, would not fit).
+		Check(seen.pickup_ns && seen.display_ns > seen.pickup_ns && seen.display_ns - seen.pickup_ns <= 250'000'000,
+		      name + "the gray frame reaches the screen after its pickup, within 250 ms");
 		if (mode.kind == GenerationKind::Off)
 			Check(seen.gray_level >= 45 && seen.gray_level <= 51, name + "the marked picture is gray (48 within 3)");
 	}
