@@ -1936,7 +1936,29 @@ hold "yes" for a game above 20 fps with x3, and above 15 fps with x4; on the 42 
 (the panel's rate), as Adaptive's was in plan 8's run.
 
 ## Live runs of plan 10 (for the controller)
-Not run yet. The controller runs them on the GC573 with the console on and sound playing; the PC beeps five times per run at half
+Run by the controller on 2026-11-17 after the merge (the build of 133c97e, the GC573 at 1080p 60, console on, Super Mario 64
+with Mario asleep, so the game's own sound is quiet; `-Display 1`, the 60 Hz primary; reports `build\plan10\live-sync-*.txt`;
+every saved picture was looked at: the game). Gaps are the sound's time minus the picture's (positive: the sound late), five
+tests each, 5.5 s apart; the sound device's period was 10.0 ms and its stream latency 0.0 ms in every test:
+- Off (`live-sync-off.txt`, PASS): 42.3, 45.6, 48.9, 52.3, 39.9 ms; median 45.6 ms late (pickup to screen of the period: not
+  printed for Off; the program's sound delay 0 ms).
+- Always x2 (`live-sync-x2.txt`, FAIL on "in-between frames were presented for at least 90 % of the real frames" only: forced
+  x2 of a 60 fps capture on a 60 Hz monitor cannot show the in-between frames, not plan 10's): 30.3, 33.7, 37.0, 40.3, 26.9 ms;
+  median 33.7 ms late (pickup to screen 55.54 ms; the program's sound delay is x2's one refresh plus 3 ms).
+- Adaptive (`live-sync-adaptive.txt`, PASS): -10.7, -7.0, -4.1, -0.6, -14.2 ms; median 7.0 ms early (D 38.5 ms, pickup to
+  screen 88.91 ms).
+- x3 (`live-sync-x3.txt`, PASS): 17.1, 20.7, 7.0, 10.7, 13.6 ms; median 13.6 ms late (D 39.0 ms, pickup to screen 73.76 ms).
+What it says: the code reading of plan 8 (Known limits, "The sound with Adaptive": the sound 40 to 60 ms early with Adaptive)
+is wrong: with Adaptive and x3 the sound is within about 15 ms of the picture. The largest gap is with frame generation off: the
+sound is about 46 ms late before the device's own playback delay (a lag of the capture source's sound against its picture in
+libobs, or the card's; not established). The owner's F8 on 2026-11-17 read "around 60 to 70 ms late" (mode not said; the capture
+at 1080p 30 then) and the owner did not find it "terribly off sync". In every mode the five gaps climb by about 3.3 ms per test
+and drop back (40, 46, 49, 52, 40 with Off): the sound's offset against the picture drifts by about 0.6 ms a second and is reset
+now and then (probably libobs's sound timestamp smoothing; not established). Follow-up (1) becomes: decide with the owner whether
+the program should delay the picture less or move the sound earlier with frame generation off and x2 (Audio > Sync Offset takes
+negative values; whether libobs's monitor honours a negative offset was not measured), then measure again with -SyncTest.
+
+What was asked of the runs (kept for the next ones): the controller runs them on the GC573 with the console on and sound playing; the PC beeps five times per run at half
 volume (the run is muted otherwise, and unmutes only for the five tests). From PowerShell in the repository folder:
 
     scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -SyncTest -Report build\plan10\live-sync-off.txt
