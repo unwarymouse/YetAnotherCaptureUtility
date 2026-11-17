@@ -1958,6 +1958,24 @@ now and then (probably libobs's sound timestamp smoothing; not established). Fol
 the program should delay the picture less or move the sound earlier with frame generation off and x2 (Audio > Sync Offset takes
 negative values; whether libobs's monitor honours a negative offset was not measured), then measure again with -SyncTest.
 
+Where the late sound came from (investigation of 2026-11-17, side branch `sync-lag-investigation`, not merged: diagnostics that
+split each gap into the sound's path from the program's filter to the device's mix, the picture's path from pickup to the screen,
+and how much later the card delivers a moment's sound than its picture; reports `build\plan10\diag-*.txt`): the card delivers
+the sound 4 to 14 ms EARLIER than the picture, in steady 10 ms packets; libobs's monitor holds nothing at offset 0 (it holds only
+above its 75 ms band: a +200 ms offset lengthened the sound's path by about 145 ms, -60 ms changed nothing, a restarted monitor
+measured the same); the sound's path to the mix was 101 to 111 ms, and a plain WASAPI stream of the program's own (a diagnostic
+tool, no libobs) measured the same 92 to 102 ms from writing to the loopback recording. So the lag was Windows' sound path for
+the owner's output device. The PC runs Nahimic (Nahimic3, its APO and services). The owner turned the device's audio
+enhancements off and Nahimic's effects off: the own stream then measured 77 to 85 ms, and the sync test with frame generation off
+19, 22, 25, 28, 31 ms (median 25.3 ms late, against 45.6 before); the owner's own F8 then read "5 to 15 ms late" ("improved!").
+Re-measured the same evening without enhancements (the card then delivered 30 fps although 60 was asked, so the frame-count line
+failed in both runs, not plan 10's): Adaptive -9.1, -5.5, -18.8, -16.9, -13.8 ms (median 13.8 ms early), x3 -28.9, -25.8, -22.9,
+-19.7, -16.8 ms (median 22.9 ms early); not like for like with the runs above (30 fps against 60). About 80 ms of Windows' path is
+left with effects off; how much of it is real delay at the speakers and how much is how the loopback recording is timed is not
+known without a microphone. The owner has no Razer audio device (Synapse shows no sound options). Advice for the owner and for
+HANDOFF's readers: sound effects in Windows' audio chain (enhancements, Nahimic, similar) add delay that no program setting
+removes; turn them off for the device used with the viewer. No program change was made for this.
+
 What was asked of the runs (kept for the next ones): the controller runs them on the GC573 with the console on and sound playing; the PC beeps five times per run at half
 volume (the run is muted otherwise, and unmutes only for the five tests). From PowerShell in the repository folder:
 
