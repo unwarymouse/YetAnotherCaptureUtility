@@ -19,18 +19,25 @@ Date: 2026-11-17. Plan 10. Two owner requests of 2026-11-17:
     step" (within 2 ms).
   - "Sync test: no beep heard (muted, volume 0, or another sound device)" when the beep is not found within 1 s.
   - "Sync test: unmute the sound first" when muted (the test does not run).
-  - "Sync test: the frame was not shown" when the gray frame is dropped or does not reach the screen within 1 s.
+  - "Sync test: the frame was not shown" when the gray frame is dropped or its time on the screen was not measured within
+    2.5 s.
+  - "Sync test: the source has no sound" when no sound came from the source within 2.5 s (no beep could be added).
   - "Sync test: no picture" when no capture runs (the test does not run).
   - A second F8 while a test runs is ignored.
 - The advanced status bar gets a figure "Sync -12 ms" (sound minus picture: negative = sound early; "Sync --" before the
-  first test of the run), after the Audio figure.
+  first test of the run), the last figure of the bar (after Filter, so the checks that read the figures by position keep
+  their places).
 - F8 can be changed or cleared in File > Settings..., with the screenshot keys (`yavcu.ini` `[keys] sync_test`, default
   `F8`); a key already used by another of these actions is refused as the screenshot keys are now.
-- **Status bar volume control**, at the right end of the bottom row, after the permanent fields:
+- **Status bar volume control**, on the right of the bottom row, just before the five permanent fields (Out, Frame gen,
+  renderer, Delay, Dropped). It is a normal status bar widget, not a permanent one: while a 3-second message shows, it
+  gives its room to the message as the capture field does (a permanent control would leave no room for messages on the
+  800 logical pixel screen). It never hides while it has the keyboard focus: a message asked for then (Ctrl+Up, Ctrl+M) is
+  not shown on the status bar, because the focused control shows the change itself.
   - A mute button (a speaker icon; a crossed-out speaker when muted): clicking toggles mute, as Ctrl+M and Audio > Mute do.
     Accessible name "Mute", a toggle button (pressed when muted).
   - A slider about 100 logical pixels wide, 0 to 100 %: arrow keys 1, Page Up/Down 5, Home/End 0 and 100. Accessible name
-    "Volume", its value read as a percentage.
+    "Volume", its value 0 to 100.
   - Both are reachable with Tab from the picture; Escape on either returns the focus to the picture.
   - Moving the slider shows no status message (the slider shows its value); Ctrl+Up/Down and the menu keep their
     "Volume 95 %" message and move the slider. The button, Ctrl+M and the menu's tick always agree.
@@ -44,29 +51,34 @@ Date: 2026-11-17. Plan 10. Two owner requests of 2026-11-17:
 ### The mark (frame tap filter)
 - The frame tap (`src/engine/frame_tap.cpp`, a hidden libobs filter on the capture source) also becomes an audio filter
   (`filter_audio`, `OBS_SOURCE_AUDIO`); audio passes through unchanged except while a beep is due.
-- F8 arms a mark. The tap's next video frame (timestamp T) is replaced by a solid gray frame (48, 48, 48) of the same size
-  and carries a mark flag to the output stage. A full-frame change is a scene cut for the program's generator, so it does
+- F8 arms a mark. Libobs filters a source's sound when it arrives but its video only when a frame is chosen for the screen
+  (later), so the beep is placed first, ahead: the next sound packet the filter sees (timestamp A) sets the beep's time
+  B = A + 150 ms. The first video frame whose timestamp T is at least B is replaced by a solid gray frame (48, 48, 48) of
+  the same size (the tap clears its ring slot instead of copying the canvas) and carries a mark flag
+  (`FrameMessage::sync_mark`) to the output stage. T - B is 0 to one frame interval and is taken out of the gap (below). A full-frame change is a scene cut for the program's generator, so it does
   not blend the gray into the frames it makes; where it is not one (a scene that is already near that gray), only what is
   seen differs: the seen time comes from the flag, not from the pixels.
 - The beep: a 2 kHz sine, 50 ms, 5 ms fade in and out, at -6 dBFS, added to the source's audio from the sample whose time
-  is T (in libobs's timestamps, before the sync offset). With the test pattern's own audio source the same filter adds it.
+  is B (in libobs's timestamps, before the sync offset; the video and sound timestamps of one source share a clock). With the test pattern's own audio source the same filter adds it.
 - The beep therefore passes through the program's volume and mute, libobs's sync offset and the WASAPI monitor exactly as
   the game's sound does. With AMD's x2 and the program's generator alike, the gray frame passes the generator as a real
   frame.
 
 ### The seen time
-- The output stage, when it presents the marked real frame, records that present's screen time from the screen timing it
-  already keeps for "pickup to screen" (`SyncQPCTime` of the present's frame statistics; QPC). If the marked frame is
-  dropped or never reaches the screen within 1 s, the test reports "Sync test: the frame was not shown".
+- The output stage, at the first present that shows the marked frame or a moment after it (in every mode: the present's
+  pickup time is at least the marked frame's), records that present's count and then its screen time from the screen timing it
+  already keeps for "pickup to screen" (`SyncQPCTime` of the present's frame statistics; QPC). While a test waits, the stage
+  asks for the screen times every 2 ms even when display timing is off; only an exact match of the present count counts.
 
 ### The heard time
-- From F8 for 1 s, a WASAPI loopback capture of the monitoring device chosen in Audio > Output Device (the default
+- From F8 for 2.5 s, a WASAPI loopback capture of the monitoring device chosen in Audio > Output Device (the default
   device when none is chosen) records what the program and every other program play.
-- The beep's start is found with a 2 kHz detector (Goertzel over 2 ms windows, the start refined to the sample where the
-  2 kHz level first crosses half its peak): the tone counts when its level stays above 8 times the level of 2 kHz in the
-  200 ms before F8, for at least 30 ms. The heard time is the QPC time of that sample, from the loopback buffer's QPC
+- The beep's start is found with a 2 kHz detector (Goertzel over 2 ms windows every 1 ms): the tone counts when its 2 kHz
+  amplitude stays above 3 times the largest 2 kHz amplitude of the recording's first 100 ms (and above 0.005) for at least
+  30 ms; its start is the centre of the first window, going back from there, whose amplitude is at least half the tone's
+  peak, minus 2.5 ms (half the fade). Accurate to 1 ms. The heard time is the QPC time of that sample, from the loopback buffer's QPC
   position plus the sample's offset.
-- The gap is heard time minus seen time.
+- The gap is (heard time - seen time) + (T - B): positive means the sound is late.
 
 ### Limit
 - Both times are taken before the hardware: the screen time is when the frame is scanned out, the heard time when the
@@ -74,9 +86,10 @@ Date: 2026-11-17. Plan 10. Two owner requests of 2026-11-17:
   a TV in a slow picture mode makes the real picture later than measured.
 
 ### The live check
-- `run-check.ps1 -Mode live ... -SyncTest` (the program's argument `--sync-test`, after the existing ones): during the
-  measuring period the check makes 5 marks, 8 s apart, and writes each gap and their median on a `sync:` line (printed,
-  not judged). Runs in every `-FrameGen` mode.
+- `run-check.ps1 -Mode live ... -SyncTest` (the program's argument `--sync-test`, the last argument): after the
+  measuring period (so the judged lines are not touched), the check unmutes at 50 % volume (the checks are muted
+  otherwise), makes 5 marks 3 s apart, mutes again, and writes each gap and their median on `sync:` lines (printed, not
+  judged). Runs in every `-FrameGen` mode. The owner hears 5 beeps.
 
 ## Code layout
 - `src/core/tone_detect.{h,cpp}`: the beep's samples and the detector (pure functions; unit-tested).
@@ -90,13 +103,15 @@ Date: 2026-11-17. Plan 10. Two owner requests of 2026-11-17:
 - `src/ui/volume_control.{h,cpp}`: the button and the slider as one widget.
 
 ## Testing
-- Unit: the detector finds the beep's start within 0.5 ms alone, mixed with loud noise, mixed with music that has
+- Unit: the detector finds the beep's start within 1 ms alone, mixed with loud noise, mixed with music that has
   2 kHz in it, and split across two buffers; it finds nothing when the beep is absent; the gap and the messages (early,
   late, in step, no beep, muted, no picture, not shown); the volume and mute state shared by the slider, button, menu and
   `yavcu.ini`; the `[keys] sync_test` value (default, cleared, a clash with a screenshot key).
-- Self-test (test pattern): F8 marks exactly one frame and it is gray; the beep is in the source's audio at that frame's
-  timestamp (read from the filter's output, not the speakers: 0 ms apart within one sample); the marked frame's screen
-  time is recorded in Off, x2, Adaptive and x3; a second F8 during a test is ignored.
+- Engine check: a mark on the test pattern with sound sets B and T (T - B from 0 to one frame interval) and publishes one
+  message with `sync_mark`; a second arm while one is pending is ignored.
+- Self-test (test pattern with sound): with frame generation off the marked frame's picture is gray (48 within 3); the
+  marked frame's screen time is recorded in Off, x2, Adaptive and x3, with T - B from 0 to one frame interval. (The heard
+  time is not measured in the self-test: its sound device may not open on this PC; the live check measures it.)
 - UI check: both controls exist with their names and roles; Tab reaches them and Escape returns to the picture; the
   slider, menu and Ctrl+Up/Down keep in step and the slider shows no message; the button and Ctrl+M agree; Sync Test is in
   the Audio menu with T and F8; "fits the room" passes on the 800x600 primary with the controls present; the Sync figure
