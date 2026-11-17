@@ -6,6 +6,15 @@ was merged on 2026-11-15 at 2c607b6 and plan 8 on 2026-11-16 at d69076b, both by
 The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
 that as "merged into `master` since".
 
+Plan 9 (Fixed x3 and x4 frame generation) is started on the branch `plan-9-fixed-x3-x4` (from `master` f79f6d8): only its
+design is written so far, `docs/superpowers/specs/2026-11-16-fixed-x3-x4-design.md` (committed fbf2697); no plan and no code
+yet. The owner's choices in the brainstorm of 2026-11-16: the owner has no screen faster than 60 Hz and plans none, and chose
+to build x3 and x4 anyway, for parity with Lossless Scaling's fixed multipliers (offered instead: polishing Adaptive, or the
+next roadmap item); frames the screen cannot show are not made ("make only what shows"); x3 and x4 run on Adaptive's
+machinery with the target set to 3 or 4 times the game's real rate, held to the panel's refresh rate, so on the owner's
+screens x3 and x4 of games above 20 or 15 fps look the same as Adaptive. Video > Frame Generation gets `Always x&3` and
+`Always x&4` after Always x2; Always x2 stays on AMD's generator. Next: the owner reviews the design, then the plan.
+
 Merged `master`, 2026-11-16 (d69076b, full `.\build.bat`, log `.superpowers\sdd\plan-8-merged-master-build.log` in an
 ignored folder): `unit`, `selftest` (114 s), `ui` (211 s of its 240 s limit; the check window opened on the larger screen
 this time, so "fits the room" passed) and `frc` passed; `engine` failed on its sound-device line only.
@@ -1780,8 +1789,9 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    generator's 2 ms. Also: one unexplained self-test failure in the rebuild section during
    plan 3 (0 frames in 1.5 s after a rebuild, a stop of 7.8 s), not seen again in 39 runs.
 0b. The scaling filter chain is built (plan 7); Adaptive frame generation with a target frame rate and the program's own
-   generator are built (plan 8). Next, plan 9: Fixed x3 and x4 with the program's generator (split `main_window.cpp`, now about
-   2100 lines, and `selftest_scaling.cpp` before it adds to them). Left from the Lossless Scaling list after that: HDR, the
+   generator are built (plan 8). Next, plan 9: Fixed x3 and x4 with the program's generator; its design is written (see the
+   plan 9 paragraph at the top of this file); split `main_window.cpp`, now about 2100 lines, and `selftest_scaling.cpp`
+   before it adds to them. Left from the Lossless Scaling list after that: HDR, the
    preferred GPU, quality settings of the generator; LS1 and LSFG are not possible (proprietary).
    The follow-ups plan 8 leaves, in the order they matter: (1) the audio with Adaptive: measure what is heard against the
    picture (owner step 44's Sync Offset sweep, or a loopback measurement) and fix the delay rule (Known limits, "The sound
