@@ -1,14 +1,18 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 9 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8 and 9 are merged too, and their branches are gone; plan 7
-was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b and plan 9 on 2026-11-16 at 5a3cf75, all by the
-owner's choice, as fast-forwards).
+State: `master` holds plans 1 to 10 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9 and 10 are merged too, and their branches are gone; plan 7
+was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75 and plan 10 on
+2026-11-17 at 133c97e, all by the owner's choice, as fast-forwards).
+
+Merged `master`, 2026-11-17 (133c97e, full `.\build.bat`, log `.superpowers\sdd\plan-10-merged-master-build.log` in an
+ignored folder): no compiler warning; `unit`, `selftest` (152.7 s), `ui` (193.0 s) and `frc` passed; `engine` failed on its
+sound-device line only. The live runs of plan 10 are not run yet (section "Live runs of plan 10").
 The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
 that as "merged into `master` since".
 
 Plan 10 (the sync test and the status bar's volume control) was built on the branch `plan-10-sync-test-volume` (from `master`) and
-is not merged. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan
+merged into `master` on 2026-11-17 at 133c97e. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan
 `docs/superpowers/plans/2026-11-17-yavcu-plan-10-sync-test-and-volume.md`. What the owner gets: Audio > Sync Test (F8): one gray
 frame is shown and a short beep is mixed in at its time, and the status bar says "Sound N ms early", "Sound N ms late" or "Sound and
 picture in step" about 2.5 seconds later (or why no test was made: "Sync test: unmute the sound first", "... no picture", "... the
