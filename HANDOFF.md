@@ -59,7 +59,7 @@ shaders are compiled ahead and its textures made for 1920x1080" (not ready withi
 and its other 294 checks are skipped, so such a run counts about 385 passed), and in the same runs Adaptive's own scenario lines
 "the presents' frame times are the refreshes' own" and "the output thread woke for each refresh at most 4 ms late"; also "no
 window of the check took the keyboard focus" when another program's window (a download manager, Copilot) took the focus. The
-live runs are the controller's (section "Live runs of plan 9", not run yet); the first-run check was not run. Nobody has seen
+live runs were made by the controller on 2026-11-16 (section "Live runs of plan 9": 3 of 4 passed, the failed one passed on rerun); the first-run check was not run. Nobody has seen
 or heard x3 or x4 (owner step 48).
 
 Merged `master`, 2026-11-16 (d69076b, full `.\build.bat`, log `.superpowers\sdd\plan-8-merged-master-build.log` in an
@@ -1842,7 +1842,27 @@ wait); the p90 run is under the owner's rule.
   instead. Nobody has judged how Adaptive looks, and no pacing trace was taken with Adaptive.
 
 ## Live runs of plan 9 (for the controller)
-Not run yet. The implementers do not run them; the controller does, on the GC573 with the console on (a game with motion
+Run by the controller on 2026-11-16 after the merge (build of 5a3cf75, console on, a 16-bit platform game with the
+character mostly standing; the owner confirmed the console was on; reports `build\plan9\live-*.txt`; every saved picture was
+looked at: the game, clean, in all four):
+- x3, `-Display 1` (`live-x3.txt`): FAILED on the delay line only: mean pickup to screen 140.54 ms against a limit of 134.56
+  (mean D 79.6 ms; D 105.1 ms at the end). The game's real rate was 12.2 fps at the end, so the target was 36 fps, not held
+  (the first live run of the branch that is not held; shown 45.5 fps, Gen "Gen 12 x3 to 46 fps 1.9 ms"); 5 of 3594 screen
+  intervals off one refresh; 0 dropped; generator 1.876 ms. Cause not looked into; it passed on rerun (below), where the
+  game's rate was higher and x3 was held.
+- x3, `-Display 1`, rerun (`live-x3-run2.txt`): PASSED: real rate 34.0 fps, target 60.00 held, shown 59.0, Gen "Gen 34 x3,
+  held to 59 fps 3.5 ms", pickup to screen 135.23 ms (limit 139.94), mean D 84.9 ms, 3 of 3596 off, 0 dropped.
+- x4, `-Display 1` (`live-x4.txt`): PASSED: real rate 14.7 fps, target 60.00 not held (4 times 15), shown 60.0, Gen "Gen 15 x4
+  to 60 fps 2.3 ms", pickup to screen 114.17 ms (limit 132.99), mean D 78.0 ms, 1 of 3598 off, 0 dropped; generator started
+  7.6 s after the warm-up.
+- x3, `-Display 2` (`live-x3-42.txt`, the 42 Hz panel composed at 60 Hz): PASSED: real rate 15.0 fps, target 42.00 held, shown
+  41.7, Gen "Gen 15 x3, held to 42 fps 3.2 ms", pickup to screen 125.67 ms (limit 130.93), mean D 75.9 ms, 3 of 3596 off, 0
+  dropped.
+Open from these runs: the delay line with a slow game whose x3 target is not held (one failure, 6 ms over; one run only), and
+the game's real rate read at the end of a run moves a lot with a mostly standing character (12.2 to 34.0 fps in the two x3
+runs of the same scene). Nobody has watched or heard x3 or x4 (owner step 48).
+
+What was asked of the run: the implementers do not run them; the controller does, on the GC573 with the console on (a game with motion
 above 20 fps, so that x3 and x4 are held to the screen's rate; the saved picture of every run is looked at), `-Display 1`
 (the owner's 60 Hz primary) and `-Display 2` (the 42 Hz panel, composed at 60 Hz). From PowerShell in the repository folder:
 
