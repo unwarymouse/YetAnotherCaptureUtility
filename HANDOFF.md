@@ -1,12 +1,26 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 8 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7 and 8 are merged too, and their branches are gone; plan 7
-was merged on 2026-11-15 at 2c607b6 and plan 8 on 2026-11-16 at d69076b, both by the owner's choice, as fast-forwards).
+State: `master` holds plans 1 to 9 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8 and 9 are merged too, and their branches are gone; plan 7
+was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b and plan 9 on 2026-11-16 at 5a3cf75, all by the
+owner's choice, as fast-forwards).
 The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
 that as "merged into `master` since".
 
-Plan 9 (Fixed x3 and x4 frame generation) is built on the branch `plan-9-fixed-x3-x4` (from `master` f79f6d8) and not merged.
+Merged `master`, 2026-11-16 (5a3cf75, full `.\build.bat`, log `.superpowers\sdd\plan-9-merged-master-build.log` in an
+ignored folder): no compiler warning; `unit`, `selftest` (132 s) and `frc` passed; `engine` failed on its sound-device line
+only; `ui` failed in all three runs (the build's and two reruns of the entry alone, logs `plan-9-merged-master-ui-rerun.log`
+and `-rerun2.log` in the same folder; 450, 449 and 448 checks passed, 187 to 196 s) on "fits the room" every time (the
+check's window opened on the 800x600 primary each time, the known limit of plan 5's status bar). The other lines that failed
+each passed in the other runs: "no window of the check took the keyboard focus" in runs 1 and 3 (run 1: a program that was
+not responding gave the focus up; run 3: the PC was in use, the last input 31 to 78 ms before, and two menu-focus lines failed
+with it); in run 2 Adaptive's Gen figure read "Gen 30 to 55 fps 3.0 ms" (shown 55 against 60, the generator at 3.0 ms against
+its usual 0.6 to 1.3 ms) and its Audio figure 52 ms against the rule's 56 (both probably load on the graphics card; not
+confirmed). The x3 and x4 lines passed in all three runs; the window opened on the 60 Hz primary each time, so x3 was held
+(Gen 30 x3, held to 60 fps); the branch that is not held is still not exercised in the UI check.
+
+Plan 9 (Fixed x3 and x4 frame generation) was built on the branch `plan-9-fixed-x3-x4` (from `master` f79f6d8) and merged
+into `master` on 2026-11-16 at 5a3cf75.
 Design `docs/superpowers/specs/2026-11-16-fixed-x3-x4-design.md`, plan
 `docs/superpowers/plans/2026-11-16-yavcu-plan-9-fixed-x3-x4.md`. The owner's choices of 2026-11-16: the owner has no screen
 faster than 60 Hz and plans none, and chose to build x3 and x4 anyway, for parity with Lossless Scaling's fixed multipliers;
@@ -1870,8 +1884,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    generator's 2 ms. Also: one unexplained self-test failure in the rebuild section during
    plan 3 (0 frames in 1.5 s after a rebuild, a stop of 7.8 s), not seen again in 39 runs.
 0b. The scaling filter chain is built (plan 7); Adaptive frame generation with a target frame rate and the program's own
-   generator are built (plan 8). Plan 9, Fixed x3 and x4 with the program's generator, is built on the branch
-   `plan-9-fixed-x3-x4` and not merged (see the plan 9 paragraph at the top of this file; its live runs and the owner's step 48
+   generator are built (plan 8). Plan 9, Fixed x3 and x4 with the program's generator, is built and merged
+   into `master` (2026-11-16, 5a3cf75; see the plan 9 paragraph at the top of this file; its live runs and the owner's step 48
    are open); `main_window.cpp` and `selftest_scaling.cpp` were split in it. Next, the follow-ups below and then the next roadmap
    item. Left from the Lossless Scaling list after that: HDR, the
    preferred GPU, quality settings of the generator; LS1 and LSFG are not possible (proprietary).
