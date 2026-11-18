@@ -40,7 +40,19 @@ check's two lines: "Adaptive turned off 1 s into its first compile: longest time
 4.2 s. The live and first-run checks were not run by the implementers (their `shader-cache-checks` folder is not exercised yet);
 owner step 51 is below. The final fix pass's full build (2026-11-18): no compiler warning; `unit` and `frc` passed; `engine` failed on its
 sound-device line only; `selftest` passed (705 checks, 173.9 s); `ui` failed on "the frame tap skipped no frame during the check"
-only, in the build's run (21 skipped) and in a rerun of the entry (21 skipped), 161 to 164 s.
+only, in the build's run (21 skipped) and in a rerun of the entry (21 skipped), 161 to 164 s. A third rerun by the controller
+(2026-11-18) failed the same line (26 skipped, 42 late); every other `ui` line passed. Judged load, not plan 11, but not proved:
+`vmmem` (WSL, where the owner is training a Piper voice) used about 4.2 cores during these runs, the same load that failed this
+line in plan 10 until it ended; the final fix's code cannot reach that line (its early return needs the cache off, and the `ui`
+check runs with it on); the Task 4 commit (d3d02b5) passed `ui` twice; the cold compile was 8.9 s against about 6.8 s, and the
+self-test's 173.9 s is near its 180 s limit for the same reason. Every task and the final whole-branch review are done (ledger
+`.superpowers\sdd\progress.md`; the per-task minor findings, none required before merge, in `p11-minor-findings.md`).
+Next, when WSL is idle: rerun `ui` and `selftest` (`. .\scripts\env.ps1; & $CTest --test-dir build\app -C RelWithDebInfo -R
+'^(ui|selftest)$' --output-on-failure`); if they pass, the owner chooses how to finish the branch (merge, keep, ...); after a
+merge, the controller's live and first-run checks (first use of `shader-cache-checks`) and owner step 51. One spec deviation for
+the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
+"Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
+anew from the cache); warming itself is checked by the self-test.
 
 Plan 10 (the sync test and the status bar's volume control) was built on the branch `plan-10-sync-test-volume` (from `master`) and
 merged into `master` on 2026-11-17 at 133c97e. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan
