@@ -7,11 +7,13 @@ namespace yavcu {
 
 CompileAhead::~CompileAhead()
 {
-	stopping_ = true; // before the lock: a running job sees it at its next step, without waiting for the mutex
 	{
+		// Together, under the lock: once the running job returns, the worker re-locks and finds the queue empty and stop_
+		// set, so no queued job starts; the running job reads stopping_ (atomic, without the mutex) at its next step.
 		std::lock_guard<std::mutex> lock(mutex_);
 		queue_.clear();
 		stop_ = true;
+		stopping_ = true;
 	}
 	work_.notify_all();
 	if (thread_.joinable())

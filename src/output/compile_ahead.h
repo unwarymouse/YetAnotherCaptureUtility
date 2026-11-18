@@ -46,7 +46,7 @@ private:
 	bool running_job_ = false;
 	int running_key_ = 0;
 	bool stop_ = false;
-	std::atomic<bool> stopping_{false}; // set first in the destructor, read by a running job without the mutex
+	std::atomic<bool> stopping_{false}; // set in the destructor with stop_ (under the mutex), read by a running job without it
 	std::thread thread_;
 };
 

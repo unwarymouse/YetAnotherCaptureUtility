@@ -232,7 +232,7 @@ void CheckWorkerStop()
 		for (int i = 0; i < 14; ++i) {
 			if (w->stopping())
 				return;
-			Sleep(50);
+			Sleep(15);
 			++steps;
 		}
 	});
@@ -246,7 +246,7 @@ void CheckWorkerStop()
 	const double end_ms = NowMs() - from;
 	char line[300];
 	std::snprintf(line, sizeof(line),
-		      "compile worker ended 120 ms into a job of 14 steps of 50 ms: %s; its end took %.1f ms, %d of 14 steps done, "
+		      "compile worker ended 120 ms into a job of 14 steps of 15 ms: %s; its end took %.1f ms, %d of 14 steps done, "
 		      "the queued job %s",
 		      started ? "the job had started" : "the job had not started", end_ms, steps.load(),
 		      queued_ran ? "ran" : "did not start");
