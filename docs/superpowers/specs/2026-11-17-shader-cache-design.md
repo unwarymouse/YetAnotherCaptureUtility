@@ -15,8 +15,9 @@ cs_noise_vote 0.64 s, cs_refine 0.51 s. So keeping the bytecode makes the genera
   rebuild, and after a restart of the program. "Frame gen: starting" shows only for that moment.
 - The first start after an update of the program (a changed shader, or a new compiler) compiles once, in the background as
   soon as the viewer starts (warming), so by the time Adaptive is chosen it is usually ready.
-- Turning frame generation off while its shaders compile no longer freezes the picture (today the output thread waits up to
-  about 6 s).
+- An output rebuild (or the output's end) while the generator's shaders compile no longer waits for the compiler (today the
+  generator's destructor waits up to about 6 s; turning frame generation off was already deferred by the presenter until the
+  compile ended, which kept the old build alive). The presenter's deferred release of the generator goes away.
 - A folder `shader-cache` beside `yavcu.exe` (the owner's choice of 2026-11-17: the program is portable, its `yavcu.ini` is there too) (about 0.5 MB for the generator; the scaling filters
   and repeat detection add theirs). Deleting it is safe: the program compiles again.
 
