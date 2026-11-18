@@ -41,6 +41,7 @@ add_library(yavcu_output STATIC
   output/presenter.h
   output/d3d11_presenter.h output/d3d11_presenter.cpp
   output/shader_compile.h output/shader_compile.cpp
+  output/shader_cache.h output/shader_cache.cpp
   output/compile_ahead.h output/compile_ahead.cpp
   output/scaling_hlsl.h
   output/scaling_chain.h output/scaling_chain.cpp
@@ -50,7 +51,7 @@ add_library(yavcu_output STATIC
   output/monitor.h output/monitor.cpp
   output/output_stage.h output/output_stage.cpp
   output/amf_frc.h output/amf_frc.cpp)
-target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 dxgi d3dcompiler)
+target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 dxgi d3dcompiler version)
 target_include_directories(yavcu_output PRIVATE "${AMF_ROOT}")
 target_include_directories(yavcu_output PRIVATE "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling")
 yavcu_common(yavcu_output)
@@ -86,6 +87,7 @@ add_executable(yavcu
   app/selftest_common.h app/selftest_scaling.h app/selftest_scaling.cpp app/selftest_scaling_bench.cpp
   app/selftest_framegen.h app/selftest_framegen.cpp app/selftest_adaptive.h app/selftest_adaptive.cpp
   app/selftest_sync.h app/selftest_sync.cpp
+  app/selftest_shader_cache.h app/selftest_shader_cache.cpp
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_video.cpp app/ui_check_status.cpp

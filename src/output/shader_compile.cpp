@@ -1,18 +1,43 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/shader_compile.h"
 #include <cstdio>
+#include <string_view>
 #include <utility>
+#include "output/shader_cache.h"
 
 namespace yavcu {
 
 bool CompileShader(const std::string &source, const char *entry, const char *target, const D3D_SHADER_MACRO *defines,
 		   ID3DInclude *include, const char *what, Microsoft::WRL::ComPtr<ID3DBlob> *blob, std::string *error)
 {
+	// The cache (plan 11): only when the include handler's text is known (none, or a ResourceInclude).
+	const ResourceInclude *resource_include = include ? dynamic_cast<const ResourceInclude *>(include) : nullptr;
+	const bool cacheable = !ShaderCacheFolder().empty() && (!include || resource_include);
+	ShaderKey key;
+	if (cacheable) {
+		ShaderKeyInputs in;
+		in.source = source;
+		in.entry = entry;
+		in.target = target;
+		for (const D3D_SHADER_MACRO *d = defines; d && d->Name; ++d)
+			in.defines.emplace_back(d->Name, d->Definition ? d->Definition : "");
+		// The key's inputs are views: these two stay alive until MakeShaderKey has returned.
+		const std::string include_key = resource_include ? resource_include->contentKey() : std::string();
+		const std::string version = ShaderCompilerVersion();
+		in.include_key = include_key;
+		in.compiler_version = version;
+		key = MakeShaderKey(in);
+		if (LoadCachedShader(key, blob))
+			return true;
+	}
 	Microsoft::WRL::ComPtr<ID3DBlob> messages;
 	const HRESULT hr = D3DCompile(source.data(), source.size(), nullptr, defines, include, entry, target, 0, 0,
 				      blob->ReleaseAndGetAddressOf(), &messages);
-	if (SUCCEEDED(hr))
+	if (SUCCEEDED(hr)) {
+		if (cacheable)
+			SaveCachedShader(key, blob->Get());
 		return true;
+	}
 	if (error) {
 		char head[256];
 		std::snprintf(head, sizeof(head), "%s (0x%08lx)", what, (unsigned long)hr);
@@ -100,6 +125,24 @@ HRESULT ResourceInclude::Open(D3D_INCLUDE_TYPE, LPCSTR name, LPCVOID, LPCVOID *d
 	}
 	error_ = "No shader file is known for #include \"" + wanted + "\".";
 	return E_FAIL;
+}
+
+std::string ResourceInclude::contentKey() const
+{
+	std::string key;
+	auto add = [&key](std::string_view text) {
+		key += std::to_string(text.size());
+		key += ':';
+		key.append(text);
+	};
+	for (const Entry &e : entries_) {
+		add(e.include_name);
+		std::string text;
+		add(LoadShaderResource(e.resource, &text) ? std::string_view(text) : std::string_view("missing"));
+		add(e.replace_line ? e.replace_line : "");
+		add(e.replacement ? e.replacement : "");
+	}
+	return key;
 }
 
 HRESULT ResourceInclude::Close(LPCVOID data)

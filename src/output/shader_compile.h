@@ -35,6 +35,10 @@ public:
 	HRESULT __stdcall Close(LPCVOID data) override;
 	// Why the last Open failed; empty when none did.
 	const std::string &error() const { return error_; }
+	// What the text of everything this handler can serve depends on, for the shader cache's key (plan 11): for each entry in
+	// order, its include name, the resource's text (or "missing"), the replaced line and its replacement (each empty when
+	// there is none), every piece as its decimal length, ':' and the text.
+	std::string contentKey() const;
 
 private:
 	std::vector<Entry> entries_;

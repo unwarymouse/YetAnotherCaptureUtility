@@ -3,6 +3,7 @@
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
+#include <QDir>
 #include <QFile>
 #include <QLabel>
 #include <QScreen>
@@ -29,6 +30,7 @@
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/monitor.h"
+#include "output/shader_cache.h"
 #include "ui/main_window.h"
 #include "ui/theme.h"
 
@@ -214,6 +216,10 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const ForegroundWatch foreground_watch;
 
 	QTemporaryDir temp;
+	// The shader cache (plan 11): the test-pattern check has a temporary folder of its own, kept for the run (the live check's
+	// folder, beside the program, is set in main.cpp), so the owner's cache is neither read nor written.
+	if (!options.live && temp.isValid())
+		yavcu::SetShaderCacheFolder(QDir::toNativeSeparators(temp.filePath(QStringLiteral("shader-cache"))).toStdWString());
 	Settings settings;
 	settings.muted = true; // checks stay silent
 	const QString made_up_sound_device = QStringLiteral("{yavcu-check-made-up-sound-device}");

@@ -12,6 +12,7 @@
 #include <string>
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
+#include "output/shader_cache.h"
 #include "ui/main_window.h"
 #include "ui/theme.h"
 
@@ -33,6 +34,10 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 				      QString::fromStdString(error) + QStringLiteral("\n\nThe log is at ") + log_path);
 		return 1;
 	}
+
+	// The shader cache tells its problems in the engine's log. The folder was set before the engine started: what the cache
+	// told before this line was kept and is logged now.
+	yavcu::SetShaderCacheLog([&engine](const std::string &text) { engine.log(text); });
 
 	int result = 0;
 	{
@@ -121,5 +126,6 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		}
 	}
 	engine.stop();
+	yavcu::SetShaderCacheLog(nullptr); // the engine goes away
 	return result;
 }

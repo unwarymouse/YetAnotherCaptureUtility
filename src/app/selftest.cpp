@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -14,6 +15,7 @@
 #include "app/selftest_framegen.h"
 #include "app/selftest_adaptive.h"
 #include "app/selftest_scaling.h"
+#include "app/selftest_shader_cache.h"
 #include "app/selftest_sync.h"
 #include "core/clock.h"
 #include "core/crop.h"
@@ -25,6 +27,7 @@
 #include "output/d3d11_presenter.h"
 #include "output/monitor.h"
 #include "output/output_stage.h"
+#include "output/shader_cache.h"
 
 namespace yavcu {
 namespace {
@@ -657,6 +660,13 @@ int RunSelfTest(const std::string &report_path)
 
 	char temp[MAX_PATH];
 	GetTempPathA(MAX_PATH, temp);
+	// The shader cache (plan 11) on a folder of this run's own, set before anything compiles: it starts empty, so the
+	// first compile of each shader is a miss and later starts of the same shader are hits. Removed at the end.
+	const std::wstring cache_folder = std::filesystem::path(temp).wstring() + L"yavcu-selftest-cache-" + std::to_wstring(GetCurrentProcessId());
+	std::error_code cache_ec;
+	std::filesystem::remove_all(cache_folder, cache_ec);
+	SetShaderCacheLog([](const std::string &text) { Line("shader cache log: " + text); });
+	SetShaderCacheFolder(cache_folder);
 	Engine engine;
 	std::string error;
 	const bool started = engine.start(std::string(temp) + "yavcu-selftest.log",
@@ -664,8 +674,14 @@ int RunSelfTest(const std::string &report_path)
 	if (!started)
 		Line(("engine error: " + error).c_str());
 	Check(started, "engine starts");
-	if (!started)
+	if (!started) {
+		SetShaderCacheFolder(std::wstring());
+		SetShaderCacheLog(nullptr);
+		std::filesystem::remove_all(cache_folder, cache_ec);
 		return Finish();
+	}
+	CheckShaderCache(); // the cache's basics, before the first section that compiles (selftest_shader_cache.cpp)
+	const ShaderCacheCounts after_basics = ShaderCacheCountsForCheck();
 
 	WNDCLASSW wc = {};
 	wc.lpfnWndProc = DefWindowProcW;
@@ -1012,6 +1028,22 @@ int RunSelfTest(const std::string &report_path)
 	std::snprintf(line, sizeof(line), "the self-test took %.1f s%s", took_s,
 		      took_s > 150.0 ? ", more than 150 s (the time limits are 180 s)" : "");
 	Line(line);
+	// The cache's counts from the end of its own check to here: the generator and the filters compile more than once (each
+	// output, each start), so later starts are hits.
+	const ShaderCacheCounts end = ShaderCacheCountsForCheck();
+	const uint64_t run_hits = end.hits - after_basics.hits, run_misses = end.misses - after_basics.misses;
+	std::snprintf(line, sizeof(line),
+		      "shader cache over the rest of the run: %llu hits, %llu misses, %llu damaged entries, %llu saved, %llu not saved, "
+		      "%zu entries in the folder",
+		      (unsigned long long)run_hits, (unsigned long long)run_misses, (unsigned long long)(end.bad - after_basics.bad),
+		      (unsigned long long)(end.saved - after_basics.saved),
+		      (unsigned long long)(end.save_failed - after_basics.save_failed), ShaderCacheEntriesForCheck());
+	Line(line);
+	Check(run_hits > 0 && end.bad == after_basics.bad && end.save_failed == after_basics.save_failed,
+	      "the shader cache served later compiles from the folder, found no damaged entry and lost no save");
+	SetShaderCacheFolder(std::wstring());
+	SetShaderCacheLog(nullptr);
+	std::filesystem::remove_all(cache_folder, cache_ec);
 	return Finish();
 }
 

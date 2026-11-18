@@ -18,16 +18,23 @@
 #include "core/scaling.h"
 #include "core/settings.h"
 #include "engine/engine.h"
+#include "output/shader_cache.h"
 #include "ui/theme.h"
 
-// libobs resolves ../../core and ../../data/libobs from the working directory.
-static void SetWorkingDirectoryToExe()
+// The folder of yavcu.exe, without a trailing backslash.
+static std::wstring ExeFolder()
 {
 	wchar_t exe[MAX_PATH];
 	GetModuleFileNameW(nullptr, exe, MAX_PATH);
 	std::wstring dir(exe);
 	dir.resize(dir.find_last_of(L'\\'));
-	SetCurrentDirectoryW(dir.c_str());
+	return dir;
+}
+
+// libobs resolves ../../core and ../../data/libobs from the working directory.
+static void SetWorkingDirectoryToExe()
+{
+	SetCurrentDirectoryW(ExeFolder().c_str());
 }
 
 static bool FullPath(const char *path, std::string *full_path)
@@ -245,6 +252,9 @@ int main(int argc, char **argv)
 						 QStringLiteral("Yet Another Video Capture Utility is already running."));
 			return 1;
 		}
+		// The shader cache (plan 11) beside the program. The viewer's engine sets the cache's log once it exists:
+		// what the cache tells before that (a folder that cannot be written) is kept and given to it then.
+		yavcu::SetShaderCacheFolder(ExeFolder() + L"\\shader-cache");
 		ViewerOptions options;
 		QString error;
 		if (!DataFolder(&options.data_folder, &error)) {
@@ -257,9 +267,12 @@ int main(int argc, char **argv)
 		return RunViewer(app, options, nullptr);
 	}
 
-	if (first_run_check)
+	if (first_run_check) {
+		// The checks that start the viewer have a cache folder of their own, so the owner's cache is neither read nor written.
+		yavcu::SetShaderCacheFolder(ExeFolder() + L"\\shader-cache-checks");
 		return RunFirstRunCheck(app, QString::fromStdString(report),
 					argc == 4 ? QString::fromLocal8Bit(argv[3]) : QString());
+	}
 
 	const QString folder = QDir(QDir::tempPath()).filePath("yavcu-check");
 	QDir().mkpath(folder);
@@ -271,6 +284,12 @@ int main(int argc, char **argv)
 		WriteFailedReport(QString::fromStdString(report), QString::fromStdString(error));
 		return 1;
 	}
+
+	// The cache's messages go to the check's log. The live check has a folder of its own beside the program (the owner's
+	// cache is not touched); the test-pattern check makes a temporary one in RunUiCheck.
+	yavcu::SetShaderCacheLog([&engine](const std::string &text) { engine.log(text); });
+	if (live_check)
+		yavcu::SetShaderCacheFolder(ExeFolder() + L"\\shader-cache-checks");
 
 	UiCheckOptions options;
 	options.report_path = QString::fromStdString(report);
@@ -287,6 +306,8 @@ int main(int argc, char **argv)
 	options.sync_test = sync_test;
 	const int result = RunUiCheck(engine, options);
 	engine.stop();
+	yavcu::SetShaderCacheLog(nullptr);
+	yavcu::SetShaderCacheFolder(std::wstring());
 	if (live_check) {
 		// The check log is overwritten by every check run: keep this one beside the report, complete
 		// with the engine's shutdown.
