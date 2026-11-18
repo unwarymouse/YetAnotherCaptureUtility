@@ -14,12 +14,13 @@ that as "merged into `master` since".
 Plan 11 (a disk cache for compiled shaders) is built on the branch `plan-11-shader-cache` (from `master`) and not merged. Design
 `docs/superpowers/specs/2026-11-17-shader-cache-design.md`, plan `docs/superpowers/plans/2026-11-17-yavcu-plan-11-shader-cache.md`.
 The measurement behind it (2026-11-17, this PC): D3DCompile took about 6.0 s for the frame generator's 14 kernels, the driver's
-CreateComputeShader step 12 ms. What the owner gets: Adaptive, Always x3 and x4 start in about 10 ms instead of about 7 s after
+CreateComputeShader step 12 ms. What the owner gets: Adaptive, Always x3 and x4 start from the cache instead of after about 7 s (measured: the self-test builds the generator from the cache in
+about 5 ms; the `ui` check's Always x3 was active 25 to 50 ms after it was chosen) after
 turning frame generation off and on, after an output rebuild and after a restart of the program; the first start after an update
 compiles once in the background as the viewer starts (`MainWindow::warmShaders()`, about 7 s), so Adaptive is usually ready when
 it is chosen; an output rebuild or the program's end no longer waits for a running compile (the shared worker stops between
-kernels; the presenter's deferred release of the generator is gone). The folder is `shader-cache` beside `yavcu.exe` (about 0.5
-MB for the generator); deleting it is safe, the next start compiles again; entries unused for 90 days are removed at start. The
+kernels; the presenter's deferred release of the generator is gone; with the cache off, a build the generator let go of stops at its next kernel). The folder is `shader-cache` beside `yavcu.exe` (451728 bytes, about 0.43 MiB, for the
+generator's 14 entries, as the self-test's cold line prints it); deleting it is safe, the next start compiles again; entries unused for 90 days are removed at start. The
 checks use folders of their own, never the owner's: the self-test and the test-pattern `ui` check a temporary folder, the live
 and first-run checks `shader-cache-checks` beside `yavcu.exe`, the frc and engine checks no cache. The last full build
 (`.\build.bat`, with the last change of Task 4, 2026-11-18): no compiler warning; `unit` passed; `engine` failed on its
@@ -27,14 +28,19 @@ sound-device line only; `selftest` passed (704 checks, 152.4 s); `ui` passed (47
 entry); `frc` passed. The self-test's new lines (times on this PC): generator with an empty cache built in 6841 ms with 14 entries
 saved; after a release, from the cache, in 5.5 ms; a frame from a cached generator equals one from a compiled generator (0 bytes
 differ); a release 300 ms into a cold compile returns in 0.00 ms and the abandoned compile still saves its 14 entries; warming on
-an empty cache ended in 6734 ms with 14 entries, then the generator was built in 4.6 ms; a compile worker that ends 120 ms into a
+an empty cache ended in 6734 ms with 14 entries, then the generator was built in 4.6 ms; with the cache off, a generator started
+and released twice 300 ms into a compile and then started was built in 8982 ms against 8922 ms for the cold build measured in the same
+section (limit 1.6 times; added in the final fix pass, run on a slower moment of this PC: the cold line then read "built in 8922 ms,
+14 entries saved, 451728 bytes in the folder"); a compile worker that ends 120 ms into a
 job of 14 steps of 15 ms waits only for the running step (2 to 3 ms, 8 of 14 steps done, the queued job does not start); and a
 closing line, "136 hits, 37 misses, 0 damaged entries, 37 saved, 0 not saved" over the rest of the run. The self-test takes about
 15 to 20 s longer than after Task 2 (three cold generator compiles by design; 150 to 153 s against the 180 s limit). The `ui`
 check's two lines: "Adaptive turned off 1 s into its first compile: longest time without a present in the next 1.5 s 52 ms" (limit
 250 ms) and "Always x3 active 50 ms after it was chosen" (25 ms in the rerun; limit 2000 ms), with Adaptive's cold start at about
 4.2 s. The live and first-run checks were not run by the implementers (their `shader-cache-checks` folder is not exercised yet);
-owner step 51 is below.
+owner step 51 is below. The final fix pass's full build (2026-11-18): no compiler warning; `unit` and `frc` passed; `engine` failed on its
+sound-device line only; `selftest` passed (705 checks, 173.9 s); `ui` failed on "the frame tap skipped no frame during the check"
+only, in the build's run (21 skipped) and in a rerun of the entry (21 skipped), 161 to 164 s.
 
 Plan 10 (the sync test and the status bar's volume control) was built on the branch `plan-10-sync-test-volume` (from `master`) and
 merged into `master` on 2026-11-17 at 133c97e. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan

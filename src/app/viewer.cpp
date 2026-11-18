@@ -126,7 +126,7 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 			window_report->refresh_hz = screen ? screen->refreshRate() : 0.0;
 		}
 	}
+	yavcu::SetShaderCacheLog(nullptr); // before the engine goes away: a late save failure would call into it
 	engine.stop();
-	yavcu::SetShaderCacheLog(nullptr); // the engine goes away
 	return result;
 }

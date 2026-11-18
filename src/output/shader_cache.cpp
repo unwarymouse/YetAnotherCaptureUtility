@@ -124,8 +124,8 @@ void SetShaderCacheFolder(const std::wstring &folder)
 	DWORD error = 0;
 	if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
 		error = GetLastError();
-	if (!error)
-		FolderWritable(folder, &error);
+	if (!error && !FolderWritable(folder, &error) && !error)
+		error = ERROR_WRITE_FAULT; // not writable, with no error told
 	if (error) {
 		Log("The shader cache folder " + Narrow(folder) + " cannot be written (error " + std::to_string(error) +
 		    "); shaders are compiled each time.");

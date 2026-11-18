@@ -119,13 +119,14 @@ void CheckGeneratorCache()
 	const char *const kAbandon = "a release during a running compile returns in under 100 ms";
 	const char *const kAbandonSaved = "the abandoned compile still saved its 14 entries";
 	const char *const kWarmed = "after warming, the generator is built in under 500 ms";
+	const char *const kOff = "with the cache off, starts and releases during a compile do not queue whole compiles behind each other";
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
 	if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
 				     D3D11_SDK_VERSION, &device, nullptr, &context))) {
 		Line("generator and the cache: D3D11CreateDevice failed");
-		for (const char *what : {kCold, kWarmRestart, kSameFrame, kAbandon, kAbandonSaved, kWarmed})
+		for (const char *what : {kCold, kWarmRestart, kSameFrame, kAbandon, kAbandonSaved, kWarmed, kOff})
 			Check(false, what);
 		return;
 	}
@@ -135,7 +136,7 @@ void CheckGeneratorCache()
 	const ComPtr<ID3D11ShaderResourceView> a = BarTexture(device.Get(), 0, 32); // the left half white
 	const ComPtr<ID3D11ShaderResourceView> b = BarTexture(device.Get(), 4, 36); // the same, 4 pixels to the right
 	FrameGenerator generator; // after the device: released before it
-	char line[300];
+	char line[500];
 	std::error_code ec;
 
 	// Cold: an empty folder; the frame of the compiled generator is kept.
@@ -145,9 +146,14 @@ void CheckGeneratorCache()
 	double cold_ms = 0.0;
 	const bool cold_built = StartAndWait(generator, device.Get(), context.Get(), &cold_ms);
 	const size_t cold_entries = ShaderCacheEntriesForCheck();
+	unsigned long long cold_bytes = 0;
+	for (const auto &f : std::filesystem::directory_iterator(cold_folder, ec))
+		if (f.is_regular_file(ec))
+			cold_bytes += f.file_size(ec);
 	std::snprintf(line, sizeof(line),
-		      "generator, empty cache: %s in %.0f ms, %zu entries saved; the shared worker idle before it (judged here): %s%s%s",
-		      cold_built ? "built" : "not built", cold_ms, cold_entries, idle_before_cold ? "yes" : "no",
+		      "generator, empty cache: %s in %.0f ms, %zu entries saved, %llu bytes in the folder; the shared worker idle before "
+		      "it (judged here): %s%s%s",
+		      cold_built ? "built" : "not built", cold_ms, cold_entries, cold_bytes, idle_before_cold ? "yes" : "no",
 		      generator.error().empty() ? "" : "; ", generator.error().c_str());
 	Line(line);
 	Check(idle_before_cold && cold_built && cold_entries == 14, kCold);
@@ -213,6 +219,28 @@ void CheckGeneratorCache()
 		      after_warming_ms, idle_at_end ? "yes" : "no");
 	Line(line);
 	Check(warmed && after_warming_built && after_warming_ms < 500.0 && idle_at_end, kWarmed);
+
+	// Cache off: a build the generator let go of stops at its next kernel (nothing would be saved), so starts and releases
+	// during a compile do not queue whole compiles behind each other.
+	SetShaderCacheFolder(std::wstring());
+	generator.start(device.Get(), context.Get());
+	Sleep(300);
+	generator.release();
+	generator.start(device.Get(), context.Get());
+	Sleep(300);
+	generator.release();
+	double off_ms = 0.0;
+	const bool off_built = StartAndWait(generator, device.Get(), context.Get(), &off_ms); // the third start
+	generator.release();
+	const bool idle_off = GeneratorWarmIdleForCheck(30000); // before the folder is given back
+	std::snprintf(line, sizeof(line),
+		      "generator with the cache off, started and released twice 300 ms into a compile, then started: %s in %.0f ms; "
+		      "the cold build measured earlier took %.0f ms, limit 1.6 times that; the shared worker idle after it (judged "
+		      "here): %s",
+		      off_built ? "built" : "not built", off_ms, cold_ms, idle_off ? "yes" : "no");
+	Line(line);
+	Check(off_built && idle_off && off_ms < 1.6 * cold_ms, kOff);
+	SetShaderCacheFolder(warm_folder);
 
 	for (const std::wstring &folder : {cold_folder, abandon_folder, warm_folder})
 		std::filesystem::remove_all(folder, ec);

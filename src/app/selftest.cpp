@@ -1041,6 +1041,7 @@ int RunSelfTest(const std::string &report_path)
 	Line(line);
 	Check(run_hits > 0 && end.bad == after_basics.bad && end.save_failed == after_basics.save_failed,
 	      "the shader cache served later compiles from the folder, found no damaged entry and lost no save");
+	GeneratorWarmIdleForCheck(30000); // no compile may still save into the folder removed below
 	SetShaderCacheFolder(std::wstring());
 	SetShaderCacheLog(nullptr);
 	std::filesystem::remove_all(cache_folder, cache_ec);

@@ -305,8 +305,8 @@ int main(int argc, char **argv)
 	options.target_fps = target_fps;
 	options.sync_test = sync_test;
 	const int result = RunUiCheck(engine, options);
+	yavcu::SetShaderCacheLog(nullptr); // before the engine goes away
 	engine.stop();
-	yavcu::SetShaderCacheLog(nullptr);
 	yavcu::SetShaderCacheFolder(std::wstring());
 	if (live_check) {
 		// The check log is overwritten by every check run: keep this one beside the report, complete

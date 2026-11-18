@@ -7,6 +7,7 @@
 #include <iterator>
 #include "output/compile_ahead.h"
 #include "output/frame_generator_hlsl.h"
+#include "output/shader_cache.h"
 #include "output/shader_compile.h"
 
 using Microsoft::WRL::ComPtr;
@@ -203,6 +204,11 @@ void FrameGenerator::RunBuild(const std::shared_ptr<Build> &build)
 		// The program ends: it waits only for the kernel that was being compiled. The build stays kCompiling and is never
 		// adopted.
 		if (SharedCompileWorker().stopping())
+			return;
+		// The generator let this build go (the job's own copy is the only owner) and the cache is off: nobody adopts the
+		// shaders and nothing is saved, so the rest of the compile is wasted and would only delay the next build. With the
+		// cache on, an abandoned build goes on so that its bytecode is saved.
+		if (build.use_count() == 1 && ShaderCacheFolder().empty())
 			return;
 		ComPtr<ID3DBlob> blob;
 		const std::string what = std::string("Could not compile the frame generator's shader ") + names[i];
