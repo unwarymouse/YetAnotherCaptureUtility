@@ -54,9 +54,10 @@ bool Fail(std::string *error, const char *what, HRESULT hr)
 
 // The kernels in the order a build makes them (the members adopt() fills follow it). At namespace scope, made before the
 // program's shared compile worker, so that it outlives a job still running at the program's end.
-const std::vector<const char *> kKernelNames = {"cs_luma", "cs_down", "cs_search", "cs_refine", "cs_smooth", "cs_noise_vote",
-						"cs_noise_pick", "cs_repair", "cs_answer", "cs_fill", "cs_layers",
-						"cs_layer_check", "cs_splat", "cs_warp"};
+constexpr const char *kKernelTable[] = {"cs_luma", "cs_down", "cs_search", "cs_refine", "cs_smooth", "cs_noise_vote",
+					"cs_noise_pick", "cs_repair", "cs_answer", "cs_fill", "cs_layers", "cs_layer_check",
+					"cs_splat", "cs_warp"};
+const std::vector<const char *> kKernelNames(std::begin(kKernelTable), std::end(kKernelTable));
 
 // The warm job's key on the shared worker: one warm job at a time.
 constexpr int kWarmKey = 0;
@@ -85,6 +86,8 @@ void WarmGeneratorShaders()
 		// With a warm cache each kernel is a file read. A failure is not told here: the build that needs the kernel tells it.
 		const std::string source = GeneratorSource();
 		for (const char *entry : GeneratorKernelNames()) {
+			if (SharedCompileWorker().stopping())
+				break; // the program ends: it waits only for the kernel that was being compiled
 			ComPtr<ID3DBlob> blob;
 			std::string text;
 			CompileShader(source, entry, "cs_5_0", nullptr, nullptr, "Could not warm the frame generator's shader", &blob,
@@ -143,7 +146,6 @@ void FrameGenerator::start(ID3D11Device *device, ID3D11DeviceContext *context)
 	context_ = context;
 	build_ = std::make_shared<Build>();
 	build_->device = device;
-	build_->shaders.resize(GeneratorKernelNames().size());
 	SharedCompileWorker().submit(NextBuildKey(), [b = build_] { RunBuild(b); });
 }
 
@@ -171,7 +173,8 @@ void FrameGenerator::adopt()
 	ComPtr<ID3D11ComputeShader> *const kernels[] = {&luma_cs_, &down_cs_, &search_cs_, &refine_cs_, &smooth_cs_,
 							&noise_vote_cs_, &noise_pick_cs_, &repair_cs_, &answer_cs_, &fill_cs_,
 							&layers_cs_, &layer_check_cs_, &splat_cs_, &warp_cs_}; // GeneratorKernelNames() order
-	for (size_t i = 0; i < std::size(kernels) && i < b.shaders.size(); ++i)
+	static_assert(sizeof(kernels) / sizeof(kernels[0]) == kKernelCount, "one member per kernel");
+	for (size_t i = 0; i < kKernelCount; ++i)
 		*kernels[i] = b.shaders[i];
 	constants_ = b.constants;
 	linear_clamp_ = b.linear_clamp;
@@ -194,8 +197,13 @@ void FrameGenerator::RunBuild(const std::shared_ptr<Build> &build)
 	ID3D11Device *const device = build->device.Get();
 	const std::string source = GeneratorSource();
 	std::string text;
+	static_assert(std::size(kKernelTable) == kKernelCount, "one name per kernel");
 	const std::vector<const char *> &names = GeneratorKernelNames();
-	for (size_t i = 0; i < names.size(); ++i) {
+	for (size_t i = 0; i < kKernelCount; ++i) {
+		// The program ends: it waits only for the kernel that was being compiled. The build stays kCompiling and is never
+		// adopted.
+		if (SharedCompileWorker().stopping())
+			return;
 		ComPtr<ID3DBlob> blob;
 		const std::string what = std::string("Could not compile the frame generator's shader ") + names[i];
 		if (!CompileShader(source, names[i], "cs_5_0", nullptr, nullptr, what.c_str(), &blob, &text)) {

@@ -295,6 +295,7 @@ private:
 	static constexpr int kCompiling = 1;
 	static constexpr int kBuilt = 2;
 	static constexpr int kFailed = 3;
+	static constexpr std::size_t kKernelCount = 14; // GeneratorKernelNames(): its table and adopt()'s are checked against it
 	// What one build makes (plan 11): written by the shared compile worker (RunBuild), taken by the generator on its own thread
 	// once `state` is kBuilt (adopt). A generator that is released lets go of it; a build still running then finishes alone,
 	// saves its bytecode to the cache, and its objects are released with it. `state` is the only point the two threads meet:
@@ -303,13 +304,15 @@ private:
 		Microsoft::WRL::ComPtr<ID3D11Device> device;
 		std::atomic<int> state{kCompiling};
 		std::string error; // written before state becomes kFailed
-		std::vector<Microsoft::WRL::ComPtr<ID3D11ComputeShader>> shaders; // GeneratorKernelNames() order
+		std::array<Microsoft::WRL::ComPtr<ID3D11ComputeShader>, kKernelCount> shaders; // GeneratorKernelNames() order
 		Microsoft::WRL::ComPtr<ID3D11Buffer> constants, stats, noise_bins;
 		Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_clamp;
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stats_srv;
 		Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> stats_uav, noise_bins_uav;
 	};
-	static void RunBuild(const std::shared_ptr<Build> &build); // the worker's job: the shaders and buffers, into `build`
+	// The worker's job: the shaders and buffers, into `build`. It returns early, leaving the state kCompiling, when the shared
+	// worker is stopping (the program ends).
+	static void RunBuild(const std::shared_ptr<Build> &build);
 	void adopt(); // owner thread: once the build is kBuilt, copies its objects into the members below (once)
 	bool usable(); // owner thread: adopt(), then whether the shaders are adopted and the textures made
 	std::shared_ptr<Build> build_;

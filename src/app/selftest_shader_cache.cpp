@@ -3,13 +3,16 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 #include "app/selftest_common.h"
+#include "output/compile_ahead.h"
 #include "output/frame_generator.h"
 #include "output/shader_cache.h"
 #include "output/shader_compile.h"
@@ -136,17 +139,18 @@ void CheckGeneratorCache()
 	std::error_code ec;
 
 	// Cold: an empty folder; the frame of the compiled generator is kept.
-	GeneratorWarmIdleForCheck(30000);
+	const bool idle_before_cold = GeneratorWarmIdleForCheck(30000);
 	const std::wstring cold_folder = FreshFolder(L"yavcu-selftest-cache-generator-");
 	SetShaderCacheFolder(cold_folder);
 	double cold_ms = 0.0;
 	const bool cold_built = StartAndWait(generator, device.Get(), context.Get(), &cold_ms);
 	const size_t cold_entries = ShaderCacheEntriesForCheck();
-	std::snprintf(line, sizeof(line), "generator, empty cache: %s in %.0f ms, %zu entries saved%s%s",
-		      cold_built ? "built" : "not built", cold_ms, cold_entries, generator.error().empty() ? "" : "; ",
-		      generator.error().c_str());
+	std::snprintf(line, sizeof(line),
+		      "generator, empty cache: %s in %.0f ms, %zu entries saved; the shared worker idle before it (judged here): %s%s%s",
+		      cold_built ? "built" : "not built", cold_ms, cold_entries, idle_before_cold ? "yes" : "no",
+		      generator.error().empty() ? "" : "; ", generator.error().c_str());
 	Line(line);
-	Check(cold_built && cold_entries == 14, kCold);
+	Check(idle_before_cold && cold_built && cold_entries == 14, kCold);
 	const std::vector<uint8_t> compiled_frame = MadeFrame(generator, device.Get(), context.Get(), a.Get(), b.Get());
 
 	// Warm restart: the same folder, now full.
@@ -169,7 +173,7 @@ void CheckGeneratorCache()
 	Check(!compiled_frame.empty() && compiled_frame.size() == cached_frame.size() && differ == 0, kSameFrame);
 
 	// Abandon: a fresh empty folder; the release comes while the cold compile runs.
-	GeneratorWarmIdleForCheck(30000);
+	const bool idle_before_abandon = GeneratorWarmIdleForCheck(30000);
 	const std::wstring abandon_folder = FreshFolder(L"yavcu-selftest-cache-abandon-");
 	SetShaderCacheFolder(abandon_folder);
 	generator.release();
@@ -182,12 +186,13 @@ void CheckGeneratorCache()
 	const bool idle = GeneratorWarmIdleForCheck(30000);
 	const size_t abandon_entries = ShaderCacheEntriesForCheck();
 	std::snprintf(line, sizeof(line),
-		      "generator released 300 ms into a cold compile (%s): returned in %.2f ms; the compile then %s, %zu entries saved",
+		      "generator released 300 ms into a cold compile (%s): returned in %.2f ms; the compile then %s, %zu entries saved; "
+		      "the shared worker idle before it (judged here): %s",
 		      was_compiling ? "still compiling" : "no longer compiling", release_ms, idle ? "ended" : "did not end within 30 s",
-		      abandon_entries);
+		      abandon_entries, idle_before_abandon ? "yes" : "no");
 	Line(line);
 	Check(was_compiling && release_ms < 100.0, kAbandon);
-	Check(idle && abandon_entries == 14, kAbandonSaved);
+	Check(idle_before_abandon && idle && abandon_entries == 14, kAbandonSaved);
 
 	// Warming: a fresh empty folder, warmed, then a start.
 	const std::wstring warm_folder = FreshFolder(L"yavcu-selftest-cache-warming-");
@@ -199,16 +204,55 @@ void CheckGeneratorCache()
 	const size_t warmed_entries = ShaderCacheEntriesForCheck();
 	double after_warming_ms = 0.0;
 	const bool after_warming_built = StartAndWait(generator, device.Get(), context.Get(), &after_warming_ms);
-	std::snprintf(line, sizeof(line), "generator warming on an empty cache: %s in %.0f ms, %zu entries; then %s in %.1f ms",
-		      warmed ? "ended" : "did not end", warming_ms, warmed_entries, after_warming_built ? "built" : "not built",
-		      after_warming_ms);
-	Line(line);
-	Check(warmed && after_warming_built && after_warming_ms < 500.0, kWarmed);
-
 	generator.release();
-	GeneratorWarmIdleForCheck(30000);
+	const bool idle_at_end = GeneratorWarmIdleForCheck(30000); // before the caller gives the folder back
+	std::snprintf(line, sizeof(line),
+		      "generator warming on an empty cache: %s in %.0f ms, %zu entries; then %s in %.1f ms; the shared worker idle "
+		      "after its release (judged here): %s",
+		      warmed ? "ended" : "did not end", warming_ms, warmed_entries, after_warming_built ? "built" : "not built",
+		      after_warming_ms, idle_at_end ? "yes" : "no");
+	Line(line);
+	Check(warmed && after_warming_built && after_warming_ms < 500.0 && idle_at_end, kWarmed);
+
 	for (const std::wstring &folder : {cold_folder, abandon_folder, warm_folder})
 		std::filesystem::remove_all(folder, ec);
+}
+
+// A compile worker that ends during a job of several steps waits only for the step that runs (the program's end, plan 11:
+// the generator's build and warming ask stopping() between kernels), and a job still queued then never starts. On a
+// worker of its own, not the shared one.
+void CheckWorkerStop()
+{
+	auto worker = std::make_unique<CompileAhead>();
+	CompileAhead *const w = worker.get();
+	std::atomic<bool> started{false}, queued_ran{false};
+	std::atomic<int> steps{0};
+	worker->submit(1, [w, &started, &steps] {
+		started = true;
+		for (int i = 0; i < 14; ++i) {
+			if (w->stopping())
+				return;
+			Sleep(50);
+			++steps;
+		}
+	});
+	worker->submit(2, [&queued_ran] { queued_ran = true; });
+	const double wait_from = NowMs();
+	while (!started && NowMs() - wait_from < 5000.0)
+		Sleep(1);
+	Sleep(120);
+	const double from = NowMs();
+	worker.reset();
+	const double end_ms = NowMs() - from;
+	char line[300];
+	std::snprintf(line, sizeof(line),
+		      "compile worker ended 120 ms into a job of 14 steps of 50 ms: %s; its end took %.1f ms, %d of 14 steps done, "
+		      "the queued job %s",
+		      started ? "the job had started" : "the job had not started", end_ms, steps.load(),
+		      queued_ran ? "ran" : "did not start");
+	Line(line);
+	Check(started && end_ms < 100.0 && steps < 14 && !queued_ran,
+	      "a compile worker that ends during a job waits only for the step that runs, and a queued job does not start");
 }
 } // namespace
 
@@ -252,6 +296,7 @@ void CheckShaderCache()
 		      std::memcmp(third->GetBufferPointer(), first->GetBufferPointer(), first->GetBufferSize()) == 0,
 	      "a damaged entry is not used: the shader is compiled again and the entry replaced");
 	CheckGeneratorCache(); // on folders of its own
+	CheckWorkerStop();
 	SetShaderCacheFolder(kept);
 	std::filesystem::remove_all(folder, ec);
 }

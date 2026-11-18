@@ -7,6 +7,7 @@ namespace yavcu {
 
 CompileAhead::~CompileAhead()
 {
+	stopping_ = true; // before the lock: a running job sees it at its next step, without waiting for the mutex
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		queue_.clear();
@@ -58,10 +59,9 @@ bool CompileAhead::waitIdle(uint32_t timeout_ms)
 CompileAhead &SharedCompileWorker()
 {
 	// The shader cache's own function-local static (the compiler's version, which every compile reads) is made before the
-	// worker, so that it is destroyed after it: at the program's end the worker waits for its running job, which may still
-	// compile.
-	static const std::string compiler_version = ShaderCompilerVersion();
-	(void)compiler_version;
+	// worker by this call, so that it is destroyed after it: at the program's end the worker waits for its running job, which
+	// may still compile. Only the first call matters; the later ones return the short string already made.
+	(void)ShaderCompilerVersion();
 	static CompileAhead worker;
 	return worker;
 }
