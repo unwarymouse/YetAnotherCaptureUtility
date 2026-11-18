@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include "output/compile_ahead.h"
 #include "output/frame_generator_hlsl.h"
 #include "output/shader_compile.h"
 
@@ -50,7 +52,52 @@ bool Fail(std::string *error, const char *what, HRESULT hr)
 	return false;
 }
 
+// The kernels in the order a build makes them (the members adopt() fills follow it). At namespace scope, made before the
+// program's shared compile worker, so that it outlives a job still running at the program's end.
+const std::vector<const char *> kKernelNames = {"cs_luma", "cs_down", "cs_search", "cs_refine", "cs_smooth", "cs_noise_vote",
+						"cs_noise_pick", "cs_repair", "cs_answer", "cs_fill", "cs_layers",
+						"cs_layer_check", "cs_splat", "cs_warp"};
+
+// The warm job's key on the shared worker: one warm job at a time.
+constexpr int kWarmKey = 0;
+
+// Every build its own key (from 1), so that a new build queues behind an abandoned one instead of being dropped as a
+// duplicate of it.
+int NextBuildKey()
+{
+	static std::atomic<int> next{0};
+	return ++next;
+}
+
 } // namespace
+
+const std::vector<const char *> &GeneratorKernelNames()
+{
+	return kKernelNames;
+}
+
+void WarmGeneratorShaders()
+{
+	SharedCompileWorker().submit(kWarmKey, [] {
+		// Below normal for this job only: the worker's later jobs (a generator's build) run at the priority it had.
+		const int old = GetThreadPriority(GetCurrentThread());
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		// With a warm cache each kernel is a file read. A failure is not told here: the build that needs the kernel tells it.
+		const std::string source = GeneratorSource();
+		for (const char *entry : GeneratorKernelNames()) {
+			ComPtr<ID3DBlob> blob;
+			std::string text;
+			CompileShader(source, entry, "cs_5_0", nullptr, nullptr, "Could not warm the frame generator's shader", &blob,
+				      &text);
+		}
+		SetThreadPriority(GetCurrentThread(), old);
+	});
+}
+
+bool GeneratorWarmIdleForCheck(uint32_t timeout_ms)
+{
+	return SharedCompileWorker().waitIdle(timeout_ms);
+}
 
 // The shaders' GenData, field for field.
 struct FrameGenerator::Constants {
@@ -89,57 +136,79 @@ struct FrameGenerator::Constants {
 
 void FrameGenerator::start(ID3D11Device *device, ID3D11DeviceContext *context)
 {
-	if (device_.Get() == device && state_ != kIdle)
+	if (build_ && device_.Get() == device)
 		return;
 	release();
 	device_ = device;
 	context_ = context;
-	state_ = kCompiling;
-	ahead_.submit(0, [this] { buildShaders(); });
+	build_ = std::make_shared<Build>();
+	build_->device = device;
+	build_->shaders.resize(GeneratorKernelNames().size());
+	SharedCompileWorker().submit(NextBuildKey(), [b = build_] { RunBuild(b); });
 }
 
 bool FrameGenerator::shadersReady() const
 {
-	return state_ == kBuilt;
+	return build_ && build_->state == kBuilt;
 }
 
 std::string FrameGenerator::error() const
 {
-	return state_ == kFailed ? error_ : std::string();
+	return build_ && build_->state == kFailed ? build_->error : std::string();
 }
 
 bool FrameGenerator::ready() const
 {
-	return state_ == kBuilt && width_ > 0;
+	return shadersReady() && width_ > 0;
 }
 
-void FrameGenerator::buildShaders()
+void FrameGenerator::adopt()
 {
+	if (adopted_ || !shadersReady())
+		return;
+	// The worker stored kBuilt after everything below: these objects are complete, and the worker no longer writes them.
+	const Build &b = *build_;
+	ComPtr<ID3D11ComputeShader> *const kernels[] = {&luma_cs_, &down_cs_, &search_cs_, &refine_cs_, &smooth_cs_,
+							&noise_vote_cs_, &noise_pick_cs_, &repair_cs_, &answer_cs_, &fill_cs_,
+							&layers_cs_, &layer_check_cs_, &splat_cs_, &warp_cs_}; // GeneratorKernelNames() order
+	for (size_t i = 0; i < std::size(kernels) && i < b.shaders.size(); ++i)
+		*kernels[i] = b.shaders[i];
+	constants_ = b.constants;
+	linear_clamp_ = b.linear_clamp;
+	stats_ = b.stats;
+	stats_srv_ = b.stats_srv;
+	stats_uav_ = b.stats_uav;
+	noise_bins_ = b.noise_bins;
+	noise_bins_uav_ = b.noise_bins_uav;
+	adopted_ = true;
+}
+
+bool FrameGenerator::usable()
+{
+	adopt();
+	return adopted_ && width_ > 0;
+}
+
+void FrameGenerator::RunBuild(const std::shared_ptr<Build> &build)
+{
+	ID3D11Device *const device = build->device.Get();
 	const std::string source = GeneratorSource();
-	struct Kernel {
-		const char *entry;
-		ComPtr<ID3D11ComputeShader> *shader;
-	};
-	const Kernel kernels[] = {{"cs_luma", &luma_cs_}, {"cs_down", &down_cs_}, {"cs_search", &search_cs_},
-				  {"cs_refine", &refine_cs_}, {"cs_smooth", &smooth_cs_}, {"cs_noise_vote", &noise_vote_cs_},
-				  {"cs_noise_pick", &noise_pick_cs_}, {"cs_repair", &repair_cs_}, {"cs_answer", &answer_cs_},
-				  {"cs_fill", &fill_cs_}, {"cs_layers", &layers_cs_}, {"cs_layer_check", &layer_check_cs_},
-				  {"cs_splat", &splat_cs_}, {"cs_warp", &warp_cs_}};
 	std::string text;
-	for (const Kernel &k : kernels) {
+	const std::vector<const char *> &names = GeneratorKernelNames();
+	for (size_t i = 0; i < names.size(); ++i) {
 		ComPtr<ID3DBlob> blob;
-		const std::string what = std::string("Could not compile the frame generator's shader ") + k.entry;
-		if (!CompileShader(source, k.entry, "cs_5_0", nullptr, nullptr, what.c_str(), &blob, &text)) {
-			error_ = text;
-			state_ = kFailed;
+		const std::string what = std::string("Could not compile the frame generator's shader ") + names[i];
+		if (!CompileShader(source, names[i], "cs_5_0", nullptr, nullptr, what.c_str(), &blob, &text)) {
+			build->error = text;
+			build->state = kFailed;
 			return;
 		}
-		const HRESULT hr = device_->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr,
-								k.shader->ReleaseAndGetAddressOf());
+		const HRESULT hr = device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr,
+							       build->shaders[i].ReleaseAndGetAddressOf());
 		if (FAILED(hr)) {
 			Fail(&text, "Could not create the frame generator's shader", hr);
-			error_ = text;
-			state_ = kFailed;
+			build->error = text;
+			build->state = kFailed;
 			return;
 		}
 	}
@@ -148,20 +217,20 @@ void FrameGenerator::buildShaders()
 	bd.Usage = D3D11_USAGE_DYNAMIC;
 	bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-	HRESULT hr = device_->CreateBuffer(&bd, nullptr, &constants_);
+	HRESULT hr = device->CreateBuffer(&bd, nullptr, &build->constants);
 	D3D11_SAMPLER_DESC sd = {};
 	sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
 	sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
 	sd.MaxLOD = D3D11_FLOAT32_MAX;
 	if (SUCCEEDED(hr))
-		hr = device_->CreateSamplerState(&sd, &linear_clamp_);
+		hr = device->CreateSamplerState(&sd, &build->linear_clamp);
 	D3D11_BUFFER_DESC sb = {};
 	sb.ByteWidth = kStatsWords * 4;
 	sb.Usage = D3D11_USAGE_DEFAULT;
 	sb.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 	sb.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
 	if (SUCCEEDED(hr))
-		hr = device_->CreateBuffer(&sb, nullptr, &stats_);
+		hr = device->CreateBuffer(&sb, nullptr, &build->stats);
 	D3D11_SHADER_RESOURCE_VIEW_DESC srv = {};
 	srv.Format = DXGI_FORMAT_R32_TYPELESS;
 	srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
@@ -169,7 +238,7 @@ void FrameGenerator::buildShaders()
 	srv.BufferEx.NumElements = kStatsWords;
 	srv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
 	if (SUCCEEDED(hr))
-		hr = device_->CreateShaderResourceView(stats_.Get(), &srv, &stats_srv_);
+		hr = device->CreateShaderResourceView(build->stats.Get(), &srv, &build->stats_srv);
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uav = {};
 	uav.Format = DXGI_FORMAT_R32_TYPELESS;
 	uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
@@ -177,27 +246,30 @@ void FrameGenerator::buildShaders()
 	uav.Buffer.NumElements = kStatsWords;
 	uav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
 	if (SUCCEEDED(hr))
-		hr = device_->CreateUnorderedAccessView(stats_.Get(), &uav, &stats_uav_);
+		hr = device->CreateUnorderedAccessView(build->stats.Get(), &uav, &build->stats_uav);
 	D3D11_BUFFER_DESC nb = sb;
 	nb.ByteWidth = kNoiseWords * 4;
 	nb.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
 	if (SUCCEEDED(hr))
-		hr = device_->CreateBuffer(&nb, nullptr, &noise_bins_);
+		hr = device->CreateBuffer(&nb, nullptr, &build->noise_bins);
 	uav.Buffer.NumElements = kNoiseWords;
 	if (SUCCEEDED(hr))
-		hr = device_->CreateUnorderedAccessView(noise_bins_.Get(), &uav, &noise_bins_uav_);
+		hr = device->CreateUnorderedAccessView(build->noise_bins.Get(), &uav, &build->noise_bins_uav);
 	if (FAILED(hr)) {
 		Fail(&text, "Could not create the frame generator's buffers", hr);
-		error_ = text;
-		state_ = kFailed;
+		build->error = text;
+		build->state = kFailed;
 		return;
 	}
-	state_ = kBuilt;
+	build->state = kBuilt; // last: the generator reads the objects once it sees this
 }
 
 void FrameGenerator::release()
 {
-	ahead_.cancelAndWait(); // no job may write what is released below
+	// A build still running keeps its own reference: it finishes on the worker, saves its bytecode to the cache, and what it
+	// made is released with it there. Nothing here waits for it.
+	build_.reset();
+	adopted_ = false;
 	for (Texture &t : luma_a_)
 		t = Texture{};
 	for (Texture &t : luma_b_)
@@ -237,8 +309,6 @@ void FrameGenerator::release()
 	luma_cs_.Reset();
 	context_.Reset();
 	device_.Reset();
-	error_.clear();
-	state_ = kIdle;
 	width_ = height_ = 0;
 	motion_key_ = 0;
 	forgetPair();
@@ -276,6 +346,7 @@ bool FrameGenerator::makeTexture(Texture *t, uint32_t width, uint32_t height, DX
 
 bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 {
+	adopt();
 	if (!device_ || !width || !height) {
 		if (error)
 			*error = "The frame generator has no device or no frame size.";
@@ -390,7 +461,7 @@ void FrameGenerator::dispatch(ID3D11ComputeShader *shader, const Constants &cons
 
 bool FrameGenerator::computeMotion(ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b, uint64_t pair_key)
 {
-	if (!ready() || !a || !b)
+	if (!usable() || !a || !b)
 		return false;
 	if (pair_key != 0 && pair_key == motion_key_)
 		return true; // one field per pair
@@ -583,7 +654,7 @@ bool FrameGenerator::readMotion(std::vector<MotionVector> *field, uint32_t *bloc
 
 bool FrameGenerator::readField(Field which, std::vector<MotionVector> *field, uint32_t *blocks_w, uint32_t *blocks_h)
 {
-	if (!ready())
+	if (!usable())
 		return false;
 	switch (which) {
 	case Field::Forward:
@@ -660,7 +731,7 @@ bool ReadStats(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Buffer 
 bool FrameGenerator::readCutFigures(uint32_t *poor, uint32_t *blocks)
 {
 	uint32_t words[kStatsWords] = {};
-	if (!ready() || !ReadStats(device_.Get(), context_.Get(), stats_.Get(), words))
+	if (!usable() || !ReadStats(device_.Get(), context_.Get(), stats_.Get(), words))
 		return false;
 	*poor = words[kStatsPoor / 4];
 	*blocks = words[kStatsPoor / 4 + 1];
@@ -670,7 +741,7 @@ bool FrameGenerator::readCutFigures(uint32_t *poor, uint32_t *blocks)
 bool FrameGenerator::readCheckFigures(CheckFigures *figures)
 {
 	uint32_t words[kStatsWords] = {};
-	if (!ready() || !ReadStats(device_.Get(), context_.Get(), stats_.Get(), words))
+	if (!usable() || !ReadStats(device_.Get(), context_.Get(), stats_.Get(), words))
 		return false;
 	figures->poor[0] = words[kStatsPoor / 4];
 	figures->poor[1] = words[kStatsBackPoor / 4];
@@ -706,7 +777,7 @@ void FrameGenerator::splatInto(const Texture &keys, const Texture &field, float 
 
 bool FrameGenerator::makeFrame(ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b, uint64_t pair_key, float t)
 {
-	if (!ready() || !a || !b)
+	if (!usable() || !a || !b)
 		return false;
 	Timing *timing = beginTiming();
 	if (timing)

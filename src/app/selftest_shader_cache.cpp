@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/selftest_shader_cache.h"
 #include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 #include "app/selftest_common.h"
+#include "output/frame_generator.h"
 #include "output/shader_cache.h"
 #include "output/shader_compile.h"
 
@@ -15,10 +19,198 @@ namespace yavcu {
 using selftest::Check;
 using selftest::Line;
 
+using Microsoft::WRL::ComPtr;
+
 namespace {
 const char kProbe[] = "RWTexture2D<float4> o : register(u0);\n[numthreads(8, 8, 1)] void cs(uint3 id : SV_DispatchThreadID) "
 		      "{ o[id.xy] = float4(id.x, id.y, 0, 1); }\n";
+
+// A folder of this check's own in the temporary folder, empty.
+std::wstring FreshFolder(const wchar_t *name)
+{
+	wchar_t temp[MAX_PATH];
+	GetTempPathW(MAX_PATH, temp);
+	const std::wstring folder = std::wstring(temp) + name + std::to_wstring(GetCurrentProcessId());
+	std::error_code ec;
+	std::filesystem::remove_all(folder, ec);
+	return folder;
 }
+
+double NowMs()
+{
+	LARGE_INTEGER now, frequency;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&frequency);
+	return (double)now.QuadPart * 1000.0 / (double)frequency.QuadPart;
+}
+
+// Starts the generator and waits for its shaders, at most 30 s: true when built, *ms the time from the start.
+bool StartAndWait(FrameGenerator &generator, ID3D11Device *device, ID3D11DeviceContext *context, double *ms)
+{
+	const double from = NowMs();
+	generator.start(device, context);
+	while (!generator.shadersReady() && generator.error().empty() && NowMs() - from < 30000.0)
+		Sleep(1);
+	*ms = NowMs() - from;
+	return generator.shadersReady();
+}
+
+// A 64 by 64 BGRA texture, white in the columns from `left` to before `right`, black elsewhere.
+ComPtr<ID3D11ShaderResourceView> BarTexture(ID3D11Device *device, uint32_t left, uint32_t right)
+{
+	std::vector<uint32_t> pixels(64 * 64);
+	for (uint32_t y = 0; y < 64; ++y)
+		for (uint32_t x = 0; x < 64; ++x)
+			pixels[(size_t)y * 64 + x] = x >= left && x < right ? 0xffffffffu : 0xff000000u;
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = td.Height = 64;
+	td.MipLevels = td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	const D3D11_SUBRESOURCE_DATA data = {pixels.data(), 64 * 4, 0};
+	ComPtr<ID3D11Texture2D> texture;
+	ComPtr<ID3D11ShaderResourceView> view;
+	if (SUCCEEDED(device->CreateTexture2D(&td, &data, &texture)))
+		device->CreateShaderResourceView(texture.Get(), nullptr, &view);
+	return view;
+}
+
+// The generator's frame halfway between a and b (64 by 64), read back; empty when it could not be made.
+std::vector<uint8_t> MadeFrame(FrameGenerator &generator, ID3D11Device *device, ID3D11DeviceContext *context,
+			       ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b)
+{
+	std::string error;
+	if (!a || !b || !generator.resize(64, 64, &error) || !generator.makeFrame(a, b, 1, 0.5f) || !generator.outputTexture())
+		return {};
+	D3D11_TEXTURE2D_DESC td = {};
+	generator.outputTexture()->GetDesc(&td);
+	td.BindFlags = 0;
+	td.Usage = D3D11_USAGE_STAGING;
+	td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	ComPtr<ID3D11Texture2D> staging;
+	if (FAILED(device->CreateTexture2D(&td, nullptr, &staging)))
+		return {};
+	context->CopyResource(staging.Get(), generator.outputTexture());
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+		return {};
+	std::vector<uint8_t> bytes((size_t)td.Width * td.Height * 4);
+	for (UINT y = 0; y < td.Height; ++y)
+		std::memcpy(bytes.data() + (size_t)y * td.Width * 4, static_cast<const uint8_t *>(mapped.pData) + (size_t)mapped.RowPitch * y,
+			    (size_t)td.Width * 4);
+	context->Unmap(staging.Get(), 0);
+	return bytes;
+}
+
+// The frame generator and the cache (plan 11), on a device of its own and a folder of its own for each part: its 14 kernels
+// compiled and saved; built again from the cache quickly and making the same frame; a release during a running compile
+// that does not wait, while that compile still saves; warming. The cache folder is switched only while the shared compile
+// worker is idle, so that no build saves into a folder another part counts.
+void CheckGeneratorCache()
+{
+	const char *const kCold = "with an empty cache the generator's 14 kernels are compiled and saved";
+	const char *const kWarmRestart = "after a release the generator is built again from the cache in under 500 ms";
+	const char *const kSameFrame = "a generator built from the cache makes the same frame as one compiled";
+	const char *const kAbandon = "a release during a running compile returns in under 100 ms";
+	const char *const kAbandonSaved = "the abandoned compile still saved its 14 entries";
+	const char *const kWarmed = "after warming, the generator is built in under 500 ms";
+	ComPtr<ID3D11Device> device;
+	ComPtr<ID3D11DeviceContext> context;
+	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+	if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
+				     D3D11_SDK_VERSION, &device, nullptr, &context))) {
+		Line("generator and the cache: D3D11CreateDevice failed");
+		for (const char *what : {kCold, kWarmRestart, kSameFrame, kAbandon, kAbandonSaved, kWarmed})
+			Check(false, what);
+		return;
+	}
+	ComPtr<ID3D10Multithread> multithread;
+	if (SUCCEEDED(device.As(&multithread)))
+		multithread->SetMultithreadProtected(TRUE);
+	const ComPtr<ID3D11ShaderResourceView> a = BarTexture(device.Get(), 0, 32); // the left half white
+	const ComPtr<ID3D11ShaderResourceView> b = BarTexture(device.Get(), 4, 36); // the same, 4 pixels to the right
+	FrameGenerator generator; // after the device: released before it
+	char line[300];
+	std::error_code ec;
+
+	// Cold: an empty folder; the frame of the compiled generator is kept.
+	GeneratorWarmIdleForCheck(30000);
+	const std::wstring cold_folder = FreshFolder(L"yavcu-selftest-cache-generator-");
+	SetShaderCacheFolder(cold_folder);
+	double cold_ms = 0.0;
+	const bool cold_built = StartAndWait(generator, device.Get(), context.Get(), &cold_ms);
+	const size_t cold_entries = ShaderCacheEntriesForCheck();
+	std::snprintf(line, sizeof(line), "generator, empty cache: %s in %.0f ms, %zu entries saved%s%s",
+		      cold_built ? "built" : "not built", cold_ms, cold_entries, generator.error().empty() ? "" : "; ",
+		      generator.error().c_str());
+	Line(line);
+	Check(cold_built && cold_entries == 14, kCold);
+	const std::vector<uint8_t> compiled_frame = MadeFrame(generator, device.Get(), context.Get(), a.Get(), b.Get());
+
+	// Warm restart: the same folder, now full.
+	generator.release();
+	double warm_ms = 0.0;
+	const bool warm_built = StartAndWait(generator, device.Get(), context.Get(), &warm_ms);
+	std::snprintf(line, sizeof(line), "generator after a release, from the cache: %s in %.1f ms", warm_built ? "built" : "not built",
+		      warm_ms);
+	Line(line);
+	Check(warm_built && warm_ms < 500.0, kWarmRestart);
+
+	// The same frame from the cache's bytecode as from the compiled one.
+	const std::vector<uint8_t> cached_frame = MadeFrame(generator, device.Get(), context.Get(), a.Get(), b.Get());
+	size_t differ = 0;
+	for (size_t i = 0; i < compiled_frame.size() && i < cached_frame.size(); ++i)
+		differ += compiled_frame[i] != cached_frame[i] ? 1 : 0;
+	std::snprintf(line, sizeof(line), "generator frame (64x64, t 0.5): compiled %zu bytes, from the cache %zu bytes, %zu bytes differ",
+		      compiled_frame.size(), cached_frame.size(), differ);
+	Line(line);
+	Check(!compiled_frame.empty() && compiled_frame.size() == cached_frame.size() && differ == 0, kSameFrame);
+
+	// Abandon: a fresh empty folder; the release comes while the cold compile runs.
+	GeneratorWarmIdleForCheck(30000);
+	const std::wstring abandon_folder = FreshFolder(L"yavcu-selftest-cache-abandon-");
+	SetShaderCacheFolder(abandon_folder);
+	generator.release();
+	generator.start(device.Get(), context.Get());
+	Sleep(300);
+	const bool was_compiling = !generator.shadersReady() && generator.error().empty();
+	const double release_from = NowMs();
+	generator.release();
+	const double release_ms = NowMs() - release_from;
+	const bool idle = GeneratorWarmIdleForCheck(30000);
+	const size_t abandon_entries = ShaderCacheEntriesForCheck();
+	std::snprintf(line, sizeof(line),
+		      "generator released 300 ms into a cold compile (%s): returned in %.2f ms; the compile then %s, %zu entries saved",
+		      was_compiling ? "still compiling" : "no longer compiling", release_ms, idle ? "ended" : "did not end within 30 s",
+		      abandon_entries);
+	Line(line);
+	Check(was_compiling && release_ms < 100.0, kAbandon);
+	Check(idle && abandon_entries == 14, kAbandonSaved);
+
+	// Warming: a fresh empty folder, warmed, then a start.
+	const std::wstring warm_folder = FreshFolder(L"yavcu-selftest-cache-warming-");
+	SetShaderCacheFolder(warm_folder);
+	const double warming_from = NowMs();
+	WarmGeneratorShaders();
+	const bool warmed = GeneratorWarmIdleForCheck(30000);
+	const double warming_ms = NowMs() - warming_from;
+	const size_t warmed_entries = ShaderCacheEntriesForCheck();
+	double after_warming_ms = 0.0;
+	const bool after_warming_built = StartAndWait(generator, device.Get(), context.Get(), &after_warming_ms);
+	std::snprintf(line, sizeof(line), "generator warming on an empty cache: %s in %.0f ms, %zu entries; then %s in %.1f ms",
+		      warmed ? "ended" : "did not end", warming_ms, warmed_entries, after_warming_built ? "built" : "not built",
+		      after_warming_ms);
+	Line(line);
+	Check(warmed && after_warming_built && after_warming_ms < 500.0, kWarmed);
+
+	generator.release();
+	GeneratorWarmIdleForCheck(30000);
+	for (const std::wstring &folder : {cold_folder, abandon_folder, warm_folder})
+		std::filesystem::remove_all(folder, ec);
+}
+} // namespace
 
 void CheckShaderCache()
 {
@@ -59,6 +251,7 @@ void CheckShaderCache()
 	Check(third_ok && c4.bad - c3.bad == 1 && c4.saved - c3.saved == 1 && third->GetBufferSize() == first->GetBufferSize() &&
 		      std::memcmp(third->GetBufferPointer(), first->GetBufferPointer(), first->GetBufferSize()) == 0,
 	      "a damaged entry is not used: the shader is compiled again and the entry replaced");
+	CheckGeneratorCache(); // on folders of its own
 	SetShaderCacheFolder(kept);
 	std::filesystem::remove_all(folder, ec);
 }

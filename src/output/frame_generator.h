@@ -6,9 +6,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
-#include "output/compile_ahead.h"
 
 namespace yavcu {
 
@@ -150,9 +150,10 @@ struct MotionVector {
 // kernels (hierarchical block matching on the brightness, each level smoothed) and, from them, the picture at any moment t
 // between them. Each field's blocks are checked against the other's: content seen in both frames moves there and back with
 // the same motion, content that one frame covers has no answer in the other. Compute
-// shaders, shader model 5, compiled on a worker thread of its own (CompileAhead) when the generator starts, never inside a
-// present. Every other call is made on the thread that owns the device context (the output thread, or the self-test's
-// bench).
+// shaders, shader model 5, built when the generator starts on the compile worker the program shares
+// (SharedCompileWorker, plan 11), never inside a present; their bytecode comes from the shader cache when it is there.
+// release() never waits for that build: the build finishes alone, and what it made goes with it. Every other call is made
+// on the thread that owns the device context (the output thread, or the self-test's bench).
 class FrameGenerator {
 public:
 	FrameGenerator() = default;
@@ -160,8 +161,8 @@ public:
 	FrameGenerator(const FrameGenerator &) = delete;
 	FrameGenerator &operator=(const FrameGenerator &) = delete;
 
-	// Starts compiling the shaders for `device` on the worker thread and returns at once; nothing happens when they are
-	// built or being built for this device. The worker makes only the device's creation calls.
+	// Starts building the shaders for `device` on the shared compile worker and returns at once; nothing happens when they
+	// are built, being built or failed for this device. The worker makes only the device's creation calls.
 	void start(ID3D11Device *device, ID3D11DeviceContext *context);
 	bool shadersReady() const;
 	// Why the shaders could not be built; empty while they are being built, and when they were.
@@ -170,7 +171,8 @@ public:
 	bool resize(uint32_t width, uint32_t height, std::string *error);
 	// The shaders are built and the textures made.
 	bool ready() const;
-	// Waits for the worker and releases everything; the next start() builds again.
+	// Releases everything and returns at once: a build still running is let go of (it finishes on the worker, saves its
+	// bytecode to the cache and is released there). The next start() builds again.
 	void release();
 
 	// The motion fields of the pair (a, b), both frames of the resize() size. `pair_key` names the pair: the same non-zero
@@ -285,7 +287,6 @@ private:
 	void endTiming(Timing *timing);
 	void pollTiming();
 
-	void buildShaders(); // the worker thread's job
 	bool makeTexture(Texture *texture, uint32_t width, uint32_t height, DXGI_FORMAT format, std::string *error);
 	Constants levelConstants(int level) const;
 	void dispatch(ID3D11ComputeShader *shader, const Constants &constants, const Bind &bind, uint32_t width, uint32_t height);
@@ -294,12 +295,28 @@ private:
 	static constexpr int kCompiling = 1;
 	static constexpr int kBuilt = 2;
 	static constexpr int kFailed = 3;
-	std::atomic<int> state_{kIdle};
-	std::string error_; // written by the worker before state_ becomes kFailed
-	CompileAhead ahead_;
+	// What one build makes (plan 11): written by the shared compile worker (RunBuild), taken by the generator on its own thread
+	// once `state` is kBuilt (adopt). A generator that is released lets go of it; a build still running then finishes alone,
+	// saves its bytecode to the cache, and its objects are released with it. `state` is the only point the two threads meet:
+	// the worker stores it last, and the generator reads the objects only after it has seen kBuilt (or the error after kFailed).
+	struct Build {
+		Microsoft::WRL::ComPtr<ID3D11Device> device;
+		std::atomic<int> state{kCompiling};
+		std::string error; // written before state becomes kFailed
+		std::vector<Microsoft::WRL::ComPtr<ID3D11ComputeShader>> shaders; // GeneratorKernelNames() order
+		Microsoft::WRL::ComPtr<ID3D11Buffer> constants, stats, noise_bins;
+		Microsoft::WRL::ComPtr<ID3D11SamplerState> linear_clamp;
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stats_srv;
+		Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> stats_uav, noise_bins_uav;
+	};
+	static void RunBuild(const std::shared_ptr<Build> &build); // the worker's job: the shaders and buffers, into `build`
+	void adopt(); // owner thread: once the build is kBuilt, copies its objects into the members below (once)
+	bool usable(); // owner thread: adopt(), then whether the shaders are adopted and the textures made
+	std::shared_ptr<Build> build_;
+	bool adopted_ = false;
 	Microsoft::WRL::ComPtr<ID3D11Device> device_;
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
-	// Made by the worker.
+	// The build's objects, once adopted.
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> luma_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> down_cs_;
 	Microsoft::WRL::ComPtr<ID3D11ComputeShader> search_cs_;
@@ -365,5 +382,14 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previous_b_;
 	uint64_t previous_key_ = 0;
 };
+
+// The generator's 14 kernels (their entry points), in the order a build makes them.
+const std::vector<const char *> &GeneratorKernelNames();
+// Warming (plan 11): queues a job on the shared compile worker, at below-normal thread priority, that loads or compiles the
+// generator's kernels to bytecode only (no device), so that a later start() finds them all in the shader cache. A start()
+// that comes before warming has ended waits for it on the same worker. Returns at once; one warm job at a time.
+void WarmGeneratorShaders();
+// Checks: waits until the shared compile worker has no job waiting or running, at most timeout_ms; true when it has none.
+bool GeneratorWarmIdleForCheck(uint32_t timeout_ms);
 
 } // namespace yavcu

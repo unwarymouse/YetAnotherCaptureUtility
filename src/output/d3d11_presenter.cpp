@@ -30,10 +30,10 @@ void D3D11Presenter::releaseAll()
 {
 	stopGeneration(); // fg_wanted_ stays: openRing builds the generator again for the new device
 	stopAdaptive();   // adaptive_wanted_ stays: openRing builds it again for the new device
-	// Their device goes: both are released now, a running compile is waited for.
+	// Their device goes: both are released now. The detector waits for a running compile; the generator lets go of its
+	// build, which finishes on the shared compile worker.
 	generator_.release();
 	generator_started_ = false;
-	generator_release_due_ = false;
 	detector_.release(); // repeat_wanted_ stays: init starts it again for the new device
 	detector_started_ = false;
 	detector_release_due_ = false;
@@ -377,7 +377,6 @@ void D3D11Presenter::setRepeatDetection(bool on)
 
 void D3D11Presenter::startGenerator()
 {
-	generator_release_due_ = false; // wanted again: a release that waited for its compile is off
 	generator_.start(device_.Get(), context_.Get()); // nothing new when started for this device already
 	generator_started_ = true;
 }
@@ -389,21 +388,18 @@ void D3D11Presenter::startDetector()
 	detector_started_ = true;
 }
 
-// A release while the shaders are neither built nor failed (they are being compiled) waits until they are: the output thread
-// does not wait for the compiler. One that was never started holds nothing and is left alone.
+// The generator's release never waits (plan 11): a build still being compiled finishes on the shared compile worker. One that
+// was never started holds nothing and is left alone.
 void D3D11Presenter::releaseGenerator()
 {
-	generator_release_due_ = false;
 	if (!generator_started_)
 		return;
-	if (generator_.shadersReady() || !generator_.error().empty()) {
-		generator_.release(); // no compile runs: returns at once
-		generator_started_ = false;
-	} else {
-		generator_release_due_ = true;
-	}
+	generator_.release();
+	generator_started_ = false;
 }
 
+// A release while the detector's shader is neither built nor failed (it is being compiled) waits until it is: the output
+// thread does not wait for the compiler. One that was never started holds nothing and is left alone.
 void D3D11Presenter::releaseDetector()
 {
 	detector_release_due_ = false;
@@ -419,11 +415,6 @@ void D3D11Presenter::releaseDetector()
 
 void D3D11Presenter::releaseFinishedCompiles()
 {
-	if (generator_release_due_ && (generator_.shadersReady() || !generator_.error().empty())) {
-		generator_.release();
-		generator_started_ = false;
-		generator_release_due_ = false;
-	}
 	if (detector_release_due_ && (detector_.ready() || !detector_.error().empty())) {
 		detector_.release();
 		detector_started_ = false;
@@ -623,7 +614,7 @@ bool D3D11Presenter::buildAdaptive(std::string *error)
 {
 	if (!device_)
 		return true; // built by init() and the first ring
-	// One that failed is released first (no compile runs then), so that start() builds it again.
+	// One that failed is released first, so that start() builds it again.
 	if (!generator_.error().empty())
 		releaseGenerator();
 	if (!detector_.error().empty())
@@ -660,8 +651,8 @@ bool D3D11Presenter::buildAdaptive(std::string *error)
 
 void D3D11Presenter::stopAdaptive()
 {
-	generator_.forgetPair(); // its last B is a slot texture: let go of it now, though the release may wait for a compile
-	releaseGenerator(); // once its compile has ended, when one runs
+	generator_.forgetPair(); // its last B is a slot texture: let go of it now
+	releaseGenerator(); // at once: a build still running finishes on the shared compile worker
 	clearSlots();
 	for (OwnTexture &t : slots_)
 		t = OwnTexture{};

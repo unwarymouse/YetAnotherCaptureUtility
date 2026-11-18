@@ -43,4 +43,9 @@ private:
 	std::thread thread_;
 };
 
+// One worker shared by the program (plan 11): the frame generator's builds and its warming run here, so a generator that is
+// released never waits for a compile. It lives until the program ends (a function-local static); at the program's end it
+// waits for the job that runs.
+CompileAhead &SharedCompileWorker();
+
 } // namespace yavcu

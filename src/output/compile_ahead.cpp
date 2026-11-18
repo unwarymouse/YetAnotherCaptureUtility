@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/compile_ahead.h"
 #include <chrono>
+#include "output/shader_cache.h"
 
 namespace yavcu {
 
@@ -52,6 +53,17 @@ bool CompileAhead::waitIdle(uint32_t timeout_ms)
 {
 	std::unique_lock<std::mutex> lock(mutex_);
 	return idle_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this] { return queue_.empty() && !running_job_; });
+}
+
+CompileAhead &SharedCompileWorker()
+{
+	// The shader cache's own function-local static (the compiler's version, which every compile reads) is made before the
+	// worker, so that it is destroyed after it: at the program's end the worker waits for its running job, which may still
+	// compile.
+	static const std::string compiler_version = ShaderCompilerVersion();
+	(void)compiler_version;
+	static CompileAhead worker;
+	return worker;
 }
 
 void CompileAhead::run()

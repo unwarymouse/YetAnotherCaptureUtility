@@ -105,10 +105,10 @@ private:
 	bool waitForOldestComparison(); // the oldest issued picture done, waiting for its result; false when none is pending
 	void abandonComparisons();      // the detector goes: the pending pictures are done, with nothing compared
 
-	// The generator's and the detector's release() wait for a running compile (the generator's shaders take about 3 s). So
-	// that the output thread never waits for a compiler, a release asked for while one may be compiling happens once its
-	// compile has ended (releaseFinishedCompiles, at each present); a start in between keeps it. releaseAll() releases both
-	// at once (their device goes).
+	// The detector's release() waits for a running compile. So that the output thread never waits for a compiler, a release
+	// of it asked for while it may be compiling happens once its compile has ended (releaseFinishedCompiles, at each present);
+	// a start in between keeps it. The generator's release() never waits (plan 11: its build runs on the shared compile
+	// worker and finishes there alone), so it is released at once. releaseAll() releases both at once (their device goes).
 	void startGenerator();
 	void startDetector();
 	void releaseGenerator();
@@ -116,7 +116,6 @@ private:
 	void releaseFinishedCompiles();
 	bool generator_started_ = false; // started since its last release (a release of one never started frees nothing)
 	bool detector_started_ = false;
-	bool generator_release_due_ = false;
 	bool detector_release_due_ = false;
 
 	// Adaptive (plan 8): the generator, the history of new frames, the picture of the last prepareAdaptive.
