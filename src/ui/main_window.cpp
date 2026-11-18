@@ -33,6 +33,7 @@
 #include "core/sound_device.h"
 #include "engine/engine.h"
 #include "output/d3d11_presenter.h"
+#include "output/frame_generator.h"
 #include "output/output_stage.h"
 #include "ui/device_dialog.h"
 #include "ui/key_capture_dialog.h"
@@ -297,6 +298,11 @@ MainWindow::~MainWindow()
 	abortSyncTest();
 	if (stage_)
 		stage_->stop();
+}
+
+void MainWindow::warmShaders()
+{
+	WarmGeneratorShaders();
 }
 
 void MainWindow::applyDefaultGeometry(QScreen *screen)

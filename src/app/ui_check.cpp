@@ -29,6 +29,7 @@
 #include "core/status_text.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
+#include "output/frame_generator.h"
 #include "output/monitor.h"
 #include "output/shader_cache.h"
 #include "ui/main_window.h"
@@ -218,8 +219,22 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	QTemporaryDir temp;
 	// The shader cache (plan 11): the test-pattern check has a temporary folder of its own, kept for the run (the live check's
 	// folder, beside the program, is set in main.cpp), so the owner's cache is neither read nor written.
-	if (!options.live && temp.isValid())
+	// A build may still be saving into it when the check ends: the guard (below the windows' scope, so after them) waits for the
+	// shared worker to be idle and gives the folder back before the temporary directory is deleted.
+	struct CacheFolderGuard {
+		bool set = false;
+		~CacheFolderGuard()
+		{
+			if (!set)
+				return;
+			yavcu::GeneratorWarmIdleForCheck(30000);
+			yavcu::SetShaderCacheFolder(std::wstring());
+		}
+	} cache_guard;
+	if (!options.live && temp.isValid()) {
 		yavcu::SetShaderCacheFolder(QDir::toNativeSeparators(temp.filePath(QStringLiteral("shader-cache"))).toStdWString());
+		cache_guard.set = true;
+	}
 	Settings settings;
 	settings.muted = true; // checks stay silent
 	const QString made_up_sound_device = QStringLiteral("{yavcu-check-made-up-sound-device}");
@@ -255,6 +270,10 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	// Never take the keyboard focus from the owner.
 	MainWindow window(engine, settings, temp.filePath("yavcu.ini"), temp.path(), !options.live, true);
 	window.show();
+	// The live check warms the generator's shaders as the viewer does; the test-pattern check does not (its cold-compile line
+	// needs an empty cache).
+	if (options.live)
+		window.warmShaders();
 	RunFor(2000); // warm up
 	// Adaptive, x3 and x4 start about 7 seconds after they are asked for (their shaders compile on a worker thread; real frames are shown
 	// meanwhile): the measuring period starts when the generator runs (at most 30 seconds are waited), then 2 seconds more for D

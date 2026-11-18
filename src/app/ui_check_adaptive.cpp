@@ -48,6 +48,41 @@ QList<QWidget *> TabChain(const QList<QWidget *> &visual)
 	return chain;
 }
 
+// The outcome of MeasurePresentGaps: when the generator became active (-1: it did not within the time) and the longest time the
+// output's count of presented pictures stood still.
+struct PresentGaps {
+	int ready_ms = -1;
+	qint64 max_gap_ms = 0;
+};
+
+// Watches the presented pictures for `limit_ms` from now, or, with `stop_when_active`, until the frame generator is active.
+PresentGaps MeasurePresentGaps(const MainWindow &window, qint64 limit_ms, bool stop_when_active)
+{
+	PresentGaps result;
+	QElapsedTimer clock;
+	clock.start();
+	quint64 counted = window.stats().presented;
+	qint64 changed_ms = 0;
+	for (;;) {
+		const qint64 now = clock.elapsed();
+		const quint64 presented = window.stats().presented;
+		if (presented != counted) {
+			counted = presented;
+			result.max_gap_ms = qMax(result.max_gap_ms, now - changed_ms);
+			changed_ms = now;
+		}
+		if (stop_when_active && window.frameGenerationActive()) {
+			result.ready_ms = (int)now;
+			break;
+		}
+		if (now > limit_ms)
+			break;
+		RunFor(25);
+	}
+	result.max_gap_ms = qMax(result.max_gap_ms, clock.elapsed() - changed_ms);
+	return result;
+}
+
 } // namespace
 
 // The notices recorded from position `from` on that contain `text`.
@@ -109,9 +144,20 @@ void CheckAdaptive(MainWindow &window)
 	Check(window.settings().framegen_target_fps == 0 && !window.settings().framegen_adaptive_notice_shown,
 	      "the target starts at the monitor's refresh rate and the Adaptive notice has not been shown");
 
-	// Adaptive chosen: the message, the setting, the tick and the notice, recorded once (no box opens in a check's window).
 	const int notices_before = (int)window.noticesForCheck().size();
 	const QString notice = QString::fromStdString(AdaptiveNoticeText());
+
+	// Plan 11: Adaptive chosen and, after 1 s (its cold compile runs: this check's cache folder is empty), turned off again. The
+	// presents must keep going while the abandoned build runs on. (This first Adaptive records the notice, as the next one would.)
+	adaptive->trigger();
+	RunFor(1000);
+	off->trigger();
+	const PresentGaps off_gaps = MeasurePresentGaps(window, 1500, false);
+	Line(QStringLiteral("Adaptive turned off 1 s into its first compile: longest time without a present in the next 1.5 s %1 ms")
+		     .arg(off_gaps.max_gap_ms));
+	Check(off_gaps.max_gap_ms <= 250, "turning Adaptive off while its shaders compile keeps the presents going (no gap above 250 ms)");
+
+	// Adaptive chosen: the message, the setting, the tick and the notice, recorded once (no box opens in a check's window).
 	window.clearMessagesForCheck();
 	adaptive->trigger();
 	const double hz = ScreenHz(window);
@@ -133,31 +179,9 @@ void CheckAdaptive(MainWindow &window)
 	// Running on the 30 fps test pattern (every picture new): the generator starts, the field and the Gen figure follow.
 	// (a) While the generator's shaders compile, real frames keep being presented: the longest time the output's count of
 	// presented pictures stood still is judged. (b) Adaptive starts: judged within 30 s (a hang limit), the time printed.
-	int ready_ms = -1;
-	qint64 max_gap_ms = 0;
-	{
-		QElapsedTimer clock;
-		clock.start();
-		quint64 counted = window.stats().presented;
-		qint64 changed_ms = 0;
-		for (;;) {
-			const qint64 now = clock.elapsed();
-			const quint64 presented = window.stats().presented;
-			if (presented != counted) {
-				counted = presented;
-				max_gap_ms = qMax(max_gap_ms, now - changed_ms);
-				changed_ms = now;
-			}
-			if (window.frameGenerationActive()) {
-				ready_ms = (int)now;
-				break;
-			}
-			if (now > 30000)
-				break;
-			RunFor(25);
-		}
-		max_gap_ms = qMax(max_gap_ms, clock.elapsed() - changed_ms);
-	}
+	const PresentGaps gaps = MeasurePresentGaps(window, 30000, true);
+	const int ready_ms = gaps.ready_ms;
+	const qint64 max_gap_ms = gaps.max_gap_ms;
 	Line(QStringLiteral("Adaptive active %1 ms after it was chosen (-1: not within 30 s); longest time without a present meanwhile "
 			    "%2 ms; error \"%3\"")
 		     .arg(ready_ms)

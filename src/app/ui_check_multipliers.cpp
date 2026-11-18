@@ -84,6 +84,8 @@ void CheckMultipliers(MainWindow &window)
 		     .arg(ready_ms)
 		     .arg(window.frameGenerationError()));
 	Check(ready_ms >= 0, "Always x3 starts the program's own generator on the test pattern within 30 seconds");
+	// Plan 11: Adaptive's build saved the kernels to this check's cache folder, so x3 loads them from there.
+	Check(ready_ms >= 0 && ready_ms <= 2000, "Always x3 starts from the shader cache within 2 seconds");
 	QAction *advanced = window.findChild<QAction *>(QStringLiteral("advancedStatus"));
 	Check(advanced != nullptr, "View > Advanced Status Bar exists");
 	if (advanced)

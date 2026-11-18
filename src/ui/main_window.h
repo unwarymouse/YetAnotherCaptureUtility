@@ -46,6 +46,10 @@ public:
 		   const QString &data_folder, bool test_pattern = false, bool show_without_activating = false);
 	~MainWindow() override;
 
+	// Queues the frame generator's kernels on the shared worker, so a later choice of Adaptive or Always x3 starts from the
+	// shader cache (plan 11). The viewer calls it after the window is shown.
+	void warmShaders();
+
 	QStringList menuTitles() const;       // top-level menu titles without '&'
 	QStringList statusTexts() const;      // the six status fields, left to right
 	// The twelve texts of the advanced status bar, left to right; empty while the bar is off.

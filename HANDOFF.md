@@ -11,6 +11,31 @@ sound-device line only. The live runs of plan 10 are not run yet (section "Live 
 The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
 that as "merged into `master` since".
 
+Plan 11 (a disk cache for compiled shaders) is built on the branch `plan-11-shader-cache` (from `master`) and not merged. Design
+`docs/superpowers/specs/2026-11-17-shader-cache-design.md`, plan `docs/superpowers/plans/2026-11-17-yavcu-plan-11-shader-cache.md`.
+The measurement behind it (2026-11-17, this PC): D3DCompile took about 6.0 s for the frame generator's 14 kernels, the driver's
+CreateComputeShader step 12 ms. What the owner gets: Adaptive, Always x3 and x4 start in about 10 ms instead of about 7 s after
+turning frame generation off and on, after an output rebuild and after a restart of the program; the first start after an update
+compiles once in the background as the viewer starts (`MainWindow::warmShaders()`, about 7 s), so Adaptive is usually ready when
+it is chosen; an output rebuild or the program's end no longer waits for a running compile (the shared worker stops between
+kernels; the presenter's deferred release of the generator is gone). The folder is `shader-cache` beside `yavcu.exe` (about 0.5
+MB for the generator); deleting it is safe, the next start compiles again; entries unused for 90 days are removed at start. The
+checks use folders of their own, never the owner's: the self-test and the test-pattern `ui` check a temporary folder, the live
+and first-run checks `shader-cache-checks` beside `yavcu.exe`, the frc and engine checks no cache. The last full build
+(`.\build.bat`, with the last change of Task 4, 2026-11-18): no compiler warning; `unit` passed; `engine` failed on its
+sound-device line only; `selftest` passed (704 checks, 152.4 s); `ui` passed (474 checks, 159.6 s, and 159.9 s in a rerun of the
+entry); `frc` passed. The self-test's new lines (times on this PC): generator with an empty cache built in 6841 ms with 14 entries
+saved; after a release, from the cache, in 5.5 ms; a frame from a cached generator equals one from a compiled generator (0 bytes
+differ); a release 300 ms into a cold compile returns in 0.00 ms and the abandoned compile still saves its 14 entries; warming on
+an empty cache ended in 6734 ms with 14 entries, then the generator was built in 4.6 ms; a compile worker that ends 120 ms into a
+job of 14 steps of 15 ms waits only for the running step (2 to 3 ms, 8 of 14 steps done, the queued job does not start); and a
+closing line, "136 hits, 37 misses, 0 damaged entries, 37 saved, 0 not saved" over the rest of the run. The self-test takes about
+15 to 20 s longer than after Task 2 (three cold generator compiles by design; 150 to 153 s against the 180 s limit). The `ui`
+check's two lines: "Adaptive turned off 1 s into its first compile: longest time without a present in the next 1.5 s 52 ms" (limit
+250 ms) and "Always x3 active 50 ms after it was chosen" (25 ms in the rerun; limit 2000 ms), with Adaptive's cold start at about
+4.2 s. The live and first-run checks were not run by the implementers (their `shader-cache-checks` folder is not exercised yet);
+owner step 51 is below.
+
 Plan 10 (the sync test and the status bar's volume control) was built on the branch `plan-10-sync-test-volume` (from `master`) and
 merged into `master` on 2026-11-17 at 133c97e. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan
 `docs/superpowers/plans/2026-11-17-yavcu-plan-10-sync-test-and-volume.md`. What the owner gets: Audio > Sync Test (F8): one gray
@@ -1710,6 +1735,10 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     message; Ctrl+Up from the picture shows "Volume N %" and the slider follows. Space on the mute button mutes (the icon changes,
     Audio > Mute is ticked, no message). The status bar has no resize grip any more (the window resizes from its edges). Report
     what NVDA reads for both controls.
+51. After this update, the first start of the viewer warms the generator's shaders in the background (about 7 s). Choose Adaptive
+    (Alt+D, G, D): "Frame gen: starting" then "Frame gen: adaptive"; note how long. Off, then Adaptive again: it should start at
+    once. Close the viewer, start it again, choose Adaptive: at once. Report the times. The folder shader-cache beside yavcu.exe
+    can be deleted at any time; the next start compiles again.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -2022,7 +2051,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    item. Left from the Lossless Scaling list after that: HDR, the
    preferred GPU, quality settings of the generator; LS1 and LSFG are not possible (proprietary).
    The follow-ups plan 8 leaves, in the order they matter: (1) the audio with Adaptive: measure with plan 10's sync test (live runs of plan 10), then fix the delay rule if the medians say so
-   (Known limits, "The sound with Adaptive"); (2) keep the compiled shaders across Adaptive off and on and across a rebuild (about 7 s each time now),
+   (Known limits, "The sound with Adaptive"); (2) (done in plan 11, built on `plan-11-shader-cache`, not merged: a disk cache of the compiled shaders, and a release no longer
+   waits for a running compile) keep the compiled shaders across Adaptive off and on and across a rebuild (about 7 s each time before),
    and let a release abandon a running compile instead of waiting for it; (3) (done in plan 10: the line passes on the 800x600 primary) the status bar's "fits the room" line on an 800
    logical pixel screen (the `ui` line "the message fits the room the five permanent fields leave": a limit of plan 5's status
    bar, not plan 8's); (4) a frame-tap line for the `ui` check that does not fail on late copies (the known "the frame tap
