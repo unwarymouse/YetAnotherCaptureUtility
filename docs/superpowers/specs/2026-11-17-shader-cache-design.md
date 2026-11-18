@@ -17,7 +17,7 @@ cs_noise_vote 0.64 s, cs_refine 0.51 s. So keeping the bytecode makes the genera
   soon as the viewer starts (warming), so by the time Adaptive is chosen it is usually ready.
 - Turning frame generation off while its shaders compile no longer freezes the picture (today the output thread waits up to
   about 6 s).
-- A folder `%LOCALAPPDATA%\YetAnotherVideoCaptureUtility\shader-cache\` (about 0.5 MB for the generator; the scaling filters
+- A folder `shader-cache` beside `yavcu.exe` (the owner's choice of 2026-11-17: the program is portable, its `yavcu.ini` is there too) (about 0.5 MB for the generator; the scaling filters
   and repeat detection add theirs). Deleting it is safe: the program compiles again.
 
 ## How it works
@@ -38,9 +38,9 @@ cs_noise_vote 0.64 s, cs_refine 0.51 s. So keeping the bytecode makes the genera
   last-write time is more than 90 days old are deleted.
 - When the folder cannot be made or written, compiling works as today; the log says so once per run.
 - The folder is set once at start with `SetShaderCacheFolder(path)`; without a call, or with an empty path, the cache is off
-  (compiling as today). The viewer uses `%LOCALAPPDATA%\YetAnotherVideoCaptureUtility\shader-cache`. The self-test and the UI
+  (compiling as today). The viewer uses the folder `shader-cache` beside `yavcu.exe` (when it cannot be made or written there, the cache is off and the log says so once). The self-test and the UI
   check use a temporary folder of their own (they test the cold and the warm case themselves). The live check and the
-  first-run check use `%LOCALAPPDATA%\YetAnotherVideoCaptureUtility\shader-cache-checks`, kept between check runs but never
+  first-run check use the folder `shader-cache-checks` beside `yavcu.exe`, kept between check runs but never
   the owner's. The frc and engine checks leave the cache off. No check reads or writes the owner's cache.
 
 ### Abandoning a running compile, one shared worker for the generator
