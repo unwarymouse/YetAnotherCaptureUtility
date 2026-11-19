@@ -633,9 +633,11 @@ Action object names: `frameRateLimit` (the submenu), `frameLimit0` (Off), `frame
 #include <QSpinBox>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
 #include "app/check_harness.h"
 #include "app/ui_check_sections.h"
 #include "core/frame_stats.h"
+#include "core/settings.h"
 #include "ui/frame_rate_limit_dialog.h"
 #include "ui/main_window.h"
 
@@ -756,6 +758,16 @@ void CheckFrameRateLimit(MainWindow &window)
 	window.applyFrameRateLimitForCheck(15);
 	RunFor(200);
 	Check(OnlyTicked(window, "frameLimit15"), "a custom value equal to a preset (15) ticks that preset");
+	// Kept across a restart: the check's window does not write its settings file, so the round trip is made here (as the
+	// scaling section does).
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath(QStringLiteral("yavcu.ini"));
+		yavcu::Settings loaded;
+		const bool saved = dir.isValid() && yavcu::SaveSettings(path, window.settings());
+		const bool read = saved && yavcu::LoadSettings(path, &loaded) == yavcu::LoadResult::Loaded;
+		Check(read && loaded.frame_rate_limit == 15, "the limit is kept across a restart (the settings' round trip reads 15)");
+	}
 
 	Entry(window, "frameLimit0")->trigger();
 	RunFor(500);
