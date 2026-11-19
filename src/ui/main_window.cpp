@@ -267,15 +267,21 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	if (settings_.preview.open && !checks_only_) {
 		QTimer::singleShot(0, this, [this] {
 			if (!closing_ && settings_.preview.open)
-				setPreviewOpen(true);
+				setPreviewOpen(true, false); // this window keeps the keyboard focus
 		});
 	}
-	// Windows logoff or shutdown: Qt may close the preview before this window, and its close button's path would save
-	// preview.open false. When the session asks to save, the preview is shut down first the way this window's closeEvent does
-	// it (preview.open kept), and the settings are written at once.
+	// Windows logoff or shutdown. WM_QUERYENDSESSION may arrive inside the nested loop of a dialog of the preview (the Ask*
+	// helpers keep theirs on the stack, parented to the preview), so nothing is destroyed here: deleting the preview would delete
+	// that dialog from inside its own loop. The logoff may also be cancelled, and then nothing may have been torn down. The
+	// preview's window state goes into the settings, preview.open stays as it is, and the settings are written at once.
+	// session_ending_ makes a close of the preview that Qt does later keep preview.open too. A cancelled logoff gives no
+	// signal, so the flag ends by itself after a while.
 	connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) {
-		shutDownPreview();
+		session_ending_ = true;
+		if (preview_)
+			preview_->storeWindowForSession();
 		saveNow();
+		QTimer::singleShot(10000, this, [this] { session_ending_ = false; });
 	});
 }
 
@@ -652,6 +658,8 @@ bool MainWindow::menuInUse() const
 	// the focus stays on the menu bar with no entry highlighted, and the menu is no longer in use.
 	if (QApplication::activePopupWidget())
 		return true;
+	if (preview_ && preview_->menuInUse())
+		return true;
 	return focusWidget() == menuBar() && menuBar()->activeAction() != nullptr;
 }
 
@@ -930,7 +938,7 @@ void MainWindow::showSaveFailureNoticeOnce()
 	queueOlderNotices();
 }
 
-void MainWindow::setPreviewOpen(bool open)
+void MainWindow::setPreviewOpen(bool open, bool activate)
 {
 	if (!open) {
 		// The same path as the preview's own close button: its closeEvent stops it and previewClosed() follows.
@@ -940,9 +948,9 @@ void MainWindow::setPreviewOpen(bool open)
 		return;
 	}
 	if (!preview_) {
-		preview_ = std::make_unique<PreviewWindow>(*this, engine_, checks_only_);
+		preview_ = std::make_unique<PreviewWindow>(*this, engine_, checks_only_ || !activate);
 		connect(preview_.get(), &PreviewWindow::closedByUser, this, &MainWindow::previewClosed);
-		preview_->show(); // a check's window's preview is shown without being activated (its constructor's attribute)
+		preview_->show(); // without being activated for a check's window or a reopening at start-up (its constructor's attribute)
 		settings_.preview.open = true;
 		feedback(tr("Preview window open"));
 		scheduleSave();

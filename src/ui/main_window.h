@@ -175,7 +175,8 @@ public:
 	uint64_t closedNs() const { return closed_ns_; }
 	uint64_t captureIntervalNs() const;
 	// View > Preview Window (plan 13): opens or closes the preview; the window, if open, for the checks.
-	void setPreviewOpen(bool open);
+	// activate false (the reopening at start-up): the preview is shown without taking the keyboard focus.
+	void setPreviewOpen(bool open, bool activate = true);
 	PreviewWindow *previewWindow() const { return preview_.get(); }
 
 protected:
@@ -191,7 +192,8 @@ private:
 	// The preview was closed by its close button, its View > Close Preview or View > Preview Window unticked: the entry's
 	// tick, the message, save; the window is deleted after its own event has returned.
 	void previewClosed();
-	// The main window closes, or the session ends: the preview stops and is deleted, Settings::preview.open kept as it is.
+	// The main window closes: the preview stops and is deleted, Settings::preview.open kept as it is. The session's end does not
+	// call this: see session_ending_.
 	void shutDownPreview();
 	// The one-time notices that a Frame Generation choice may bring, in either window: the limit turned off, frame generation
 	// uses VSync, Adaptive's caveat (also for x3 and x4).
@@ -295,7 +297,7 @@ private:
 	// move is then held, and poll() makes it once the menu is left, to the page current at that time.
 	void focusCurrentPage();
 	// A popup menu is open, or the menu bar is in its keyboard mode (it has the focus and an active
-	// entry).
+	// entry); also the preview's menu bar.
 	bool menuInUse() const;
 	void scheduleSave();
 	// Tells the owner once that frame generation always presents with VSync. Called from menu choices only. Like the
@@ -395,6 +397,9 @@ private:
 	bool gen_off_limit_notice_pending_ = false; // the "frame generation turned the limit off" notice waits likewise
 	bool older_notice_queued_ = false;     // a call of showOlderNotice is queued
 	bool closing_ = false;                 // closeEvent has begun
+	// Windows asked to save for a logoff or shutdown (it may be cancelled, so nothing was torn down); the preview's closeEvent
+	// then keeps Settings::preview.open and does not report a close by the user.
+	bool session_ending_ = false;
 	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)
 
 	QLabel *capture_label_ = nullptr;

@@ -310,16 +310,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const uint64_t handoffs_before = engine.tap().handoffs();
 	const bool preview_check = options.live && options.preview;
 	const StatsSnapshot preview_before = preview_check && window.previewWindow() ? window.previewWindow()->stats() : StatsSnapshot();
+	const IFrameSource::SourceLoss preview_loss_before = preview_check ? engine.previewFrames().loss() : IFrameSource::SourceLoss();
 	RunFor(options.seconds * 1000);
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
 	const bool preview_open_at_end = preview_check && window.previewWindow();
 	const StatsSnapshot preview_after = preview_open_at_end ? window.previewWindow()->stats() : StatsSnapshot();
-	// The preview closes here, before the window does; the sections that follow the period run as they always do.
-	if (preview_check && window.previewWindow()) {
-		window.setPreviewOpen(false);
-		RunFor(200); // the closed preview is deleted once its own event has returned
-	}
+	const IFrameSource::SourceLoss preview_loss_after = preview_check ? engine.previewFrames().loss() : IFrameSource::SourceLoss();
 	const QString repeat_error = repeat_figures ? window.repeatErrorForCheck() : QString(); // before the figures are switched off
 	uint64_t screen_intervals = 0, screen_off_refresh = 0;
 	if (adaptive_check) {
@@ -335,6 +332,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		window.setRepeatFiguresForCheck(false);
 	// The pacing trace of the period (a later section may turn display timing on again, which clears it).
 	const std::vector<PaceRecord> pace_trace = options.live ? window.paceTrace() : std::vector<PaceRecord>();
+	// The preview closes here, after the main window's recordings above are read and switched off (its close must not fall
+	// inside them) and before the window does; the sections that follow the period run as they always do.
+	if (preview_check && window.previewWindow()) {
+		window.setPreviewOpen(false);
+		RunFor(200); // the closed preview is deleted once its own event has returned
+	}
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
@@ -374,12 +377,14 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     period_loss));
 	if (preview_check) {
 		const quint64 preview_presented = preview_after.presented - preview_before.presented;
-		Line(QStringLiteral("preview: %1 presented, %2 dropped, %3 held back, %4 fps, delay %5 ms")
+		// "dropped" is the preview's output stage only; the frames its source refused or replaced before that are the last figure.
+		Line(QStringLiteral("preview: %1 presented, %2 dropped, %3 held back, %4 fps, delay %5 ms, %6 skipped before the preview's output")
 			     .arg(preview_presented)
 			     .arg(preview_after.dropped - preview_before.dropped)
 			     .arg(preview_after.limited - preview_before.limited)
 			     .arg(preview_after.fps, 0, 'f', 2)
-			     .arg(preview_after.delay_ms, 0, 'f', 2));
+			     .arg(preview_after.delay_ms, 0, 'f', 2)
+			     .arg(preview_loss_after.skipped - preview_loss_before.skipped));
 		Check(preview_open_at_end && (double)preview_presented >= 0.5 * (double)presented,
 		      "the preview showed the capture during the measuring period");
 	}

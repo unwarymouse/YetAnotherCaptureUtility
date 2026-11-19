@@ -85,11 +85,15 @@ the preview's messages go to the main window's status bar with the prefix "Previ
 fps; frame generation off", "Preview: settings copied from the main window"; "Preview window open" and "Preview window closed"
 have no prefix), and its one-time notices are the main window's (shared flags); the sound follows the main window (the preview's
 frame generation does not change the sound's delay); the preview only takes the newest published frame: its queue in the frame
-tap, when full, takes no more frames (counted as skipped for the preview only) and is marked overflowed, and the preview's next
-pop discards everything queued and waits for the next fresh frame, and a pop that finds only an older frame than the newest
-published one refuses it and counts it (so it never copies a slot the tap may be rewriting); closing the preview window (its
+tap, when full, takes no more frames (counted as skipped for the preview only), and a pop checks the frame's serial against the
+newest published one, so a frame that is older than that, or that the tap has refused, is never copied and is counted in the
+preview source's skipped (so it never copies a slot the tap may be rewriting); closing the preview window (its
 close button, View > Close Preview, or unticking View > Preview Window) sets `preview.open` false, while closing the main window
-closes the preview but keeps `preview.open` as it was, so the preview reopens at the next start. The main window's behaviour,
+closes the preview but keeps `preview.open` as it was, so the preview reopens at the next start (a logoff or shutdown too: the
+session's handler destroys nothing, because a dialog of the preview may be open in its own loop; it stores the preview's window
+state, keeps `preview.open` and writes the settings, and `session_ending_` makes the preview's closeEvent that Qt may send later keep
+`preview.open` as well; no automated check can log off). A preview reopened at start-up is shown without taking the keyboard focus,
+and a notice of the main window waits while the preview's menu is open. The main window's behaviour,
 texts and checks did not change. The access keys: the main window's View entry is Pre&view Window because P is Take Screenshot
 (Processed), and the preview's menu bar is Vi&deo then &View, so no key is shared inside one menu bar; entries shared with the
 main window keep its texts, access keys and object names. Files: `src/ui/preview_window.{h,cpp}`, `src/ui/video_menu.{h,cpp}` (the
@@ -100,20 +104,23 @@ preview source), `src/engine/engine.{h,cpp}`, `src/core/settings.{h,cpp}` (`Prev
 and `scripts/run-check.ps1` for the live check. The live check takes the preview as `--live-check <report> <seconds> [device] [fps]
 [mode] [display] [filter] [target] [--limit <fps>] [--preview] [--sync-test]` and `scripts\run-check.ps1 -Mode live ... -Preview`
 (refused with exit 4 outside the live mode): the preview opens right after the window is shown and before the warm-up, the
-measuring period runs with both windows, and the report prints `preview: N presented, M dropped, K held back, X fps, delay Y ms`
-(differences over the period) and judges that the preview presented at least 50 % of the main window's; the main window's lines and
-judgements are as they were, and the preview closes at the end of the period. The last full build (`.\build.bat`, 2026-11-19, with
+measuring period runs with both windows, and the report prints `preview: N presented, M dropped, K held back, X fps, delay Y ms, S skipped before the preview's output`
+(N, M, K and S are differences over the period: M is the preview's output stage only, S what its source refused or replaced before
+that, from `engine.previewFrames().loss().skipped`; X fps and Y ms are the figures at the end of the period) and judges that the preview presented at least 50 % of the main window's; the main window's lines and
+judgements are as they were, and the preview closes at the end of the period, after the main window's recordings are read. The last full build (`.\build.bat`, 2026-11-19, with
 the live check's `--preview`): no compiler warning; `unit` and `frc` passed; `engine` failed on `audio_monitor_init_wasapi ...
 8889000A` (the known sound-device line) and on "the loopback recorder records the default output device with rising packet times on
 the program's clock, and stops" (the machine's sound state; it was reproduced before this plan), 35.6 s; `selftest` passed (722
-checks, 194.7 s of its 240 s limit); `ui` passed (518 checks, 194.3 s, first run, no rerun needed). The engine check's new lines
+checks, 186.3 s of its 240 s limit); `ui` failed on one line, "the frame tap skipped no frame during the check" (25 skipped over the whole check; 193.2 s), again in the rerun (25 skipped, 192.4 s) and in a third run (20 skipped); the same line failed with the code of the commit before this pass (26 skipped), so it is the machine's load (the known load-dependent line) and not this pass; every other line passed. The engine check's new lines
 (this build): with the preview on for 2 s, 60 frames published, the main consumer received 60 and the preview 60; with the preview
 stalled for 1 s the main consumer received 30 with 0 skipped and the preview skipped 15 (its own queue overflowed); after the overflow
 the preview received 15 fresh frames, the first with serial 212 against the main consumer's newest during the stall, 211; 30 pops
 right after a publish, after a 600 ms stall: 0 returned, 30 refused, 0 stale; with the preview off nothing reaches it. The
-self-test's new section: the preview open on the 30 fps pattern for 3 s: 90 frames handed off by the tap, the preview stage
-presented 90 (0 dropped), the main stage presented 90, held back 0, dropped 0, 0 skipped by the tap; the preview closed for 2 s: 59
-frames handed off, the main stage presented 59, dropped 0, 0 skipped by the tap. The `ui` section's lines: View > Preview Window
+self-test's new section (the main stage's counts run from before the preview stage starts, and from before it stops to after it is
+destroyed): the preview open on the 30 fps pattern: in the 2 s the preview stage is judged on, 60 frames handed off by the tap and
+60 presented by the preview stage (0 dropped); from before its start to after those 2 s, 76 handed off, the main stage presented 76,
+held back 0, dropped 0, 0 skipped by the tap; from before the preview's stop to 1.5 s after it is destroyed, 46 handed off, the
+main stage presented 46, dropped 0, 0 skipped by the tap (the section takes about 4 s plus the stage's start and stop; it was 5.5 s). The `ui` section's lines: View > Preview Window
 follows Advanced Status Bar and is the only View entry with the access key V; opening it shows the window titled "Preview - Yet
 Another Video Capture Utility" with the menus Vi&deo | &View and the message "Preview window open"; the first open copied the main
 window's settings (Scaling Nearest, VSync off); the preview's menus carry the access keys G, L, V, S, M (Video) and F, C (View);
@@ -125,8 +132,9 @@ fps; frame generation off") and the main window's mode stays Off; with a crop to
 Lanczos made to fail in the preview draws with Bilinear and the main window's notice is recorded once; Copy Settings from Main Window
 makes the preview's settings equal the main window's again ("Preview: settings copied from the main window"); View > Close
 Preview deletes the preview, unticks the entry, sets `preview.open` false ("Preview window closed") and the main window presented 31
-frames in the next second; reopening keeps the preview's own settings (its limit of 24); the `[preview]` settings are kept across a
-restart, the geometry included. The live runs are not made yet (section "Live runs of plan 13"); owner step 53 is below.
+frames in the next second; reopening keeps the preview's own settings (its limit of 24); the `[preview]` settings are kept in the settings file and read back
+(a round trip of the settings; reopening at start-up and closing the main window with the preview open are covered by owner step
+53 only). The live runs are not made yet (section "Live runs of plan 13"); owner step 53 is below.
 
 Plan 12 (a frame rate limit) was built on the branch `plan-12-frame-rate-limit` (from `master`) and merged into `master` on
 2026-11-19 at a967c64 (the text below was written before the merge). Design
@@ -2217,10 +2225,10 @@ the `.pace.csv` beside the report has them.
 Not made yet. What is asked of the runs: the console on, a game in motion if possible, the GC573 at 1080p 60:
 - `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Preview -Report build\plan13\live-preview.txt`
 - the same with `-FrameGen x3` (`build\plan13\live-preview-x3.txt`; the graphics card makes the generator's work twice, once for each
-  window, about 4.5 ms a frame each at 1080p 60).
+  window, about 4.5 ms a frame each at 1080p 60 (plan 11's live runs)).
 What to read: the main window's lines as usual (the frame-count lines, no loss before or at the output, the delay and, with x3, the
 generator lines; they are judged as without a preview, but the second output costs the graphics card something, so compare them with
-a run without `-Preview`) and the `preview:` line (`N presented, M dropped, K held back, X fps, delay Y ms`: the preview presented at
+a run without `-Preview`) and the `preview:` line (`N presented, M dropped, K held back, X fps, delay Y ms, S skipped before the preview's output`: the preview presented at
 least half of the main window's frames, and the check judges that; its own delay and drops are printed, not judged). The saved
 picture beside the report is the main window's. The preview opens with the settings the check's window has (the first open
 copies them) and closes at the end of the measuring period.

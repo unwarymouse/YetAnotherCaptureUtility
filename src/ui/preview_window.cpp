@@ -452,14 +452,39 @@ void PreviewWindow::shutDown()
 	stopOutput();
 }
 
+void PreviewWindow::storeWindowForSession()
+{
+	if (!closed_)
+		storeWindow();
+}
+
+bool PreviewWindow::menuInUse() const
+{
+	// As the main window's: a popup of the menu bar is open, or the bar is in its keyboard mode (it has the focus and a
+	// highlighted entry). The bar is hidden in fullscreen, and then no menu is in use.
+	QMenuBar *bar = menuBar();
+	if (!bar->isVisible())
+		return false;
+	for (const QAction *action : bar->actions()) {
+		const QMenu *menu = action->menu();
+		if (menu && menu->isVisible())
+			return true;
+	}
+	return focusWidget() == bar && bar->activeAction() != nullptr;
+}
+
 void PreviewWindow::closeEvent(QCloseEvent *event)
 {
 	if (!closed_) {
 		closed_ = true;
 		storeWindow();
-		owner_.settings_.preview.open = false;
 		stopOutput();
-		emit closedByUser(); // the main window deletes this window after this event has returned
+		// Qt closes the windows after a logoff or shutdown has begun: that is not a close by the user, so preview.open stays and
+		// the main window is not told (it keeps this object; it ends with the process, or the logoff was cancelled).
+		if (!owner_.session_ending_) {
+			owner_.settings_.preview.open = false;
+			emit closedByUser(); // the main window deletes this window after this event has returned
+		}
 	}
 	event->accept();
 }

@@ -50,6 +50,10 @@ public:
 	void failScalingFilterForCheck(int filter);
 	// The main window closes: stop without changing Settings::preview.open (its geometry and fullscreen are stored).
 	void shutDown();
+	// The session ends (logoff or shutdown): the window's geometry and fullscreen into the settings; nothing is stopped.
+	void storeWindowForSession();
+	// A popup of its menu bar is open, or the bar is in its keyboard mode: a notice of the main window must wait.
+	bool menuInUse() const;
 
 signals:
 	void closedByUser(); // its close button or View > Close Preview
