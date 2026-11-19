@@ -28,6 +28,9 @@ struct UiCheckOptions {
 	int target_fps = 0;
 	// Live only: the window's frame rate limit (Settings::frame_rate_limit), 0 = none (plan 12); exclusive with frame generation.
 	int frame_rate_limit = 0;
+	// Live only: the preview window is open during the warm-up and the measuring period (plan 13); its figures are printed and
+	// judged beside the main window's, which stay as they are.
+	bool preview = false;
 	// Live only: 5 sync tests after the measuring period (plan 10).
 	bool sync_test = false;
 };

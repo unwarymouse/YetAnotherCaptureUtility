@@ -14,6 +14,8 @@
 #   ... -Mode live ... -Display 0|1|2 [-Filter <filter>] [-Target <fps>] [-SyncTest]
 #       -SyncTest: five sync tests after the measuring period: the PC beeps five times at half volume; printed, not judged.
 #   ... -Mode live ... [-Limit <fps>]: the window's frame rate limit, 1 to 240; frame generation off.
+#   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
+#       beside the main window's (plan 13). The order on the program's command line: --limit, --preview, --sync-test.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -26,7 +28,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target or -Limit, or -SyncTest outside the live mode), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target or -Limit, or -Preview or -SyncTest outside the live mode), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -40,6 +42,7 @@ param(
     [string]$Filter = '',
     [int]$Target = 0,
     [int]$Limit = 0,
+    [switch]$Preview,
     [switch]$SyncTest,
     [string]$Report = ''
 )
@@ -101,6 +104,11 @@ if ($targetGiven -and $Target -ne 0 -and ($Target -lt 30 -or $Target -gt 240)) {
 $limitGiven = $PSBoundParameters.ContainsKey('Limit')
 if ($limitGiven -and ($Mode -ne 'live' -or $Limit -lt 1 -or $Limit -gt 240 -or ($frameGenGiven -and $FrameGen.ToLower() -ne 'off'))) {
     Write-Host "-Limit applies to the live mode only, takes 1 to 240, and needs frame generation off (no -FrameGen, or -FrameGen off). The check was not started."
+    exit 4
+}
+
+if ($Preview -and $Mode -ne 'live') {
+    Write-Host "-Preview applies to the live mode only. The check was not started."
     exit 4
 }
 
@@ -170,6 +178,7 @@ switch ($Mode) {
         if ($targetGiven) { $arguments += [string]$Target }
         $duration = $Seconds + 90
         if ($limitGiven) { $arguments += '--limit'; $arguments += [string]$Limit }
+        if ($Preview) { $arguments += '--preview' }
         if ($SyncTest) { $arguments += '--sync-test'; $duration += 35 }
     }
     'first-run' {

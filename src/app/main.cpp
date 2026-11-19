@@ -52,7 +52,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps] [--limit <fps>] [--sync-test]\n"
+			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
@@ -146,6 +146,12 @@ int main(int argc, char **argv)
 	bool sync_test = false;
 	if (argc >= 5 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 1]) == "--sync-test") {
 		sync_test = true;
+		--argc;
+	}
+	// --preview (plan 13): only with --live-check, after --limit and before --sync-test; taken off here.
+	bool preview = false;
+	if (argc >= 5 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 1]) == "--preview") {
+		preview = true;
 		--argc;
 	}
 	// --limit <fps> (plan 12): only with --live-check, after the positional arguments and before --sync-test; taken off here.
@@ -323,6 +329,7 @@ int main(int argc, char **argv)
 	options.scaling = scaling;
 	options.target_fps = target_fps;
 	options.frame_rate_limit = frame_rate_limit;
+	options.preview = preview;
 	options.sync_test = sync_test;
 	const int result = RunUiCheck(engine, options);
 	yavcu::SetShaderCacheLog(nullptr); // before the engine goes away

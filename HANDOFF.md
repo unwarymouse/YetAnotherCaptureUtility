@@ -69,6 +69,65 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
+Plan 13 (a preview window) is built on the branch `plan-13-preview-window` (from `master`) and not merged. Design
+`docs/superpowers/specs/2026-11-18-frame-rate-limit-and-preview-design.md` (section "Plan 13"), plan
+`docs/superpowers/plans/2026-11-19-yavcu-plan-13-preview-window.md`. What the owner gets: View > Pre&view Window (Alt+V, then V; a tick
+entry after Advanced Status Bar's group) opens a second window, titled "Preview - Yet Another Video Capture Utility", that shows
+the same live capture with its own video settings, to compare looks side by side (for example the main window without a limit
+and the preview at 20 fps on a second e-ink monitor). It can be resized, moved to either monitor and made fullscreen. Its menu
+bar is Vi&deo (Frame &Generation with &Target Frame Rate..., Frame Rate &Limit, &VSync, &Scaling with S&harpness... and Scale
+Fac&tor..., then Copy Settings from &Main Window) and &View (&Fullscreen, Alt+Enter; &Close Preview). Crop and Keep Aspect Ratio
+follow the main window at once. The first open copies the main window's video settings; after that the preview keeps its own in
+`yavcu.ini` (the `[preview]` group: `open`, `initialized`, `window_geometry`, `fullscreen`, `framegen_mode`, `target_fps`, `vsync`,
+`frame_rate_limit`, `scaling`, `scale_mode`, `scale_percent` and the four `sharpness_*` keys), and it reopens at the next start
+if it was open. It has no sound, status bar, screenshots or sync test. The decisions this plan added where the spec was silent:
+the preview's messages go to the main window's status bar with the prefix "Preview: " (for example "Preview: Frame rate limit 20
+fps; frame generation off", "Preview: settings copied from the main window"; "Preview window open" and "Preview window closed"
+have no prefix), and its one-time notices are the main window's (shared flags); the sound follows the main window (the preview's
+frame generation does not change the sound's delay); the preview only takes the newest published frame: its queue in the frame
+tap, when full, takes no more frames (counted as skipped for the preview only) and is marked overflowed, and the preview's next
+pop discards everything queued and waits for the next fresh frame, and a pop that finds only an older frame than the newest
+published one refuses it and counts it (so it never copies a slot the tap may be rewriting); closing the preview window (its
+close button, View > Close Preview, or unticking View > Preview Window) sets `preview.open` false, while closing the main window
+closes the preview but keeps `preview.open` as it was, so the preview reopens at the next start. The main window's behaviour,
+texts and checks did not change. The access keys: the main window's View entry is Pre&view Window because P is Take Screenshot
+(Processed), and the preview's menu bar is Vi&deo then &View, so no key is shared inside one menu bar; entries shared with the
+main window keep its texts, access keys and object names. Files: `src/ui/preview_window.{h,cpp}`, `src/ui/video_menu.{h,cpp}` (the
+Video menu's shared builders and rules, used by both windows), `src/ui/window_shared.{h,cpp}`, `src/engine/frame_tap.{h,cpp}` (the
+preview source), `src/engine/engine.{h,cpp}`, `src/core/settings.{h,cpp}` (`PreviewSettings`), `src/core/framegen.{h,cpp}` and
+`src/core/status_text.{h,cpp}` (the shared generation and exclusion rules), `src/app/selftest_preview.{h,cpp}`,
+`src/app/ui_check_preview.cpp`, `tests/test_settings.cpp`, `tests/engine_check.cpp`, `src/app/main.cpp`, `src/app/ui_check.{h,cpp}`
+and `scripts/run-check.ps1` for the live check. The live check takes the preview as `--live-check <report> <seconds> [device] [fps]
+[mode] [display] [filter] [target] [--limit <fps>] [--preview] [--sync-test]` and `scripts\run-check.ps1 -Mode live ... -Preview`
+(refused with exit 4 outside the live mode): the preview opens right after the window is shown and before the warm-up, the
+measuring period runs with both windows, and the report prints `preview: N presented, M dropped, K held back, X fps, delay Y ms`
+(differences over the period) and judges that the preview presented at least 50 % of the main window's; the main window's lines and
+judgements are as they were, and the preview closes at the end of the period. The last full build (`.\build.bat`, 2026-11-19, with
+the live check's `--preview`): no compiler warning; `unit` and `frc` passed; `engine` failed on `audio_monitor_init_wasapi ...
+8889000A` (the known sound-device line) and on "the loopback recorder records the default output device with rising packet times on
+the program's clock, and stops" (the machine's sound state; it was reproduced before this plan), 35.6 s; `selftest` passed (722
+checks, 194.7 s of its 240 s limit); `ui` passed (518 checks, 194.3 s, first run, no rerun needed). The engine check's new lines
+(this build): with the preview on for 2 s, 60 frames published, the main consumer received 60 and the preview 60; with the preview
+stalled for 1 s the main consumer received 30 with 0 skipped and the preview skipped 15 (its own queue overflowed); after the overflow
+the preview received 15 fresh frames, the first with serial 212 against the main consumer's newest during the stall, 211; 30 pops
+right after a publish, after a 600 ms stall: 0 returned, 30 refused, 0 stale; with the preview off nothing reaches it. The
+self-test's new section: the preview open on the 30 fps pattern for 3 s: 90 frames handed off by the tap, the preview stage
+presented 90 (0 dropped), the main stage presented 90, held back 0, dropped 0, 0 skipped by the tap; the preview closed for 2 s: 59
+frames handed off, the main stage presented 59, dropped 0, 0 skipped by the tap. The `ui` section's lines: View > Preview Window
+follows Advanced Status Bar and is the only View entry with the access key V; opening it shows the window titled "Preview - Yet
+Another Video Capture Utility" with the menus Vi&deo | &View and the message "Preview window open"; the first open copied the main
+window's settings (Scaling Nearest, VSync off); the preview's menus carry the access keys G, L, V, S, M (Video) and F, C (View);
+frames flow in both windows for 2 s (60 presented in the preview, 60 in the main window, 0 dropped); the preview's 10 fps limit is its
+own (30 presented in 3 s in the preview, 90 in the main window, the message "Preview: Frame rate limit 10 fps"; the main window's
+15 fps leaves the preview's at 10); Always x2 then 20 fps in the preview turns its frame generation off ("Preview: Frame rate limit 20
+fps; frame generation off") and the main window's mode stays Off; with a crop top of 90 the pictures are 961x405 (main window) and
+1120x473 (preview), their top rows within 0 levels, and with Keep Aspect Ratio off the preview's picture fills its area;
+Lanczos made to fail in the preview draws with Bilinear and the main window's notice is recorded once; Copy Settings from Main Window
+makes the preview's settings equal the main window's again ("Preview: settings copied from the main window"); View > Close
+Preview deletes the preview, unticks the entry, sets `preview.open` false ("Preview window closed") and the main window presented 31
+frames in the next second; reopening keeps the preview's own settings (its limit of 24); the `[preview]` settings are kept across a
+restart, the geometry included. The live runs are not made yet (section "Live runs of plan 13"); owner step 53 is below.
+
 Plan 12 (a frame rate limit) was built on the branch `plan-12-frame-rate-limit` (from `master`) and merged into `master` on
 2026-11-19 at a967c64 (the text below was written before the merge). Design
 `docs/superpowers/specs/2026-11-18-frame-rate-limit-and-preview-design.md` (it also holds plan 13, the preview window), plan
@@ -1818,6 +1877,11 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     round). For the owner to see once: choose a limit while frame generation is on, and a frame generation mode while a limit
     is on: a box each time, the first time only.
 
+53. View > Preview Window (Alt+V, V): a second window opens with the same picture. Move it to the other e-ink monitor. In its Video
+    menu choose Frame Rate Limit 20 while the main window stays without a limit: compare the ghosting side by side. Try a scaling
+    filter in the preview only. Change the main window's crop: the preview follows. Close the program with the preview open and
+    start it again: the preview reopens with its settings. Report what you saw.
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -2149,9 +2213,19 @@ lines (no loss before the output or at it; the frames held back are counted as r
 game, clean). The status field must read "Limit: N fps". The check does not judge the unevenness of the gaps on the real card;
 the `.pace.csv` beside the report has them.
 
+## Live runs of plan 13 (for the controller)
+Not made yet. What is asked of the runs: the console on, a game in motion if possible, the GC573 at 1080p 60:
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Preview -Report build\plan13\live-preview.txt`
+- the same with `-FrameGen x3` (`build\plan13\live-preview-x3.txt`; the graphics card makes the generator's work twice, once for each
+  window, about 4.5 ms a frame each at 1080p 60).
+What to read: the main window's lines as usual (the frame-count lines, no loss before or at the output, the delay and, with x3, the
+generator lines; they are judged as without a preview, but the second output costs the graphics card something, so compare them with
+a run without `-Preview`) and the `preview:` line (`N presented, M dropped, K held back, X fps, delay Y ms`: the preview presented at
+least half of the main window's frames, and the check judges that; its own delay and drops are printed, not judged). The saved
+picture beside the report is the main window's. The preview opens with the settings the check's window has (the first open
+copies them) and closes at the end of the measuring period.
+
 ## Next plans, in order
-Plan 13 is the preview window (the same spec as plan 12, section "Plan 13"); plan 12, the frame rate limit, is built on its branch
-and not merged.
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
 0. The delay of frame generation: done in plan 6 for a quiet graphics card (about 20 ms added with the console on,

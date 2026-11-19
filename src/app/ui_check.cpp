@@ -33,6 +33,7 @@
 #include "output/monitor.h"
 #include "output/shader_cache.h"
 #include "ui/main_window.h"
+#include "ui/preview_window.h"
 #include "ui/theme.h"
 
 using namespace yavcu;
@@ -271,6 +272,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	// Never take the keyboard focus from the owner.
 	MainWindow window(engine, settings, temp.filePath("yavcu.ini"), temp.path(), !options.live, true);
 	window.show();
+	// The preview opens before the warm-up, so the measuring period runs with both windows (plan 13).
+	if (options.live && options.preview)
+		window.setPreviewOpen(true);
 	// The live check warms the generator's shaders as the viewer does; the test-pattern check does not (its cold-compile line
 	// needs an empty cache).
 	if (options.live)
@@ -304,9 +308,18 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const StatsSnapshot before = window.stats();
 	const IFrameSource::SourceLoss loss_before = engine.frames().loss();
 	const uint64_t handoffs_before = engine.tap().handoffs();
+	const bool preview_check = options.live && options.preview;
+	const StatsSnapshot preview_before = preview_check && window.previewWindow() ? window.previewWindow()->stats() : StatsSnapshot();
 	RunFor(options.seconds * 1000);
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
+	const bool preview_open_at_end = preview_check && window.previewWindow();
+	const StatsSnapshot preview_after = preview_open_at_end ? window.previewWindow()->stats() : StatsSnapshot();
+	// The preview closes here, before the window does; the sections that follow the period run as they always do.
+	if (preview_check && window.previewWindow()) {
+		window.setPreviewOpen(false);
+		RunFor(200); // the closed preview is deleted once its own event has returned
+	}
 	const QString repeat_error = repeat_figures ? window.repeatErrorForCheck() : QString(); // before the figures are switched off
 	uint64_t screen_intervals = 0, screen_off_refresh = 0;
 	if (adaptive_check) {
@@ -359,6 +372,17 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		ReportPaceTrace(pace_trace, options.report_path);
 	Line(check::LossLine(QStringLiteral(" in the %1 seconds").arg(options.seconds), handoffs, presented, stage_dropped,
 			     period_loss));
+	if (preview_check) {
+		const quint64 preview_presented = preview_after.presented - preview_before.presented;
+		Line(QStringLiteral("preview: %1 presented, %2 dropped, %3 held back, %4 fps, delay %5 ms")
+			     .arg(preview_presented)
+			     .arg(preview_after.dropped - preview_before.dropped)
+			     .arg(preview_after.limited - preview_before.limited)
+			     .arg(preview_after.fps, 0, 'f', 2)
+			     .arg(preview_after.delay_ms, 0, 'f', 2));
+		Check(preview_open_at_end && (double)preview_presented >= 0.5 * (double)presented,
+		      "the preview showed the capture during the measuring period");
+	}
 	if (options.live) {
 		Line(QStringLiteral("frame generation: mode %1%7, active %2, %3 generated, added delay %4 ms, generator %5 ms per frame, "
 				    "output %6 fps")
