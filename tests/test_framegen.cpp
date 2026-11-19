@@ -136,3 +136,20 @@ TEST(framegen_x3_and_x4_are_active_whatever_the_rates)
 	CHECK(FrameGenActive(FrameGenMode::X4, 60.0, 60.0));
 	CHECK(FrameGenActive(FrameGenMode::X3, 0.0, 0.0)); // the target follows the game's rate once it is known
 }
+
+TEST(framegen_decide_generation)
+{
+	using yavcu::DecideGeneration;
+	using yavcu::GenerationKind;
+	using yavcu::FrameGenMode;
+	CHECK(DecideGeneration(FrameGenMode::Off, 0, 30, 60, false).kind == GenerationKind::Off);
+	CHECK(DecideGeneration(FrameGenMode::Auto, 0, 30, 60, false).kind == GenerationKind::AmdX2);
+	CHECK(DecideGeneration(FrameGenMode::Auto, 0, 60, 60, false).kind == GenerationKind::Off);
+	CHECK(DecideGeneration(FrameGenMode::Always, 0, 60, 60, false).kind == GenerationKind::AmdX2);
+	const yavcu::GenerationRequest adaptive = DecideGeneration(FrameGenMode::Adaptive, 90, 30, 60, false);
+	CHECK(adaptive.kind == GenerationKind::Adaptive && adaptive.target_fps == 90 && adaptive.multiplier == 0);
+	const yavcu::GenerationRequest x3 = DecideGeneration(FrameGenMode::X3, 90, 30, 60, false);
+	CHECK(x3.kind == GenerationKind::Adaptive && x3.target_fps == 0 && x3.multiplier == 3);
+	CHECK(DecideGeneration(FrameGenMode::X4, 0, 0, 0, false).multiplier == 4);
+	CHECK(DecideGeneration(FrameGenMode::Always, 0, 30, 60, true) == yavcu::GenerationRequest{});
+}

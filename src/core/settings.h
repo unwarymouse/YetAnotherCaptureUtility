@@ -9,6 +9,26 @@
 
 namespace yavcu {
 
+// The preview window's own settings (plan 13): its video settings (the main window's keys of the same names) and its window.
+struct PreviewSettings {
+	bool open = false;        // it was open when the program ended: it reopens at the next start
+	bool initialized = false; // its first open copied the main window's video settings
+	QByteArray window_geometry;
+	bool fullscreen = false;
+	FrameGenMode framegen_mode = FrameGenMode::Off;
+	int framegen_target_fps = 0;
+	bool vsync = true;
+	int frame_rate_limit = 0;
+	ScalingFilter scaling = ScalingFilter::Bilinear;
+	ScaleMode scale_mode = ScaleMode::Fit;
+	int scale_percent = kScalePercentDefault;
+	int sharpness_bilinear_cas = kDefaultSharpnessCas;
+	int sharpness_fsr1 = kDefaultSharpnessFsr1;
+	int sharpness_nis = kDefaultSharpnessNis;
+	int sharpness_sgsr = kDefaultSharpnessSgsr;
+	bool operator==(const PreviewSettings &) const = default;
+};
+
 struct Settings {
 	// capture
 	QString device_id;   // win-dshow device id; empty = pick the first device
@@ -70,6 +90,7 @@ struct Settings {
 	QString key_screenshot_both = QString::fromLatin1(kDefaultKeyBoth);
 	// The key of Audio > Sync Test (plan 10), in the same text; empty = no key.
 	QString key_sync_test = QString::fromLatin1(kDefaultKeySyncTest);
+	PreviewSettings preview;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {
@@ -100,5 +121,18 @@ void SetSharpness(Settings *s, ScalingFilter filter, int value);
 // What the output stage is given: the chosen filter, the scale mode and percentage, and that filter's
 // sharpness (0 for a filter without it).
 ScalingChoice ScalingChoiceOf(const Settings &s);
+
+// The settings the preview window works with: the main settings with the preview's video fields in place of the main
+// window's (crop, Keep Aspect Ratio and every other field stay the main window's).
+Settings PreviewView(const Settings &main);
+// Writes the video fields of a view back into main.preview (and nothing else).
+void StorePreviewVideo(Settings *main, const Settings &view);
+// main.preview's video fields become the main window's; initialized becomes true.
+void CopyMainVideoToPreview(Settings *main);
+// The exclusion of plan 12 as rules on a Settings value: sets the limit (0 off) and, when it is above 0, frame generation
+// Off; true when frame generation was on and is now off. Invalid values read as 0.
+bool ChooseFrameRateLimit(Settings *s, int fps);
+// Sets the mode and, for any mode but Off, the limit 0; true when a limit was on and is now off.
+bool ChooseFrameGenMode(Settings *s, FrameGenMode mode);
 
 } // namespace yavcu

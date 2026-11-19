@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include "core/framegen.h"
 #include "core/scaling.h"
 
 namespace yavcu {
@@ -68,6 +69,9 @@ std::string AdaptiveGeneratorText(double real_fps, double shown_fps, double gene
 
 // Status bar messages of Always x3 and Always x4 (plan 9): "Frame generation always x3".
 std::string MultiplierMessage(int multiplier);
+// The message of a Frame Generation entry, as the main window shows it: "Frame generation off", "Frame generation automatic",
+// "Frame generation always x2", MultiplierMessage(3 or 4), or AdaptiveMessage(target_fps, monitor_hz).
+std::string FrameGenModeMessage(FrameGenMode mode, int target_fps, double monitor_hz);
 // The message when Target Frame Rate... is used while x3 or x4 runs (the value is kept for Adaptive).
 std::string TargetFrameRateUnusedMessage();
 // The Gen figure while x3 or x4 runs: "Gen 20 x3 to 60 fps 2.1 ms", or "Gen 30 x3, held to 60 fps 2.1 ms" while 3 times the

@@ -37,7 +37,8 @@ static QByteArray ToIni(const Settings &s)
 				     "framegen_limit_off_notice_shown: true or false.\n"
 				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n"
 				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test: the key of each screenshot action and of "
-				     "Audio > Sync Test, in Qt's text such as F11 or Ctrl+Shift+F5; empty = no key.\n");
+				     "Audio > Sync Test, in Qt's text such as F11 or Ctrl+Shift+F5; empty = no key.\n"
+				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
 		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
@@ -95,6 +96,23 @@ static QByteArray ToIni(const Settings &s)
 	put("screenshot_processed", s.key_screenshot_processed);
 	put("screenshot_both", s.key_screenshot_both);
 	put("sync_test", s.key_sync_test);
+	const PreviewSettings &p = s.preview;
+	section("preview");
+	put("open", yes(p.open));
+	put("initialized", yes(p.initialized));
+	put("window_geometry", QString::fromLatin1(p.window_geometry.toBase64()));
+	put("fullscreen", yes(p.fullscreen));
+	put("framegen_mode", QString::fromLatin1(FrameGenModeName(p.framegen_mode)));
+	put("target_fps", QString::number(p.framegen_target_fps));
+	put("vsync", yes(p.vsync));
+	put("frame_rate_limit", QString::number(p.frame_rate_limit));
+	put("scaling", QString::fromLatin1(FilterInfo(p.scaling).ini_value));
+	put("scale_mode", QString::fromLatin1(ScaleModeName(p.scale_mode)));
+	put("scale_percent", QString::number(p.scale_percent));
+	put("sharpness_bilinear_cas", QString::number(p.sharpness_bilinear_cas));
+	put("sharpness_fsr1", QString::number(p.sharpness_fsr1));
+	put("sharpness_nis", QString::number(p.sharpness_nis));
+	put("sharpness_sgsr", QString::number(p.sharpness_sgsr));
 	return out.toUtf8();
 }
 
@@ -150,6 +168,74 @@ ScalingChoice ScalingChoiceOf(const Settings &s)
 	c.percent = s.scale_percent;
 	c.sharpness = std::max(0, SharpnessOf(s, s.scaling));
 	return c;
+}
+
+// The eleven video fields, once per direction between Settings and PreviewSettings.
+static void VideoFieldsToPreview(const Settings &from, PreviewSettings *to)
+{
+	to->framegen_mode = from.framegen_mode;
+	to->framegen_target_fps = from.framegen_target_fps;
+	to->vsync = from.vsync;
+	to->frame_rate_limit = from.frame_rate_limit;
+	to->scaling = from.scaling;
+	to->scale_mode = from.scale_mode;
+	to->scale_percent = from.scale_percent;
+	to->sharpness_bilinear_cas = from.sharpness_bilinear_cas;
+	to->sharpness_fsr1 = from.sharpness_fsr1;
+	to->sharpness_nis = from.sharpness_nis;
+	to->sharpness_sgsr = from.sharpness_sgsr;
+}
+
+static void VideoFieldsFromPreview(const PreviewSettings &from, Settings *to)
+{
+	to->framegen_mode = from.framegen_mode;
+	to->framegen_target_fps = from.framegen_target_fps;
+	to->vsync = from.vsync;
+	to->frame_rate_limit = from.frame_rate_limit;
+	to->scaling = from.scaling;
+	to->scale_mode = from.scale_mode;
+	to->scale_percent = from.scale_percent;
+	to->sharpness_bilinear_cas = from.sharpness_bilinear_cas;
+	to->sharpness_fsr1 = from.sharpness_fsr1;
+	to->sharpness_nis = from.sharpness_nis;
+	to->sharpness_sgsr = from.sharpness_sgsr;
+}
+
+Settings PreviewView(const Settings &main)
+{
+	Settings view = main;
+	VideoFieldsFromPreview(main.preview, &view);
+	return view;
+}
+
+void StorePreviewVideo(Settings *main, const Settings &view)
+{
+	VideoFieldsToPreview(view, &main->preview);
+}
+
+void CopyMainVideoToPreview(Settings *main)
+{
+	VideoFieldsToPreview(*main, &main->preview);
+	main->preview.initialized = true;
+}
+
+bool ChooseFrameRateLimit(Settings *s, int fps)
+{
+	fps = ValidFrameRateLimit(fps) ? fps : 0;
+	const bool gen_turned_off = fps > 0 && s->framegen_mode != FrameGenMode::Off;
+	s->frame_rate_limit = fps;
+	if (gen_turned_off)
+		s->framegen_mode = FrameGenMode::Off;
+	return gen_turned_off;
+}
+
+bool ChooseFrameGenMode(Settings *s, FrameGenMode mode)
+{
+	const bool limit_turned_off = mode != FrameGenMode::Off && s->frame_rate_limit > 0;
+	if (limit_turned_off)
+		s->frame_rate_limit = 0;
+	s->framegen_mode = mode;
+	return limit_turned_off;
 }
 
 // "section.key" (both lower case) to the text after the first '='. A line that is not a comment, a
@@ -311,6 +397,51 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 					 .arg(s.frame_rate_limit)
 					 .arg(QString::fromLatin1(FrameGenModeName(s.framegen_mode))));
 		s.framegen_mode = FrameGenMode::Off;
+	}
+
+	// The preview window's group (plan 13): each key reads like its main-window key.
+	PreviewSettings &p = s.preview;
+	p.open = r.flag(QStringLiteral("preview.open"), p.open);
+	p.initialized = r.flag(QStringLiteral("preview.initialized"), p.initialized);
+	p.window_geometry = QByteArray::fromBase64(r.text(QStringLiteral("preview.window_geometry"), QString()).toLatin1());
+	p.fullscreen = r.flag(QStringLiteral("preview.fullscreen"), p.fullscreen);
+	const QString preview_mode_text =
+		r.text(QStringLiteral("preview.framegen_mode"), QString::fromLatin1(FrameGenModeName(p.framegen_mode)));
+	if (!ParseFrameGenMode(preview_mode_text.toStdString(), &p.framegen_mode))
+		warnings->append(QStringLiteral("preview.framegen_mode=%1: expected off, auto, always, adaptive, x3 or x4; the default is used")
+					 .arg(preview_mode_text));
+	const QString preview_target_text = r.text(QStringLiteral("preview.target_fps"), QString::number(p.framegen_target_fps));
+	bool preview_target_ok = false;
+	const int preview_target = preview_target_text.toInt(&preview_target_ok);
+	if (preview_target_ok && ValidTargetFps(preview_target))
+		p.framegen_target_fps = preview_target;
+	else
+		warnings->append(QStringLiteral("preview.target_fps=%1: expected 0 (the monitor's refresh rate) or a whole number "
+						"from 30 to 240; the default is used")
+					 .arg(preview_target_text));
+	p.vsync = r.flag(QStringLiteral("preview.vsync"), p.vsync);
+	p.frame_rate_limit = (int)r.integer(QStringLiteral("preview.frame_rate_limit"), p.frame_rate_limit, 0, kFrameLimitMax);
+	const QString preview_scaling_text =
+		r.text(QStringLiteral("preview.scaling"), QString::fromLatin1(FilterInfo(p.scaling).ini_value));
+	if (!ParseScalingFilter(preview_scaling_text.toStdString(), &p.scaling))
+		warnings->append(QStringLiteral("preview.scaling=%1: expected bilinear, nearest, integer, sharp_bilinear, lanczos, "
+						"bilinear_cas, fsr1, nis, sgsr, anime4k or xbr; the default is used")
+					 .arg(preview_scaling_text));
+	const QString preview_scale_mode_text =
+		r.text(QStringLiteral("preview.scale_mode"), QString::fromLatin1(ScaleModeName(p.scale_mode)));
+	if (!ParseScaleMode(preview_scale_mode_text.toStdString(), &p.scale_mode))
+		warnings->append(QStringLiteral("preview.scale_mode=%1: expected fit or custom; the default is used").arg(preview_scale_mode_text));
+	p.scale_percent = (int)r.integer(QStringLiteral("preview.scale_percent"), p.scale_percent, kScalePercentMin, kScalePercentMax);
+	p.sharpness_bilinear_cas =
+		(int)r.integer(QStringLiteral("preview.sharpness_bilinear_cas"), p.sharpness_bilinear_cas, 0, 100);
+	p.sharpness_fsr1 = (int)r.integer(QStringLiteral("preview.sharpness_fsr1"), p.sharpness_fsr1, 0, 100);
+	p.sharpness_nis = (int)r.integer(QStringLiteral("preview.sharpness_nis"), p.sharpness_nis, 0, 100);
+	p.sharpness_sgsr = (int)r.integer(QStringLiteral("preview.sharpness_sgsr"), p.sharpness_sgsr, 0, 100);
+	if (p.frame_rate_limit > 0 && p.framegen_mode != FrameGenMode::Off) {
+		warnings->append(QStringLiteral("preview.frame_rate_limit=%1 and preview.framegen_mode=%2: they are exclusive; frame generation is off")
+					 .arg(p.frame_rate_limit)
+					 .arg(QString::fromLatin1(FrameGenModeName(p.framegen_mode))));
+		p.framegen_mode = FrameGenMode::Off;
 	}
 	return s;
 }

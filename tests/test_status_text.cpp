@@ -239,3 +239,14 @@ TEST(status_text_multiplied_generator_figure)
 	CHECK(yavcu::MultipliedGeneratorText(0.0, 3, 60.0, false, 1.0, 3) == "Gen --");                   // no real rate yet
 	CHECK(yavcu::MultipliedGeneratorText(30.0, 4, nan, true, nan, 3) == "Gen 30 x4, held to -- fps --");
 }
+
+TEST(status_text_frame_gen_mode_message)
+{
+	using yavcu::FrameGenMode;
+	CHECK_EQ(yavcu::FrameGenModeMessage(FrameGenMode::Off, 0, 60), std::string("Frame generation off"));
+	CHECK_EQ(yavcu::FrameGenModeMessage(FrameGenMode::Auto, 0, 60), std::string("Frame generation automatic"));
+	CHECK_EQ(yavcu::FrameGenModeMessage(FrameGenMode::Always, 0, 60), std::string("Frame generation always x2"));
+	CHECK_EQ(yavcu::FrameGenModeMessage(FrameGenMode::X3, 0, 60), yavcu::MultiplierMessage(3));
+	CHECK_EQ(yavcu::FrameGenModeMessage(FrameGenMode::X4, 0, 60), yavcu::MultiplierMessage(4));
+	CHECK_EQ(yavcu::FrameGenModeMessage(FrameGenMode::Adaptive, 90, 60), yavcu::AdaptiveMessage(90, 60));
+}

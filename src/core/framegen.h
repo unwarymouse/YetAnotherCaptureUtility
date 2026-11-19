@@ -26,6 +26,17 @@ bool UsesOwnGenerator(FrameGenMode mode);
 // refresh rate (with 3 % of slack, so 30 fps on a 59.94 Hz monitor qualifies); false while either rate is not known (0).
 bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz);
 
+// What the output stage is asked to run (MainWindow::updateFrameGeneration's decision, plan 13 makes it shared).
+struct GenerationRequest {
+	GenerationKind kind = GenerationKind::Off;
+	int target_fps = 0; // Adaptive without a multiplier only
+	int multiplier = 0; // x3 and x4 only
+	bool operator==(const GenerationRequest &) const = default;
+};
+// From the mode, Adaptive's target, the two rates (0 = not known) and whether frame generation failed since the mode was
+// chosen (a failed one asks for Off).
+GenerationRequest DecideGeneration(FrameGenMode mode, int target_fps, double capture_fps, double monitor_hz, bool failed);
+
 // The sound's automatic delay in ms while frames are generated: one monitor refresh plus 3 ms, rounded to the
 // nearest ms (1000 / hz + 3). 20 ms (the value at 60 Hz) when the rate is 0, negative or not finite.
 int AutomaticAudioDelayMs(double monitor_hz);

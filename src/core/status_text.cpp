@@ -234,6 +234,24 @@ std::string MultiplierMessage(int multiplier)
 	return Format("Frame generation always x%d", multiplier);
 }
 
+std::string FrameGenModeMessage(FrameGenMode mode, int target_fps, double monitor_hz)
+{
+	switch (mode) {
+	case FrameGenMode::Off:
+		return "Frame generation off";
+	case FrameGenMode::Auto:
+		return "Frame generation automatic";
+	case FrameGenMode::Always:
+		return "Frame generation always x2";
+	case FrameGenMode::X3:
+	case FrameGenMode::X4:
+		return MultiplierMessage(FrameGenMultiplier(mode));
+	case FrameGenMode::Adaptive:
+		break;
+	}
+	return AdaptiveMessage(target_fps, monitor_hz);
+}
+
 std::string TargetFrameRateUnusedMessage()
 {
 	return "The target frame rate is used with Adaptive; x3 and x4 follow the game's rate.";

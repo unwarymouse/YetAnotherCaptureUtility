@@ -65,6 +65,18 @@ bool UsesOwnGenerator(FrameGenMode mode)
 	return mode == FrameGenMode::Adaptive || FrameGenMultiplier(mode) > 0;
 }
 
+GenerationRequest DecideGeneration(FrameGenMode mode, int target_fps, double capture_fps, double monitor_hz, bool failed)
+{
+	GenerationRequest r;
+	if (failed || !FrameGenActive(mode, capture_fps, monitor_hz))
+		return r;
+	const int multiplier = FrameGenMultiplier(mode);
+	r.kind = UsesOwnGenerator(mode) ? GenerationKind::Adaptive : GenerationKind::AmdX2;
+	r.target_fps = r.kind == GenerationKind::Adaptive && !multiplier ? target_fps : 0;
+	r.multiplier = r.kind == GenerationKind::Adaptive ? multiplier : 0;
+	return r;
+}
+
 int AutomaticAudioDelayMs(double monitor_hz)
 {
 	if (!std::isfinite(monitor_hz) || monitor_hz <= 0.0)

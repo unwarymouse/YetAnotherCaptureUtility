@@ -789,3 +789,79 @@ TEST(settings_limit_and_framegen_notices_default_to_not_shown_and_round_trip)
 	CHECK_EQ(loaded.limit_framegen_off_notice_shown, true);
 	CHECK_EQ(loaded.framegen_limit_off_notice_shown, false);
 }
+
+TEST(settings_preview_defaults_round_trip_and_exclusion)
+{
+	const Settings defaults;
+	CHECK(!defaults.preview.open && !defaults.preview.initialized && defaults.preview.vsync);
+	CHECK(defaults.preview.framegen_mode == yavcu::FrameGenMode::Off && defaults.preview.frame_rate_limit == 0);
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.preview.open = true;
+	s.preview.initialized = true;
+	s.preview.window_geometry = QByteArray("\x01\x02geometry", 10);
+	s.preview.fullscreen = true;
+	s.preview.framegen_mode = yavcu::FrameGenMode::X3;
+	s.preview.framegen_target_fps = 90;
+	s.preview.vsync = false;
+	s.preview.scaling = yavcu::ScalingFilter::Fsr1;
+	s.preview.scale_mode = yavcu::ScaleMode::Custom;
+	s.preview.scale_percent = 150;
+	s.preview.sharpness_fsr1 = 33;
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("[preview]\nopen=true\ninitialized=true\n"));
+	Settings loaded;
+	CHECK(LoadSettings(path, &loaded) == LoadResult::Loaded);
+	CHECK(loaded.preview == s.preview);
+	CHECK(WriteBytes(path, "[preview]\nframegen_mode=adaptive\nframe_rate_limit=20\ntarget_fps=7\n"));
+	QStringList warnings;
+	CHECK(LoadSettings(path, &loaded, &warnings) == LoadResult::Loaded);
+	CHECK(loaded.preview.framegen_mode == yavcu::FrameGenMode::Off && loaded.preview.frame_rate_limit == 20);
+	CHECK_EQ(loaded.preview.framegen_target_fps, 0);
+	CHECK_EQ(warnings.size(), 2); // the bad target and the exclusion
+}
+
+TEST(settings_preview_view_store_and_copy)
+{
+	Settings main;
+	main.framegen_mode = yavcu::FrameGenMode::Adaptive;
+	main.vsync = false;
+	main.scaling = yavcu::ScalingFilter::Nis;
+	main.crop_top = 12;
+	main.keep_aspect = false;
+	main.preview.scaling = yavcu::ScalingFilter::Xbr;
+	main.preview.frame_rate_limit = 15;
+	Settings view = yavcu::PreviewView(main);
+	CHECK(view.scaling == yavcu::ScalingFilter::Xbr && view.frame_rate_limit == 15);
+	CHECK(view.framegen_mode == yavcu::FrameGenMode::Off && view.vsync);
+	CHECK(view.crop_top == 12 && !view.keep_aspect); // crop and aspect stay the main window's
+	view.scale_percent = 300;
+	view.scale_mode = yavcu::ScaleMode::Custom;
+	view.crop_top = 99; // not a preview field: not stored
+	yavcu::StorePreviewVideo(&main, view);
+	CHECK(main.preview.scale_percent == 300 && main.preview.scale_mode == yavcu::ScaleMode::Custom);
+	CHECK_EQ(main.crop_top, 12);
+	CHECK(main.scaling == yavcu::ScalingFilter::Nis); // the main window's own fields are untouched
+	yavcu::CopyMainVideoToPreview(&main);
+	CHECK(main.preview.initialized && main.preview.framegen_mode == yavcu::FrameGenMode::Adaptive);
+	CHECK(main.preview.scaling == yavcu::ScalingFilter::Nis && !main.preview.vsync && main.preview.frame_rate_limit == 0);
+}
+
+TEST(settings_choose_limit_and_mode_keep_them_exclusive)
+{
+	Settings s;
+	s.framegen_mode = yavcu::FrameGenMode::Always;
+	CHECK(yavcu::ChooseFrameRateLimit(&s, 20));
+	CHECK(s.frame_rate_limit == 20 && s.framegen_mode == yavcu::FrameGenMode::Off);
+	CHECK(!yavcu::ChooseFrameRateLimit(&s, 10)); // frame generation was off already
+	CHECK(yavcu::ChooseFrameGenMode(&s, yavcu::FrameGenMode::X4));
+	CHECK(s.frame_rate_limit == 0 && s.framegen_mode == yavcu::FrameGenMode::X4);
+	CHECK(!yavcu::ChooseFrameGenMode(&s, yavcu::FrameGenMode::Off));
+	s.frame_rate_limit = 30;
+	CHECK(!yavcu::ChooseFrameGenMode(&s, yavcu::FrameGenMode::Off)); // Off leaves the limit alone
+	CHECK_EQ(s.frame_rate_limit, 30);
+	CHECK(!yavcu::ChooseFrameRateLimit(&s, 500));
+	CHECK_EQ(s.frame_rate_limit, 0); // an invalid value reads as 0
+}
