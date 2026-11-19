@@ -770,7 +770,7 @@ int RunSelfTest(const std::string &report_path)
 	// The picture as presented, at the window's size (the rebuild took the window's 640x360) and 4:3.
 	CheckPresentedPicture(stage);
 	CheckCropAndVsync(stage);
-	CheckFrameRateLimit(stage);
+	CheckFrameRateLimit(stage, engine.tap());
 
 	std::snprintf(line, sizeof(line), "output log calls during the clean run: %d", log_calls.load());
 	Line(line);

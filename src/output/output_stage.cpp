@@ -819,7 +819,8 @@ void OutputStage::run()
 				addDropped(popped - 1);
 			// The frame rate limit (plan 12): the newest frame is shown only when it is due. One that is not is neither copied
 			// nor presented (the screen keeps its picture) and counts as limited, not as dropped. Only without frame generation;
-			// the sync test's gray frame is always due, so the test can see it on the screen.
+			// the sync test's gray frame is always due, so the test can see it on the screen. A frame held back while a rebuild is
+			// pending counts as limited too (it was dropped before).
 			const int limit = frame_limit_.load();
 			if (limit != applied_frame_limit_) {
 				applied_frame_limit_ = limit;
