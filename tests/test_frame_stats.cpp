@@ -654,3 +654,15 @@ TEST(frame_stats_carry_the_catch_ups_repeated_skips_across_a_display_restart)
 	stats.restartDisplay();
 	CHECK_EQ(stats.snapshot(1'000'000'000ull).generation_skips_repeated, 3u);
 }
+
+TEST(frame_stats_limited_frames_are_counted_apart)
+{
+	yavcu::FrameStats stats;
+	stats.onLimited(2);
+	stats.onLimited(3);
+	stats.onDropped(1);
+	const yavcu::StatsSnapshot s = stats.snapshot(0);
+	CHECK_EQ(s.limited, (uint64_t)5);
+	CHECK_EQ(s.dropped, (uint64_t)1);
+	CHECK_EQ(s.presented, (uint64_t)0);
+}

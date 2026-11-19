@@ -71,6 +71,11 @@ void FrameStats::onDropped(uint64_t count)
 	dropped_ += count;
 }
 
+void FrameStats::onLimited(uint64_t count)
+{
+	limited_ += count;
+}
+
 void FrameStats::onPaceTimeout()
 {
 	++pace_timeouts_;
@@ -267,6 +272,7 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 	StatsSnapshot s;
 	s.presented = presented_;
 	s.dropped = dropped_;
+	s.limited = limited_;
 	s.generated = generated_;
 	s.added_delay_ms = added_.mean();
 	s.generate_ms = generate_.mean();

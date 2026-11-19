@@ -87,6 +87,7 @@ add_executable(yavcu
   app/selftest.h app/selftest.cpp
   app/selftest_common.h app/selftest_scaling.h app/selftest_scaling.cpp app/selftest_scaling_bench.cpp
   app/selftest_framegen.h app/selftest_framegen.cpp app/selftest_adaptive.h app/selftest_adaptive.cpp
+  app/selftest_limit.h app/selftest_limit.cpp
   app/selftest_sync.h app/selftest_sync.cpp
   app/selftest_shader_cache.h app/selftest_shader_cache.cpp
   app/ui_check.h app/ui_check.cpp

@@ -148,6 +148,12 @@ void OutputStage::setVsync(bool on)
 	requestRedraw();
 }
 
+void OutputStage::setFrameRateLimit(int fps)
+{
+	frame_limit_ = ValidFrameRateLimit(fps) ? fps : 0;
+	SetEvent(static_cast<HANDLE>(wake_)); // applied at the next pass, not at the next frame's wait
+}
+
 void OutputStage::setScaling(const ScalingChoice &choice)
 {
 	{
@@ -774,15 +780,18 @@ void OutputStage::run()
 		}
 
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
-		// frame is counted exactly once: presented, or dropped.
+		// frame is counted exactly once: presented, dropped, or held back by the frame rate limit.
 		FrameMessage message, newest;
 		uint64_t popped = 0;
+		bool sync_mark_popped = false;
 		// Capture timestamp deltas of this wake-up (usually one; a longer backlog keeps its first 16).
 		std::array<uint64_t, 16> deltas{};
 		std::size_t delta_count = 0;
 		while (source_.pop(&message)) {
 			newest = message;
 			++popped;
+			if (message.sync_mark)
+				sync_mark_popped = true;
 			// The sync test: the marked frame counts from its pop, even when a newer frame of this pass is the one acquired (that
 			// one's present then shows a moment after the mark) or nothing is acquired in this pass.
 			if (message.sync_mark && sync_watch_.load() && !sync_work_.pickup_ns) {
@@ -808,7 +817,20 @@ void OutputStage::run()
 			popped_ns = NowNs();
 			if (popped > 1)
 				addDropped(popped - 1);
-			if (!needs_rebuild) {
+			// The frame rate limit (plan 12): the newest frame is shown only when it is due. One that is not is neither copied
+			// nor presented (the screen keeps its picture) and counts as limited, not as dropped. Only without frame generation;
+			// the sync test's gray frame is always due, so the test can see it on the screen.
+			const int limit = frame_limit_.load();
+			if (limit != applied_frame_limit_) {
+				applied_frame_limit_ = limit;
+				limiter_.setLimit(limit);
+			}
+			const bool limiting = limit > 0 && applied_kind_ == GenerationKind::Off && !adaptive_running_;
+			const bool held_back = limiting && !limiter_.due(newest.capture_ts_ns, captureIntervalNs(), sync_mark_popped);
+			if (held_back) {
+				std::lock_guard<std::mutex> lock(stats_mutex_);
+				stats_.onLimited(1);
+			} else if (!needs_rebuild) {
 				if (newest.ring_generation != opened_generation_)
 					openCurrentRing();
 				new_frame = newest.ring_generation == opened_generation_ &&
@@ -817,7 +839,7 @@ void OutputStage::run()
 			acquired_ns = NowNs();
 			if (new_frame)
 				draw = true;
-			else
+			else if (!held_back)
 				addDropped(1);
 		}
 

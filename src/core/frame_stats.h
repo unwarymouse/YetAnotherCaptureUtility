@@ -17,6 +17,7 @@ struct StatsSnapshot {
 	double delay_ms = 0.0;  // mean time from engine pickup to present
 	uint64_t presented = 0;
 	uint64_t dropped = 0;
+	uint64_t limited = 0; // frames held back by the frame rate limit (plan 12): neither presented nor dropped
 	uint64_t generated = 0;        // in-between frames presented (frame generation)
 	double added_delay_ms = 0.0;   // mean wait of a real frame behind its in-between frame; 0 without one
 	double generate_ms = 0.0;      // mean time the generator took per source frame
@@ -95,6 +96,7 @@ public:
 	// jitter), not in `presented` or the delay mean. generate_ms is the generator's time for its source frame.
 	void onGeneratedPresent(uint64_t present_ns, double generate_ms);
 	void onDropped(uint64_t count);
+	void onLimited(uint64_t count); // frames the frame rate limit held back
 	void onPaceTimeout(); // a wait before a present ran into its time limit; a running count, never reset
 	// The in-between frame of a source frame was left out to catch up (see PaceCatchUp); a running count, never
 	// reset. The real frame is presented, so this is not a dropped frame.
@@ -169,6 +171,7 @@ private:
 	std::size_t next_ = 0;
 	uint64_t presented_ = 0;
 	uint64_t dropped_ = 0;
+	uint64_t limited_ = 0;
 	uint64_t generated_ = 0;
 	uint64_t pace_timeouts_ = 0;
 	uint64_t generation_skips_ = 0;

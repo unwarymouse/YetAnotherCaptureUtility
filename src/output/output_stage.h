@@ -13,6 +13,7 @@
 #include <vector>
 #include "core/adaptive.h"
 #include "core/crop.h"
+#include "core/frame_limit.h"
 #include "core/frame_message.h"
 #include "core/frame_stats.h"
 #include "core/framegen.h"
@@ -44,6 +45,9 @@ public:
 	// With frame generation active VSync is on whatever the choice.
 	void setCrop(const Crop &crop);
 	void setVsync(bool on);
+	// Video > Frame Rate Limit (plan 12): 0 off, else at most fps new pictures a second (core/frame_limit.h). Any thread; the
+	// output thread applies it at its next frame. It acts only while the applied frame generation is Off.
+	void setFrameRateLimit(int fps);
 	// Video > Scaling (core/scaling.h), from any thread; applied with the next present (a redraw is asked for).
 	void setScaling(const ScalingChoice &choice);
 	// Checks: the scaling filter (an int value of ScalingFilter; -1 none) fails every time the presenter builds it, through
@@ -281,6 +285,9 @@ private:
 	ScalingChoice scaling_; // under scaling_mutex_
 	std::atomic<int> scaling_fail_for_check_{-1};
 	std::atomic<bool> scaling_timing_{false};
+	std::atomic<int> frame_limit_{0};  // setFrameRateLimit; read by the output thread
+	int applied_frame_limit_ = 0;      // output thread
+	FrameLimiter limiter_;             // output thread
 	std::atomic<bool> repeat_figures_{false};
 	bool repeat_figures_applied_ = false; // output thread: what the presenter was last told
 	std::atomic<int> fg_kind_{0};         // GenerationKind of the last setGeneration
