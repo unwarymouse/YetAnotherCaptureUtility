@@ -1,9 +1,13 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 10 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9 and 10 are merged too, and their branches are gone; plan 7
-was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75 and plan 10 on
-2026-11-17 at 133c97e, all by the owner's choice, as fast-forwards).
+State: `master` holds plans 1 to 11 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10 and 11 are merged too, and their branches are gone; plan 7
+was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
+2026-11-17 at 133c97e and plan 11 on 2026-11-18 at 4007cef, all by the owner's choice, as fast-forwards).
+
+Merged `master`, 2026-11-18 (4007cef, full `.\build.bat`, log `.superpowers\sdd\plan-11-merged-master-build.log`): no compiler
+warning; `unit`, `selftest` (163.6 s), `ui` (155.7 s) and `frc` passed; `engine` failed on its sound-device line only
+(`audio_monitor_init_wasapi` 8889000A). The live and first-run runs of plan 11 are in the section "Live runs of plan 11".
 
 Merged `master`, 2026-11-17 (133c97e, full `.\build.bat`, log `.superpowers\sdd\plan-10-merged-master-build.log` in an
 ignored folder): no compiler warning; `unit`, `selftest` (152.7 s), `ui` (193.0 s) and `frc` passed; `engine` failed on its
@@ -11,7 +15,8 @@ sound-device line only. The live runs of plan 10 are not run yet (section "Live 
 The paragraphs below about those plans were written before the merge and say "built on the branch ... not merged"; read
 that as "merged into `master` since".
 
-Plan 11 (a disk cache for compiled shaders) is built on the branch `plan-11-shader-cache` (from `master`) and not merged. Design
+Plan 11 (a disk cache for compiled shaders) was built on the branch `plan-11-shader-cache` (from `master`) and merged into `master`
+on 2026-11-18 at 4007cef (the text below up to the live runs was written before the merge). Design
 `docs/superpowers/specs/2026-11-17-shader-cache-design.md`, plan `docs/superpowers/plans/2026-11-17-yavcu-plan-11-shader-cache.md`.
 The measurement behind it (2026-11-17, this PC): D3DCompile took about 6.0 s for the frame generator's 14 kernels, the driver's
 CreateComputeShader step 12 ms. What the owner gets: Adaptive, Always x3 and x4 start from the cache instead of after about 7 s (measured: the self-test builds the generator from the cache in
@@ -2042,6 +2047,27 @@ screen time is the start of the scan-out: the figure leans toward "sound early" 
 failing to start (`audio_monitor_init_wasapi`), all five tests read "no beep heard": check the log before reading anything into that.
 The medians go into this file; they decide plan 8's follow-up (1) (Known limits, "The sound with Adaptive": the code reading expects the
 sound about 40 to 60 ms early with Adaptive and x3, and near 0 with Off and x2).
+
+## Live runs of plan 11 (for the controller)
+Run by the controller on 2026-11-18 after the merge (the build of 4007cef, the GC573 at 1080p 60, console on, `-Display 1`;
+reports `build\plan11\*.txt`). The console showed its Manage Queue page (a game installing), a still menu whose picture changed
+about 2 times a second (the saved picture was looked at: that menu, clean), not a game in motion as plan 9's runs asked.
+- Adaptive, `shader-cache-checks` empty before the run (`live-adaptive-cold.txt`): "the program's own generator started 4.2 s
+  after the warm-up" (the compile, as expected on an empty folder). FAIL on Adaptive's delay line only (mean pickup to screen
+  304.86 ms; the game's real rate 2.4 fps, 0 frames made, as owner step 45 expects below 10 new frames a second).
+- Adaptive again, the folder warm (`live-adaptive-warm.txt`): "started 0.0 s after the warm-up" (the spec expected near 0.1 s:
+  plan 11 works on the real card). FAIL on the same delay line only (pickup to screen 381.76 ms against a limit of 81.69 ms; real
+  rate 1.7 fps).
+- Off (`live-off.txt`): PASS, delay 1.02 ms, pickup to screen 55.46 ms.
+- First-run check (`first-run.txt`): PASS (50 checks).
+- `shader-cache-checks` beside `yavcu.exe` afterwards: 18 entries, 456252 bytes; the owner's `shader-cache` (20 entries, last used
+  2026-11-18 20:01 by the owner's own viewer) was not touched by the checks.
+Reading of the delay failures (not proved): on a still menu Adaptive keeps showing the last new frame, and the pickup-to-screen
+figure seems to count from that frame's pickup, so it grows with the time between new frames: half of 1/2.4 s (208 ms) and of
+1/1.7 s (294 ms) plus Off's 55 ms give about 263 and 349 ms against 305 and 382 measured. Not plan 11's (the cache changes only
+when the generator's shaders are ready). To settle it: rerun the warm Adaptive run with a game in motion (above 10 fps); if
+its delay line passes, the figure's behaviour on still pictures is a check limit to note in Known limits.
+Owner step 51 is not reported yet.
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
