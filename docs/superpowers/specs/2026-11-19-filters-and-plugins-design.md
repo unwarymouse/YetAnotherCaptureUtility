@@ -103,6 +103,32 @@ Decisions of the owner (2026-11-19):
   program closes, like `yavcu.ini`. An unreadable file is kept as `filters.bad.json`, the program starts with no filters,
   and a box says so once.
 - No capture open: the windows still open and the list can be edited; the filters apply when a capture starts.
+- The crash guard for saved filters (the owner, 2026-11-19: a saved filter that crashes when it is set up would otherwise
+  crash the program at every start). The saved filters are set up one at a time: creating it from `filters.json`
+  (`obs_load_source`, which runs the filter's create and update) and, when the first capture starts, attaching it to the
+  capture (`obs_source_filter_add`, which runs its `filter_add`). Before each step the program writes the filter's kind
+  (video or audio), name and type id to `filter_loading.txt` in the settings folder and flushes it; after the step returns
+  the file is deleted. At start, an existing `filter_loading.txt` means that filter crashed the program while it was being
+  set up:
+  - the filter is held back: its entry stays in `filters.json` unchanged, it is not created, and its kind and name are added
+    to `[filters] crashed` in `yavcu.ini` (comma-separated `video:<name>` / `audio:<name>`);
+  - its row shows greyed, named "<name> (closed the program while starting)", with no settings panel; it can be moved and
+    removed, and a Try &Again button (shown while such a row is selected) sets it up at once, under the same guard, and
+    removes it from `crashed` when that succeeds;
+  - a box tells the owner once for that crash: "The filter <name> closed the program while it was being set up, so it is
+    not used. Its settings are kept. Video > Filters... can try it again." (Audio > Filters... for an audio filter; posted
+    like the other notices; recorded instead of shown in a check's window).
+  A filter held back this way does not hold back the others. Its plugin is not turned off (other filters of the same plugin
+  may work).
+  The marker also names its step ("set up", "add", "change"), and two more steps are guarded, because a crash in them must
+  not leave a file that crashes at every start:
+  - "add" (a filter added from the Add menu is created): the new filter is written to `filters.json` only after it has been
+    created and attached, so after a crash it is not in the file; the box says once "The filter type <type> closed the program
+    while it was added." and nothing is held back.
+  - "change" (a setting changed in the panel, a rename, the tick, Defaults): `filters.json` is written only after the filter
+    has taken the change, so after a crash the file holds the settings from before it, which were set up at the last start;
+    the box says once "The filter <name> closed the program when its settings were changed. The settings from before the
+    change are kept." and the filter is not held back.
 
 ### How it works
 - `src/engine/filter_chain.{h,cpp}`: owns the user's filter sources (one reference each), separate from the capture source.
@@ -124,10 +150,19 @@ Decisions of the owner (2026-11-19):
 
 ### Checks
 - Unit: the naming rule (unique names, " 2"), the move rule with hidden filters, the file's read and write (a round trip, an
-  unreadable file, an entry of an unknown type kept).
+  unreadable file, an entry of an unknown type kept), the filter marker's text with its three steps, the `[filters] crashed`
+  key, and the decision at start (which filter is held back for each step).
 - Engine check: a Color Correction filter (gamma) on the test pattern changes its pixels and turning it off restores them;
   the filters survive a source change; a save and load round trip gives the same list and settings; the frame tap and the
   beep stay hidden and first; an unknown type stays in the list as not available and is written back unchanged.
+- A filter check (`yavcu.exe --check filters`, a ctest entry), like plan 14's plugin check: the test plugin `yavcu-test-ok`
+  also registers `yavcu_test_crash_filter`, whose create calls `abort()` when its setting `crash` is true. With a temporary
+  settings folder, `--plugin-folder build\test-plugins` and a `filters.json` holding a Color Correction, the crash filter
+  (`crash` true) and a Sharpen: the first run dies; the marker names the crash filter and the step "set up"; the second run
+  holds it back (`[filters] crashed`, its row greyed, the notice recorded once), sets up the other two, has no marker
+  afterwards and leaves `filters.json` unchanged; Try Again with `crash` still true dies again under the guard and the third
+  run holds it back again; with `crash` set false in the file Try Again sets it up and clears `crashed`. A "change" crash
+  (setting `crash` true in a running child) leaves `filters.json` with `crash` false and the next run sets it up.
 - Self-test: with three video filters on (Color Correction, Sharpen, Crop/Pad), frames flow with the existing judgements
   (presented + dropped + limited within 2 of handoffs, no tap skips) and the filters' graphics-card time per frame is
   reported.
@@ -141,4 +176,5 @@ Decisions of the owner (2026-11-19):
 - Import of filters from an OBS scene collection (the owner, 2026-11-19).
 - Filter presets (the original design: one remembered set in version 1).
 - An unfiltered preview.
-- Catching a plugin's crash after it has loaded.
+- Catching a plugin's crash after it has loaded, and a filter's crash after it has been set up (while it draws or processes
+  sound): neither can be tied to one plugin or filter.
