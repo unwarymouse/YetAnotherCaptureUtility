@@ -107,7 +107,7 @@ PreviewWindow::~PreviewWindow()
 
 void PreviewWindow::buildMenus()
 {
-	QMenu *video = menuBar()->addMenu(tr("&Video"));
+	QMenu *video = menuBar()->addMenu(tr("Vi&deo"));
 	video->setObjectName(QStringLiteral("videoMenu"));
 	const VideoMenuActions actions = videoActions();
 	AddFrameGenMenu(video, view_, actions);

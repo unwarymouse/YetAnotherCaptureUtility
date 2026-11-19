@@ -150,15 +150,15 @@ void CheckPreviewWindow(MainWindow &window)
 			view = a->menu();
 	const QStringList view_texts = view ? EntryTexts(*view) : QStringList();
 	const int advanced_at = view_texts.indexOf(QStringLiteral("&Advanced Status Bar"));
-	const int entry_at = view_texts.indexOf(QStringLiteral("&Preview Window"));
+	const int entry_at = view_texts.indexOf(QStringLiteral("Pre&view Window"));
 	QStringList same_key;
 	for (const QString &text : view_texts)
-		if (AccessKey(text) == QStringLiteral("p"))
+		if (AccessKey(text) == QStringLiteral("v"))
 			same_key << QString(text).remove(QLatin1Char('&'));
-	Check(entry && entry->text() == QStringLiteral("&Preview Window") && advanced_at >= 0 && entry_at == advanced_at + 1 &&
+	Check(entry && entry->text() == QStringLiteral("Pre&view Window") && advanced_at >= 0 && entry_at == advanced_at + 1 &&
 		      same_key.size() == 1 && entry->isCheckable() && !entry->isChecked() && !window.previewWindow(),
-	      QStringLiteral("View > Preview Window (previewWindow) follows Advanced Status Bar, a tick entry with the access key P that "
-			     "no other View entry has (entries with P: %1), unticked, and no preview exists")
+	      QStringLiteral("View > Preview Window (previewWindow) follows Advanced Status Bar, a tick entry with the access key V that "
+			     "no other View entry has (entries with V: %1), unticked, and no preview exists")
 		      .arg(same_key.join(QStringLiteral(", "))));
 	if (!entry)
 		return;
@@ -171,13 +171,13 @@ void CheckPreviewWindow(MainWindow &window)
 	QStringList titles;
 	if (preview)
 		for (QAction *a : preview->menuBar()->actions())
-			titles << a->text().remove(QLatin1Char('&'));
+			titles << a->text();
 	Check(preview && preview->isVisible() &&
 		      preview->windowTitle() == QStringLiteral("Preview - Yet Another Video Capture Utility") &&
-		      titles == QStringList({QStringLiteral("Video"), QStringLiteral("View")}) &&
+		      titles == QStringList({QStringLiteral("Vi&deo"), QStringLiteral("&View")}) &&
 		      window.messagesForCheck().mid(from).contains(QStringLiteral("Preview window open")) && entry->isChecked(),
 	      QStringLiteral("triggering it opens the preview: visible, titled \"Preview - Yet Another Video Capture Utility\", menus "
-			     "%1, the message \"Preview window open\", the entry ticked")
+			     "%1 (access keys D and V), the message \"Preview window open\", the entry ticked")
 		      .arg(titles.join(QStringLiteral(" | "))));
 	if (!preview)
 		return;

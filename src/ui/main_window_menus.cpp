@@ -99,7 +99,7 @@ void MainWindow::buildMenus()
 	});
 
 	// Plan 13: a second window with the same capture and video settings of its own.
-	preview_action_ = view->addAction(tr("&Preview Window"));
+	preview_action_ = view->addAction(tr("Pre&view Window"));
 	preview_action_->setObjectName(QStringLiteral("previewWindow"));
 	preview_action_->setCheckable(true);
 	preview_action_->setStatusTip(tr("Show the capture in a second window with video settings of its own."));
