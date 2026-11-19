@@ -63,6 +63,38 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
+Plan 12 (a frame rate limit) is built on the branch `plan-12-frame-rate-limit` (from `master`), not merged. Design
+`docs/superpowers/specs/2026-11-18-frame-rate-limit-and-preview-design.md` (it also holds plan 13, the preview window), plan
+`docs/superpowers/plans/2026-11-18-yavcu-plan-12-frame-rate-limit.md`. What the owner gets: Video > Frame Rate Limit (Alt+D, L), a
+submenu with Off, 10, 15, 20, 24, 30 fps and Custom... (a dialog for 1 to 240 fps, starting at the kept value or 20); the choice
+is kept in `yavcu.ini` (`frame_rate_limit`, 0 = off) and a limit shows the picture at that many new pictures a second, which
+may ghost less on an e-ink monitor. The rule is `FrameLimiter` in `src/core/frame_limit.{h,cpp}` (due times on the capture's own
+clock, so 25 on a 60 fps capture shows frames in a 2, 3, 2, 3 pattern; a limit at or above the capture rate shows every frame);
+the output stage (`src/output/output_stage.cpp`) holds frames back before the copy and counts them as `limited`, neither presented nor
+dropped nor lost. The limit and frame generation are exclusive: choosing a limit turns frame generation off ("Frame rate limit
+20 fps; frame generation off") and choosing a generation mode turns the limit off ("...; frame rate limit off"); a `yavcu.ini`
+that holds both loads with frame generation off. The status bar's frame generation field reads "Limit: 20 fps" while a limit is
+on. The frame-count rule (`core/check_rules.cpp`) counts held-back frames as reached, and the loss rule at the output uses
+presented plus dropped only. New files: `src/core/frame_limit.{h,cpp}`, `src/ui/frame_rate_limit_dialog.{h,cpp}`,
+`src/app/selftest_limit.{h,cpp}`, `src/app/ui_check_limit.cpp`, `tests/test_frame_limit.cpp`. The live check takes the limit as
+`--live-check <report> <seconds> [device] [fps] [mode] [display] [filter] [target] [--limit <fps>] [--sync-test]` and
+`scripts\run-check.ps1 -Mode live ... -Limit <fps>` (frame generation off; refused with exit 4 outside the live mode, outside 1
+to 240 or with a frame generation mode); it prints "frame rate limit: N fps; shown X fps of a Y fps capture; Z frames held back",
+judges the shown rate within 5 % of the limit when the limit is below 97 % of the capture rate, and expects the field to read
+"Limit: N fps". The last full build (`.\build.bat`, with Task 4, 2026-11-18): no compiler warning; `unit` passed; `engine` failed
+on its sound-device line only (`audio_monitor_init_wasapi` 8889000A); `selftest` passed (717 checks, 176.9 s); `ui` passed (498
+checks, 166.2 s); `frc` passed. The self-test's new section (times and counts on this PC): a limit of 10 on the 30 fps pattern for
+3 s: 30 presented, 60 held back, 0 dropped, 10.0 fps, mean gap 100.0 ms (smallest 99.8, largest 100.2 ms, jitter 0.09 ms); the
+tap handed off 90 = 30 presented + 60 held back + 0 dropped, 0 skipped by the tap, 0 upstream gaps; limits of 30 and 60 on the
+30 fps pattern presented every frame (60 in 2 s, none held back). The `ui` section's lines: Video > Frame Rate Limit follows
+Frame Generation, with the access key L; its entries read "Off | 10 fps | 15 fps | 20 fps | 24 fps | 30 fps | Custom..."; a limit
+of 10 on the 30 fps pattern presented 30 and held back 60 in 3 s with the field "Limit: 10 fps"; choosing Always x2 with a
+limit on turns the limit off ("Frame generation always x2; frame rate limit off"); choosing 20 fps with Always x2 on turns frame
+generation off ("Frame rate limit 20 fps; frame generation off"); the Custom dialog has the field (1 to 240, accessible name from
+"Frames per second"), OK as the default button and the tab order field, OK, Cancel; a custom 25 ticks Custom... and a custom 15
+ticks the preset; the limit is kept across a restart. The live runs are not made yet (section "Live runs of plan 12"); owner step 52
+is below. The `selftest` took 176.7 s of its 180 s limit on this run (the Plan 11 note about its time applies).
+
 Plan 10 (the sync test and the status bar's volume control) was built on the branch `plan-10-sync-test-volume` (from `master`) and
 merged into `master` on 2026-11-17 at 133c97e. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan
 `docs/superpowers/plans/2026-11-17-yavcu-plan-10-sync-test-and-volume.md`. What the owner gets: Audio > Sync Test (F8): one gray
@@ -1766,6 +1798,10 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     (Alt+D, G, D): "Frame gen: starting" then "Frame gen: adaptive"; note how long. Off, then Adaptive again: it should start at
     once. Close the viewer, start it again, choose Adaptive: at once. Report the times. The folder shader-cache beside yavcu.exe
     can be deleted at any time; the next start compiles again.
+52. Video > Frame Rate Limit (Alt+D, L): choose 20 fps with a game on the console: the picture changes about 20 times a second, the
+    status bar reads "Limit: 20 fps". Try 10, 15, 24, 30 and Custom... (for example 12): which one ghosts least on each e-ink
+    monitor? Choose a frame generation mode: the limit turns off (the message says so); choose a limit again: frame generation
+    turns off. Report what you saw.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -2077,7 +2113,20 @@ the live check's Adaptive runs need a game in motion, as plan 9's instructions a
 Owner step 51, 2026-11-18: "seems pretty fast" (no noticeable delay choosing Adaptive; the owner's `shader-cache` was warm
 from the owner's own run at about 20:00, so the cold first start was not what the owner saw).
 
+## Live runs of plan 12 (for the controller)
+Not run yet. The controller runs them with the console on and a game in motion (a still menu changes too rarely to show the
+limit), from the build of the branch:
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Limit 20 -Report build\plan12\live-limit-20.txt`
+- the same with `-Limit 25` (`build\plan12\live-limit-25.txt`; 25 on a 60 fps capture shows frames in a 2, 3, 2, 3 pattern)
+- the same with `-Display 2 -Limit 20` (`build\plan12\live-limit-20-42.txt`, the 42 Hz panel).
+What to read: the `frame rate limit:` line (the shown rate is within 5 % of the limit, and the check judges that); the frame-count
+lines (no loss before the output or at it; the frames held back are counted as reached); the saved picture beside the report (the
+game, clean). The status field must read "Limit: N fps". The check does not judge the unevenness of the gaps on the real card;
+the `.pace.csv` beside the report has them.
+
 ## Next plans, in order
+Plan 13 is the preview window (the same spec as plan 12, section "Plan 13"); plan 12, the frame rate limit, is built on its branch
+and not merged.
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
 0. The delay of frame generation: done in plan 6 for a quiet graphics card (about 20 ms added with the console on,

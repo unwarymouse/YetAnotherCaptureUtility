@@ -13,6 +13,7 @@
 #       -Display; without -Filter, bilinear is passed in its place (the program takes the arguments in order).
 #   ... -Mode live ... -Display 0|1|2 [-Filter <filter>] [-Target <fps>] [-SyncTest]
 #       -SyncTest: five sync tests after the measuring period: the PC beeps five times at half volume; printed, not judged.
+#   ... -Mode live ... [-Limit <fps>]: the window's frame rate limit, 1 to 240; frame generation off.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -25,7 +26,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter or -Target, or -SyncTest outside the live mode), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target or -Limit, or -SyncTest outside the live mode), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -38,6 +39,7 @@ param(
     [int]$Display = 0,
     [string]$Filter = '',
     [int]$Target = 0,
+    [int]$Limit = 0,
     [switch]$SyncTest,
     [string]$Report = ''
 )
@@ -93,6 +95,12 @@ if ($targetGiven -and ($Mode -ne 'live' -or -not $displayGiven -or $FrameGen.ToL
 }
 if ($targetGiven -and $Target -ne 0 -and ($Target -lt 30 -or $Target -gt 240)) {
     Write-Host "-Target must be 0 (the monitor's refresh rate) or a whole number from 30 to 240. The check was not started."
+    exit 4
+}
+
+$limitGiven = $PSBoundParameters.ContainsKey('Limit')
+if ($limitGiven -and ($Mode -ne 'live' -or $Limit -lt 1 -or $Limit -gt 240 -or ($frameGenGiven -and $FrameGen.ToLower() -ne 'off'))) {
+    Write-Host "-Limit applies to the live mode only, takes 1 to 240, and needs frame generation off (no -FrameGen, or -FrameGen off). The check was not started."
     exit 4
 }
 
@@ -161,6 +169,7 @@ switch ($Mode) {
         if ($filterGiven) { $arguments += $Filter.ToLower() } elseif ($targetGiven) { $arguments += 'bilinear' }
         if ($targetGiven) { $arguments += [string]$Target }
         $duration = $Seconds + 90
+        if ($limitGiven) { $arguments += '--limit'; $arguments += [string]$Limit }
         if ($SyncTest) { $arguments += '--sync-test'; $duration += 35 }
     }
     'first-run' {
@@ -169,20 +178,20 @@ switch ($Mode) {
         $duration = 40
     }
 }
-$limit = $duration + 120
+$timeLimit = $duration + 120
 $commandLine = ($arguments | ForEach-Object { Quote $_ }) -join ' '
 
 Write-Host "Running: yavcu.exe $commandLine"
-Write-Host "Time limit: $limit seconds"
+Write-Host "Time limit: $timeLimit seconds"
 $process = Start-Process -FilePath $exe -ArgumentList $commandLine -WorkingDirectory $bin -PassThru
 $null = $process.Handle # keeps the handle, so the exit code can be read after the process ends
-if ($process.WaitForExit($limit * 1000)) {
+if ($process.WaitForExit($timeLimit * 1000)) {
     $code = $process.ExitCode
 } else {
     # Only the process this script started, by its id.
     Stop-Process -Id $process.Id -Force
     $process.WaitForExit()
-    Write-Host "The check did not end within $limit seconds; the script ended yavcu.exe (process $($process.Id))."
+    Write-Host "The check did not end within $timeLimit seconds; the script ended yavcu.exe (process $($process.Id))."
     $code = 5
 }
 

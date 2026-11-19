@@ -264,6 +264,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		settings.preferred_display = options.display;
 		settings.scaling = options.scaling;
 		settings.framegen_target_fps = options.target_fps;
+		settings.frame_rate_limit = options.frame_rate_limit;
 	}
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
 	ApplyTheme(settings.dark_mode);
@@ -325,6 +326,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
 	const quint64 stage_dropped = after.dropped - before.dropped;
+	// Frames the frame rate limit held back (plan 12): they reached the output and were not shown on purpose.
+	const quint64 limited = after.limited - before.limited;
 	const quint64 tap_skipped = loss_after.skipped - loss_before.skipped;
 	const quint64 handoffs = engine.tap().handoffs() - handoffs_before;
 	const quint64 tap_late = loss_after.late - loss_before.late;
@@ -339,7 +342,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Line(QStringLiteral("title: %1").arg(window.windowTitle()));
 	Line(QStringLiteral("menus: %1").arg(window.menuTitles().join(", ")));
 	Line(QStringLiteral("status: %1").arg(status.join(" | ")));
-	Line(QStringLiteral("%1 seconds: %2 handed off, %3 presented, %4 dropped, jitter %5 ms, delay %6 ms, "
+	Line(QStringLiteral("%1 seconds: %2 handed off, %3 presented, %4 dropped%9, jitter %5 ms, delay %6 ms, "
 			    "frame tap: %7 skipped, %8 late")
 		     .arg(options.seconds)
 		     .arg(handoffs)
@@ -348,21 +351,25 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		     .arg(after.jitter_ms, 0, 'f', 2)
 		     .arg(after.delay_ms, 0, 'f', 2)
 		     .arg(tap_skipped)
-		     .arg(tap_late));
+		     .arg(tap_late)
+		     .arg(options.live && options.frame_rate_limit > 0 ? QStringLiteral(", %1 held back by the limit").arg(limited)
+								       : QString()));
 	Line(check::DisplayLine(after));
 	if (options.live)
 		ReportPaceTrace(pace_trace, options.report_path);
 	Line(check::LossLine(QStringLiteral(" in the %1 seconds").arg(options.seconds), handoffs, presented, stage_dropped,
 			     period_loss));
 	if (options.live) {
-		Line(QStringLiteral("frame generation: mode %1, active %2, %3 generated, added delay %4 ms, generator %5 ms per frame, "
+		Line(QStringLiteral("frame generation: mode %1%7, active %2, %3 generated, added delay %4 ms, generator %5 ms per frame, "
 				    "output %6 fps")
 			     .arg(QString::fromLatin1(yavcu::FrameGenModeName(options.framegen)),
 				  window.frameGenerationActive() ? QStringLiteral("yes") : QStringLiteral("no"))
 			     .arg(after.generated - before.generated)
 			     .arg(after.added_delay_ms, 0, 'f', 2)
 			     .arg(after.generate_ms, 0, 'f', 2)
-			     .arg(after.fps, 0, 'f', 2));
+			     .arg(after.fps, 0, 'f', 2)
+			     .arg(options.frame_rate_limit > 0 ? QStringLiteral(", limit %1 fps").arg(options.frame_rate_limit)
+							       : QString()));
 		Line(QStringLiteral("scaling: chosen %1, in use %2 (fallback to Lanczos: %3), %4 ms per present on the graphics card "
 				    "(%5 presents measured), filters that could not be built: %6")
 			     .arg(QString::fromLatin1(yavcu::FilterInfo(options.scaling).name),
@@ -385,17 +392,21 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	// the capture timestamps. Counted from the first picture, or the start of the measuring period if
 	// that is later, to the end of the measuring period.
 	double figures_hz = 0.0;
+	const uint64_t first_present_ns = window.firstPresentNs();
+	const uint64_t counted_from_ns = std::max(first_present_ns, period_start_ns);
+	const double counted_s = first_present_ns && period_end_ns > counted_from_ns
+					 ? (double)(period_end_ns - counted_from_ns) / 1e9
+					 : 0.0;
 	{
 		FrameCountFigures figures;
 		const bool chosen_rate = !window.settings().resolution.isEmpty() && window.settings().frame_interval > 0;
 		figures.chosen_fps = chosen_rate ? 10'000'000.0 / (double)window.settings().frame_interval : 0.0;
 		figures.timestamp_interval_ns = window.captureIntervalNs();
 		figures.first_picture_ms = window.firstPictureMs();
-		const uint64_t first_ns = window.firstPresentNs();
-		const uint64_t counted_from = std::max(first_ns, period_start_ns);
-		figures.counted_s = first_ns && period_end_ns > counted_from ? (double)(period_end_ns - counted_from) / 1e9 : 0.0;
+		figures.counted_s = counted_s;
 		figures.presented = presented;
 		figures.output_dropped = stage_dropped;
+		figures.limited = limited;
 		figures.skipped = tap_skipped;
 		figures.upstream_gaps = upstream_gaps;
 		check::MonitorOf(window, &figures.monitor, &figures.refresh_hz);
@@ -410,6 +421,21 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		figures.judge_loss = true;
 		figures.spec_verdict = options.live && options.seconds >= 600;
 		check::Report(JudgeFrameCounts(figures, std::string()));
+	}
+	if (options.live && options.frame_rate_limit > 0) {
+		// The shown rate: real frames presented over the counted time (from the first picture or the period's start).
+		const double shown_fps = counted_s > 0.0 ? (double)presented / counted_s : 0.0;
+		const double capture_fps = window.captureIntervalNs() ? 1e9 / (double)window.captureIntervalNs() : 0.0;
+		Line(QStringLiteral("frame rate limit: %1 fps; shown %2 fps of a %3 fps capture; %4 frames held back")
+			     .arg(options.frame_rate_limit)
+			     .arg(shown_fps, 0, 'f', 2)
+			     .arg(capture_fps, 0, 'f', 2)
+			     .arg(limited));
+		if (capture_fps > 0.0 && options.frame_rate_limit < capture_fps * 0.97)
+			Check(std::abs(shown_fps - options.frame_rate_limit) <= options.frame_rate_limit * 0.05,
+			      QStringLiteral("with a limit of %1 fps the shown rate is within 5 % of it").arg(options.frame_rate_limit));
+		else
+			Line(QStringLiteral("the limit is at or above the capture rate: every frame is shown, the rate is not judged"));
 	}
 	// The presented picture as evidence, beside the report.
 	check::CheckPresentedPicture(window, options.report_path + QStringLiteral(".png"), QString());
@@ -436,7 +462,10 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	      "the menus are File, View, Video, Audio, Help");
 	Check(status.size() == 6 && !status.contains(QString()), "none of the six status bar fields is empty");
 	if (status.size() == 6) {
-		if (!options.live || options.framegen == yavcu::FrameGenMode::Off)
+		if (options.live && options.frame_rate_limit > 0)
+			Check(status[2] == QStringLiteral("Limit: %1 fps").arg(options.frame_rate_limit),
+			      "the frame generation field reads \"Limit: N fps\"");
+		else if (!options.live || options.framegen == yavcu::FrameGenMode::Off)
 			Check(status[2] == QStringLiteral("Frame gen: off"), "the frame generation field reads \"Frame gen: off\"");
 		Check(status[3] == QStringLiteral("Direct3D 11"), "the renderer field reads \"Direct3D 11\"");
 	}

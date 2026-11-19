@@ -52,7 +52,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report>\n"
 			     "       yavcu --ui-check <report>\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps] [--sync-test]\n"
+			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps] [--limit <fps>] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n");
 }
 
@@ -148,6 +148,20 @@ int main(int argc, char **argv)
 		sync_test = true;
 		--argc;
 	}
+	// --limit <fps> (plan 12): only with --live-check, after the positional arguments and before --sync-test; taken off here.
+	int frame_rate_limit = 0;
+	if (argc >= 6 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 2]) == "--limit") {
+		const std::string text = argv[argc - 1];
+		const bool digits = !text.empty() && text.size() <= 3 &&
+				    std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
+		frame_rate_limit = digits ? std::stoi(text) : 0;
+		if (frame_rate_limit < 1 || frame_rate_limit > 240) {
+			std::fprintf(stderr, "The frame rate limit %s is not a whole number from 1 to 240.\n", argv[argc - 1]);
+			PrintUsage();
+			return 2;
+		}
+		argc -= 2;
+	}
 	// Only no arguments at all starts the viewer; any other command line must be a complete check
 	// mode, or the program ends before it opens anything.
 	const std::string mode = argc >= 2 ? argv[1] : "";
@@ -187,6 +201,11 @@ int main(int argc, char **argv)
 	yavcu::FrameGenMode framegen = yavcu::FrameGenMode::Off;
 	if (live_check && argc >= 7 && !yavcu::ParseFrameGenMode(argv[6], &framegen)) {
 		std::fprintf(stderr, "The frame generation mode %s is not off, auto, always, adaptive, x3 or x4.\n", argv[6]);
+		PrintUsage();
+		return 2;
+	}
+	if (frame_rate_limit > 0 && framegen != yavcu::FrameGenMode::Off) {
+		std::fprintf(stderr, "--limit and frame generation are exclusive: give the mode off (or none) with --limit.\n");
 		PrintUsage();
 		return 2;
 	}
@@ -303,6 +322,7 @@ int main(int argc, char **argv)
 	options.display = display;
 	options.scaling = scaling;
 	options.target_fps = target_fps;
+	options.frame_rate_limit = frame_rate_limit;
 	options.sync_test = sync_test;
 	const int result = RunUiCheck(engine, options);
 	yavcu::SetShaderCacheLog(nullptr); // before the engine goes away

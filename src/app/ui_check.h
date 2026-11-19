@@ -26,6 +26,8 @@ struct UiCheckOptions {
 	// Live only: the window's Adaptive target (Settings::framegen_target_fps): 0, the monitor's refresh rate (the default), or
 	// 30 to 240.
 	int target_fps = 0;
+	// Live only: the window's frame rate limit (Settings::frame_rate_limit), 0 = none (plan 12); exclusive with frame generation.
+	int frame_rate_limit = 0;
 	// Live only: 5 sync tests after the measuring period (plan 10).
 	bool sync_test = false;
 };
