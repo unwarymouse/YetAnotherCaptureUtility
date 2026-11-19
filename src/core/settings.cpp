@@ -274,22 +274,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.framegen_adaptive_notice_shown =
 		r.flag(QStringLiteral("framegen.adaptive_notice_shown"), s.framegen_adaptive_notice_shown);
 	s.vsync = r.flag(QStringLiteral("video.vsync"), s.vsync);
-	// A number out of range is brought to the nearest end (500 reads as 240, -4 as 0); a value that is not a number reads as 0.
-	const QString limit_text = r.text(QStringLiteral("video.frame_rate_limit"), QString::number(s.frame_rate_limit));
-	bool limit_ok = false;
-	const qint64 limit = limit_text.toLongLong(&limit_ok);
-	if (limit_ok) {
-		s.frame_rate_limit = (int)std::clamp<qint64>(limit, 0, kFrameLimitMax);
-		if (limit < 0 || limit > kFrameLimitMax)
-			warnings->append(QStringLiteral("video.frame_rate_limit=%1: expected 0 (off) or a whole number from 1 to %2; %3 is used")
-						 .arg(limit_text)
-						 .arg(kFrameLimitMax)
-						 .arg(s.frame_rate_limit));
-	} else {
-		warnings->append(QStringLiteral("video.frame_rate_limit=%1: expected 0 (off) or a whole number from 1 to %2; the default is used")
-					 .arg(limit_text)
-					 .arg(kFrameLimitMax));
-	}
+	s.frame_rate_limit = (int)r.integer(QStringLiteral("video.frame_rate_limit"), s.frame_rate_limit, 0, kFrameLimitMax);
 	s.crop_top = (int)r.integer(QStringLiteral("video.crop_top"), s.crop_top, 0, kCropMax);
 	s.crop_bottom = (int)r.integer(QStringLiteral("video.crop_bottom"), s.crop_bottom, 0, kCropMax);
 	s.crop_left = (int)r.integer(QStringLiteral("video.crop_left"), s.crop_left, 0, kCropMax);

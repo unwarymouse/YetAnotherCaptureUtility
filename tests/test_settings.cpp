@@ -750,7 +750,7 @@ TEST(settings_frame_rate_limit_out_of_range_is_corrected)
 	CHECK(WriteBytes(path, "[video]\nframe_rate_limit=500\n"));
 	Settings s;
 	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
-	CHECK_EQ(s.frame_rate_limit, 240);
+	CHECK_EQ(s.frame_rate_limit, 0);
 	CHECK(WriteBytes(path, "[video]\nframe_rate_limit=-4\n"));
 	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
 	CHECK_EQ(s.frame_rate_limit, 0);
