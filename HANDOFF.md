@@ -5,7 +5,7 @@ in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 12 
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef and plan 12 on 2026-11-19 at a967c64, all by the owner's choice, as fast-forwards).
 
-Merged `master`, 2026-11-19 (a967c64, full `.uild.bat`, log `.superpowers\sdd\plan-12-merged-master-build.log`): no compiler
+Merged `master`, 2026-11-19 (a967c64, full `.\build.bat`, log `.superpowers\sdd\plan-12-merged-master-build.log`): no compiler
 warning; `unit`, `selftest` (177.7 s) and `frc` passed; `engine` failed on its sound-device line only; `ui` failed only its three
 lines "the main window title bar is readable on screen" ("title bar not readable (covered by another always-on-top window, or
 the desktop could not be read)", the dark-mode section, not plan 12's code) and passed on a rerun of the entry (170.7 s). The live
