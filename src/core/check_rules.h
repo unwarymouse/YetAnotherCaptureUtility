@@ -24,6 +24,7 @@ struct FrameCountFigures {
 	double counted_s = 0.0;
 	uint64_t presented = 0;
 	uint64_t output_dropped = 0; // dropped by the output stage
+	uint64_t limited = 0;        // held back by the frame rate limit (plan 12): they reached the output
 	uint64_t skipped = 0;        // picked up by the frame tap but not published
 	uint64_t upstream_gaps = 0;  // lost before the frame tap (estimated from the timestamps)
 	std::string monitor;         // the monitor the window is on
@@ -38,7 +39,7 @@ struct FrameCountFigures {
 
 // The frame-count rule both capture checks use. Each returned line starts with `label`.
 // 1. The first picture within 5 seconds of the start of the capture.
-// 2. Frames that reached the output (presented plus dropped by the output) at least min_share of
+// 2. Frames that reached the output (presented plus dropped by the output plus held back by the frame rate limit) at least min_share of
 //    rate x counted_s. The rate is the chosen one; for the device default it is taken from the
 //    capture timestamps, and the line says so.
 // 3. (judge_loss) Skipped plus upstream gaps at most 0.5 % of the frames that reached the output.

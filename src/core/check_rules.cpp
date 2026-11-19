@@ -64,7 +64,7 @@ std::vector<RuleLine> JudgeFrameCounts(const FrameCountFigures &f, const std::st
 		rate = 1e9 / (double)f.timestamp_interval_ns;
 		rate_source = "the device default; the rate taken from the capture timestamps";
 	}
-	const uint64_t reached = f.presented + f.output_dropped;
+	const uint64_t reached = f.presented + f.output_dropped + f.limited;
 	const std::string share = RateText(f.min_share * 100.0) + " %";
 
 	// 2. Frames that reached the output.
@@ -83,7 +83,10 @@ std::vector<RuleLine> JudgeFrameCounts(const FrameCountFigures &f, const std::st
 						Format("%.2f", f.counted_s) + " s at " + RateText(rate) + " fps, " + rate_source +
 						"): " + std::to_string(reached) + " of " + Format("%.0f", expected) +
 						" expected (" + std::to_string(f.presented) + " presented, " +
-						std::to_string(f.output_dropped) + " dropped by the output), at least " + share));
+						std::to_string(f.output_dropped) + " dropped by the output" +
+						(f.limited ? ", " + std::to_string(f.limited) + " held back by the frame rate limit"
+							   : std::string()) +
+						"), at least " + share));
 	}
 
 	// 3. Loss before the output.

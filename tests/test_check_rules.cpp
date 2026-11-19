@@ -213,3 +213,15 @@ TEST(rate_pick_without_an_enabled_rate_returns_none)
 {
 	CHECK(!PickIntervalNearFps({}, 60).has_value());
 }
+
+TEST(frame_rule_frames_held_back_by_the_limit_reached_the_output)
+{
+	// 60 fps capture limited to 20 on a 60 Hz monitor for 60 s: 1200 presented, 2400 held back.
+	FrameCountFigures f = Live(60, 60, 60, 1200, 0);
+	f.limited = 2400;
+	const auto lines = JudgeFrameCounts(f, "");
+	Print(lines);
+	CHECK_EQ(Count(lines, RuleLine::Kind::Fail), 0);
+	CHECK(Contains(Find(lines, "frames that reached the output").text,
+		       "3600 of 3600 expected (1200 presented, 0 dropped by the output, 2400 held back by the frame rate limit)"));
+}

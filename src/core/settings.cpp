@@ -2,6 +2,7 @@
 #include "core/settings.h"
 #include "core/crop.h"
 #include "core/adaptive.h"
+#include "core/frame_limit.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -30,7 +31,7 @@ static QByteArray ToIni(const Settings &s)
 				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
 				     "most the monitor's refresh rate) or adaptive (to the target frame rate). target_fps (adaptive only): 0 "
 				     "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown: true or false.\n"
-				     "; [video] vsync: true or false. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
+				     "; [video] vsync: true or false. frame_rate_limit: 0 (off) or 1 to 240 frames a second; frame generation is off while it is set. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
 				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
 				     "scale_mode: fit or custom. scale_percent: 25 to 800.\n"
 				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n"
@@ -72,6 +73,7 @@ static QByteArray ToIni(const Settings &s)
 	put("adaptive_notice_shown", yes(s.framegen_adaptive_notice_shown));
 	section("video");
 	put("vsync", yes(s.vsync));
+	put("frame_rate_limit", QString::number(s.frame_rate_limit));
 	put("crop_top", QString::number(s.crop_top));
 	put("crop_bottom", QString::number(s.crop_bottom));
 	put("crop_left", QString::number(s.crop_left));
@@ -272,6 +274,22 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.framegen_adaptive_notice_shown =
 		r.flag(QStringLiteral("framegen.adaptive_notice_shown"), s.framegen_adaptive_notice_shown);
 	s.vsync = r.flag(QStringLiteral("video.vsync"), s.vsync);
+	// A number out of range is brought to the nearest end (500 reads as 240, -4 as 0); a value that is not a number reads as 0.
+	const QString limit_text = r.text(QStringLiteral("video.frame_rate_limit"), QString::number(s.frame_rate_limit));
+	bool limit_ok = false;
+	const qint64 limit = limit_text.toLongLong(&limit_ok);
+	if (limit_ok) {
+		s.frame_rate_limit = (int)std::clamp<qint64>(limit, 0, kFrameLimitMax);
+		if (limit < 0 || limit > kFrameLimitMax)
+			warnings->append(QStringLiteral("video.frame_rate_limit=%1: expected 0 (off) or a whole number from 1 to %2; %3 is used")
+						 .arg(limit_text)
+						 .arg(kFrameLimitMax)
+						 .arg(s.frame_rate_limit));
+	} else {
+		warnings->append(QStringLiteral("video.frame_rate_limit=%1: expected 0 (off) or a whole number from 1 to %2; the default is used")
+					 .arg(limit_text)
+					 .arg(kFrameLimitMax));
+	}
 	s.crop_top = (int)r.integer(QStringLiteral("video.crop_top"), s.crop_top, 0, kCropMax);
 	s.crop_bottom = (int)r.integer(QStringLiteral("video.crop_bottom"), s.crop_bottom, 0, kCropMax);
 	s.crop_left = (int)r.integer(QStringLiteral("video.crop_left"), s.crop_left, 0, kCropMax);
@@ -295,6 +313,13 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.key_screenshot_processed = r.text(QStringLiteral("keys.screenshot_processed"), s.key_screenshot_processed);
 	s.key_screenshot_both = r.text(QStringLiteral("keys.screenshot_both"), s.key_screenshot_both);
 	s.key_sync_test = r.text(QStringLiteral("keys.sync_test"), s.key_sync_test);
+	// The frame rate limit and frame generation are exclusive (plan 12): a file that sets both (edited by hand) keeps the limit.
+	if (s.frame_rate_limit > 0 && s.framegen_mode != FrameGenMode::Off) {
+		warnings->append(QStringLiteral("video.frame_rate_limit=%1 and framegen.mode=%2: they are exclusive; frame generation is off")
+					 .arg(s.frame_rate_limit)
+					 .arg(QString::fromLatin1(FrameGenModeName(s.framegen_mode))));
+		s.framegen_mode = FrameGenMode::Off;
+	}
 	return s;
 }
 

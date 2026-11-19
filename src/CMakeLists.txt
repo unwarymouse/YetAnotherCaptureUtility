@@ -21,7 +21,8 @@ add_library(yavcu_core STATIC
   core/sound_device.h core/sound_device.cpp
   core/sync_tone.h core/sync_tone.cpp
   core/sync_test.h core/sync_test.cpp
-  core/shader_cache_format.h core/shader_cache_format.cpp)
+  core/shader_cache_format.h core/shader_cache_format.cpp
+  core/frame_limit.h core/frame_limit.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)

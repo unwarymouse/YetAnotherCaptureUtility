@@ -45,6 +45,7 @@ struct Settings {
 	// Video: presenting with VSync (off: at once, may tear), and the pixels trimmed from each edge of the
 	// captured picture (core/crop.h), 0 to 8192 each.
 	bool vsync = true;
+	int frame_rate_limit = 0; // Video > Frame Rate Limit (core/frame_limit.h): 0 off, else 1 to 240 fps
 	int crop_top = 0;
 	int crop_bottom = 0;
 	int crop_left = 0;

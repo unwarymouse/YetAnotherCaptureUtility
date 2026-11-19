@@ -360,7 +360,7 @@ TEST(settings_video_round_trips)
 	a.crop_right = 12;
 	CHECK(SaveSettings(path, a));
 	const QByteArray text = ReadBytes(path);
-	CHECK(text.contains("[video]\nvsync=false\ncrop_top=140\ncrop_bottom=150\ncrop_left=8\ncrop_right=12\n"));
+	CHECK(text.contains("[video]\nvsync=false\nframe_rate_limit=0\ncrop_top=140\ncrop_bottom=150\ncrop_left=8\ncrop_right=12\n"));
 	Settings b;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
@@ -725,4 +725,48 @@ TEST(settings_framegen_x5_reads_as_off_with_a_warning)
 	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
 	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
 	CHECK_EQ(warnings.size(), 1);
+}
+
+TEST(settings_frame_rate_limit_defaults_to_off_and_round_trips)
+{
+	CHECK_EQ(Settings{}.frame_rate_limit, 0);
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.frame_rate_limit = 25;
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("frame_rate_limit=25"));
+	Settings loaded;
+	CHECK(LoadSettings(path, &loaded) == LoadResult::Loaded);
+	CHECK_EQ(loaded.frame_rate_limit, 25);
+}
+
+TEST(settings_frame_rate_limit_out_of_range_is_corrected)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[video]\nframe_rate_limit=500\n"));
+	Settings s;
+	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
+	CHECK_EQ(s.frame_rate_limit, 240);
+	CHECK(WriteBytes(path, "[video]\nframe_rate_limit=-4\n"));
+	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
+	CHECK_EQ(s.frame_rate_limit, 0);
+}
+
+TEST(settings_frame_rate_limit_with_frame_generation_loads_with_frame_generation_off)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[framegen]\nmode=adaptive\n[video]\nframe_rate_limit=20\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
+	CHECK_EQ(s.frame_rate_limit, 20);
+	CHECK_EQ(warnings.size(), 1);
+	CHECK(warnings.value(0).contains("frame_rate_limit"));
 }
