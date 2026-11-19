@@ -2074,7 +2074,8 @@ on; the saved picture was looked at: the game, clean):
   real 60.0 fps, shown 60.0, 1578 frames made, generator 4.54 ms; no window took the focus.
 So the delay line fails on a still menu because of how the figure counts held pictures, not because of plan 11 (a check limit:
 the live check's Adaptive runs need a game in motion, as plan 9's instructions already say).
-Owner step 51 is not reported yet.
+Owner step 51, 2026-11-18: "seems pretty fast" (no noticeable delay choosing Adaptive; the owner's `shader-cache` was warm
+from the owner's own run at about 20:00, so the cold first start was not what the owner saw).
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
