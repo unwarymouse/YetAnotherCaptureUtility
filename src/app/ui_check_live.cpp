@@ -52,7 +52,9 @@ std::vector<int64_t> EnabledIntervals(const Engine &engine, CaptureConfig config
 
 // One switch through the Capture Device dialog's path: the time the call blocked the UI thread, then
 // up to 5 seconds for at least 10 frames of the new capture at the expected size and for the window's
-// capture field to show that size and rate.
+// capture field to show that size and rate. The frames are those that reached the output: presented, and with a frame rate
+// limit also the ones it held back (a limit of 2 fps presents fewer than 10 frames in 5 seconds, so presents alone could not
+// show that frames flow).
 struct SwitchResult {
 	qint64 blocked_ms = 0;
 	qint64 frames_after_ms = -1; // -1: no frames of the expected size
@@ -78,7 +80,7 @@ SwitchResult SwitchCapture(Engine &engine, MainWindow &window, const CaptureConf
 	wait.start();
 	bool sized = false;
 	bool frames = false;
-	quint64 presented_at_size = 0;
+	quint64 reached_at_size = 0;
 	while (wait.elapsed() < 5000) {
 		RunFor(50);
 		if (PageOf(window) == QStringLiteral("captureMessage")) {
@@ -94,10 +96,13 @@ SwitchResult SwitchCapture(Engine &engine, MainWindow &window, const CaptureConf
 			continue;
 		if (!sized) {
 			sized = true;
-			presented_at_size = window.stats().presented;
+			const StatsSnapshot now = window.stats();
+			reached_at_size = now.presented + now.limited;
 			r.frames_after_ms = wait.elapsed();
-		} else if (window.stats().presented - presented_at_size >= 10) {
-			frames = true;
+		} else {
+			const StatsSnapshot now = window.stats();
+			if (now.presented + now.limited - reached_at_size >= 10)
+				frames = true;
 		}
 		if (r.field_after_ms < 0 && window.statusTexts().value(0) == want_field)
 			r.field_after_ms = wait.elapsed();
@@ -225,9 +230,13 @@ void CheckRestarts(Engine &engine, MainWindow &window)
 void CheckEnumeration(Engine &engine, MainWindow &window)
 {
 	const CaptureConfig config = ConfigOf(window.settings());
-	const double rate = window.settings().resolution.isEmpty() || window.settings().frame_interval <= 0
-				    ? 0.0
-				    : 10'000'000.0 / (double)window.settings().frame_interval;
+	const double capture_rate = window.settings().resolution.isEmpty() || window.settings().frame_interval <= 0
+					    ? 0.0
+					    : 10'000'000.0 / (double)window.settings().frame_interval;
+	// With a frame rate limit the window shows at most the limit's rate: that is the rate the count is judged against.
+	const int limit = window.settings().frame_rate_limit;
+	const bool limited_rate = limit > 0 && limit < capture_rate;
+	const double rate = limited_rate ? (double)limit : capture_rate;
 	const quint64 presented_before = window.stats().presented;
 	QElapsedTimer all;
 	all.start();
@@ -267,7 +276,10 @@ void CheckEnumeration(Engine &engine, MainWindow &window)
 		}
 	}
 	Check((double)presented >= std::floor(expected * 0.8),
-	      "frames kept flowing during the enumerations (at least 80 % of the expected count)");
+	      limited_rate ? QStringLiteral("frames kept flowing during the enumerations (at least 80 % of the expected count at the "
+					    "limit's %1 fps)")
+				     .arg(limit)
+			   : QStringLiteral("frames kept flowing during the enumerations (at least 80 % of the expected count)"));
 }
 
 } // namespace uicheck

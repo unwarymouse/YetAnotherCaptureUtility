@@ -102,7 +102,9 @@ std::vector<RuleLine> JudgeFrameCounts(const FrameCountFigures &f, const std::st
 	const std::string hz = RateText(f.refresh_hz);
 	lines.push_back(Info(label + "monitor: " + (f.monitor.empty() ? std::string("(unknown)") : f.monitor) +
 			     ", refresh rate " + hz + " Hz"));
-	const bool output_judged = rate > 0.0 && f.refresh_hz >= rate - 0.01 && !f.output_drops_expected;
+	// With a frame rate limit the output shows at most the limit's rate, so it is that rate the monitor must be able to show.
+	const double shown_rate = f.limit_fps > 0.0 ? std::min(rate, f.limit_fps) : rate;
+	const bool output_judged = rate > 0.0 && f.refresh_hz >= shown_rate - 0.01 && !f.output_drops_expected;
 	if (f.judge_loss) {
 		// Frames held back by the frame rate limit never reach the presenter, so they are not part of this base.
 		const uint64_t at_presenter = f.presented + f.output_dropped;

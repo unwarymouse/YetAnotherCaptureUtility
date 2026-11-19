@@ -25,6 +25,7 @@ struct FrameCountFigures {
 	uint64_t presented = 0;
 	uint64_t output_dropped = 0; // dropped by the output stage
 	uint64_t limited = 0;        // held back by the frame rate limit (plan 12): they reached the output
+	double limit_fps = 0.0;      // the frame rate limit in force; 0 = none (the frames shown are then at most this many a second)
 	uint64_t skipped = 0;        // picked up by the frame tap but not published
 	uint64_t upstream_gaps = 0;  // lost before the frame tap (estimated from the timestamps)
 	std::string monitor;         // the monitor the window is on

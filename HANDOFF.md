@@ -75,15 +75,15 @@ dropped nor lost. The limit and frame generation are exclusive: choosing a limit
 20 fps; frame generation off") and choosing a generation mode turns the limit off ("...; frame rate limit off"); a `yavcu.ini`
 that holds both loads with frame generation off. The status bar's frame generation field reads "Limit: 20 fps" while a limit is
 on. The frame-count rule (`core/check_rules.cpp`) counts held-back frames as reached, and the loss rule at the output uses
-presented plus dropped only. New files: `src/core/frame_limit.{h,cpp}`, `src/ui/frame_rate_limit_dialog.{h,cpp}`,
+presented plus dropped only. At limits of 1 and 2 fps the advanced bar's Out figure reads 0: it needs three presents within a second. New files: `src/core/frame_limit.{h,cpp}`, `src/ui/frame_rate_limit_dialog.{h,cpp}`,
 `src/app/selftest_limit.{h,cpp}`, `src/app/ui_check_limit.cpp`, `tests/test_frame_limit.cpp`. The live check takes the limit as
 `--live-check <report> <seconds> [device] [fps] [mode] [display] [filter] [target] [--limit <fps>] [--sync-test]` and
 `scripts\run-check.ps1 -Mode live ... -Limit <fps>` (frame generation off; refused with exit 4 outside the live mode, outside 1
 to 240 or with a frame generation mode); it prints "frame rate limit: N fps; shown X fps of a Y fps capture; Z frames held back",
 judges the shown rate within 5 % of the limit when the limit is below 97 % of the capture rate, and expects the field to read
-"Limit: N fps". The last full build (`.\build.bat`, with Task 4, 2026-11-18): no compiler warning; `unit` passed; `engine` failed
-on its sound-device line only (`audio_monitor_init_wasapi` 8889000A); `selftest` passed (717 checks, 176.9 s); `ui` passed (498
-checks, 166.2 s); `frc` passed. The self-test's new section (times and counts on this PC): a limit of 10 on the 30 fps pattern for
+"Limit: N fps". The last full build (`.\build.bat`, with the final-review fixes, 2026-11-18): no compiler warning; `unit` passed; `engine` failed
+on its sound-device line only (`audio_monitor_init_wasapi` 8889000A); `selftest` passed (717 checks, 184.0 s); `ui` passed (501
+checks, 170.1 s); `frc` passed. The self-test's new section (times and counts on this PC): a limit of 10 on the 30 fps pattern for
 3 s: 30 presented, 60 held back, 0 dropped, 10.0 fps, mean gap 100.0 ms (smallest 99.8, largest 100.2 ms, jitter 0.09 ms); the
 tap handed off 90 = 30 presented + 60 held back + 0 dropped, 0 skipped by the tap, 0 upstream gaps; limits of 30 and 60 on the
 30 fps pattern presented every frame (60 in 2 s, none held back). The `ui` section's lines: Video > Frame Rate Limit follows
@@ -92,8 +92,8 @@ of 10 on the 30 fps pattern presented 30 and held back 60 in 3 s with the field 
 limit on turns the limit off ("Frame generation always x2; frame rate limit off"); choosing 20 fps with Always x2 on turns frame
 generation off ("Frame rate limit 20 fps; frame generation off"); the Custom dialog has the field (1 to 240, accessible name from
 "Frames per second"), OK as the default button and the tab order field, OK, Cancel; a custom 25 ticks Custom... and a custom 15
-ticks the preset; the limit is kept across a restart. The live runs are not made yet (section "Live runs of plan 12"); owner step 52
-is below. The `selftest` took 176.7 s of its 180 s limit on this run (the Plan 11 note about its time applies).
+ticks the preset; the limit is kept across a restart; a limit of 1 fps shows no "Capture signal lost" and no "no signal" over 3 s and answers a screenshot request in 10 ms. The live runs are not made yet (section "Live runs of plan 12"); owner step 52
+is below. The `selftest` took 184.0 s of its 240 s limit on this run (the Plan 11 note about its time applies).
 
 Plan 10 (the sync test and the status bar's volume control) was built on the branch `plan-10-sync-test-volume` (from `master`) and
 merged into `master` on 2026-11-17 at 133c97e. Design `docs/superpowers/specs/2026-11-17-sync-test-and-volume-design.md`, plan

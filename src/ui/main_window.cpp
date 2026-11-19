@@ -566,8 +566,17 @@ void MainWindow::poll()
 		late_at_start_ = loss.late;
 	}
 	const uint64_t now = NowNs();
-	const bool presented_recently = s.last_present_ns != 0 && now > s.last_present_ns &&
-					now - s.last_present_ns < 1'000'000'000ull;
+	// Frames are flowing when one was presented in the last second or, with a frame rate limit, when frames reached the output
+	// (presented or held back) since the last poll or within the last second: at 1 fps the limit presents once a second, so the
+	// presents alone would show a stream that runs as lost.
+	const quint64 reached = s.presented + s.limited;
+	if (reached != reached_count_) {
+		reached_count_ = reached;
+		reached_grown_ns_ = now;
+	}
+	const bool presented_recently = (s.last_present_ns != 0 && now > s.last_present_ns &&
+					 now - s.last_present_ns < 1'000'000'000ull) ||
+					(reached_grown_ns_ != 0 && now - reached_grown_ns_ < 1'000'000'000ull);
 	const bool flowing = baseline_taken_ && presented_recently && s.presented > presented_at_start_;
 	if (flowing)
 		had_frames_ = true;

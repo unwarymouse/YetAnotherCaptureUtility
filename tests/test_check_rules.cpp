@@ -237,3 +237,21 @@ TEST(frame_rule_loss_at_the_output_does_not_count_the_frames_held_back_by_the_li
 	f.limited = 2395;
 	CHECK(Find(JudgeFrameCounts(f, ""), "loss at the output").kind == RuleLine::Kind::Pass);
 }
+
+TEST(frame_rule_loss_at_the_output_is_judged_when_the_limit_fits_the_monitor)
+{
+	// 60 fps capture limited to 20 on a 42 Hz monitor for 60 s: every shown frame fits, so the output loss is judged, and 0
+	// drops pass. Without the limit the monitor cannot show the capture and the line is not judged.
+	FrameCountFigures f = Live(60, 42, 60, 1200, 0);
+	f.limited = 2400;
+	f.limit_fps = 20;
+	CHECK(Find(JudgeFrameCounts(f, ""), "loss at the output").kind == RuleLine::Kind::Pass);
+	f.output_dropped = 12;
+	CHECK(Find(JudgeFrameCounts(f, ""), "loss at the output").kind == RuleLine::Kind::Fail);
+	f = Live(60, 42, 60, 1200, 0);
+	f.limited = 2400;
+	CHECK(Find(JudgeFrameCounts(f, ""), "the monitor (42 Hz) cannot show every frame").kind == RuleLine::Kind::Info);
+	// A limit above the capture rate changes nothing.
+	f.limit_fps = 120;
+	CHECK(Find(JudgeFrameCounts(f, ""), "the monitor (42 Hz) cannot show every frame").kind == RuleLine::Kind::Info);
+}

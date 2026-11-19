@@ -8,8 +8,10 @@
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QWidget>
 #include <cstdint>
+#include <vector>
 #include "app/check_harness.h"
 #include "app/ui_check_sections.h"
 #include "core/frame_stats.h"
@@ -39,10 +41,25 @@ bool OnlyTicked(MainWindow &window, const char *name)
 	}
 	return true;
 }
+
+// Leaves the limit Off and frame generation Off on every way out of the section, so an early return never leaves the later
+// sections running limited.
+struct LimitOffGuard {
+	MainWindow &window;
+	~LimitOffGuard()
+	{
+		if (window.settings().frame_rate_limit != 0)
+			window.applyFrameRateLimitForCheck(0);
+		QAction *gen_off = Entry(window, "frameGen0");
+		if (gen_off && window.settings().framegen_mode != yavcu::FrameGenMode::Off)
+			gen_off->trigger();
+	}
+};
 } // namespace
 
 void CheckFrameRateLimit(MainWindow &window)
 {
+	LimitOffGuard leave_off{window};
 	// The submenu: its place right after Frame Generation, its entries in order, their access keys.
 	QMenu *video = window.findChild<QMenu *>(QStringLiteral("videoMenu"));
 	QMenu *limit_menu = window.findChild<QMenu *>(QStringLiteral("frameRateLimit"));
@@ -64,8 +81,14 @@ void CheckFrameRateLimit(MainWindow &window)
 	      "the check starts with the limit Off ticked and the field reading \"Frame gen: off\"");
 
 	// 10 fps on the 30 fps test pattern.
+	QAction *limit_10 = Entry(window, "frameLimit10");
+	QAction *limit_20 = Entry(window, "frameLimit20");
+	QAction *limit_off = Entry(window, "frameLimit0");
+	Check(limit_10 && limit_20 && limit_off, "the Off, 10 fps and 20 fps entries of Frame Rate Limit exist");
+	if (!limit_10 || !limit_20 || !limit_off)
+		return;
 	const int notices = window.messagesForCheck().size();
-	Entry(window, "frameLimit10")->trigger();
+	limit_10->trigger();
 	RunFor(500);
 	const yavcu::StatsSnapshot before = window.stats();
 	RunFor(3000);
@@ -95,7 +118,7 @@ void CheckFrameRateLimit(MainWindow &window)
 	Check(OnlyTicked(window, "frameLimit0") && window.settings().frame_rate_limit == 0 &&
 		      gen_message == QStringLiteral("Frame generation always x2; frame rate limit off"),
 	      "choosing Always x2 turns the limit off, with the message \"Frame generation always x2; frame rate limit off\"");
-	Entry(window, "frameLimit20")->trigger();
+	limit_20->trigger();
 	RunFor(1000);
 	const QString limit_message = window.messagesForCheck().value(window.messagesForCheck().size() - 1);
 	Line(QStringLiteral("20 fps with Always x2 on: message \"%1\", frame generation active %2")
@@ -151,7 +174,49 @@ void CheckFrameRateLimit(MainWindow &window)
 		Check(read && loaded.frame_rate_limit == 15, "the limit is kept across a restart (the settings' round trip reads 15)");
 	}
 
-	Entry(window, "frameLimit0")->trigger();
+	// A limit of 1 fps presents once a second: the stream still counts as flowing (no "Capture signal lost", no "no signal" in
+	// the capture field), and a screenshot request is answered at once, not after the next due frame.
+	{
+		const int first_notice = window.messagesForCheck().size();
+		window.applyFrameRateLimitForCheck(1);
+		RunFor(300);
+		int samples = 0, no_signal_samples = 0;
+		QElapsedTimer sampling;
+		sampling.start();
+		while (sampling.elapsed() < 3000) {
+			RunFor(100);
+			++samples;
+			if (window.statusTexts().value(0).endsWith(QStringLiteral(", no signal")))
+				++no_signal_samples;
+		}
+		const QStringList notices_at_1 = window.messagesForCheck().mid(first_notice);
+		const yavcu::StatsSnapshot at_1 = window.stats();
+		std::vector<uint8_t> bgra;
+		uint32_t width = 0, height = 0;
+		QElapsedTimer shot;
+		shot.start();
+		const bool captured = window.captureFrameForCheck(&bgra, &width, &height, 3000);
+		const qint64 shot_ms = shot.elapsed();
+		Line(QStringLiteral("limit 1, %1 samples over 3 s: %2 reading no signal, messages: %3, field \"%4\", %5 held back; "
+				    "screenshot %6 in %7 ms (%8x%9)")
+			     .arg(samples)
+			     .arg(no_signal_samples)
+			     .arg(notices_at_1.join(QStringLiteral(" | ")), window.statusTexts().value(0))
+			     .arg(at_1.limited)
+			     .arg(captured ? QStringLiteral("taken") : QStringLiteral("not taken"))
+			     .arg(shot_ms)
+			     .arg(width)
+			     .arg(height));
+		Check(!notices_at_1.contains(QStringLiteral("Capture signal lost")) && no_signal_samples == 0,
+		      "with a limit of 1 fps the stream still counts as flowing: no \"Capture signal lost\" and no \"no signal\" in "
+		      "the capture field over 3 seconds");
+		Check(captured && width > 0 && height > 0 && shot_ms <= 500,
+		      "with a limit of 1 fps a screenshot request is answered within 500 ms, not after the next due frame");
+		window.applyFrameRateLimitForCheck(15); // back to the limit this section had, for the Off below
+		RunFor(300);
+	}
+
+	limit_off->trigger();
 	RunFor(500);
 	Check(OnlyTicked(window, "frameLimit0") && window.settings().frame_rate_limit == 0 &&
 		      window.statusTexts().value(2) == QStringLiteral("Frame gen: off") &&

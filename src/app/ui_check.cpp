@@ -407,6 +407,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		figures.presented = presented;
 		figures.output_dropped = stage_dropped;
 		figures.limited = limited;
+		figures.limit_fps = options.live ? (double)options.frame_rate_limit : 0.0;
 		figures.skipped = tap_skipped;
 		figures.upstream_gaps = upstream_gaps;
 		check::MonitorOf(window, &figures.monitor, &figures.refresh_hz);
@@ -434,6 +435,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		if (capture_fps > 0.0 && options.frame_rate_limit < capture_fps * 0.97)
 			Check(std::abs(shown_fps - options.frame_rate_limit) <= options.frame_rate_limit * 0.05,
 			      QStringLiteral("with a limit of %1 fps the shown rate is within 5 % of it").arg(options.frame_rate_limit));
+		else if (capture_fps <= 0.0)
+			Line(QStringLiteral("the capture rate is not known: the rate is not judged"));
 		else
 			Line(QStringLiteral("the limit is at or above the capture rate: every frame is shown, the rate is not judged"));
 	}

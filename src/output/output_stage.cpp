@@ -751,6 +751,9 @@ void OutputStage::run()
 						std::lock_guard<std::mutex> lock(stats_mutex_);
 						stats_.forgetLastDisplayed();
 					}
+					// The limiter restarts with the new output, so the first frame after a rebuild is shown and a due frame that
+					// arrived while the output was down is not waited out.
+					limiter_.setLimit(applied_frame_limit_);
 					draw = true;
 				}
 			}
@@ -827,7 +830,10 @@ void OutputStage::run()
 				limiter_.setLimit(limit);
 			}
 			const bool limiting = limit > 0 && applied_kind_ == GenerationKind::Off && !adaptive_running_;
-			const bool held_back = limiting && !limiter_.due(newest.capture_ts_ns, captureIntervalNs(), sync_mark_popped);
+			// A screenshot is taken on a new frame's present, so while one is requested the newest frame is due: the
+			// caller would otherwise wait for the next due frame, up to a whole limit interval.
+			const bool held_back = limiting && !limiter_.due(newest.capture_ts_ns, captureIntervalNs(),
+									 sync_mark_popped || capture_requested_.load());
 			if (held_back) {
 				std::lock_guard<std::mutex> lock(stats_mutex_);
 				stats_.onLimited(1);
@@ -840,8 +846,12 @@ void OutputStage::run()
 			acquired_ns = NowNs();
 			if (new_frame)
 				draw = true;
-			else if (!held_back)
+			else if (!held_back) {
 				addDropped(1);
+				// The frame was due but could not be shown (a rebuild is pending, the ring is not open or the acquire failed):
+				// the limiter restarts, so the next frame is shown instead of waiting out the limit interval.
+				limiter_.setLimit(applied_frame_limit_);
+			}
 		}
 
 		updateGenerationState();

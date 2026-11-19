@@ -406,6 +406,10 @@ private:
 	// copies that miss their deadline while the canvas textures are recreated are not drops.
 	bool baseline_taken_ = false;
 	quint64 presented_at_start_ = 0;
+	// The frames that reached the output (presented plus held back by the frame rate limit) at the last poll, and the time they
+	// last grew: at a limit of 1 fps a present comes up to a second apart, but the held back frames show the stream is flowing.
+	quint64 reached_count_ = 0;
+	uint64_t reached_grown_ns_ = 0;
 	quint64 dropped_at_start_ = 0;   // output stage drops
 	quint64 source_lost_at_start_ = 0; // frame tap skips plus frames lost before the tap
 	bool graphics_lost_ = false;     // the engine's graphics device was reset; stays
