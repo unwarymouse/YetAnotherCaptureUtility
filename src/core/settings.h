@@ -46,6 +46,9 @@ struct Settings {
 	// captured picture (core/crop.h), 0 to 8192 each.
 	bool vsync = true;
 	int frame_rate_limit = 0; // Video > Frame Rate Limit (core/frame_limit.h): 0 off, else 1 to 240 fps
+	// The one-time notices that a frame rate limit turned frame generation off, and that frame generation turned a limit off.
+	bool limit_framegen_off_notice_shown = false;
+	bool framegen_limit_off_notice_shown = false;
 	int crop_top = 0;
 	int crop_bottom = 0;
 	int crop_left = 0;

@@ -5,6 +5,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStatusBar>
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -111,6 +112,7 @@ void CheckFrameRateLimit(MainWindow &window)
 	Check(always && gen_off, "Frame Generation's Off and Always x2 exist");
 	if (!always || !gen_off)
 		return;
+	const int notices_from = (int)window.noticesForCheck().size();
 	always->trigger();
 	RunFor(300);
 	const QString gen_message = window.messagesForCheck().value(window.messagesForCheck().size() - 1);
@@ -128,6 +130,31 @@ void CheckFrameRateLimit(MainWindow &window)
 	      "choosing 20 fps turns frame generation off, with the message \"Frame rate limit 20 fps; frame generation off\"");
 	Check(OnlyTicked(window, "frameLimit20") && window.statusTexts().value(2) == QStringLiteral("Limit: 20 fps"),
 	      "20 fps is ticked and the field reads \"Limit: 20 fps\"");
+	// The owner's wish (2026-11-19): each direction is told once in a box (recorded in a check's window), and its status bar
+	// message stays 10 seconds instead of 3.
+	RunFor(3500); // 4.5 s after the limit was chosen
+	const QString still_shown = window.statusBar()->currentMessage();
+	Line(QStringLiteral("4.5 s after 20 fps turned frame generation off the status bar shows \"%1\"").arg(still_shown));
+	Check(still_shown == QStringLiteral("Frame rate limit 20 fps; frame generation off"),
+	      "the message that the limit turned frame generation off is still shown after 4.5 s (it stays 10 s)");
+	const int gen_off_notices = NoticesWith(window, notices_from, QStringLiteral("Frame generation was turned off"));
+	const int limit_off_notices = NoticesWith(window, notices_from, QStringLiteral("The frame rate limit was turned off"));
+	always->trigger();
+	RunFor(300);
+	limit_20->trigger();
+	RunFor(500);
+	Line(QStringLiteral("notices: limit turned frame generation off %1, then %2 after a second round; frame generation turned the "
+			    "limit off %3, then %4")
+		     .arg(gen_off_notices)
+		     .arg(NoticesWith(window, notices_from, QStringLiteral("Frame generation was turned off")))
+		     .arg(limit_off_notices)
+		     .arg(NoticesWith(window, notices_from, QStringLiteral("The frame rate limit was turned off"))));
+	Check(gen_off_notices == 1 && limit_off_notices == 1, "each direction of the exclusion records its notice once");
+	Check(NoticesWith(window, notices_from, QStringLiteral("Frame generation was turned off")) == 1 &&
+		      NoticesWith(window, notices_from, QStringLiteral("The frame rate limit was turned off")) == 1,
+	      "a second round of the exclusion records no notice again");
+	Check(window.settings().limit_framegen_off_notice_shown && window.settings().framegen_limit_off_notice_shown,
+	      "both notices are marked shown in the settings");
 
 	// Custom...: the dialog's controls, and values through what its OK does.
 	{

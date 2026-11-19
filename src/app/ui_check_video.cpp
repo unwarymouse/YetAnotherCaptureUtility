@@ -222,9 +222,11 @@ void CheckVideoMenu(MainWindow &window)
 		Line(QStringLiteral("notices recorded so far: %1; notice flag %2")
 			     .arg(notices.size())
 			     .arg(check::YesNo(window.settings().framegen_vsync_notice_shown)));
-		Check(notices.size() == 1 && notices.first().contains(QStringLiteral("Frame generation always presents with VSync")) &&
-			      window.settings().framegen_vsync_notice_shown,
+		// Counted by its text: the frame rate limit section before this one records notices of its own (plan 12).
+		const QString vsync_notice = QStringLiteral("Frame generation always presents with VSync");
+		Check(NoticesWith(window, 0, vsync_notice) == 1 && window.settings().framegen_vsync_notice_shown,
 		      "the notice that frame generation uses VSync was recorded once and its flag is set");
+		const int notices_before = (int)notices.size();
 		QAction *always = window.findChild<QAction *>(QStringLiteral("frameGen2"));
 		QAction *gen_off = window.findChild<QAction *>(QStringLiteral("frameGen0"));
 		Check(always && gen_off, "the Frame Generation entries frameGen2 and frameGen0 exist");
@@ -238,7 +240,8 @@ void CheckVideoMenu(MainWindow &window)
 				     .arg(window.noticesForCheck().size()));
 			Check(window.messagesForCheck() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync,
 			      "VSync off with frame generation on shows the message \"VSync off\"");
-			Check(window.noticesForCheck().size() == 1, "the notice is shown once only");
+			Check(NoticesWith(window, 0, vsync_notice) == 1 && (int)window.noticesForCheck().size() == notices_before,
+			      "the notice is shown once only");
 			window.clearMessagesForCheck();
 			vsync->trigger();
 			RunFor(300);

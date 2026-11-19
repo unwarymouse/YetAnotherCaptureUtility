@@ -692,7 +692,7 @@ bool MainWindow::volumeControlHasFocus() const
 	return volume_control_ && focus && volume_control_->isAncestorOf(focus);
 }
 
-void MainWindow::feedback(const QString &text, bool about_volume)
+void MainWindow::feedback(const QString &text, bool about_volume, int timeout_ms)
 {
 	// While the keyboard focus is on the volume control, the control's own messages (volume and mute) are not shown: a message
 	// hides the status bar's normal widgets, and the focused control shows the change itself (plan 10). Any other message takes
@@ -702,7 +702,7 @@ void MainWindow::feedback(const QString &text, bool about_volume)
 			return;
 		focusCurrentPage();
 	}
-	statusBar()->showMessage(text, 3000);
+	statusBar()->showMessage(text, timeout_ms);
 	if (checks_only_)
 		messages_for_check_ << text;
 }

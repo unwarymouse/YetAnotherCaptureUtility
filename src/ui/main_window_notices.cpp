@@ -57,9 +57,53 @@ void MainWindow::showAdaptiveNoticeOnce()
 	queueOlderNotices();
 }
 
+QString MainWindow::limitTurnedFrameGenOffNoticeText()
+{
+	return tr("Frame generation was turned off, because the frame rate limit and frame generation cannot be used together. "
+		  "Choosing a frame generation mode in the Video menu turns the limit off again.\n\n"
+		  "This message is shown once.");
+}
+
+QString MainWindow::frameGenTurnedLimitOffNoticeText()
+{
+	return tr("The frame rate limit was turned off, because frame generation and the frame rate limit cannot be used together. "
+		  "Choosing a limit in Video > Frame Rate Limit turns frame generation off again.\n\n"
+		  "This message is shown once.");
+}
+
+void MainWindow::showLimitTurnedFrameGenOffNoticeOnce()
+{
+	if (settings_.limit_framegen_off_notice_shown || limit_off_gen_notice_pending_)
+		return;
+	if (checks_only_) {
+		settings_.limit_framegen_off_notice_shown = true;
+		scheduleSave();
+		notices_for_check_ << limitTurnedFrameGenOffNoticeText();
+		return;
+	}
+	// Posted like the other notices: a menu action's slot must not start the box's event loop.
+	limit_off_gen_notice_pending_ = true;
+	queueOlderNotices();
+}
+
+void MainWindow::showFrameGenTurnedLimitOffNoticeOnce()
+{
+	if (settings_.framegen_limit_off_notice_shown || gen_off_limit_notice_pending_)
+		return;
+	if (checks_only_) {
+		settings_.framegen_limit_off_notice_shown = true;
+		scheduleSave();
+		notices_for_check_ << frameGenTurnedLimitOffNoticeText();
+		return;
+	}
+	gen_off_limit_notice_pending_ = true;
+	queueOlderNotices();
+}
+
 void MainWindow::queueOlderNotices()
 {
-	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_))
+	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
+				     !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_))
 		return;
 	older_notice_queued_ = true;
 	QTimer::singleShot(0, this, [this] {
@@ -94,6 +138,16 @@ void MainWindow::showOlderNotice()
 		settings_.framegen_adaptive_notice_shown = true;
 		scheduleSave();
 		QMessageBox::information(this, tr("Adaptive frame generation"), adaptiveNoticeText());
+	} else if (limit_off_gen_notice_pending_) {
+		limit_off_gen_notice_pending_ = false;
+		settings_.limit_framegen_off_notice_shown = true;
+		scheduleSave();
+		QMessageBox::information(this, tr("Frame rate limit"), limitTurnedFrameGenOffNoticeText());
+	} else if (gen_off_limit_notice_pending_) {
+		gen_off_limit_notice_pending_ = false;
+		settings_.framegen_limit_off_notice_shown = true;
+		scheduleSave();
+		QMessageBox::information(this, tr("Frame rate limit"), frameGenTurnedLimitOffNoticeText());
 	}
 	queueOlderNotices(); // the other one, if it waits, in a box of its own
 }

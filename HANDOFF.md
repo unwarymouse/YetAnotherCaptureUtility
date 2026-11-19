@@ -1809,6 +1809,14 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     status bar reads "Limit: 20 fps". Try 10, 15, 24, 30 and Custom... (for example 12): which one ghosts least on each e-ink
     monitor? Choose a frame generation mode: the limit turns off (the message says so); choose a limit again: frame generation
     turns off. Report what you saw.
+    The owner, 2026-11-19: "works as intended", but the status bar should say when frame generation is turned off by a limit
+    and when a limit is turned off by frame generation. The messages existed but stayed only 3 seconds. Since then (branch
+    `limit-notices`): those two messages stay 10 seconds, and each direction is also told once in a message box ("Frame
+    generation was turned off, because the frame rate limit and frame generation cannot be used together. ..." and "The frame
+    rate limit was turned off, because ..."; flags `limit_framegen_off_notice_shown` and `framegen_limit_off_notice_shown` in
+    `[video]`). Checked by the `ui` section (the message still shown 4.5 s later; each notice recorded once, none on a second
+    round). For the owner to see once: choose a limit while frame generation is on, and a frame generation mode while a limit
+    is on: a box each time, the first time only.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window

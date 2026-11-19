@@ -18,6 +18,9 @@
 
 using namespace yavcu;
 
+// A message that says one setting turned another off stays longer than the usual 3 seconds (the owner's wish, 2026-11-19).
+static constexpr int kTurnedOffMessageMs = 10000;
+
 bool MainWindow::frameGenerationActive() const
 {
 	return stage_ && stage_->frameGenerationActive();
@@ -119,8 +122,11 @@ void MainWindow::applyFrameGenMode(FrameGenMode mode)
 		  : mode == FrameGenMode::Always ? tr("Frame generation always x2")
 		  : FrameGenMultiplier(mode)     ? QString::fromStdString(MultiplierMessage(FrameGenMultiplier(mode)))
 						 : QString::fromStdString(AdaptiveMessage(settings_.framegen_target_fps, monitorHz()))) +
-		 (limit_turned_off ? QString::fromStdString(FrameLimitOffSuffix()) : QString()));
+		 (limit_turned_off ? QString::fromStdString(FrameLimitOffSuffix()) : QString()),
+		 false, limit_turned_off ? kTurnedOffMessageMs : 3000);
 	scheduleSave();
+	if (limit_turned_off)
+		showFrameGenTurnedLimitOffNoticeOnce();
 	if (mode != FrameGenMode::Off)
 		showFrameGenVsyncNoticeOnce();
 	// x3 and x4 have Adaptive's caveat (about one game frame of delay): its notice, once across the three.
@@ -160,8 +166,10 @@ void MainWindow::applyFrameRateLimit(int fps)
 		stage_->setFrameRateLimit(fps);
 	syncFrameLimitActions();
 	updateFrameGeneration(); // also the field's text
-	feedback(QString::fromStdString(FrameLimitMessage(fps, gen_turned_off)));
+	feedback(QString::fromStdString(FrameLimitMessage(fps, gen_turned_off)), false, gen_turned_off ? kTurnedOffMessageMs : 3000);
 	scheduleSave();
+	if (gen_turned_off)
+		showLimitTurnedFrameGenOffNoticeOnce();
 }
 
 void MainWindow::applyTargetFps(int target_fps)

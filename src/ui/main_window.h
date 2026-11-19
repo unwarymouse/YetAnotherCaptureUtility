@@ -288,6 +288,13 @@ private:
 	// only; posted and waiting like the frame generation and VSync notice. In a check's window the text is recorded.
 	void showAdaptiveNoticeOnce();
 	static QString adaptiveNoticeText();
+	// Tells the owner once that choosing a frame rate limit turned frame generation off
+	// (Settings::limit_framegen_off_notice_shown), and once that choosing frame generation turned the limit off
+	// (Settings::framegen_limit_off_notice_shown). Posted and waiting like the notices above; recorded in a check's window.
+	void showLimitTurnedFrameGenOffNoticeOnce();
+	void showFrameGenTurnedLimitOffNoticeOnce();
+	static QString limitTurnedFrameGenOffNoticeText();
+	static QString frameGenTurnedLimitOffNoticeText();
 	void saveNow();
 	// Tells the owner once that the settings could not be saved (a message box); posted and waiting like the one above,
 	// except while the window closes (then it opens at once, unless another box is open).
@@ -311,10 +318,10 @@ private:
 	void abortSyncTest();
 	void applySoundDevice();
 	bool volumeControlHasFocus() const;
-	// The one way to tell the user something: the status bar for 3 seconds. about_volume: a volume or mute message, which is not
-	// shown while the volume control has the focus (the control shows the change); any other message then moves the focus to the
-	// picture first.
-	void feedback(const QString &text, bool about_volume = false);
+	// The one way to tell the user something: the status bar for 3 seconds (timeout_ms; 10 seconds for a message that says a
+	// setting turned another one off). about_volume: a volume or mute message, which is not shown while the volume control has
+	// the focus (the control shows the change); any other message then moves the focus to the picture first.
+	void feedback(const QString &text, bool about_volume = false, int timeout_ms = 3000);
 	// Asks again whether Windows high contrast is on; when that changed, applies the theme (the system's
 	// colours, or the program's as the setting says), updates View > Dark Mode and says so with feedback().
 	void checkHighContrast();
@@ -365,6 +372,8 @@ private:
 	bool framegen_notice_pending_ = false; // the frame generation and VSync box waits for a moment when it may open
 	bool save_failure_pending_ = false;    // the settings-not-saved box waits for such a moment
 	bool adaptive_notice_pending_ = false; // the Adaptive notice waits for a moment when it may open
+	bool limit_off_gen_notice_pending_ = false; // the "limit turned frame generation off" notice waits likewise
+	bool gen_off_limit_notice_pending_ = false; // the "frame generation turned the limit off" notice waits likewise
 	bool older_notice_queued_ = false;     // a call of showOlderNotice is queued
 	bool closing_ = false;                 // closeEvent has begun
 	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)

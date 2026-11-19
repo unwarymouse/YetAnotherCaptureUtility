@@ -33,7 +33,8 @@ static QByteArray ToIni(const Settings &s)
 				     "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown: true or false.\n"
 				     "; [video] vsync: true or false. frame_rate_limit: 0 (off) or 1 to 240 frames a second; frame generation is off while it is set. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
 				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
-				     "scale_mode: fit or custom. scale_percent: 25 to 800.\n"
+				     "scale_mode: fit or custom. scale_percent: 25 to 800. limit_framegen_off_notice_shown, "
+				     "framegen_limit_off_notice_shown: true or false.\n"
 				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n"
 				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test: the key of each screenshot action and of "
 				     "Audio > Sync Test, in Qt's text such as F11 or Ctrl+Shift+F5; empty = no key.\n");
@@ -81,6 +82,8 @@ static QByteArray ToIni(const Settings &s)
 	put("scaling", QString::fromLatin1(FilterInfo(s.scaling).ini_value));
 	put("scale_mode", QString::fromLatin1(ScaleModeName(s.scale_mode)));
 	put("scale_percent", QString::number(s.scale_percent));
+	put("limit_framegen_off_notice_shown", yes(s.limit_framegen_off_notice_shown));
+	put("framegen_limit_off_notice_shown", yes(s.framegen_limit_off_notice_shown));
 	section("scaling");
 	put("sharpness_bilinear_cas", QString::number(s.sharpness_bilinear_cas));
 	put("sharpness_fsr1", QString::number(s.sharpness_fsr1));
@@ -288,6 +291,10 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	if (!ParseScaleMode(scale_mode_text.toStdString(), &s.scale_mode))
 		warnings->append(QStringLiteral("video.scale_mode=%1: expected fit or custom; the default is used").arg(scale_mode_text));
 	s.scale_percent = (int)r.integer(QStringLiteral("video.scale_percent"), s.scale_percent, kScalePercentMin, kScalePercentMax);
+	s.limit_framegen_off_notice_shown =
+		r.flag(QStringLiteral("video.limit_framegen_off_notice_shown"), s.limit_framegen_off_notice_shown);
+	s.framegen_limit_off_notice_shown =
+		r.flag(QStringLiteral("video.framegen_limit_off_notice_shown"), s.framegen_limit_off_notice_shown);
 	s.sharpness_bilinear_cas = (int)r.integer(QStringLiteral("scaling.sharpness_bilinear_cas"), s.sharpness_bilinear_cas, 0, 100);
 	s.sharpness_fsr1 = (int)r.integer(QStringLiteral("scaling.sharpness_fsr1"), s.sharpness_fsr1, 0, 100);
 	s.sharpness_nis = (int)r.integer(QStringLiteral("scaling.sharpness_nis"), s.sharpness_nis, 0, 100);

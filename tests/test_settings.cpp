@@ -770,3 +770,22 @@ TEST(settings_frame_rate_limit_with_frame_generation_loads_with_frame_generation
 	CHECK_EQ(warnings.size(), 1);
 	CHECK(warnings.value(0).contains("frame_rate_limit"));
 }
+
+TEST(settings_limit_and_framegen_notices_default_to_not_shown_and_round_trip)
+{
+	const Settings defaults;
+	CHECK_EQ(defaults.limit_framegen_off_notice_shown, false);
+	CHECK_EQ(defaults.framegen_limit_off_notice_shown, false);
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.limit_framegen_off_notice_shown = true;
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("limit_framegen_off_notice_shown=true"));
+	CHECK(ReadBytes(path).contains("framegen_limit_off_notice_shown=false"));
+	Settings loaded;
+	CHECK(LoadSettings(path, &loaded) == LoadResult::Loaded);
+	CHECK_EQ(loaded.limit_framegen_off_notice_shown, true);
+	CHECK_EQ(loaded.framegen_limit_off_notice_shown, false);
+}
