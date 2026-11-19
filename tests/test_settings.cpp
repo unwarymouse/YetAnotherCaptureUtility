@@ -809,7 +809,10 @@ TEST(settings_preview_defaults_round_trip_and_exclusion)
 	s.preview.scaling = yavcu::ScalingFilter::Fsr1;
 	s.preview.scale_mode = yavcu::ScaleMode::Custom;
 	s.preview.scale_percent = 150;
+	s.preview.sharpness_bilinear_cas = 11;
 	s.preview.sharpness_fsr1 = 33;
+	s.preview.sharpness_nis = 22;
+	s.preview.sharpness_sgsr = 44;
 	CHECK(SaveSettings(path, s));
 	CHECK(ReadBytes(path).contains("[preview]\nopen=true\ninitialized=true\n"));
 	Settings loaded;
@@ -864,4 +867,79 @@ TEST(settings_choose_limit_and_mode_keep_them_exclusive)
 	CHECK_EQ(s.frame_rate_limit, 30);
 	CHECK(!yavcu::ChooseFrameRateLimit(&s, 500));
 	CHECK_EQ(s.frame_rate_limit, 0); // an invalid value reads as 0
+}
+
+TEST(settings_preview_video_fields_are_each_copied_and_not_swapped)
+{
+	using yavcu::FrameGenMode;
+	using yavcu::ScaleMode;
+	using yavcu::ScalingFilter;
+	Settings main; // every video field has a value of its own in main and a different one in main.preview
+	main.framegen_mode = FrameGenMode::Adaptive;
+	main.framegen_target_fps = 60;
+	main.vsync = false;
+	main.frame_rate_limit = 25;
+	main.scaling = ScalingFilter::Nis;
+	main.scale_mode = ScaleMode::Custom;
+	main.scale_percent = 200;
+	main.sharpness_bilinear_cas = 10;
+	main.sharpness_fsr1 = 20;
+	main.sharpness_nis = 30;
+	main.sharpness_sgsr = 40;
+	main.preview.framegen_mode = FrameGenMode::X3;
+	main.preview.framegen_target_fps = 120;
+	main.preview.vsync = true;
+	main.preview.frame_rate_limit = 45;
+	main.preview.scaling = ScalingFilter::Fsr1;
+	main.preview.scale_mode = ScaleMode::Fit;
+	main.preview.scale_percent = 150;
+	main.preview.sharpness_bilinear_cas = 61;
+	main.preview.sharpness_fsr1 = 72;
+	main.preview.sharpness_nis = 83;
+	main.preview.sharpness_sgsr = 94;
+	const Settings original = main;
+
+	const Settings view = yavcu::PreviewView(main); // the preview's values, not the main window's
+	CHECK(view.framegen_mode == FrameGenMode::X3);
+	CHECK_EQ(view.framegen_target_fps, 120);
+	CHECK(view.vsync);
+	CHECK_EQ(view.frame_rate_limit, 45);
+	CHECK(view.scaling == ScalingFilter::Fsr1);
+	CHECK(view.scale_mode == ScaleMode::Fit);
+	CHECK_EQ(view.scale_percent, 150);
+	CHECK_EQ(view.sharpness_bilinear_cas, 61);
+	CHECK_EQ(view.sharpness_fsr1, 72);
+	CHECK_EQ(view.sharpness_nis, 83);
+	CHECK_EQ(view.sharpness_sgsr, 94);
+	CHECK(main == original); // viewing changes nothing
+
+	Settings other; // the view stored into another Settings: every field arrives in its own place
+	yavcu::StorePreviewVideo(&other, view);
+	CHECK(other.preview.framegen_mode == FrameGenMode::X3);
+	CHECK_EQ(other.preview.framegen_target_fps, 120);
+	CHECK(other.preview.vsync);
+	CHECK_EQ(other.preview.frame_rate_limit, 45);
+	CHECK(other.preview.scaling == ScalingFilter::Fsr1);
+	CHECK(other.preview.scale_mode == ScaleMode::Fit);
+	CHECK_EQ(other.preview.scale_percent, 150);
+	CHECK_EQ(other.preview.sharpness_bilinear_cas, 61);
+	CHECK_EQ(other.preview.sharpness_fsr1, 72);
+	CHECK_EQ(other.preview.sharpness_nis, 83);
+	CHECK_EQ(other.preview.sharpness_sgsr, 94);
+	CHECK(!other.preview.open && !other.preview.initialized && other.preview.window_geometry.isEmpty() && !other.preview.fullscreen);
+
+	yavcu::CopyMainVideoToPreview(&main); // the main window's values
+	CHECK(main.preview.initialized);
+	CHECK(main.preview.framegen_mode == FrameGenMode::Adaptive);
+	CHECK_EQ(main.preview.framegen_target_fps, 60);
+	CHECK(!main.preview.vsync);
+	CHECK_EQ(main.preview.frame_rate_limit, 25);
+	CHECK(main.preview.scaling == ScalingFilter::Nis);
+	CHECK(main.preview.scale_mode == ScaleMode::Custom);
+	CHECK_EQ(main.preview.scale_percent, 200);
+	CHECK_EQ(main.preview.sharpness_bilinear_cas, 10);
+	CHECK_EQ(main.preview.sharpness_fsr1, 20);
+	CHECK_EQ(main.preview.sharpness_nis, 30);
+	CHECK_EQ(main.preview.sharpness_sgsr, 40);
+	CHECK(main.framegen_mode == original.framegen_mode && main.scale_percent == original.scale_percent); // main stays
 }
