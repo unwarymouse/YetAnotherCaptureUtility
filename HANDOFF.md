@@ -47,8 +47,12 @@ line in plan 10 until it ended; the final fix's code cannot reach that line (its
 check runs with it on); the Task 4 commit (d3d02b5) passed `ui` twice; the cold compile was 8.9 s against about 6.8 s, and the
 self-test's 173.9 s is near its 180 s limit for the same reason. Every task and the final whole-branch review are done (ledger
 `.superpowers\sdd\progress.md`; the per-task minor findings, none required before merge, in `p11-minor-findings.md`).
-Next, when WSL is idle: rerun `ui` and `selftest` (`. .\scripts\env.ps1; & $CTest --test-dir build\app -C RelWithDebInfo -R
-'^(ui|selftest)$' --output-on-failure`); if they pass, the owner chooses how to finish the branch (merge, keep, ...); after a
+Rerun with WSL idle (2026-11-18 evening, the training ended, `vmmem` 0.05 cores; logs
+`.superpowers\sdd\plan-11-idle-rerun*.log`): `selftest` passed (164.3 s); `ui` passed the frame-tap line (0 skipped) but failed
+"no window of the check took the keyboard focus" only (the viewer took the focus from the owner's trainer window 31 ms after real
+input, the known flake); a rerun of `ui` passed (474 checks, 157.5 s; at the end 0 skipped, 2 late; no window took the focus;
+Adaptive off 1 s into its compile: 53 ms without a present; Always x3 active 25 ms after it was chosen). So the frame-tap failures
+were the WSL load. Next: the owner chooses how to finish the branch (merge, keep, ...); after a
 merge, the controller's live and first-run checks (first use of `shader-cache-checks`) and owner step 51. One spec deviation for
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
