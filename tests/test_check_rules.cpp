@@ -225,3 +225,15 @@ TEST(frame_rule_frames_held_back_by_the_limit_reached_the_output)
 	CHECK(Contains(Find(lines, "frames that reached the output").text,
 		       "3600 of 3600 expected (1200 presented, 0 dropped by the output, 2400 held back by the frame rate limit)"));
 }
+
+TEST(frame_rule_loss_at_the_output_does_not_count_the_frames_held_back_by_the_limit)
+{
+	// 60 fps capture limited to 20 on a 60 Hz monitor for 60 s. The limit's frames never reach the presenter, so the 0.5 % of
+	// the output loss is of the 1212 that did: 12 is about 1 %, 5 is not.
+	FrameCountFigures f = Live(60, 60, 60, 1200, 12);
+	f.limited = 2388;
+	CHECK(Find(JudgeFrameCounts(f, ""), "loss at the output").kind == RuleLine::Kind::Fail);
+	f = Live(60, 60, 60, 1200, 5);
+	f.limited = 2395;
+	CHECK(Find(JudgeFrameCounts(f, ""), "loss at the output").kind == RuleLine::Kind::Pass);
+}

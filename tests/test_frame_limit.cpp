@@ -143,3 +143,16 @@ TEST(frame_limit_a_forced_frame_is_shown_and_restarts_the_due_time)
 	CHECK(!limiter.due(1000 * kMs + 3 * k60, k60));
 	CHECK(limiter.due(1000 * kMs + 4 * k60, k60)); // three frames after the forced one
 }
+
+TEST(frame_limit_a_backward_clock_restarts)
+{
+	FrameLimiter limiter;
+	limiter.setLimit(20);
+	CHECK(limiter.due(1000 * kMs, k60));
+	CHECK(!limiter.due(1000 * kMs + k60, k60));
+	// The source's clock jumps back to 500 ms (a device restart): that frame is shown and restarts the due time.
+	CHECK(limiter.due(500 * kMs, k60));
+	CHECK(!limiter.due(500 * kMs + k60, k60));
+	CHECK(!limiter.due(500 * kMs + 2 * k60, k60));
+	CHECK(limiter.due(500 * kMs + 3 * k60, k60));
+}

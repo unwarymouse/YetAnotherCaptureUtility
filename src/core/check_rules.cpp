@@ -104,10 +104,12 @@ std::vector<RuleLine> JudgeFrameCounts(const FrameCountFigures &f, const std::st
 			     ", refresh rate " + hz + " Hz"));
 	const bool output_judged = rate > 0.0 && f.refresh_hz >= rate - 0.01 && !f.output_drops_expected;
 	if (f.judge_loss) {
+		// Frames held back by the frame rate limit never reach the presenter, so they are not part of this base.
+		const uint64_t at_presenter = f.presented + f.output_dropped;
 		if (output_judged)
-			lines.push_back(Verdict(WithinHalfPercent(f.output_dropped, reached),
+			lines.push_back(Verdict(WithinHalfPercent(f.output_dropped, at_presenter),
 						label + "loss at the output: " + std::to_string(f.output_dropped) +
-							" dropped by the output of the " + std::to_string(reached) +
+							" dropped by the output of the " + std::to_string(at_presenter) +
 							" frames that reached it (at most 0.5 %)"));
 		else if (f.output_drops_expected)
 			lines.push_back(Info(label + "frame generation doubles the output and the monitor (" + hz +

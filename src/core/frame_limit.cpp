@@ -43,8 +43,10 @@ bool FrameLimiter::due(uint64_t capture_ts_ns, uint64_t frame_interval_ns, bool 
 	if (fps_ == 0)
 		return true;
 	// The first frame, a forced one, and one more than a step after the due time (a gap in the capture, or a limit at or
-	// above the capture rate) are shown and restart the due time, so nothing is caught up in a burst.
-	if (force || due_ns_ == 0 || capture_ts_ns > due_ns_ + step_ns_) {
+	// above the capture rate) are shown and restart the due time, so nothing is caught up in a burst. So is a frame more than
+	// two steps before the due time: the source's clock went backwards (a device restart), and waiting for it to catch up
+	// would freeze the picture.
+	if (force || due_ns_ == 0 || capture_ts_ns > due_ns_ + step_ns_ || capture_ts_ns + 2 * step_ns_ < due_ns_) {
 		due_ns_ = capture_ts_ns + step_ns_;
 		return true;
 	}
