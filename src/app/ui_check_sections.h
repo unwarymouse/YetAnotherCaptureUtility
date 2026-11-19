@@ -50,6 +50,11 @@ void CheckAudio(yavcu::Engine &engine, MainWindow &window, bool live);
 // field follows, and Off stops it with the picture still flowing.
 void CheckFrameGeneration(MainWindow &window);
 
+// Video > Frame Rate Limit on the 30 fps test pattern: the submenu, ticks and access keys; 10 fps presents 9 to 11 frames a
+// second; the exclusion with frame generation both ways and its messages; the Custom dialog; leaves the limit Off and frame
+// generation Off.
+void CheckFrameRateLimit(MainWindow &window);
+
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
 // "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.

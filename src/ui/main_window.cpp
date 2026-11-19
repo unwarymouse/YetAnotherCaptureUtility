@@ -249,6 +249,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	stage_error_ = QString::fromStdString(error);
 	stage_->setKeepAspect(settings_.keep_aspect);
 	stage_->setVsync(settings_.vsync);
+	stage_->setFrameRateLimit(settings_.frame_rate_limit);
 	stage_->setCrop(crop());
 	stage_->setScaling(ScalingChoiceOf(settings_));
 	connect(video_, &VideoWidget::pixelSizeChanged, this,

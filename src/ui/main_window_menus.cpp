@@ -11,9 +11,11 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QUrl>
+#include "core/frame_limit.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
+#include "ui/frame_rate_limit_dialog.h"
 #include "ui/scale_factor_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/sharpness_dialog.h"
@@ -204,6 +206,41 @@ void MainWindow::buildMenus()
 			return;
 		applyTargetFps(dialog.targetFps());
 	});
+
+	// Video > Frame Rate Limit (plan 12): at most N new pictures a second; exclusive with frame generation.
+	QMenu *limit_menu = video->addMenu(tr("Frame Rate &Limit"));
+	limit_menu->setObjectName(QStringLiteral("frameRateLimit"));
+	QActionGroup *limit_group = new QActionGroup(limit_menu);
+	limit_group->setExclusive(true);
+	QAction *limit_off = limit_menu->addAction(tr("&Off"));
+	limit_off->setObjectName(QStringLiteral("frameLimit0"));
+	limit_off->setCheckable(true);
+	limit_group->addAction(limit_off);
+	connect(limit_off, &QAction::triggered, this, [this] { applyFrameRateLimit(0); });
+	const QString preset_names[5] = {tr("1&0 fps"), tr("1&5 fps"), tr("&20 fps"), tr("2&4 fps"), tr("&30 fps")};
+	for (int i = 0; i < 5; ++i) {
+		const int fps = kFrameLimitPresets[(size_t)i];
+		QAction *preset = limit_menu->addAction(preset_names[i]);
+		preset->setObjectName(QStringLiteral("frameLimit%1").arg(fps));
+		preset->setCheckable(true);
+		limit_group->addAction(preset);
+		connect(preset, &QAction::triggered, this, [this, fps] { applyFrameRateLimit(fps); });
+	}
+	limit_menu->addSeparator();
+	QAction *limit_custom = limit_menu->addAction(tr("&Custom..."));
+	limit_custom->setObjectName(QStringLiteral("frameLimitCustom"));
+	limit_custom->setCheckable(true); // ticked while a value that is no preset is in effect
+	limit_custom->setStatusTip(tr("Choose any frame rate limit from 1 to 240 frames a second."));
+	limit_group->addAction(limit_custom);
+	connect(limit_custom, &QAction::triggered, this, [this] {
+		FrameRateLimitDialog dialog(settings_.frame_rate_limit, this);
+		if (dialog.exec() == QDialog::Accepted && dialog.fps() != settings_.frame_rate_limit)
+			applyFrameRateLimit(dialog.fps());
+		else
+			syncFrameLimitActions(); // the group ticked Custom... on the click: put the tick back
+	});
+	limit_menu->setStatusTip(tr("Show at most this many new pictures a second. Turns frame generation off."));
+	syncFrameLimitActions();
 
 	aspect_action_ = video->addAction(tr("&Keep Aspect Ratio"));
 	aspect_action_->setObjectName(QStringLiteral("keepAspect"));

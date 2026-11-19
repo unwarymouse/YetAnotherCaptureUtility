@@ -137,6 +137,8 @@ public:
 	// Video > Frame Generation > Target Frame Rate...: what the dialog's OK does (settings, output stage, status bar message,
 	// save), for the checks. 0 is the monitor's refresh rate.
 	void applyTargetFpsForCheck(int target_fps) { applyTargetFps(target_fps); }
+	// Video > Frame Rate Limit: what an entry or Custom...'s OK does (settings, output stage, ticks, field, message, save).
+	void applyFrameRateLimitForCheck(int fps) { applyFrameRateLimit(fps); }
 	// Checks: the monitor rate read now, not from the one-second cache (the same source as monitorHz()).
 	double monitorHzForCheck() const;
 	// Checks: the scaling filter (an int value of yavcu::ScalingFilter; -1 none) fails whenever the output builds it,
@@ -198,6 +200,11 @@ private:
 	void applyFrameGenMode(yavcu::FrameGenMode mode);
 	// Target Frame Rate...'s OK: 0 (the monitor's refresh rate) or 30 to 240.
 	void applyTargetFps(int target_fps);
+	// A Frame Rate Limit entry chosen (0 off, else 1 to 240): the setting, frame generation turned off, the output stage, the
+	// ticks, the field, the message, save.
+	void applyFrameRateLimit(int fps);
+	void syncFrameLimitActions(); // ticks the entry of settings_.frame_rate_limit (Custom... for a value that is no preset)
+	void syncFrameGenActions();   // ticks the Frame Generation entry of settings_.framegen_mode
 	// The refresh rate of the monitor the picture window is on, as the output stage reads it (MonitorRefreshHz); 0 when not
 	// known. The one source of the status messages, the Auto rule, both audio delays and the Monitor figure. Read again at
 	// most once a second (it asks Windows for the monitor's display mode).

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include "core/adaptive.h"
 #include "core/crop.h"
+#include "core/frame_limit.h"
 #include "core/status_text.h"
 #include "output/monitor.h"
 #include "engine/engine.h"
@@ -40,6 +41,8 @@ QString MainWindow::frameGenerationText() const
 		return requested_multiplier_ ? QStringLiteral("Frame gen: x%1").arg(requested_multiplier_)
 					     : QStringLiteral("Frame gen: adaptive");
 	}
+	if (settings_.frame_rate_limit > 0)
+		return QString::fromStdString(FrameLimitFieldText(settings_.frame_rate_limit));
 	return settings_.framegen_mode == FrameGenMode::Auto ? QStringLiteral("Frame gen: auto (idle)")
 							     : QStringLiteral("Frame gen: off");
 }
@@ -100,20 +103,65 @@ void MainWindow::updateFrameGeneration()
 
 void MainWindow::applyFrameGenMode(FrameGenMode mode)
 {
+	// The limit and frame generation are exclusive (plan 12): a frame generation entry turns the limit off.
+	const bool limit_turned_off = mode != FrameGenMode::Off && settings_.frame_rate_limit > 0;
+	if (limit_turned_off) {
+		settings_.frame_rate_limit = 0;
+		if (stage_)
+			stage_->setFrameRateLimit(0);
+		syncFrameLimitActions();
+	}
 	settings_.framegen_mode = mode;
 	frame_gen_failed_ = false; // a changed mode is a new attempt
 	updateFrameGeneration();
-	feedback(mode == FrameGenMode::Off      ? tr("Frame generation off")
-		 : mode == FrameGenMode::Auto   ? tr("Frame generation automatic")
-		 : mode == FrameGenMode::Always ? tr("Frame generation always x2")
-		 : FrameGenMultiplier(mode)     ? QString::fromStdString(MultiplierMessage(FrameGenMultiplier(mode)))
-						: QString::fromStdString(AdaptiveMessage(settings_.framegen_target_fps, monitorHz())));
+	feedback((mode == FrameGenMode::Off      ? tr("Frame generation off")
+		  : mode == FrameGenMode::Auto   ? tr("Frame generation automatic")
+		  : mode == FrameGenMode::Always ? tr("Frame generation always x2")
+		  : FrameGenMultiplier(mode)     ? QString::fromStdString(MultiplierMessage(FrameGenMultiplier(mode)))
+						 : QString::fromStdString(AdaptiveMessage(settings_.framegen_target_fps, monitorHz()))) +
+		 (limit_turned_off ? QString::fromStdString(FrameLimitOffSuffix()) : QString()));
 	scheduleSave();
 	if (mode != FrameGenMode::Off)
 		showFrameGenVsyncNoticeOnce();
 	// x3 and x4 have Adaptive's caveat (about one game frame of delay): its notice, once across the three.
 	if (UsesOwnGenerator(mode))
 		showAdaptiveNoticeOnce();
+}
+
+void MainWindow::syncFrameLimitActions()
+{
+	const int fps = settings_.frame_rate_limit;
+	const QString name = fps <= 0              ? QStringLiteral("frameLimit0")
+			     : IsFrameLimitPreset(fps) ? QStringLiteral("frameLimit%1").arg(fps)
+						       : QStringLiteral("frameLimitCustom");
+	if (QAction *action = findChild<QAction *>(name))
+		action->setChecked(true);
+}
+
+void MainWindow::syncFrameGenActions()
+{
+	static const char *const names[6] = {"frameGen0", "frameGen1", "frameGen2", "frameGen3", "frameGen4", "frameGen5"};
+	// The object names follow FrameGenMode's values: Off 0, Auto 1, Always 2, Adaptive 3, X3 4, X4 5.
+	if (QAction *action = findChild<QAction *>(QString::fromLatin1(names[(int)settings_.framegen_mode])))
+		action->setChecked(true);
+}
+
+void MainWindow::applyFrameRateLimit(int fps)
+{
+	fps = ValidFrameRateLimit(fps) ? fps : 0;
+	const bool gen_turned_off = fps > 0 && settings_.framegen_mode != FrameGenMode::Off;
+	settings_.frame_rate_limit = fps;
+	if (gen_turned_off) {
+		settings_.framegen_mode = FrameGenMode::Off;
+		frame_gen_failed_ = false;
+		syncFrameGenActions();
+	}
+	if (stage_)
+		stage_->setFrameRateLimit(fps);
+	syncFrameLimitActions();
+	updateFrameGeneration(); // also the field's text
+	feedback(QString::fromStdString(FrameLimitMessage(fps, gen_turned_off)));
+	scheduleSave();
 }
 
 void MainWindow::applyTargetFps(int target_fps)
