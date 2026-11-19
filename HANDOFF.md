@@ -1,9 +1,14 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 12 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 12 are merged too, and their branches are gone; plan 7
+State: `master` holds plans 1 to 13 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 13 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
-2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef and plan 12 on 2026-11-19 at a967c64, all by the owner's choice, as fast-forwards).
+2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64 and plan 13 on 2026-11-19 at 785d56a, all by the owner's choice, as fast-forwards).
+
+Merged `master`, 2026-11-19 (785d56a, plan 13, full `.\build.bat`, log `.superpowers\sdd\plan-13-merged-master-build.log`): no
+compiler warning; `unit`, `selftest` (165.1 s), `ui` (186.4 s) and `frc` passed; `engine` failed on its two sound lines only
+(`audio_monitor_init_wasapi` 8889000A, and the loopback recorder line, which also failed before plan 13 on this PC). The live
+runs of plan 13 are in the section "Live runs of plan 13".
 
 Merged `master`, 2026-11-19 (a967c64, full `.\build.bat`, log `.superpowers\sdd\plan-12-merged-master-build.log`): no compiler
 warning; `unit`, `selftest` (177.7 s) and `frc` passed; `engine` failed on its sound-device line only; `ui` failed only its three
@@ -69,7 +74,8 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 13 (a preview window) is built on the branch `plan-13-preview-window` (from `master`) and not merged. Design
+Plan 13 (a preview window) was built on the branch `plan-13-preview-window` (from `master`) and merged into `master` on
+2026-11-19 at 785d56a (the text below was written before the merge). Design
 `docs/superpowers/specs/2026-11-18-frame-rate-limit-and-preview-design.md` (section "Plan 13"), plan
 `docs/superpowers/plans/2026-11-19-yavcu-plan-13-preview-window.md`. What the owner gets: View > Pre&view Window (Alt+V, then V; a tick
 entry after Advanced Status Bar's group) opens a second window, titled "Preview - Yet Another Video Capture Utility", that shows
