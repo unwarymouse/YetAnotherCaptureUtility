@@ -2121,8 +2121,18 @@ Owner step 51, 2026-11-18: "seems pretty fast" (no noticeable delay choosing Ada
 from the owner's own run at about 20:00, so the cold first start was not what the owner saw).
 
 ## Live runs of plan 12 (for the controller)
-Not run yet. The controller runs them with the console on and a game in motion (a still menu changes too rarely to show the
-limit), from the build of the branch:
+Run by the controller on 2026-11-19 after the merge (the build of a967c64, the GC573 at 1080p 60, console on; the console
+showed a game's still brightness menu, not a game in motion: the limit counts the captured frames, which arrive at 59.94 fps
+whatever the picture does, so the rate and the counts are measured all the same; the saved pictures were looked at: that
+menu, clean). Reports `build\plan12\live-limit-*.txt`. All three PASS:
+- `-Display 1 -Limit 20` (`live-limit-20.txt`): shown 20.00 fps of a 59.94 fps capture; 600 presented, 1198 held back, 0
+  dropped by the output, 0 skipped by the tap, 0 upstream gaps; "frames kept flowing during the enumerations" judged at the
+  limit's 20 fps; no window took the focus.
+- `-Display 1 -Limit 25` (`live-limit-25.txt`): shown 25.00 fps; 750 presented, 1048 held back, 0 dropped, 0 lost; present
+  jitter 8.29 ms (the 2, 3, 2, 3 frame pattern of 25 on a 59.94 fps capture).
+- `-Display 2 -Limit 20` (`live-limit-20-42.txt`, the 42 Hz panel): shown 20.00 fps of 59.93; 600 presented, 1198 held back,
+  0 dropped; "loss at the output" judged (the limit is below the panel's 42 Hz) and passed.
+What was asked of the runs (kept for the next ones): the console on, a game in motion if possible:
 - `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Limit 20 -Report build\plan12\live-limit-20.txt`
 - the same with `-Limit 25` (`build\plan12\live-limit-25.txt`; 25 on a 60 fps capture shows frames in a 2, 3, 2, 3 pattern)
 - the same with `-Display 2 -Limit 20` (`build\plan12\live-limit-20-42.txt`, the 42 Hz panel).
