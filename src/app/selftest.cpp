@@ -17,6 +17,7 @@
 #include "app/selftest_scaling.h"
 #include "app/selftest_shader_cache.h"
 #include "app/selftest_limit.h"
+#include "app/selftest_preview.h"
 #include "app/selftest_sync.h"
 #include "core/clock.h"
 #include "core/crop.h"
@@ -771,6 +772,7 @@ int RunSelfTest(const std::string &report_path)
 	CheckPresentedPicture(stage);
 	CheckCropAndVsync(stage);
 	CheckFrameRateLimit(stage, engine.tap());
+	CheckPreviewStage(engine, stage); // a second output stage on the preview source (selftest_preview.cpp)
 
 	std::snprintf(line, sizeof(line), "output log calls during the clean run: %d", log_calls.load());
 	Line(line);

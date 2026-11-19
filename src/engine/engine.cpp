@@ -442,4 +442,14 @@ IFrameSource &Engine::frames()
 	return d->tap;
 }
 
+IFrameSource &Engine::previewFrames()
+{
+	return d->tap.previewSource();
+}
+
+void Engine::setPreviewFrames(bool on)
+{
+	d->tap.setPreviewOn(on);
+}
+
 } // namespace yavcu

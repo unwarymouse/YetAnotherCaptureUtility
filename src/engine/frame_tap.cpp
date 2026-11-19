@@ -135,6 +135,29 @@ struct FrameTap::Impl {
 	                       // the graphics context, through releaseDevice) ever writes it
 	FrameQueue queue;      // the graphics thread is the only producer, the output thread the consumer
 	HANDLE event = nullptr; // created before install, closed in the destructor
+	// The preview's consumer (plan 13). The graphics thread pushes into it only while on; the preview's output thread pops.
+	struct PreviewSource final : IFrameSource {
+		Impl *tap = nullptr;
+		FrameQueue queue;
+		HANDLE event = nullptr;
+		std::atomic<bool> on{false};
+		std::atomic<bool> overflowed{false}; // set by the graphics thread, taken by pop
+		std::atomic<uint64_t> skipped{0};
+		bool pop(FrameMessage *message) override
+		{
+			if (overflowed.exchange(false)) {
+				// Everything queued may name slots the tap has written again since: drop it, wait for a fresh frame.
+				FrameMessage stale;
+				while (queue.pop(stale)) {
+				}
+				return false;
+			}
+			return queue.pop(*message);
+		}
+		void *frameEvent() const override { return event; }
+		void withRing(const std::function<void(const RingInfo &)> &fn) override;
+		SourceLoss loss() const override;
+	} preview;
 	// Counters: written by the graphics thread, read from any thread. Each is an independent count,
 	// so relaxed atomics are enough.
 	std::atomic<uint64_t> handoffs{0};
@@ -162,6 +185,8 @@ struct FrameTap::Impl {
 	obs_source_t *attached = nullptr;
 	bool audio_filter_attached = false;
 	bool installed = false;
+
+	Impl() { preview.tap = this; }
 
 	Pending &pendingAt(uint32_t i) { return pending[(pending_first + i) % kMaxPending]; }
 
@@ -480,6 +505,14 @@ struct FrameTap::Impl {
 		protected_slot = entry.slot; // not written again while this is the newest published message
 		++handoffs;
 		SetEvent(event);
+		if (preview.on.load(std::memory_order_acquire)) {
+			if (preview.queue.push(message)) {
+				SetEvent(preview.event);
+			} else {
+				++preview.skipped;
+				preview.overflowed = true;
+			}
+		}
 		const uint64_t now = NowNs();
 		const uint64_t ticks_late = tick - entry.issued_tick;
 		if (ticks_late == 0) {
@@ -562,6 +595,23 @@ struct FrameTap::Impl {
 			upstream_gaps += missing;
 	}
 };
+
+void FrameTap::Impl::PreviewSource::withRing(const std::function<void(const RingInfo &)> &fn)
+{
+	std::lock_guard<std::mutex> lock(tap->ring_mutex);
+	fn(tap->ring);
+}
+
+IFrameSource::SourceLoss FrameTap::Impl::PreviewSource::loss() const
+{
+	SourceLoss loss;
+	loss.skipped = tap->skipped.load() + skipped.load();
+	loss.late = tap->late.load();
+	loss.cancelled = tap->cancelled.load();
+	loss.upstream_gaps = tap->upstream_gaps.load();
+	loss.device_lost = tap->device_lost.load();
+	return loss;
+}
 
 namespace {
 
@@ -767,6 +817,9 @@ FrameTap::FrameTap() : d(std::make_unique<Impl>())
 	d->event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	if (!d->event)
 		blog(LOG_ERROR, "YAVCU frame tap: could not create the frame event (error %lu)", GetLastError());
+	d->preview.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	if (!d->preview.event)
+		blog(LOG_ERROR, "YAVCU frame tap: could not create the preview's frame event (error %lu)", GetLastError());
 }
 
 FrameTap::~FrameTap()
@@ -774,6 +827,20 @@ FrameTap::~FrameTap()
 	uninstall();
 	if (d->event)
 		CloseHandle(d->event);
+	if (d->preview.event)
+		CloseHandle(d->preview.event);
+}
+
+IFrameSource &FrameTap::previewSource()
+{
+	return d->preview;
+}
+
+void FrameTap::setPreviewOn(bool on)
+{
+	if (on)
+		d->preview.overflowed = true; // the next pop discards what an earlier subscription left queued
+	d->preview.on = on;
 }
 
 bool FrameTap::pop(FrameMessage *message)

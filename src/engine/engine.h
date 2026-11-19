@@ -112,6 +112,9 @@ public:
 	// The frame tap as its interface: what the output stage and the window need (frames, ring, loss).
 	// Valid for the lifetime of the Engine.
 	IFrameSource &frames();
+	// The preview window's frames (plan 13): FrameTap::previewSource, fed only while setPreviewFrames(true).
+	IFrameSource &previewFrames();
+	void setPreviewFrames(bool on); // FrameTap::setPreviewOn; any thread
 
 private:
 	struct Impl;

@@ -18,6 +18,13 @@ public:
 	void withRing(const std::function<void(const RingInfo &)> &fn) override;
 	SourceLoss loss() const override;
 
+	// The preview window's frames (plan 13): a second consumer with its own queue and event. Fed only while on; the main
+	// consumer (pop, frameEvent) is never held back by it. A full preview queue skips the preview only (counted in the preview
+	// source's loss().skipped) and makes its next pop discard everything queued, so it never takes a slot the tap may be
+	// rewriting. withRing is the tap's own. Turning it on also discards what an earlier subscription left queued.
+	IFrameSource &previewSource();
+	void setPreviewOn(bool on); // any thread
+
 	// Safe to read from any thread.
 	uint64_t handoffs() const; // frames published so far
 	// Frames picked up but not published: the queue had no room, a newer frame displaced the oldest

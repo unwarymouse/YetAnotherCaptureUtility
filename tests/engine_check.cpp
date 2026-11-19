@@ -2,6 +2,7 @@
 // Starts the engine from dist\bin\64bit and checks it without a capture card.
 #include <windows.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -233,6 +234,85 @@ int main()
 		      "the first frame after the stall takes the slot after the last queued one, in the same ring");
 	} else {
 		Check(false, "the first frame after the stall is found after the serial gap of the skipped frames");
+	}
+
+	// The preview source (plan 13): a second consumer gets every published frame while on, and the main consumer loses
+	// nothing to it, also while the preview does not consume.
+	{
+		yavcu::IFrameSource &preview = engine.previewFrames();
+		engine.setPreviewFrames(true);
+		while (tap.pop(&message)) {
+		}
+		yavcu::FrameMessage pm;
+		while (preview.pop(&pm)) {
+		}
+		const uint64_t before_handoffs = tap.handoffs();
+		int main_popped = 0, preview_popped = 0;
+		uint64_t last_main = 0, last_preview = 0;
+		bool same_order = true;
+		const DWORD start = GetTickCount();
+		while (GetTickCount() - start < 2000) {
+			while (tap.pop(&message)) {
+				++main_popped;
+				last_main = message.serial;
+			}
+			while (preview.pop(&pm)) {
+				++preview_popped;
+				same_order = same_order && pm.serial > last_preview;
+				last_preview = pm.serial;
+			}
+			Sleep(5);
+		}
+		const uint64_t preview_published = tap.handoffs() - before_handoffs;
+		std::printf("preview source, 2 s: %llu published, main received %d, preview received %d\n",
+			    (unsigned long long)preview_published, main_popped, preview_popped);
+		Check(main_popped >= 50 && std::abs(main_popped - preview_popped) <= 2 && same_order,
+		      "with the preview on, the main and the preview consumer each receive every published frame");
+		Check(WaitForSingleObject(preview.frameEvent(), 1000) == WAIT_OBJECT_0, "the preview's frame event is signalled");
+
+		// The preview stalls for 1 second: the main consumer keeps receiving every frame, the tap skips nothing for it.
+		const uint64_t main_skipped_before = tap.skipped();
+		const uint64_t preview_skipped_before = preview.loss().skipped;
+		int stalled_main = 0;
+		const DWORD stall_start = GetTickCount();
+		while (GetTickCount() - stall_start < 1000) {
+			while (tap.pop(&message))
+				++stalled_main;
+			Sleep(5);
+		}
+		const uint64_t preview_skipped = preview.loss().skipped - preview_skipped_before;
+		std::printf("preview stalled 1 s: main received %d, main skipped %llu, preview skipped %llu\n", stalled_main,
+			    (unsigned long long)(tap.skipped() - main_skipped_before), (unsigned long long)preview_skipped);
+		Check(stalled_main >= 25 && tap.skipped() == main_skipped_before,
+		      "a stalled preview costs the main consumer nothing (every frame received, none skipped)");
+		Check(preview_skipped >= 5, "the stalled preview's own queue overflows and counts its skips");
+		// After an overflow the first pop discards the stale queue; fresh frames follow.
+		int after_overflow = 0;
+		const DWORD overflow_start = GetTickCount();
+		while (GetTickCount() - overflow_start < 500) {
+			while (tap.pop(&message)) {
+			}
+			while (preview.pop(&pm))
+				++after_overflow;
+			Sleep(5);
+		}
+		Check(after_overflow >= 10, "after the overflow the preview receives fresh frames again");
+
+		// Off: nothing more reaches the preview; the main consumer keeps receiving.
+		engine.setPreviewFrames(false);
+		Sleep(100);
+		while (preview.pop(&pm)) {
+		}
+		int off_preview = 0, off_main = 0;
+		const DWORD off_start = GetTickCount();
+		while (GetTickCount() - off_start < 500) {
+			while (tap.pop(&message))
+				++off_main;
+			while (preview.pop(&pm))
+				++off_preview;
+			Sleep(5);
+		}
+		Check(off_preview == 0 && off_main >= 10, "with the preview off nothing reaches it and the main consumer keeps receiving");
 	}
 
 	// Late GPU copies: the next 15 frames take the pending path. Each must be published on a later
