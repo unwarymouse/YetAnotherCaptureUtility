@@ -663,6 +663,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live) {
 		uicheck::CheckFrameGeneration(window);
 		uicheck::CheckFrameRateLimit(window);
+		uicheck::CheckPreviewWindow(window);
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckScaling(window);
 		uicheck::CheckScreenshots(engine, window);

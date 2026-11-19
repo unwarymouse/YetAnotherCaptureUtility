@@ -21,11 +21,13 @@
 #include "engine/loopback_capture.h"
 #include "ui/settings_dialog.h"
 #include "ui/video_menu.h"
+#include "ui/window_shared.h"
 
 class QAction;
 class QFrame;
 class QLabel;
 class QMenu;
+class PreviewWindow;
 class QScreen;
 class QStackedWidget;
 class VideoWidget;
@@ -39,6 +41,10 @@ struct CaptureConfig;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
+	// The preview window (plan 13) reads and writes its part of the settings, says things on this window's status bar, saves
+	// through this window and shares its one-time notices.
+	friend class PreviewWindow;
+
 public:
 	// An empty settings_path turns saving off. show_without_activating (checks only) keeps the window
 	// from taking the keyboard focus when it is shown; it must be known before the window's native
@@ -168,6 +174,9 @@ public:
 	uint64_t firstPresentNs() const;
 	uint64_t closedNs() const { return closed_ns_; }
 	uint64_t captureIntervalNs() const;
+	// View > Preview Window (plan 13): opens or closes the preview; the window, if open, for the checks.
+	void setPreviewOpen(bool open);
+	PreviewWindow *previewWindow() const { return preview_.get(); }
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -177,6 +186,11 @@ protected:
 	bool nativeEvent(const QByteArray &event_type, void *message, qintptr *result) override;
 
 private:
+	// A message that says one setting turned another off stays longer than the usual 3 seconds (the owner's wish, 2026-11-19).
+	static constexpr int kTurnedOffMessageMs = 10000;
+	// The preview was closed by its close button, its View > Close Preview or View > Preview Window unticked: the entry's
+	// tick, the message, save; the window is deleted after its own event has returned.
+	void previewClosed();
 	void buildMenus();
 	QMenu *buildAudioMenu(); // main_window_audio.cpp; returns the menu it added
 	void buildStatusBar();
@@ -350,6 +364,7 @@ private:
 	QAction *aspect_action_ = nullptr;
 	QAction *status_action_ = nullptr;
 	QAction *advanced_action_ = nullptr;
+	QAction *preview_action_ = nullptr;
 	QAction *dark_action_ = nullptr;
 	QAction *sharpness_action_ = nullptr;
 	QAction *mute_action_ = nullptr;
@@ -414,10 +429,9 @@ private:
 	// copies that miss their deadline while the canvas textures are recreated are not drops.
 	bool baseline_taken_ = false;
 	quint64 presented_at_start_ = 0;
-	// The frames that reached the output (presented plus held back by the frame rate limit) at the last poll, and the time they
-	// last grew: at a limit of 1 fps a present comes up to a second apart, but the held back frames show the stream is flowing.
-	quint64 reached_count_ = 0;
-	uint64_t reached_grown_ns_ = 0;
+	// The frames that reached the output (presented plus held back by the frame rate limit) and the time they last grew: at a
+	// limit of 1 fps a present comes up to a second apart, but the held back frames show the stream is flowing.
+	OutputFlow output_flow_;
 	quint64 dropped_at_start_ = 0;   // output stage drops
 	quint64 source_lost_at_start_ = 0; // frame tap skips plus frames lost before the tap
 	bool graphics_lost_ = false;     // the engine's graphics device was reset; stays
@@ -425,12 +439,14 @@ private:
 	bool signal_lost_ = false;  // frames had arrived and then stopped
 	// A device change waits for its result: the first frames of the new capture, or "No picture".
 	bool change_pending_ = false;
-	bool was_maximized_ = false; // maximized when fullscreen was entered
-	QByteArray normal_geometry_; // saveGeometry() when fullscreen was entered; saved while in fullscreen
+	FullscreenState fullscreen_state_; // maximized, and the geometry saved while in fullscreen, when fullscreen was entered
 	bool save_failure_shown_ = false;
 	bool focus_pending_ = false;       // a focus move held back while the menu is in use
 	int zoom_serial_ = 0;              // the newest zoom; an older one's result is not shown
 	bool first_start_choice_ran_ = false;
 	bool geometry_restored_ = false;   // the saved geometry was applied at construction
 	bool high_contrast_ = false;       // Windows high contrast decides the colours
+	// The preview window while it is open (plan 13), and one that was just closed, deleted once its own event has returned.
+	std::unique_ptr<PreviewWindow> preview_;
+	std::unique_ptr<PreviewWindow> closed_preview_;
 };

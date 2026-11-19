@@ -55,6 +55,12 @@ void CheckFrameGeneration(MainWindow &window);
 // generation Off.
 void CheckFrameRateLimit(MainWindow &window);
 
+// View > Preview Window (plan 13) on the 30 fps test pattern: the entry, the preview's title and menus, the first open copying
+// the main window's video settings, frames in both windows, its own limit and exclusion, crop and Keep Aspect Ratio following
+// the main window, Copy Settings from Main Window, closing, reopening with its own settings, and the [preview] round trip.
+// Leaves the preview closed, both limits Off and frame generation Off.
+void CheckPreviewWindow(MainWindow &window);
+
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
 // "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.

@@ -14,12 +14,10 @@
 #include "output/monitor.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
+#include "ui/preview_window.h"
 #include "ui/video_widget.h"
 
 using namespace yavcu;
-
-// A message that says one setting turned another off stays longer than the usual 3 seconds (the owner's wish, 2026-11-19).
-static constexpr int kTurnedOffMessageMs = 10000;
 
 bool MainWindow::frameGenerationActive() const
 {
@@ -72,25 +70,11 @@ void MainWindow::updateFrameGeneration()
 {
 	if (!stage_ || !stage_ok_)
 		return;
-	const uint64_t interval_ns = stage_->captureIntervalNs();
-	const double capture_fps = interval_ns ? 1e9 / (double)interval_ns : 0.0;
-	const GenerationRequest request = DecideGeneration(settings_.framegen_mode, settings_.framegen_target_fps, capture_fps,
-							   monitorHz(), frame_gen_failed_);
-	if (request != requested_) {
-		requested_ = request;
-		frame_gen_wanted_ = request.kind != GenerationKind::Off;
-		stage_->setGeneration(request.kind, request.target_fps, request.multiplier);
-	}
-	// A generator that could not start (no AMD driver, a shader that does not compile) or stopped: say it once and stop
-	// trying until the mode is changed; the picture keeps showing without it, and the saved setting stays.
-	const QString error = QString::fromStdString(stage_->frameGenerationError());
-	if (frame_gen_wanted_ && !error.isEmpty()) {
-		frame_gen_failed_ = true;
-		frame_gen_wanted_ = false;
-		requested_ = GenerationRequest();
-		stage_->setGeneration(GenerationKind::Off, 0);
+	// A generator that could not start or stopped is said once; no new attempt until the mode is changed (UpdateGeneration).
+	const QString error = UpdateGeneration(*stage_, settings_.framegen_mode, settings_.framegen_target_fps, monitorHz(),
+					       &requested_, &frame_gen_wanted_, &frame_gen_failed_);
+	if (!error.isEmpty())
 		feedback(tr("Frame generation could not run: %1").arg(error));
-	}
 	framegen_label_->setText(frameGenerationText());
 	applyAudioDelay(false);
 }
@@ -199,6 +183,8 @@ void MainWindow::applyCrop(const Crop &crop)
 	settings_.crop_left = crop.left;
 	settings_.crop_right = crop.right;
 	stage_->setCrop(crop);
+	if (preview_)
+		preview_->followCrop(crop);
 	feedback(crop.none() ? tr("Crop off")
 			     : tr("Crop top %1, bottom %2, left %3, right %4")
 				       .arg(crop.top)

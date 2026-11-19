@@ -8,7 +8,6 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
-#include <QDataStream>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLabel>
@@ -37,9 +36,11 @@
 #include "output/output_stage.h"
 #include "ui/device_dialog.h"
 #include "ui/key_capture_dialog.h"
+#include "ui/preview_window.h"
 #include "ui/theme.h"
 #include "ui/video_widget.h"
 #include "ui/volume_control.h"
+#include "ui/window_shared.h"
 
 using namespace yavcu;
 
@@ -53,34 +54,6 @@ static CaptureConfig ToConfig(const Settings &s)
 	c.use_custom_audio = s.use_custom_audio;
 	c.audio_device_id = s.audio_device_id.toStdString();
 	return c;
-}
-
-// The frame rectangle a saveGeometry() blob holds. Qt's format starts with the magic number
-// 0x1D9D0CB, a major and a minor version, then the frame geometry (QDataStream version Qt_4_0).
-// Read here so a saved position can be judged before restoreGeometry, which itself moves a window
-// that would be lost onto a screen, keeping its size.
-static bool SavedFrame(const QByteArray &geometry, QRect *frame)
-{
-	QDataStream stream(geometry);
-	stream.setVersion(QDataStream::Qt_4_0);
-	quint32 magic = 0;
-	quint16 major = 0, minor = 0;
-	stream >> magic >> major >> minor >> *frame;
-	return stream.status() == QDataStream::Ok && magic == 0x1D9D0CB && major >= 1;
-}
-
-// True when less than half of the rectangle lies on the screens.
-static bool MostlyOffScreen(const QRect &rect)
-{
-	const qint64 area = (qint64)rect.width() * rect.height();
-	if (area <= 0)
-		return true;
-	qint64 on_screens = 0;
-	for (const QScreen *screen : QGuiApplication::screens()) {
-		const QRect part = rect.intersected(screen->geometry());
-		on_screens += (qint64)part.width() * part.height();
-	}
-	return on_screens * 2 < area;
 }
 
 static yavcu::Rect ToRect(const QRect &rect)
@@ -232,9 +205,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	// The saved geometry is restored before the native window exists (created below for the output
 	// stage), as Qt expects; one that lies mostly outside every screen is not used.
 	QRect saved_frame;
-	geometry_restored_ = !settings_.window_geometry.isEmpty() && SavedFrame(settings_.window_geometry, &saved_frame) &&
-			     !MostlyOffScreen(saved_frame) && restoreGeometry(settings_.window_geometry) &&
-			     !MostlyOffScreen(geometry());
+	geometry_restored_ = RestoreGeometryOnScreen(*this, settings_.window_geometry, &saved_frame);
 	// A preferred display always wins over where the window was last.
 	QScreen *preferred_screen = PreferredScreen(settings_.preferred_display);
 	if (preferred_screen) {
@@ -290,10 +261,18 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	// folder that cannot be written is found (and said) now, not at the first change.
 	if (!test_pattern_)
 		scheduleSave();
+	// The preview reopens when it was open at the end of the last run; a check's window never opens it from the settings.
+	if (settings_.preview.open && !checks_only_)
+		setPreviewOpen(true);
 }
 
 MainWindow::~MainWindow()
 {
+	// The preview's output stage stops before this window's (closeEvent has done it when the window was closed).
+	if (preview_)
+		preview_->shutDown();
+	preview_.reset();
+	closed_preview_.reset();
 	poll_timer_.stop();
 	advanced_timer_.stop();
 	abortSyncTest();
@@ -566,18 +545,10 @@ void MainWindow::poll()
 		source_lost_at_start_ = source_lost;
 		late_at_start_ = loss.late;
 	}
-	const uint64_t now = NowNs();
 	// Frames are flowing when one was presented in the last second or, with a frame rate limit, when frames reached the output
 	// (presented or held back) since the last poll or within the last second: at 1 fps the limit presents once a second, so the
 	// presents alone would show a stream that runs as lost.
-	const quint64 reached = s.presented + s.limited;
-	if (reached != reached_count_) {
-		reached_count_ = reached;
-		reached_grown_ns_ = now;
-	}
-	const bool presented_recently = (s.last_present_ns != 0 && now > s.last_present_ns &&
-					 now - s.last_present_ns < 1'000'000'000ull) ||
-					(reached_grown_ns_ != 0 && now - reached_grown_ns_ < 1'000'000'000ull);
+	const bool presented_recently = output_flow_.presentedRecently(s, NowNs());
 	const bool flowing = baseline_taken_ && presented_recently && s.presented > presented_at_start_;
 	if (flowing)
 		had_frames_ = true;
@@ -791,10 +762,7 @@ void MainWindow::changeVolume(int delta)
 void MainWindow::toggleFullscreen()
 {
 	if (isFullScreen()) {
-		// showMaximized() and showNormal() without their show(), which may activate the window (see
-		// below); the window is visible already.
-		const Qt::WindowStates kept = windowState() & ~(Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen);
-		setWindowState(was_maximized_ ? kept | Qt::WindowMaximized : kept);
+		fullscreen_state_.leave(*this); // without a show(), which may activate the window
 		menuBar()->show();
 		statusBar()->setVisible(settings_.show_status_bar);
 		advanced_bar_->setVisible(settings_.advanced_status_bar);
@@ -802,18 +770,15 @@ void MainWindow::toggleFullscreen()
 			startAdvancedCycle();
 		feedback(tr("Fullscreen off."));
 	} else {
-		was_maximized_ = isMaximized();
-		normal_geometry_ = saveGeometry(); // what closing in fullscreen saves
 		menuBar()->hide();
 		statusBar()->hide();
 		advanced_bar_->hide();
 		// Nothing shows the figures in fullscreen, so nothing is measured for them. The setting stays.
 		if (settings_.advanced_status_bar)
 			stopAdvancedCycle();
-		// showFullScreen() without its show and activateWindow(): fullscreen is asked for from the
-		// window, so it is active already, and a check's window must not take the keyboard focus. A
-		// state change of a visible window needs no show.
-		setWindowState((windowState() & ~(Qt::WindowMinimized | Qt::WindowMaximized)) | Qt::WindowFullScreen);
+		// Without showFullScreen()'s show and activateWindow(): a check's window must not take the keyboard focus. It
+		// keeps the geometry that closing in fullscreen saves.
+		fullscreen_state_.enter(*this);
 		feedback(tr("Fullscreen on. Escape leaves fullscreen."));
 	}
 	fullscreen_action_->setChecked(isFullScreen());
@@ -925,7 +890,7 @@ void MainWindow::saveNow()
 	if (test_pattern_ || settings_path_.isEmpty())
 		return;
 	// In fullscreen, the geometry the window had when fullscreen was entered.
-	settings_.window_geometry = isFullScreen() ? normal_geometry_ : saveGeometry();
+	settings_.window_geometry = fullscreen_state_.geometryToSave(*this);
 	if (!SaveSettings(settings_path_, settings_))
 		showSaveFailureNoticeOnce();
 }
@@ -956,9 +921,47 @@ void MainWindow::showSaveFailureNoticeOnce()
 	queueOlderNotices();
 }
 
+void MainWindow::setPreviewOpen(bool open)
+{
+	if (!open) {
+		// The same path as the preview's own close button: its closeEvent stops it and previewClosed() follows.
+		if (preview_)
+			preview_->close();
+		preview_action_->setChecked(false);
+		return;
+	}
+	if (!preview_) {
+		preview_ = std::make_unique<PreviewWindow>(*this, engine_, checks_only_);
+		connect(preview_.get(), &PreviewWindow::closedByUser, this, &MainWindow::previewClosed);
+		preview_->show(); // a check's window's preview is shown without being activated (its constructor's attribute)
+		settings_.preview.open = true;
+		feedback(tr("Preview window open"));
+		scheduleSave();
+	}
+	preview_action_->setChecked(true);
+}
+
+void MainWindow::previewClosed()
+{
+	// Called from inside the preview's closeEvent: the window is deleted once that event has returned, never inside it.
+	if (!preview_)
+		return;
+	closed_preview_ = std::move(preview_);
+	QTimer::singleShot(0, this, [this] { closed_preview_.reset(); });
+	preview_action_->setChecked(false);
+	feedback(tr("Preview window closed"));
+	scheduleSave();
+}
+
 void MainWindow::closeEvent(QCloseEvent *event)
 {
 	closing_ = true;
+	// The preview stops before this window's output stage does; Settings::preview.open stays as it was, so it reopens at the
+	// next start, and its geometry is in the settings saved below.
+	if (preview_)
+		preview_->shutDown();
+	preview_.reset();
+	closed_preview_.reset();
 	poll_timer_.stop();
 	save_timer_.stop();
 	advanced_timer_.stop();

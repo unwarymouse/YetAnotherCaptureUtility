@@ -14,6 +14,7 @@
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
+#include "ui/preview_window.h"
 #include "ui/settings_dialog.h"
 #include "ui/theme.h"
 #include "ui/video_menu.h"
@@ -97,6 +98,13 @@ void MainWindow::buildMenus()
 		scheduleSave();
 	});
 
+	// Plan 13: a second window with the same capture and video settings of its own.
+	preview_action_ = view->addAction(tr("&Preview Window"));
+	preview_action_->setObjectName(QStringLiteral("previewWindow"));
+	preview_action_->setCheckable(true);
+	preview_action_->setStatusTip(tr("Show the capture in a second window with video settings of its own."));
+	connect(preview_action_, &QAction::triggered, this, [this](bool on) { setPreviewOpen(on); });
+
 	dark_action_ = view->addAction(tr("&Dark Mode"));
 	dark_action_->setObjectName(QStringLiteral("darkMode"));
 	dark_action_->setCheckable(true);
@@ -166,6 +174,8 @@ void MainWindow::buildMenus()
 	connect(aspect_action_, &QAction::toggled, this, [this](bool on) {
 		settings_.keep_aspect = on;
 		stage_->setKeepAspect(on);
+		if (preview_)
+			preview_->followKeepAspect(on);
 		scheduleSave();
 	});
 
