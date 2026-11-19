@@ -102,6 +102,7 @@ add_executable(yavcu
   ui/main_window.h ui/main_window.cpp ui/main_window_menus.cpp ui/main_window_status.cpp ui/main_window_video.cpp
   ui/main_window_screenshots.cpp ui/main_window_checks.cpp ui/main_window_notices.cpp ui/main_window_audio.cpp
   ui/volume_control.h ui/volume_control.cpp
+  ui/video_menu.h ui/video_menu.cpp
   ui/device_dialog.h ui/device_dialog.cpp
   ui/sync_offset_dialog.h ui/sync_offset_dialog.cpp
   ui/crop_dialog.h ui/crop_dialog.cpp

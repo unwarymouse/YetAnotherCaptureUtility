@@ -210,10 +210,10 @@ void MainWindow::updateAdvancedStatus(const StatsSnapshot &s, quint64 late)
 	adv_scale_->setText(QString::fromStdString(ScaleText(plan.target.w, cropped.w)));
 	// With Adaptive: the game's real rate, the rate shown and the generator's time ("Gen 20 to 60 fps 1.2 ms"); with x3 and
 	// x4 the multiplier and the hold too ("Gen 30 x3, held to 60 fps 2.1 ms").
-	const bool adaptive_on = generating && requested_kind_ == GenerationKind::Adaptive;
+	const bool adaptive_on = generating && requested_.kind == GenerationKind::Adaptive;
 	const std::string gen_text =
 		!adaptive_on ? GeneratorText(generating, s.generate_ms)
-		: requested_multiplier_ ? MultipliedGeneratorText(s.adaptive_real_fps, requested_multiplier_, s.adaptive_shown_fps,
+		: requested_.multiplier ? MultipliedGeneratorText(s.adaptive_real_fps, requested_.multiplier, s.adaptive_shown_fps,
 								  s.adaptive_held, s.generator_ms, s.generator_timed)
 					: AdaptiveGeneratorText(s.adaptive_real_fps, s.adaptive_shown_fps, s.generator_ms, s.generator_timed);
 	adv_gen_->setText(QString::fromStdString(gen_text));

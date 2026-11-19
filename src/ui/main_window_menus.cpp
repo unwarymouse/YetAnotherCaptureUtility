@@ -11,16 +11,12 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QUrl>
-#include "core/frame_limit.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
-#include "ui/frame_rate_limit_dialog.h"
-#include "ui/scale_factor_dialog.h"
 #include "ui/settings_dialog.h"
-#include "ui/sharpness_dialog.h"
-#include "ui/target_frame_rate_dialog.h"
 #include "ui/theme.h"
+#include "ui/video_menu.h"
 
 using namespace yavcu;
 
@@ -159,88 +155,9 @@ void MainWindow::buildMenus()
 
 	QMenu *video = menuBar()->addMenu(tr("Vi&deo"));
 	video->setObjectName(QStringLiteral("videoMenu"));
-	QMenu *framegen_menu = video->addMenu(tr("Frame &Generation"));
-	framegen_menu->setObjectName(QStringLiteral("frameGen"));
-	QActionGroup *framegen_group = new QActionGroup(framegen_menu);
-	framegen_group->setExclusive(true);
-	const QString framegen_names[3] = {tr("&Off"), tr("&Auto (x2 when the capture is at most half the monitor rate)"),
-					   tr("Always &x2")};
-	const FrameGenMode framegen_modes[3] = {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always};
-	for (int i = 0; i < 3; ++i) {
-		QAction *choice = framegen_menu->addAction(framegen_names[i]);
-		choice->setObjectName(QStringLiteral("frameGen%1").arg(i));
-		choice->setCheckable(true);
-		framegen_group->addAction(choice);
-		choice->setChecked(settings_.framegen_mode == framegen_modes[i]);
-		const FrameGenMode mode = framegen_modes[i];
-		connect(choice, &QAction::triggered, this, [this, mode] { applyFrameGenMode(mode); });
-	}
-	// Always x3 and Always x4 (plan 9): the program's own generator at 3 or 4 times the game's rate, held to the monitor's.
-	for (const int n : {3, 4}) {
-		const FrameGenMode mode = n == 3 ? FrameGenMode::X3 : FrameGenMode::X4;
-		QAction *fixed = framegen_menu->addAction(n == 3 ? tr("Always x&3") : tr("Always x&4"));
-		fixed->setObjectName(QStringLiteral("frameGen%1").arg(n + 1)); // frameGen4, frameGen5
-		fixed->setCheckable(true);
-		framegen_group->addAction(fixed);
-		fixed->setChecked(settings_.framegen_mode == mode);
-		fixed->setStatusTip(n == 3 ? tr("The program's own frame generator shows three frames for each of the game's, at most the "
-						 "monitor's refresh rate, a game frame later.")
-					   : tr("The program's own frame generator shows four frames for each of the game's, at most the "
-						 "monitor's refresh rate, a game frame later."));
-		connect(fixed, &QAction::triggered, this, [this, mode] { applyFrameGenMode(mode); });
-	}
-	QAction *adaptive = framegen_menu->addAction(tr("A&daptive (to the target frame rate)"));
-	adaptive->setObjectName(QStringLiteral("frameGen3"));
-	adaptive->setCheckable(true);
-	framegen_group->addAction(adaptive);
-	adaptive->setChecked(settings_.framegen_mode == FrameGenMode::Adaptive);
-	adaptive->setStatusTip(tr("The program's own frame generator shows the game at the target frame rate, a game frame later."));
-	connect(adaptive, &QAction::triggered, this, [this] { applyFrameGenMode(FrameGenMode::Adaptive); });
-	framegen_menu->addSeparator();
-	QAction *target = framegen_menu->addAction(tr("&Target Frame Rate..."));
-	target->setObjectName(QStringLiteral("targetFrameRate"));
-	target->setStatusTip(tr("Choose the frame rate Adaptive frame generation shows."));
-	connect(target, &QAction::triggered, this, [this] {
-		TargetFrameRateDialog dialog(settings_.framegen_target_fps, this);
-		if (dialog.exec() != QDialog::Accepted || dialog.targetFps() == settings_.framegen_target_fps)
-			return;
-		applyTargetFps(dialog.targetFps());
-	});
-
-	// Video > Frame Rate Limit (plan 12): at most N new pictures a second; exclusive with frame generation.
-	QMenu *limit_menu = video->addMenu(tr("Frame Rate &Limit"));
-	limit_menu->setObjectName(QStringLiteral("frameRateLimit"));
-	QActionGroup *limit_group = new QActionGroup(limit_menu);
-	limit_group->setExclusive(true);
-	QAction *limit_off = limit_menu->addAction(tr("&Off"));
-	limit_off->setObjectName(QStringLiteral("frameLimit0"));
-	limit_off->setCheckable(true);
-	limit_group->addAction(limit_off);
-	connect(limit_off, &QAction::triggered, this, [this] { applyFrameRateLimit(0); });
-	const QString preset_names[5] = {tr("1&0 fps"), tr("1&5 fps"), tr("&20 fps"), tr("2&4 fps"), tr("&30 fps")};
-	for (int i = 0; i < 5; ++i) {
-		const int fps = kFrameLimitPresets[(size_t)i];
-		QAction *preset = limit_menu->addAction(preset_names[i]);
-		preset->setObjectName(QStringLiteral("frameLimit%1").arg(fps));
-		preset->setCheckable(true);
-		limit_group->addAction(preset);
-		connect(preset, &QAction::triggered, this, [this, fps] { applyFrameRateLimit(fps); });
-	}
-	limit_menu->addSeparator();
-	QAction *limit_custom = limit_menu->addAction(tr("&Custom..."));
-	limit_custom->setObjectName(QStringLiteral("frameLimitCustom"));
-	limit_custom->setCheckable(true); // ticked while a value that is no preset is in effect
-	limit_custom->setStatusTip(tr("Choose any frame rate limit from 1 to 240 frames a second."));
-	limit_group->addAction(limit_custom);
-	connect(limit_custom, &QAction::triggered, this, [this] {
-		FrameRateLimitDialog dialog(settings_.frame_rate_limit, this);
-		if (dialog.exec() == QDialog::Accepted && dialog.fps() != settings_.frame_rate_limit)
-			applyFrameRateLimit(dialog.fps());
-		else
-			syncFrameLimitActions(); // the group ticked Custom... on the click: put the tick back
-	});
-	limit_menu->setStatusTip(tr("Show at most this many new pictures a second. Turns frame generation off."));
-	syncFrameLimitActions();
+	const VideoMenuActions actions = mainVideoActions();
+	AddFrameGenMenu(video, settings_, actions);
+	AddFrameLimitMenu(video, settings_, actions);
 
 	aspect_action_ = video->addAction(tr("&Keep Aspect Ratio"));
 	aspect_action_->setObjectName(QStringLiteral("keepAspect"));
@@ -252,19 +169,7 @@ void MainWindow::buildMenus()
 		scheduleSave();
 	});
 
-	QAction *vsync = video->addAction(tr("&VSync"));
-	vsync->setObjectName(QStringLiteral("vsync"));
-	vsync->setCheckable(true);
-	vsync->setChecked(settings_.vsync);
-	vsync->setStatusTip(tr("Present with the monitor's refresh. Frame generation always uses it."));
-	connect(vsync, &QAction::toggled, this, [this](bool on) {
-		settings_.vsync = on;
-		stage_->setVsync(on);
-		feedback(on ? tr("VSync on") : tr("VSync off"));
-		scheduleSave();
-		if (!on && settings_.framegen_mode != FrameGenMode::Off)
-			showFrameGenVsyncNoticeOnce();
-	});
+	AddVsyncAction(video, settings_, actions);
 
 	QAction *crop_action = video->addAction(tr("&Crop..."));
 	crop_action->setObjectName(QStringLiteral("crop"));
@@ -275,42 +180,7 @@ void MainWindow::buildMenus()
 		applyCrop(dialog.crop());
 	});
 
-	QMenu *scaling_menu = video->addMenu(tr("&Scaling"));
-	scaling_menu->setObjectName(QStringLiteral("scaling"));
-	QActionGroup *scaling_group = new QActionGroup(scaling_menu);
-	scaling_group->setExclusive(true);
-	for (int i = 0; i < kScalingFilterCount; ++i) {
-		const ScalingFilter filter = FilterAt(i);
-		QAction *choice = scaling_menu->addAction(QString::fromLatin1(FilterInfo(filter).menu_text));
-		choice->setObjectName(QStringLiteral("scaling%1").arg(i));
-		choice->setCheckable(true);
-		scaling_group->addAction(choice);
-		choice->setChecked(settings_.scaling == filter);
-		connect(choice, &QAction::triggered, this, [this, filter] { applyScalingFilter(filter); });
-	}
-	scaling_menu->addSeparator();
-	sharpness_action_ = scaling_menu->addAction(tr("S&harpness..."));
-	sharpness_action_->setObjectName(QStringLiteral("sharpness"));
-	connect(sharpness_action_, &QAction::triggered, this, [this] {
-		const int current = SharpnessOf(settings_, settings_.scaling);
-		if (current < 0)
-			return;
-		SharpnessDialog dialog(current, QString::fromLatin1(FilterInfo(settings_.scaling).name), this);
-		if (dialog.exec() != QDialog::Accepted || dialog.sharpness() == current)
-			return;
-		applySharpness(dialog.sharpness());
-	});
-	QAction *scale_factor = scaling_menu->addAction(tr("Scale Fac&tor..."));
-	scale_factor->setObjectName(QStringLiteral("scaleFactor"));
-	connect(scale_factor, &QAction::triggered, this, [this] {
-		ScaleFactorDialog dialog(settings_.scale_mode, settings_.scale_percent, this);
-		if (dialog.exec() != QDialog::Accepted)
-			return;
-		const bool same = dialog.mode() == settings_.scale_mode &&
-				  (dialog.mode() == ScaleMode::Fit || dialog.percent() == settings_.scale_percent);
-		if (!same)
-			applyScaleFactor(dialog.mode(), dialog.percent());
-	});
+	AddScalingMenu(video, settings_, actions, &sharpness_action_);
 	updateSharpnessAction();
 
 	QMenu *audio = buildAudioMenu();

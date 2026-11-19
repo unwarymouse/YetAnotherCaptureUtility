@@ -20,6 +20,7 @@
 #include "core/sync_tone.h"
 #include "engine/loopback_capture.h"
 #include "ui/settings_dialog.h"
+#include "ui/video_menu.h"
 
 class QAction;
 class QFrame;
@@ -203,8 +204,8 @@ private:
 	// A Frame Rate Limit entry chosen (0 off, else 1 to 240): the setting, frame generation turned off, the output stage, the
 	// ticks, the field, the message, save.
 	void applyFrameRateLimit(int fps);
-	void syncFrameLimitActions(); // ticks the entry of settings_.frame_rate_limit (Custom... for a value that is no preset)
-	void syncFrameGenActions();   // ticks the Frame Generation entry of settings_.framegen_mode
+	// The eight things the Video menu's shared entries do in this window (ui/video_menu.h).
+	VideoMenuActions mainVideoActions();
 	// The refresh rate of the monitor the picture window is on, as the output stage reads it (MonitorRefreshHz); 0 when not
 	// known. The one source of the status messages, the Auto rule, both audio delays and the Monitor figure. Read again at
 	// most once a second (it asks Windows for the monitor's display mode).
@@ -213,9 +214,7 @@ private:
 	mutable QElapsedTimer monitor_hz_clock_;
 	double adaptive_delay_ms_ = 0.0; // D as the last poll's statistics gave it, for the audio delay
 	bool frame_gen_wanted_ = false;   // the output stage was last asked for frame generation (x2 or Adaptive)
-	yavcu::GenerationKind requested_kind_ = yavcu::GenerationKind::Off; // what the output stage was last asked for
-	int requested_target_ = 0;        // and Adaptive's target with it
-	int requested_multiplier_ = 0;    // and x3's or x4's multiplier (0 for Adaptive's target and the others)
+	yavcu::GenerationRequest requested_; // what the output stage was last asked for: the kind, Adaptive's target, x3's or x4's multiplier
 	bool frame_gen_failed_ = false;   // the generator could not run: no new attempt until the mode is changed
 	int applied_audio_delay_ms_ = 0;  // what the engine was last given: the automatic part plus the Sync Offset
 	bool audio_delay_has_auto_ = false; // that value included the delay frame generation adds

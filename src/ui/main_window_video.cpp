@@ -39,9 +39,9 @@ QString MainWindow::frameGenerationText() const
 	if (frame_gen_wanted_) {
 		if (!stage_ || !stage_->frameGenerationActive())
 			return QStringLiteral("Frame gen: starting");
-		if (requested_kind_ != GenerationKind::Adaptive)
+		if (requested_.kind != GenerationKind::Adaptive)
 			return QStringLiteral("Frame gen: x2");
-		return requested_multiplier_ ? QStringLiteral("Frame gen: x%1").arg(requested_multiplier_)
+		return requested_.multiplier ? QStringLiteral("Frame gen: x%1").arg(requested_.multiplier)
 					     : QStringLiteral("Frame gen: adaptive");
 	}
 	if (settings_.frame_rate_limit > 0)
@@ -74,19 +74,12 @@ void MainWindow::updateFrameGeneration()
 		return;
 	const uint64_t interval_ns = stage_->captureIntervalNs();
 	const double capture_fps = interval_ns ? 1e9 / (double)interval_ns : 0.0;
-	const bool want = !frame_gen_failed_ && FrameGenActive(settings_.framegen_mode, capture_fps, monitorHz());
-	const int multiplier = FrameGenMultiplier(settings_.framegen_mode);
-	const GenerationKind kind = !want ? GenerationKind::Off
-				    : UsesOwnGenerator(settings_.framegen_mode) ? GenerationKind::Adaptive
-										: GenerationKind::AmdX2;
-	const int target = kind == GenerationKind::Adaptive && !multiplier ? settings_.framegen_target_fps : 0;
-	const int applied_multiplier = kind == GenerationKind::Adaptive ? multiplier : 0;
-	if (kind != requested_kind_ || target != requested_target_ || applied_multiplier != requested_multiplier_) {
-		requested_kind_ = kind;
-		requested_target_ = target;
-		requested_multiplier_ = applied_multiplier;
-		frame_gen_wanted_ = kind != GenerationKind::Off;
-		stage_->setGeneration(kind, target, applied_multiplier);
+	const GenerationRequest request = DecideGeneration(settings_.framegen_mode, settings_.framegen_target_fps, capture_fps,
+							   monitorHz(), frame_gen_failed_);
+	if (request != requested_) {
+		requested_ = request;
+		frame_gen_wanted_ = request.kind != GenerationKind::Off;
+		stage_->setGeneration(request.kind, request.target_fps, request.multiplier);
 	}
 	// A generator that could not start (no AMD driver, a shader that does not compile) or stopped: say it once and stop
 	// trying until the mode is changed; the picture keeps showing without it, and the saved setting stays.
@@ -94,9 +87,7 @@ void MainWindow::updateFrameGeneration()
 	if (frame_gen_wanted_ && !error.isEmpty()) {
 		frame_gen_failed_ = true;
 		frame_gen_wanted_ = false;
-		requested_kind_ = GenerationKind::Off;
-		requested_target_ = 0;
-		requested_multiplier_ = 0;
+		requested_ = GenerationRequest();
 		stage_->setGeneration(GenerationKind::Off, 0);
 		feedback(tr("Frame generation could not run: %1").arg(error));
 	}
@@ -107,22 +98,16 @@ void MainWindow::updateFrameGeneration()
 void MainWindow::applyFrameGenMode(FrameGenMode mode)
 {
 	// The limit and frame generation are exclusive (plan 12): a frame generation entry turns the limit off.
-	const bool limit_turned_off = mode != FrameGenMode::Off && settings_.frame_rate_limit > 0;
+	const bool limit_turned_off = ChooseFrameGenMode(&settings_, mode);
 	if (limit_turned_off) {
-		settings_.frame_rate_limit = 0;
 		if (stage_)
 			stage_->setFrameRateLimit(0);
-		syncFrameLimitActions();
+		TickFrameLimit(this, settings_.frame_rate_limit);
 	}
-	settings_.framegen_mode = mode;
 	frame_gen_failed_ = false; // a changed mode is a new attempt
 	updateFrameGeneration();
-	feedback((mode == FrameGenMode::Off      ? tr("Frame generation off")
-		  : mode == FrameGenMode::Auto   ? tr("Frame generation automatic")
-		  : mode == FrameGenMode::Always ? tr("Frame generation always x2")
-		  : FrameGenMultiplier(mode)     ? QString::fromStdString(MultiplierMessage(FrameGenMultiplier(mode)))
-						 : QString::fromStdString(AdaptiveMessage(settings_.framegen_target_fps, monitorHz()))) +
-		 (limit_turned_off ? QString::fromStdString(FrameLimitOffSuffix()) : QString()),
+	feedback(QString::fromStdString(FrameGenModeMessage(mode, settings_.framegen_target_fps, monitorHz())) +
+			 (limit_turned_off ? QString::fromStdString(FrameLimitOffSuffix()) : QString()),
 		 false, limit_turned_off ? kTurnedOffMessageMs : 3000);
 	scheduleSave();
 	if (limit_turned_off)
@@ -134,37 +119,17 @@ void MainWindow::applyFrameGenMode(FrameGenMode mode)
 		showAdaptiveNoticeOnce();
 }
 
-void MainWindow::syncFrameLimitActions()
-{
-	const int fps = settings_.frame_rate_limit;
-	const QString name = fps <= 0              ? QStringLiteral("frameLimit0")
-			     : IsFrameLimitPreset(fps) ? QStringLiteral("frameLimit%1").arg(fps)
-						       : QStringLiteral("frameLimitCustom");
-	if (QAction *action = findChild<QAction *>(name))
-		action->setChecked(true);
-}
-
-void MainWindow::syncFrameGenActions()
-{
-	static const char *const names[6] = {"frameGen0", "frameGen1", "frameGen2", "frameGen3", "frameGen4", "frameGen5"};
-	// The object names follow FrameGenMode's values: Off 0, Auto 1, Always 2, Adaptive 3, X3 4, X4 5.
-	if (QAction *action = findChild<QAction *>(QString::fromLatin1(names[(int)settings_.framegen_mode])))
-		action->setChecked(true);
-}
-
 void MainWindow::applyFrameRateLimit(int fps)
 {
-	fps = ValidFrameRateLimit(fps) ? fps : 0;
-	const bool gen_turned_off = fps > 0 && settings_.framegen_mode != FrameGenMode::Off;
-	settings_.frame_rate_limit = fps;
+	const bool gen_turned_off = ChooseFrameRateLimit(&settings_, fps);
+	fps = settings_.frame_rate_limit; // an invalid value reads as 0
 	if (gen_turned_off) {
-		settings_.framegen_mode = FrameGenMode::Off;
 		frame_gen_failed_ = false;
-		syncFrameGenActions();
+		TickFrameGen(this, settings_.framegen_mode);
 	}
 	if (stage_)
 		stage_->setFrameRateLimit(fps);
-	syncFrameLimitActions();
+	TickFrameLimit(this, settings_.frame_rate_limit);
 	updateFrameGeneration(); // also the field's text
 	feedback(QString::fromStdString(FrameLimitMessage(fps, gen_turned_off)), false, gen_turned_off ? kTurnedOffMessageMs : 3000);
 	scheduleSave();
@@ -201,7 +166,7 @@ void MainWindow::applyAudioDelay(bool force)
 		// x2: one monitor refresh plus 3 ms. Adaptive (plan 8): its delay D plus half a refresh, following D as it changes
 		// (core/adaptive.h; a starting rule that the controller's live measurement replaces).
 		const double hz = monitorHz();
-		automatic = requested_kind_ == GenerationKind::Adaptive ? AdaptiveAudioDelayMs(adaptive_delay_ms_, hz)
+		automatic = requested_.kind == GenerationKind::Adaptive ? AdaptiveAudioDelayMs(adaptive_delay_ms_, hz)
 									: AutomaticAudioDelayMs(hz);
 	}
 	const int total = std::clamp(automatic + settings_.audio_sync_offset_ms, -1000, 1000);
@@ -274,10 +239,48 @@ void MainWindow::applyScaleFactor(ScaleMode mode, int percent)
 
 void MainWindow::updateSharpnessAction()
 {
-	const bool has = FilterInfo(settings_.scaling).has_sharpness;
-	sharpness_action_->setEnabled(has);
-	sharpness_action_->setStatusTip(has ? tr("Set the sharpness of the chosen filter.")
-					    : tr("The chosen filter has no sharpness setting."));
+	UpdateSharpnessAction(sharpness_action_, settings_.scaling);
+}
+
+// What the Video menu's shared entries do in the main window: the apply functions, with the dialogs in front of them.
+VideoMenuActions MainWindow::mainVideoActions()
+{
+	VideoMenuActions actions;
+	actions.frame_gen = [this](FrameGenMode mode) { applyFrameGenMode(mode); };
+	actions.target_fps = [this] {
+		int chosen = 0;
+		if (AskTargetFps(this, settings_.framegen_target_fps, &chosen))
+			applyTargetFps(chosen);
+	};
+	actions.frame_limit = [this](int fps) { applyFrameRateLimit(fps); };
+	actions.frame_limit_custom = [this] {
+		int chosen = 0;
+		if (AskFrameLimit(this, settings_.frame_rate_limit, &chosen))
+			applyFrameRateLimit(chosen);
+		else
+			TickFrameLimit(this, settings_.frame_rate_limit); // the group ticked Custom... on the click: put the tick back
+	};
+	actions.vsync = [this](bool on) {
+		settings_.vsync = on;
+		stage_->setVsync(on);
+		feedback(on ? tr("VSync on") : tr("VSync off"));
+		scheduleSave();
+		if (!on && settings_.framegen_mode != FrameGenMode::Off)
+			showFrameGenVsyncNoticeOnce();
+	};
+	actions.scaling = [this](ScalingFilter filter) { applyScalingFilter(filter); };
+	actions.sharpness = [this] {
+		int chosen = 0;
+		if (AskSharpness(this, settings_, &chosen))
+			applySharpness(chosen);
+	};
+	actions.scale_factor = [this] {
+		ScaleMode mode = ScaleMode::Fit;
+		int percent = 0;
+		if (AskScaleFactor(this, settings_, &mode, &percent))
+			applyScaleFactor(mode, percent);
+	};
+	return actions;
 }
 
 void MainWindow::failScalingFilterForCheck(int filter)
