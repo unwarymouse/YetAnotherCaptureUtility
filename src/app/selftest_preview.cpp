@@ -87,7 +87,7 @@ void CheckPreviewStage(Engine &engine, OutputStage &main_stage)
 		      (unsigned long long)handoffs, (unsigned long long)presented, (unsigned long long)(after.dropped - before.dropped),
 		      (unsigned long long)skipped);
 	Line(line);
-	Check(presented >= 55 && skipped == 0, "closing the preview costs the main stage no frame");
+	Check(presented >= 55 && skipped == 0 && after.dropped - before.dropped <= 1, "closing the preview costs the main stage no frame");
 }
 
 } // namespace yavcu::selftest

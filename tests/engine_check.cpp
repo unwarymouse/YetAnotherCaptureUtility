@@ -248,13 +248,12 @@ int main()
 		}
 		const uint64_t before_handoffs = tap.handoffs();
 		int main_popped = 0, preview_popped = 0;
-		uint64_t last_main = 0, last_preview = 0;
+		uint64_t last_preview = 0;
 		bool same_order = true;
 		const DWORD start = GetTickCount();
 		while (GetTickCount() - start < 2000) {
 			while (tap.pop(&message)) {
 				++main_popped;
-				last_main = message.serial;
 			}
 			while (preview.pop(&pm)) {
 				++preview_popped;
@@ -266,7 +265,8 @@ int main()
 		const uint64_t preview_published = tap.handoffs() - before_handoffs;
 		std::printf("preview source, 2 s: %llu published, main received %d, preview received %d\n",
 			    (unsigned long long)preview_published, main_popped, preview_popped);
-		Check(main_popped >= 50 && std::abs(main_popped - preview_popped) <= 2 && same_order,
+		Check(main_popped >= 50 && std::abs(main_popped - preview_popped) <= 2 && main_popped + 2 >= (int)preview_published &&
+		      preview_popped + 2 >= (int)preview_published && same_order,
 		      "with the preview on, the main and the preview consumer each receive every published frame");
 		Check(WaitForSingleObject(preview.frameEvent(), 1000) == WAIT_OBJECT_0, "the preview's frame event is signalled");
 
@@ -274,10 +274,13 @@ int main()
 		const uint64_t main_skipped_before = tap.skipped();
 		const uint64_t preview_skipped_before = preview.loss().skipped;
 		int stalled_main = 0;
+		uint64_t stall_newest_main = 0;
 		const DWORD stall_start = GetTickCount();
 		while (GetTickCount() - stall_start < 1000) {
-			while (tap.pop(&message))
+			while (tap.pop(&message)) {
 				++stalled_main;
+				stall_newest_main = message.serial;
+			}
 			Sleep(5);
 		}
 		const uint64_t preview_skipped = preview.loss().skipped - preview_skipped_before;
@@ -288,15 +291,56 @@ int main()
 		Check(preview_skipped >= 5, "the stalled preview's own queue overflows and counts its skips");
 		// After an overflow the first pop discards the stale queue; fresh frames follow.
 		int after_overflow = 0;
+		uint64_t first_after_overflow = 0;
 		const DWORD overflow_start = GetTickCount();
 		while (GetTickCount() - overflow_start < 500) {
 			while (tap.pop(&message)) {
 			}
-			while (preview.pop(&pm))
+			while (preview.pop(&pm)) {
+				if (!first_after_overflow)
+					first_after_overflow = pm.serial;
 				++after_overflow;
+			}
 			Sleep(5);
 		}
+		std::printf("after the overflow: %d frames received, the first has serial %llu, the main consumer's newest during the stall was %llu\n",
+			    after_overflow, (unsigned long long)first_after_overflow, (unsigned long long)stall_newest_main);
 		Check(after_overflow >= 10, "after the overflow the preview receives fresh frames again");
+		Check(first_after_overflow > stall_newest_main,
+		      "the stale queue of the overflow is discarded: the first preview message after it is newer than the main consumer's newest during the stall");
+
+		// The race: a consumer that pops late, right after a publish, must not be handed a message whose slot the tap may rewrite.
+		// Each round stalls the preview past its overflow (a full queue holds the oldest frames), then pops it once right after
+		// a frame was published. What comes back must be at least as new as the newest frame published before the pop began,
+		// or the pop returns false. 30 rounds of 600 ms: 200 rounds would not fit the 120 s of this check.
+		{
+			int violations = 0, accepted = 0, refused = 0;
+			for (int round = 0; round < 30; ++round) {
+				while (preview.pop(&pm)) {
+				}
+				const DWORD round_start = GetTickCount();
+				while (GetTickCount() - round_start < 600) {
+					while (tap.pop(&message)) {
+					}
+					Sleep(5);
+				}
+				WaitForSingleObject(tap.frameEvent(), 1000); // the event may still be set from before: wait for a publish
+				WaitForSingleObject(tap.frameEvent(), 1000);
+				uint64_t newest_published = 0;
+				while (tap.pop(&message))
+					newest_published = message.serial;
+				if (preview.pop(&pm)) {
+					++accepted;
+					if (pm.serial < newest_published)
+						++violations;
+				} else {
+					++refused;
+				}
+			}
+			std::printf("preview pops right after a publish, 30 rounds after a 600 ms stall: %d returned, %d refused, %d stale\n",
+				    accepted, refused, violations);
+			Check(violations == 0, "a late preview pop never returns a message older than the newest published frame");
+		}
 
 		// Off: nothing more reaches the preview; the main consumer keeps receiving.
 		engine.setPreviewFrames(false);

@@ -19,9 +19,13 @@ public:
 	SourceLoss loss() const override;
 
 	// The preview window's frames (plan 13): a second consumer with its own queue and event. Fed only while on; the main
-	// consumer (pop, frameEvent) is never held back by it. A full preview queue skips the preview only (counted in the preview
-	// source's loss().skipped) and makes its next pop discard everything queued, so it never takes a slot the tap may be
-	// rewriting. withRing is the tap's own. Turning it on also discards what an earlier subscription left queued.
+	// consumer (pop, frameEvent) is never held back by it. A full preview queue skips the preview only. The preview's pop takes
+	// the newest message its queue holds and returns it only while it is still the newest one the tap has published (its slot
+	// then still holds its own frame); the older messages and a message that is no longer the newest are dropped, so it never
+	// gives out a slot the tap may be rewriting. Every frame the preview does not get (not pushed, dropped or refused by pop) is
+	// counted in the preview source's loss().skipped, which is the tap's skipped plus these. withRing is the tap's own. The
+	// consumer should be stopped before turning the preview off; a message left queued is harmless anyway, as the same check
+	// refuses it when it is no longer the newest.
 	IFrameSource &previewSource();
 	void setPreviewOn(bool on); // any thread
 

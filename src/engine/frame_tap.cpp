@@ -141,18 +141,29 @@ struct FrameTap::Impl {
 		FrameQueue queue;
 		HANDLE event = nullptr;
 		std::atomic<bool> on{false};
-		std::atomic<bool> overflowed{false}; // set by the graphics thread, taken by pop
 		std::atomic<uint64_t> skipped{0};
+		// Takes the newest message the queue holds and drops the older ones. The message is returned only while it is still the
+		// newest one the tap has published: only then does its slot still hold its own frame, so a consumer that was late (or
+		// left messages from an earlier subscription) never gets a slot the tap may be rewriting. Every message dropped or
+		// refused here is counted in skipped, like the ones the tap could not push.
 		bool pop(FrameMessage *message) override
 		{
-			if (overflowed.exchange(false)) {
-				// Everything queued may name slots the tap has written again since: drop it, wait for a fresh frame.
-				FrameMessage stale;
-				while (queue.pop(stale)) {
-				}
+			FrameMessage newest;
+			if (!queue.pop(newest))
 				return false;
+			FrameMessage next;
+			uint64_t dropped = 0;
+			while (queue.pop(next)) {
+				++dropped;
+				newest = next;
 			}
-			return queue.pop(*message);
+			const bool current = newest.serial == tap->newest_serial.load(std::memory_order_acquire);
+			if (dropped || !current)
+				skipped += dropped + (current ? 0 : 1);
+			if (!current)
+				return false;
+			*message = newest;
+			return true;
 		}
 		void *frameEvent() const override { return event; }
 		void withRing(const std::function<void(const RingInfo &)> &fn) override;
@@ -161,6 +172,7 @@ struct FrameTap::Impl {
 	// Counters: written by the graphics thread, read from any thread. Each is an independent count,
 	// so relaxed atomics are enough.
 	std::atomic<uint64_t> handoffs{0};
+	std::atomic<uint64_t> newest_serial{0}; // the serial of the newest published message (the preview's pop checks it)
 	std::atomic<uint64_t> skipped{0};
 	std::atomic<uint64_t> late{0};
 	std::atomic<uint64_t> cancelled{0};
@@ -505,12 +517,12 @@ struct FrameTap::Impl {
 		protected_slot = entry.slot; // not written again while this is the newest published message
 		++handoffs;
 		SetEvent(event);
+		newest_serial.store(message.serial, std::memory_order_release); // before the preview's push: see PreviewSource::pop
 		if (preview.on.load(std::memory_order_acquire)) {
 			if (preview.queue.push(message)) {
 				SetEvent(preview.event);
 			} else {
 				++preview.skipped;
-				preview.overflowed = true;
 			}
 		}
 		const uint64_t now = NowNs();
@@ -838,8 +850,6 @@ IFrameSource &FrameTap::previewSource()
 
 void FrameTap::setPreviewOn(bool on)
 {
-	if (on)
-		d->preview.overflowed = true; // the next pop discards what an earlier subscription left queued
 	d->preview.on = on;
 }
 
