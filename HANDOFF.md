@@ -2228,7 +2228,15 @@ game, clean). The status field must read "Limit: N fps". The check does not judg
 the `.pace.csv` beside the report has them.
 
 ## Live runs of plan 13 (for the controller)
-Not made yet. What is asked of the runs: the console on, a game in motion if possible, the GC573 at 1080p 60:
+First runs by the controller on 2026-11-19 after the merge (785d56a), the GC573 at 1080p 60, `-Display 1`; the card showed its
+own "No Signal" picture (the console was off), a still picture (saved pictures looked at):
+- `-FrameGen off -Preview` (`live-preview.txt`): PASS. Main window 1801 presented, 0 dropped, delay 8.03 ms, 0 skipped by the
+  tap; preview 1801 presented, 0 dropped, 0 held back, 60.03 fps, delay 8.02 ms, 0 skipped before its output.
+- `-FrameGen x3 -Preview` (`live-preview-x3.txt`): FAIL on the main window's Adaptive delay line only (mean pickup to screen
+  675.52 ms against 139.77 ms): the still-picture limit of that figure (see "Live runs of plan 11": on a still picture it
+  counts from the last new frame), not the preview's. The generator started 0.0 s after the warm-up (cache); main 1800
+  presented, 0 dropped; preview 1800 presented, 0 dropped. To redo with a game in motion.
+What is asked of the runs: the console on, a game in motion if possible, the GC573 at 1080p 60:
 - `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Preview -Report build\plan13\live-preview.txt`
 - the same with `-FrameGen x3` (`build\plan13\live-preview-x3.txt`; the graphics card makes the generator's work twice, once for each
   window, about 4.5 ms a frame each at 1080p 60 (plan 11's live runs)).
