@@ -2065,8 +2065,15 @@ about 2 times a second (the saved picture was looked at: that menu, clean), not 
 Reading of the delay failures (not proved): on a still menu Adaptive keeps showing the last new frame, and the pickup-to-screen
 figure seems to count from that frame's pickup, so it grows with the time between new frames: half of 1/2.4 s (208 ms) and of
 1/1.7 s (294 ms) plus Off's 55 ms give about 263 and 349 ms against 305 and 382 measured. Not plan 11's (the cache changes only
-when the generator's shaders are ready). To settle it: rerun the warm Adaptive run with a game in motion (above 10 fps); if
-its delay line passes, the figure's behaviour on still pictures is a check limit to note in Known limits.
+when the generator's shaders are ready). Settled by two more warm Adaptive runs with Ninja Gaiden in motion (the owner put it
+on; the saved picture was looked at: the game, clean):
+- `live-adaptive-warm-game.txt`: started 0.0 s after the warm-up; the delay line passed (81.01 ms, limit 84.44; real 60.0 fps,
+  1621 frames made, generator 4.75 ms); FAIL on "no window of the check took the keyboard focus" only (real input 31 and 47 ms
+  before; the known flake).
+- `live-adaptive-warm-game2.txt`: PASS. Started 0.0 s after the warm-up; pickup to screen 62.48 ms (limit 81.90; mean D 26.9 ms),
+  real 60.0 fps, shown 60.0, 1578 frames made, generator 4.54 ms; no window took the focus.
+So the delay line fails on a still menu because of how the figure counts held pictures, not because of plan 11 (a check limit:
+the live check's Adaptive runs need a game in motion, as plan 9's instructions already say).
 Owner step 51 is not reported yet.
 
 ## Next plans, in order
