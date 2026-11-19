@@ -45,6 +45,9 @@ public:
 	// Checks: a copy of the next new frame as the preview presents it (OutputStage::captureFrame).
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
 	bool frameGenerationActive() const; // the preview stage's
+	// Checks: the scaling filter (an int value of yavcu::ScalingFilter; -1 none) fails whenever the preview's output builds it
+	// (OutputStage::failScalingFilterForCheck), as MainWindow::failScalingFilterForCheck does for the main window's.
+	void failScalingFilterForCheck(int filter);
 	// The main window closes: stop without changing Settings::preview.open (its geometry and fullscreen are stored).
 	void shutDown();
 
@@ -90,6 +93,7 @@ private:
 	bool stage_ok_ = false;
 	bool frames_on_ = false; // the preview source is on
 	bool closed_ = false;    // closed or shut down: the output has stopped
+	bool scaling_notice_queued_ = false; // a scaling notice is queued on the main window
 
 	QStackedWidget *stack_ = nullptr;
 	QLabel *message_ = nullptr;

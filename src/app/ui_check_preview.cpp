@@ -163,7 +163,23 @@ void CheckPreviewWindow(MainWindow &window)
 	if (!entry)
 		return;
 
-	// 2. Opening.
+	// 2. Opening. Before it, the main window gets values that are not the defaults (Scaling Nearest, VSync off), so 3 can see
+	// that the first open copied them; they are put back after 3.
+	QAction *main_vsync = Entry(window, "vsync");
+	QAction *main_nearest = nullptr, *main_bilinear = nullptr;
+	for (int i = 0; i < yavcu::kScalingFilterCount; ++i) {
+		if (yavcu::FilterAt(i) == yavcu::ScalingFilter::Nearest)
+			main_nearest = window.findChild<QAction *>(QStringLiteral("scaling%1").arg(i));
+		if (yavcu::FilterAt(i) == yavcu::ScalingFilter::Bilinear)
+			main_bilinear = window.findChild<QAction *>(QStringLiteral("scaling%1").arg(i));
+	}
+	const bool main_changed = main_vsync && main_vsync->isChecked() && main_nearest && main_bilinear &&
+				  window.settings().scaling == yavcu::ScalingFilter::Bilinear;
+	if (main_changed) {
+		main_nearest->trigger();
+		main_vsync->trigger();
+		RunFor(200);
+	}
 	int from = window.messagesForCheck().size();
 	entry->trigger();
 	RunFor(500);
@@ -182,9 +198,24 @@ void CheckPreviewWindow(MainWindow &window)
 	if (!preview)
 		return;
 
-	// 3. The first open copied the main window's video settings.
-	Check(window.settings().preview.initialized && yavcu::PreviewView(window.settings()) == window.settings(),
-	      "the first open copied the main window's video settings (initialized, and every video field equal)");
+	// 3. The first open copied the main window's video settings, the values set before it included.
+	{
+		const yavcu::Settings &s = window.settings();
+		const bool copied = main_changed && s.scaling == yavcu::ScalingFilter::Nearest && !s.vsync &&
+				    s.preview.scaling == yavcu::ScalingFilter::Nearest && !s.preview.vsync && s.preview.initialized &&
+				    yavcu::PreviewView(s) == s;
+		if (main_changed) {
+			main_bilinear->trigger();
+			main_vsync->trigger();
+			RunFor(200);
+		}
+		const bool restored = window.settings().scaling == yavcu::ScalingFilter::Bilinear && window.settings().vsync &&
+				      window.settings().preview.scaling == yavcu::ScalingFilter::Nearest;
+		Check(copied && restored,
+		      "the first open copied the main window's video settings: with the main window at Scaling Nearest and VSync off, the "
+		      "preview has them too (initialized, every video field equal); the main window's put back to Bilinear and VSync on "
+		      "leave the preview's as they are");
+	}
 
 	// 4. Its menus.
 	QMenu *video_menu = preview->findChild<QMenu *>(QStringLiteral("videoMenu"));
@@ -317,6 +348,47 @@ void CheckPreviewWindow(MainWindow &window)
 			      .arg(Figures(main_whole), Figures(preview_whole))
 			      .arg(whole_difference)
 			      .arg(check::YesNo(stretched)));
+	}
+
+	// 8b. A scaling filter that fails in the preview: Bilinear is drawn there, the main window's notice is recorded once (its
+	// once-per-run flags are shared), the setting is kept. Lanczos, which the scaling section does not make fail.
+	{
+		QAction *lanczos = nullptr, *bilinear = nullptr;
+		for (int i = 0; i < yavcu::kScalingFilterCount; ++i) {
+			if (yavcu::FilterAt(i) == yavcu::ScalingFilter::Lanczos)
+				lanczos = preview->findChild<QAction *>(QStringLiteral("scaling%1").arg(i));
+			if (yavcu::FilterAt(i) == yavcu::ScalingFilter::Bilinear)
+				bilinear = preview->findChild<QAction *>(QStringLiteral("scaling%1").arg(i));
+		}
+		int notices = -1, notices_again = -1;
+		yavcu::StatsSnapshot failed;
+		bool kept = false;
+		if (lanczos && bilinear) {
+			const int before = (int)window.noticesForCheck().size();
+			preview->failScalingFilterForCheck((int)yavcu::ScalingFilter::Lanczos);
+			lanczos->trigger();
+			RunFor(800);
+			failed = preview->stats();
+			notices = NoticesWith(window, before, QStringLiteral("Lanczos could not be started"));
+			kept = window.settings().preview.scaling == yavcu::ScalingFilter::Lanczos &&
+			       window.settings().scaling == yavcu::ScalingFilter::Bilinear;
+			bilinear->trigger();
+			RunFor(300);
+			lanczos->trigger();
+			RunFor(600);
+			notices_again = NoticesWith(window, before, QStringLiteral("Lanczos could not be started"));
+			preview->failScalingFilterForCheck(-1);
+			bilinear->trigger();
+			RunFor(200);
+		}
+		Check(notices == 1 && notices_again == 1 && failed.scaling_filter == yavcu::ScalingFilter::Bilinear &&
+			      (failed.scaling_failed & yavcu::ScalingBit(yavcu::ScalingFilter::Lanczos)) && kept,
+		      QStringLiteral("Lanczos made to fail in the preview: it draws with %1, the main window's notice is recorded %2 time(s) "
+				     "and %3 after the filter is chosen again (once each), the preview's setting stays Lanczos and the main "
+				     "window's Bilinear")
+			      .arg(QString::fromLatin1(yavcu::FilterInfo(failed.scaling_filter).name))
+			      .arg(notices)
+			      .arg(notices_again));
 	}
 
 	// 9. Copy Settings from Main Window.

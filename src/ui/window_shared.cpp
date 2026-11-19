@@ -44,10 +44,14 @@ bool RestoreGeometryOnScreen(QWidget &window, const QByteArray &geometry, QRect 
 	       window.restoreGeometry(geometry) && !MostlyOffScreen(window.geometry());
 }
 
-void FullscreenState::enter(QWidget &window)
+void FullscreenState::remember(const QWidget &window)
 {
 	was_maximized_ = window.isMaximized();
 	normal_geometry_ = window.saveGeometry(); // what closing in fullscreen saves
+}
+
+void FullscreenState::enter(QWidget &window)
+{
 	// showFullScreen() without its show and activateWindow(): fullscreen is asked for from the window, so it is active
 	// already, and a check's window must not take the keyboard focus. A state change of a visible window needs no show.
 	window.setWindowState((window.windowState() & ~(Qt::WindowMinimized | Qt::WindowMaximized)) | Qt::WindowFullScreen);

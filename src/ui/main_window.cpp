@@ -14,6 +14,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QScreen>
+#include <QSessionManager>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleHints>
@@ -261,18 +262,26 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	// folder that cannot be written is found (and said) now, not at the first change.
 	if (!test_pattern_)
 		scheduleSave();
-	// The preview reopens when it was open at the end of the last run; a check's window never opens it from the settings.
-	if (settings_.preview.open && !checks_only_)
-		setPreviewOpen(true);
+	// The preview reopens when it was open at the end of the last run; a check's window never opens it from the settings. Posted,
+	// so it opens after this window is shown: this window comes first, and the preview's default place follows its final position.
+	if (settings_.preview.open && !checks_only_) {
+		QTimer::singleShot(0, this, [this] {
+			if (!closing_ && settings_.preview.open)
+				setPreviewOpen(true);
+		});
+	}
+	// Windows logoff or shutdown: Qt may close the preview before this window, and its close button's path would save
+	// preview.open false. When the session asks to save, the preview is shut down first the way this window's closeEvent does
+	// it (preview.open kept), and the settings are written at once.
+	connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) {
+		shutDownPreview();
+		saveNow();
+	});
 }
 
 MainWindow::~MainWindow()
 {
-	// The preview's output stage stops before this window's (closeEvent has done it when the window was closed).
-	if (preview_)
-		preview_->shutDown();
-	preview_.reset();
-	closed_preview_.reset();
+	shutDownPreview(); // its output stage stops before this window's (closeEvent has done it when the window was closed)
 	poll_timer_.stop();
 	advanced_timer_.stop();
 	abortSyncTest();
@@ -770,14 +779,14 @@ void MainWindow::toggleFullscreen()
 			startAdvancedCycle();
 		feedback(tr("Fullscreen off."));
 	} else {
+		fullscreen_state_.remember(*this);
 		menuBar()->hide();
 		statusBar()->hide();
 		advanced_bar_->hide();
 		// Nothing shows the figures in fullscreen, so nothing is measured for them. The setting stays.
 		if (settings_.advanced_status_bar)
 			stopAdvancedCycle();
-		// Without showFullScreen()'s show and activateWindow(): a check's window must not take the keyboard focus. It
-		// keeps the geometry that closing in fullscreen saves.
+		// Without showFullScreen()'s show and activateWindow(): a check's window must not take the keyboard focus.
 		fullscreen_state_.enter(*this);
 		feedback(tr("Fullscreen on. Escape leaves fullscreen."));
 	}
@@ -941,6 +950,16 @@ void MainWindow::setPreviewOpen(bool open)
 	preview_action_->setChecked(true);
 }
 
+void MainWindow::shutDownPreview()
+{
+	if (preview_)
+		preview_->shutDown();
+	preview_.reset();
+	closed_preview_.reset();
+	if (preview_action_)
+		preview_action_->setChecked(false);
+}
+
 void MainWindow::previewClosed()
 {
 	// Called from inside the preview's closeEvent: the window is deleted once that event has returned, never inside it.
@@ -958,10 +977,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	closing_ = true;
 	// The preview stops before this window's output stage does; Settings::preview.open stays as it was, so it reopens at the
 	// next start, and its geometry is in the settings saved below.
-	if (preview_)
-		preview_->shutDown();
-	preview_.reset();
-	closed_preview_.reset();
+	shutDownPreview();
 	poll_timer_.stop();
 	save_timer_.stop();
 	advanced_timer_.stop();

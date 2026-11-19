@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPointer>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <algorithm>
@@ -88,6 +89,7 @@ PreviewWindow::PreviewWindow(MainWindow &owner, Engine &engine, bool show_withou
 	}
 	// Fullscreen as it was when the preview last closed; the geometry above is what leaving it gives back.
 	if (main.preview.fullscreen) {
+		fullscreen_state_.remember(*this);
 		menuBar()->hide();
 		fullscreen_state_.enter(*this);
 		fullscreen_action_->setChecked(true);
@@ -202,13 +204,7 @@ void PreviewWindow::applyFrameGenMode(FrameGenMode mode)
 	say(QString::fromStdString(FrameGenModeMessage(mode, view_.framegen_target_fps, monitorHz())) +
 		    (limit_turned_off ? QString::fromStdString(FrameLimitOffSuffix()) : QString()),
 	    limit_turned_off ? MainWindow::kTurnedOffMessageMs : 3000);
-	if (limit_turned_off)
-		owner_.showFrameGenTurnedLimitOffNoticeOnce();
-	if (mode != FrameGenMode::Off)
-		owner_.showFrameGenVsyncNoticeOnce();
-	// x3 and x4 have Adaptive's caveat: its notice, once across the three.
-	if (UsesOwnGenerator(mode))
-		owner_.showAdaptiveNoticeOnce();
+	owner_.showFrameGenModeNotices(mode, limit_turned_off);
 }
 
 void PreviewWindow::applyFrameRateLimit(int fps)
@@ -348,9 +344,27 @@ void PreviewWindow::poll()
 	if (closed_)
 		return;
 	if (stage_ok_) {
+		const StatsSnapshot s = stage_->stats();
+		// A scaling filter that failed in the preview, or its first fallback to Lanczos: told once through the main window's
+		// notices, with their shared flags. As in the main window's poll, a box never opens inside the poll: outside a check
+		// it is queued (on the main window, so the call never runs on a deleted preview), and a check's window records it at once.
+		if (owner_.scalingNoticeDue(s)) {
+			if (owner_.checks_only_) {
+				owner_.showDueScalingNotices(s);
+			} else if (!scaling_notice_queued_) {
+				scaling_notice_queued_ = true;
+				QTimer::singleShot(0, &owner_, [owner = &owner_, preview = QPointer<PreviewWindow>(this)] {
+					if (!preview)
+						return;
+					preview->scaling_notice_queued_ = false;
+					if (!preview->closed_)
+						owner->showDueScalingNotices(preview->stats());
+				});
+			}
+		}
 		// "No picture" while nothing reached the output in the last second (the main window's rule, with the frames the
 		// limit held back), not before the output's first second.
-		if (output_flow_.presentedRecently(stage_->stats(), NowNs()))
+		if (output_flow_.presentedRecently(s, NowNs()))
 			showPage(video_);
 		else if (open_clock_.elapsed() >= 1000)
 			showPage(message_);
@@ -377,6 +391,7 @@ void PreviewWindow::toggleFullscreen()
 		menuBar()->show();
 		say(tr("Fullscreen off."));
 	} else {
+		fullscreen_state_.remember(*this);
 		menuBar()->hide();
 		fullscreen_state_.enter(*this);
 		say(tr("Fullscreen on. Escape leaves fullscreen."));
@@ -403,6 +418,12 @@ StatsSnapshot PreviewWindow::stats() const
 bool PreviewWindow::captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms)
 {
 	return stage_ok_ && !closed_ && stage_->captureFrame(bgra, width, height, timeout_ms);
+}
+
+void PreviewWindow::failScalingFilterForCheck(int filter)
+{
+	if (stage_)
+		stage_->failScalingFilterForCheck(filter);
 }
 
 bool PreviewWindow::frameGenerationActive() const

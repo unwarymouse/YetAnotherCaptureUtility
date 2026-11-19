@@ -191,6 +191,11 @@ private:
 	// The preview was closed by its close button, its View > Close Preview or View > Preview Window unticked: the entry's
 	// tick, the message, save; the window is deleted after its own event has returned.
 	void previewClosed();
+	// The main window closes, or the session ends: the preview stops and is deleted, Settings::preview.open kept as it is.
+	void shutDownPreview();
+	// The one-time notices that a Frame Generation choice may bring, in either window: the limit turned off, frame generation
+	// uses VSync, Adaptive's caveat (also for x3 and x4).
+	void showFrameGenModeNotices(yavcu::FrameGenMode mode, bool limit_turned_off);
 	void buildMenus();
 	QMenu *buildAudioMenu(); // main_window_audio.cpp; returns the menu it added
 	void buildStatusBar();

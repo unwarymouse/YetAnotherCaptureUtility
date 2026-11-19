@@ -26,7 +26,9 @@ bool RestoreGeometryOnScreen(QWidget &window, const QByteArray &geometry, QRect 
 // that closing in fullscreen saves.
 class FullscreenState {
 public:
-	void enter(QWidget &window);
+	// What fullscreen leaves behind: maximized or not, and the geometry. Taken before anything of the window is hidden.
+	void remember(const QWidget &window);
+	void enter(QWidget &window); // after remember()
 	void leave(QWidget &window);
 	// What the window's geometry setting gets: in fullscreen, the geometry it had when fullscreen was entered.
 	QByteArray geometryToSave(const QWidget &window) const;

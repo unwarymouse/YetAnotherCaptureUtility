@@ -94,6 +94,11 @@ void MainWindow::applyFrameGenMode(FrameGenMode mode)
 			 (limit_turned_off ? QString::fromStdString(FrameLimitOffSuffix()) : QString()),
 		 false, limit_turned_off ? kTurnedOffMessageMs : 3000);
 	scheduleSave();
+	showFrameGenModeNotices(mode, limit_turned_off);
+}
+
+void MainWindow::showFrameGenModeNotices(FrameGenMode mode, bool limit_turned_off)
+{
 	if (limit_turned_off)
 		showFrameGenTurnedLimitOffNoticeOnce();
 	if (mode != FrameGenMode::Off)

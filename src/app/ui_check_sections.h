@@ -57,7 +57,7 @@ void CheckFrameRateLimit(MainWindow &window);
 
 // View > Preview Window (plan 13) on the 30 fps test pattern: the entry, the preview's title and menus, the first open copying
 // the main window's video settings, frames in both windows, its own limit and exclusion, crop and Keep Aspect Ratio following
-// the main window, Copy Settings from Main Window, closing, reopening with its own settings, and the [preview] round trip.
+// the main window, a scaling filter failing in the preview (its notice once), Copy Settings from Main Window, closing, reopening with its own settings, and the [preview] round trip.
 // Leaves the preview closed, both limits Off and frame generation Off.
 void CheckPreviewWindow(MainWindow &window);
 
