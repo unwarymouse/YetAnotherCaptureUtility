@@ -1,0 +1,691 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "engine/filter_chain.h"
+#include <windows.h>
+#include <obs.h>
+#include <graphics/graphics.h>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <utility>
+#include "core/clock.h"
+#include "engine/filter_file.h"
+
+namespace yavcu {
+
+namespace {
+
+constexpr const char *kTimerId = "yavcu_filter_timer";
+constexpr size_t kTimerSlots = 8;
+// A step on a video filter waits for the graphics thread's next ticks at most this long (the canvas runs at 120 fps).
+constexpr uint64_t kTickWaitNs = 250'000'000ull;
+
+std::wstring Wide(const std::string &utf8)
+{
+	if (utf8.empty())
+		return std::wstring();
+	const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
+	std::wstring out((size_t)size, L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), out.data(), size);
+	return out;
+}
+
+// Written with WriteFile: once it returns the text is Windows', so a crash of the program cannot lose it. flush also asks
+// Windows to put it on the disk (FlushFileBuffers), which only matters for a crash of Windows itself; the step "change" can
+// run a hundred times a second while a slider moves and does without it.
+bool WriteMarker(const std::string &path, const std::string &text, bool flush)
+{
+	HANDLE file = CreateFileW(Wide(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE)
+		return false;
+	DWORD written = 0;
+	bool ok = WriteFile(file, text.data(), (DWORD)text.size(), &written, nullptr) && written == text.size();
+	if (ok && flush)
+		ok = FlushFileBuffers(file) != 0;
+	CloseHandle(file);
+	return ok;
+}
+
+// Whether libobs lists the id as a filter type (a registered type that is not a filter, such as a capture source, is not one).
+bool IsFilterType(const std::string &id)
+{
+	const char *type = nullptr;
+	for (size_t i = 0; obs_enum_filter_types(i, &type); ++i)
+		if (type && id == type)
+			return true;
+	return false;
+}
+
+std::string TypeName(const std::string &id)
+{
+	const char *name = obs_source_get_display_name(id.c_str());
+	return name && *name ? std::string(name) : id;
+}
+
+// libobs runs the update of a source with video at its next tick on the graphics thread, not in obs_source_update
+// (obs-source.c: obs_source_update and obs_source_video_tick).
+bool HasVideo(const std::string &type_id)
+{
+	return (obs_get_source_output_flags(type_id.c_str()) & OBS_SOURCE_VIDEO) != 0;
+}
+
+void SetKind(obs_source_t *filter, FilterKind kind)
+{
+	obs_data_t *priv = obs_source_get_private_settings(filter);
+	obs_data_set_string(priv, "yavcu_kind", FilterKindName(kind));
+	obs_data_release(priv);
+}
+
+void CollectName(obs_source_t *, obs_source_t *filter, void *param)
+{
+	const char *name = obs_source_get_name(filter);
+	static_cast<std::vector<std::string> *>(param)->push_back(name ? name : "");
+}
+
+// The timer (the self-test's figure): an effect filter attached outermost while timing is on. Its draw wraps the drawing of
+// the capture with the filters below it in timestamp queries; a slot is read kTimerSlots frames after it was timed, when the
+// graphics card has long finished it, so gs_timer_get_data (which waits for its result) does not wait.
+struct TimerSlot {
+	gs_timer_range_t *range = nullptr;
+	gs_timer_t *timer = nullptr;
+	bool pending = false;
+};
+
+struct TimerData {
+	explicit TimerData(obs_source_t *s) : source(s) {}
+	obs_source_t *source;
+	std::array<TimerSlot, kTimerSlots> slots{};
+	size_t next = 0;                   // graphics thread
+	std::atomic<uint64_t> frames{0};   // read from any thread
+	std::atomic<uint64_t> total_ns{0};
+};
+
+const char *TimerName(void *)
+{
+	return "YAVCU filter timer";
+}
+
+void *TimerCreate(obs_data_t *, obs_source_t *source)
+{
+	return new TimerData(source);
+}
+
+void TimerDestroy(void *data)
+{
+	TimerData *t = static_cast<TimerData *>(data);
+	obs_enter_graphics();
+	for (TimerSlot &slot : t->slots) {
+		if (slot.timer)
+			gs_timer_destroy(slot.timer);
+		if (slot.range)
+			gs_timer_range_destroy(slot.range);
+	}
+	obs_leave_graphics();
+	delete t;
+}
+
+// Inside the graphics context (libobs draws the filters there).
+void TimerRender(void *data, gs_effect_t *)
+{
+	TimerData *t = static_cast<TimerData *>(data);
+	TimerSlot &slot = t->slots[t->next];
+	t->next = (t->next + 1) % kTimerSlots;
+	if (slot.pending) {
+		uint64_t ticks = 0, frequency = 0;
+		bool disjoint = true;
+		if (gs_timer_get_data(slot.timer, &ticks) && gs_timer_range_get_data(slot.range, &disjoint, &frequency) && !disjoint &&
+		    frequency) {
+			t->total_ns += (uint64_t)((double)ticks * 1e9 / (double)frequency);
+			++t->frames;
+		}
+		slot.pending = false;
+	}
+	if (!slot.range)
+		slot.range = gs_timer_range_create();
+	if (!slot.timer)
+		slot.timer = gs_timer_create();
+	const bool timed = slot.range && slot.timer;
+	if (timed) {
+		gs_timer_range_begin(slot.range);
+		gs_timer_begin(slot.timer);
+	}
+	obs_source_skip_video_filter(t->source);
+	if (timed) {
+		gs_timer_end(slot.timer);
+		gs_timer_range_end(slot.range);
+		slot.pending = true;
+	}
+}
+
+} // namespace
+
+struct FilterChain::Impl {
+	struct Entry {
+		uint64_t id = 0;
+		FilterKind kind = FilterKind::Video;
+		std::string name;
+		std::string type_id;
+		FilterState state = FilterState::Ready;
+		obs_source_t *source = nullptr; // Ready: one reference
+		obs_data_t *saved = nullptr;    // NotAvailable and HeldBack: the entry as read, one reference
+		bool attached = false;
+	};
+	std::vector<Entry> video;
+	std::vector<Entry> audio;
+	obs_source_t *parent = nullptr; // the capture source the filters are on
+	obs_source_t *timer = nullptr;
+	bool timing = false;
+	bool timer_attached = false;
+	bool installed = false;
+	std::string marker_path;
+	uint64_t next_id = 1;
+	std::atomic<uint64_t> ticks{0}; // counted by the tick callback on the graphics thread
+
+	std::vector<Entry> &list(FilterKind kind) { return kind == FilterKind::Video ? video : audio; }
+	const std::vector<Entry> &list(FilterKind kind) const { return kind == FilterKind::Video ? video : audio; }
+
+	Entry *find(uint64_t id, size_t *position = nullptr)
+	{
+		for (std::vector<Entry> *l : {&video, &audio}) {
+			for (size_t i = 0; i < l->size(); ++i) {
+				if ((*l)[i].id == id) {
+					if (position)
+						*position = i;
+					return &(*l)[i];
+				}
+			}
+		}
+		return nullptr;
+	}
+	const Entry *find(uint64_t id) const { return const_cast<Impl *>(this)->find(id); }
+
+	std::vector<std::string> names(FilterKind kind, uint64_t except = 0) const
+	{
+		std::vector<std::string> out;
+		for (const Entry &e : list(kind))
+			if (e.id != except)
+				out.push_back(e.name);
+		return out;
+	}
+
+	ChainLayout layout() const
+	{
+		ChainLayout l;
+		l.outer = timer_attached ? 1 : 0;
+		for (const Entry &e : video)
+			l.video.push_back(e.attached);
+		for (const Entry &e : audio)
+			l.audio.push_back(e.attached);
+		return l;
+	}
+
+	// Waits until `count` ticks have started after this call: when the second one starts, the source pass of the first one,
+	// which runs every update counted before it, has ended.
+	void waitTicks(uint64_t count)
+	{
+		const uint64_t start = ticks.load();
+		const uint64_t deadline = NowNs() + kTickWaitNs;
+		while (ticks.load() < start + count && NowNs() < deadline)
+			Sleep(1);
+	}
+
+	// One guarded step: the marker (plan 15's crash guard) is written before `work` and deleted after it. A step that created
+	// or updated a filter with video (video_work) ends only when the graphics thread has ticked twice since, because libobs runs
+	// such a filter's update at its next tick. Without a marker path the step runs unguarded.
+	template<typename Work> void guarded(FilterStep step, const Entry &e, bool video_work, Work &&work)
+	{
+		bool written = false;
+		if (!marker_path.empty()) {
+			FilterMarker marker;
+			marker.step = step;
+			marker.kind = e.kind;
+			marker.name = e.name;
+			marker.type_id = e.type_id;
+			written = WriteMarker(marker_path, FilterMarkerText(marker), step != FilterStep::Change);
+			if (!written)
+				blog(LOG_WARNING, "filters: the crash guard's file %s could not be written; the step \"%s\" of %s runs without it",
+				     marker_path.c_str(), FilterStepName(step), e.name.c_str());
+		}
+		work();
+		if (written && video_work)
+			waitTicks(2);
+		if (written)
+			DeleteFileW(Wide(marker_path).c_str());
+	}
+
+	// Puts an attached filter at its place among the attached ones (libobs added it at index 0).
+	void place(Entry &e, size_t position)
+	{
+		if (!parent || !e.attached)
+			return;
+		const int index = ChainIndex(layout(), e.kind, position);
+		if (index >= 0)
+			obs_source_filter_set_index(parent, e.source, (size_t)index);
+	}
+
+	void attach(Entry &e, size_t position)
+	{
+		if (!parent || e.state != FilterState::Ready || e.attached)
+			return;
+		guarded(FilterStep::SetUp, e, false, [&] { obs_source_filter_add(parent, e.source); });
+		// libobs refuses a filter the source cannot take (an audio filter on a source without sound) without saying so.
+		e.attached = obs_source_filter_get_index(parent, e.source) >= 0;
+		place(e, position);
+	}
+
+	void detachEntry(Entry &e)
+	{
+		if (parent && e.attached)
+			obs_source_filter_remove(parent, e.source);
+		e.attached = false;
+	}
+
+	// Creates a filter from its saved entry (step "set up") and attaches it while a source is there. NotAvailable when libobs
+	// made no filter of it.
+	void setUp(Entry &e, size_t position, obs_data_t *data)
+	{
+		obs_source_t *created = nullptr;
+		guarded(FilterStep::SetUp, e, HasVideo(e.type_id), [&] { created = obs_load_source(data); });
+		if (created && obs_source_get_type(created) != OBS_SOURCE_TYPE_FILTER) {
+			obs_source_release(created);
+			created = nullptr;
+		}
+		if (!created) {
+			e.state = FilterState::NotAvailable;
+			obs_data_addref(data);
+			e.saved = data;
+			blog(LOG_WARNING, "filters: %s (%s) could not be set up; its entry is kept", e.name.c_str(), e.type_id.c_str());
+			return;
+		}
+		SetKind(created, e.kind);
+		e.source = created;
+		e.state = FilterState::Ready;
+		attach(e, position);
+	}
+
+	void release(Entry &e)
+	{
+		detachEntry(e);
+		if (e.source)
+			obs_source_release(e.source);
+		if (e.saved)
+			obs_data_release(e.saved);
+		e.source = nullptr;
+		e.saved = nullptr;
+	}
+
+	void attachTimer()
+	{
+		if (!parent || !timer || !timing || timer_attached)
+			return;
+		obs_source_filter_add(parent, timer); // at index 0: outside every user filter
+		timer_attached = obs_source_filter_get_index(parent, timer) >= 0;
+	}
+
+	void detachTimer()
+	{
+		if (parent && timer_attached)
+			obs_source_filter_remove(parent, timer);
+		timer_attached = false;
+	}
+
+	void clear()
+	{
+		detachTimer();
+		for (std::vector<Entry> *l : {&video, &audio}) {
+			for (Entry &e : *l)
+				release(e);
+			l->clear();
+		}
+	}
+
+	TimerData *timerData() const { return timer ? static_cast<TimerData *>(obs_obj_get_data(timer)) : nullptr; }
+};
+
+namespace {
+
+void OnTick(void *param, float)
+{
+	++static_cast<FilterChain::Impl *>(param)->ticks;
+}
+
+} // namespace
+
+FilterChain::FilterChain() : d(std::make_unique<Impl>()) {}
+
+FilterChain::~FilterChain()
+{
+	uninstall();
+}
+
+void FilterChain::install()
+{
+	if (d->installed)
+		return;
+	obs_source_info info = {};
+	info.id = kTimerId;
+	info.type = OBS_SOURCE_TYPE_FILTER;
+	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED; // hidden from every list
+	info.get_name = TimerName;
+	info.create = TimerCreate;
+	info.destroy = TimerDestroy;
+	info.video_render = TimerRender;
+	obs_register_source(&info);
+	d->timer = obs_source_create_private(kTimerId, "YAVCU filter timer", nullptr);
+	obs_add_tick_callback(OnTick, d.get());
+	d->installed = true;
+}
+
+void FilterChain::uninstall()
+{
+	if (!d->installed)
+		return;
+	d->clear();
+	d->parent = nullptr;
+	obs_remove_tick_callback(OnTick, d.get());
+	if (d->timer) {
+		obs_source_release(d->timer);
+		d->timer = nullptr;
+	}
+	d->timing = false;
+	d->installed = false;
+}
+
+FilterFileStatus FilterChain::load(const std::string &file_path, const std::string &marker_path,
+				   const std::vector<std::string> &crashed, bool *kept_bad)
+{
+	d->clear();
+	d->marker_path = marker_path;
+	if (kept_bad)
+		*kept_bad = false;
+	std::vector<SavedFilter> saved;
+	const FilterFileStatus status = ReadFilterFile(file_path, &saved);
+	if (status == FilterFileStatus::Unreadable) {
+		const bool kept = KeepBadFilterFile(file_path);
+		if (kept_bad)
+			*kept_bad = kept;
+		blog(LOG_WARNING, "filters: %s could not be read; %s; no filter is used", file_path.c_str(),
+		     kept ? "it is kept as filters.bad.json" : "it could not be kept as filters.bad.json");
+		d->attachTimer();
+		return status;
+	}
+	for (const SavedFilter &s : saved) {
+		Impl::Entry e;
+		e.id = d->next_id++;
+		e.name = s.name;
+		e.type_id = s.type_id;
+		e.kind = s.kind;
+		const bool known = IsFilterType(s.type_id);
+		if (!s.kind_saved && known) {
+			const uint32_t flags = obs_get_source_output_flags(s.type_id.c_str());
+			e.kind = (flags & OBS_SOURCE_AUDIO) && !(flags & OBS_SOURCE_VIDEO) ? FilterKind::Audio : FilterKind::Video;
+		}
+		obs_data_t *data = obs_data_create_from_json(s.json.c_str());
+		if (!data)
+			continue; // cannot happen: the text is libobs's own
+		std::vector<Impl::Entry> &l = d->list(e.kind);
+		const bool held_back = IsFilterHeldBack(crashed, e.kind, e.name);
+		if (held_back || !known) {
+			e.state = held_back ? FilterState::HeldBack : FilterState::NotAvailable;
+			e.saved = data; // the reference is the entry's
+			l.push_back(std::move(e));
+		} else {
+			l.push_back(std::move(e));
+			d->setUp(l.back(), l.size() - 1, data);
+			obs_data_release(data);
+		}
+		const Impl::Entry &added = l.back();
+		blog(LOG_INFO, "filters: %s filter %s (%s): %s", FilterKindName(added.kind), added.name.c_str(), added.type_id.c_str(),
+		     FilterStateName(added.state).c_str());
+	}
+	d->attachTimer();
+	return status;
+}
+
+bool FilterChain::save(const std::string &path) const
+{
+	std::vector<std::string> entries;
+	for (const std::vector<Impl::Entry> *l : {&d->video, &d->audio}) {
+		for (const Impl::Entry &e : *l) {
+			obs_data_t *data = e.source ? obs_save_source(e.source) : e.saved;
+			if (!data)
+				continue;
+			const char *json = obs_data_get_json(data);
+			if (json)
+				entries.push_back(json);
+			if (e.source)
+				obs_data_release(data);
+		}
+	}
+	return WriteFilterFile(path, entries);
+}
+
+void FilterChain::attachTo(obs_source *source)
+{
+	detach();
+	d->parent = source;
+	if (!source)
+		return;
+	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio}) {
+		std::vector<Impl::Entry> &l = d->list(kind);
+		for (size_t i = 0; i < l.size(); ++i)
+			d->attach(l[i], i);
+	}
+	d->attachTimer();
+}
+
+void FilterChain::detach()
+{
+	if (!d->parent)
+		return;
+	d->detachTimer();
+	for (std::vector<Impl::Entry> *l : {&d->video, &d->audio})
+		for (Impl::Entry &e : *l)
+			d->detachEntry(e);
+	d->parent = nullptr;
+}
+
+std::vector<FilterType> FilterChain::types(FilterKind kind) const
+{
+	std::vector<FilterType> out;
+	const char *id = nullptr;
+	for (size_t i = 0; obs_enum_filter_types(i, &id); ++i) {
+		if (!id || !ListedFilterType(kind, id, obs_get_source_output_flags(id)))
+			continue;
+		out.push_back({id, TypeName(id)});
+	}
+	SortFilterTypes(&out);
+	return out;
+}
+
+std::vector<FilterRow> FilterChain::rows(FilterKind kind) const
+{
+	std::vector<FilterRow> out;
+	for (const Impl::Entry &e : d->list(kind)) {
+		FilterRow row;
+		row.id = e.id;
+		row.name = e.name;
+		row.type_id = e.type_id;
+		row.type_name = TypeName(e.type_id);
+		row.state = e.state;
+		if (e.source)
+			row.enabled = obs_source_enabled(e.source);
+		else
+			row.enabled = !e.saved || !obs_data_has_user_value(e.saved, "enabled") || obs_data_get_bool(e.saved, "enabled");
+		out.push_back(row);
+	}
+	return out;
+}
+
+uint64_t FilterChain::add(FilterKind kind, const std::string &type_id)
+{
+	if (!IsFilterType(type_id) || !ListedFilterType(kind, type_id, obs_get_source_output_flags(type_id.c_str())))
+		return 0;
+	std::vector<Impl::Entry> &l = d->list(kind);
+	Impl::Entry e;
+	e.id = d->next_id++;
+	e.kind = kind;
+	e.type_id = type_id;
+	e.name = UniqueFilterName(TypeName(type_id), d->names(kind));
+	l.push_back(e);
+	Impl::Entry &added = l.back();
+	const size_t position = l.size() - 1;
+	obs_source_t *created = nullptr;
+	// Created and attached in one step: filters.json gets the filter only after this returned (the window saves afterwards).
+	d->guarded(FilterStep::Add, added, HasVideo(type_id), [&] {
+		created = obs_source_create(type_id.c_str(), added.name.c_str(), nullptr, nullptr);
+		if (created && d->parent)
+			obs_source_filter_add(d->parent, created);
+	});
+	if (!created) {
+		l.pop_back();
+		return 0;
+	}
+	SetKind(created, kind);
+	added.source = created;
+	added.state = FilterState::Ready;
+	added.attached = d->parent && obs_source_filter_get_index(d->parent, created) >= 0;
+	d->place(added, position);
+	blog(LOG_INFO, "filters: added the %s filter %s (%s)", FilterKindName(kind), added.name.c_str(), type_id.c_str());
+	return added.id;
+}
+
+void FilterChain::remove(uint64_t id)
+{
+	size_t position = 0;
+	Impl::Entry *e = d->find(id, &position);
+	if (!e)
+		return;
+	std::vector<Impl::Entry> &l = d->list(e->kind);
+	d->release(*e);
+	l.erase(l.begin() + (std::ptrdiff_t)position);
+}
+
+bool FilterChain::rename(uint64_t id, const std::string &name)
+{
+	Impl::Entry *e = d->find(id);
+	const std::string trimmed = TrimmedFilterName(name);
+	if (!e || e->state != FilterState::Ready || trimmed.empty() || FilterNameTaken(d->names(e->kind, id), trimmed))
+		return false;
+	if (trimmed == e->name)
+		return true;
+	d->guarded(FilterStep::Change, *e, false, [&] { obs_source_set_name(e->source, trimmed.c_str()); });
+	e->name = trimmed;
+	return true;
+}
+
+void FilterChain::setEnabled(uint64_t id, bool enabled)
+{
+	Impl::Entry *e = d->find(id);
+	if (!e || e->state != FilterState::Ready || obs_source_enabled(e->source) == enabled)
+		return;
+	d->guarded(FilterStep::Change, *e, false, [&] { obs_source_set_enabled(e->source, enabled); });
+}
+
+bool FilterChain::move(uint64_t id, int delta)
+{
+	size_t position = 0;
+	Impl::Entry *e = d->find(id, &position);
+	if (!e)
+		return false;
+	std::vector<Impl::Entry> &l = d->list(e->kind);
+	size_t to = 0;
+	if (!MovedPosition(l.size(), position, delta, &to))
+		return false;
+	std::swap(l[position], l[to]);
+	// Only the moved filter changes its place among the attached ones; the others keep their order.
+	d->place(l[to], to);
+	return true;
+}
+
+void FilterChain::changeSettings(uint64_t id, const std::string &settings_json)
+{
+	Impl::Entry *e = d->find(id);
+	if (!e || e->state != FilterState::Ready)
+		return;
+	obs_data_t *data = obs_data_create_from_json(settings_json.c_str());
+	if (!data)
+		return;
+	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), [&] { obs_source_update(e->source, data); });
+	obs_data_release(data);
+}
+
+void FilterChain::resetSettings(uint64_t id)
+{
+	Impl::Entry *e = d->find(id);
+	if (!e || e->state != FilterState::Ready)
+		return;
+	// As OBS's Defaults does (OBSBasicFilters::ResetFilters): every user value goes, and the filter takes its defaults.
+	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), [&] {
+		obs_data_t *live = obs_source_get_settings(e->source);
+		obs_data_clear(live);
+		obs_data_release(live);
+		obs_source_update(e->source, nullptr);
+	});
+}
+
+bool FilterChain::retry(uint64_t id)
+{
+	size_t position = 0;
+	Impl::Entry *e = d->find(id, &position);
+	if (!e || e->state != FilterState::HeldBack || !e->saved)
+		return false;
+	obs_data_t *data = e->saved;
+	e->saved = nullptr;
+	if (!IsFilterType(e->type_id)) {
+		e->saved = data;
+		e->state = FilterState::NotAvailable;
+		return false;
+	}
+	d->setUp(*e, position, data);
+	obs_data_release(data);
+	return e->state == FilterState::Ready;
+}
+
+obs_source *FilterChain::source(uint64_t id) const
+{
+	const Impl::Entry *e = d->find(id);
+	return e && e->state == FilterState::Ready ? e->source : nullptr;
+}
+
+void FilterChain::setTiming(bool on)
+{
+	d->timing = on;
+	if (!on) {
+		d->detachTimer();
+		return;
+	}
+	if (TimerData *t = d->timerData()) {
+		t->frames = 0;
+		t->total_ns = 0;
+	}
+	d->attachTimer();
+}
+
+void FilterChain::timingTotals(uint64_t *frames, uint64_t *total_ns) const
+{
+	const TimerData *t = d->timerData();
+	*frames = t ? t->frames.load() : 0;
+	*total_ns = t ? t->total_ns.load() : 0;
+}
+
+std::vector<std::string> FilterChain::attachedNames() const
+{
+	std::vector<std::string> names;
+	if (d->parent)
+		obs_source_enum_filters(d->parent, CollectName, &names); // from the end of the array: the order applied
+	return names;
+}
+
+std::string FilterChain::settingsJson(uint64_t id) const
+{
+	const Impl::Entry *e = d->find(id);
+	if (!e || !e->source)
+		return std::string();
+	obs_data_t *settings = obs_source_get_settings(e->source);
+	const char *json = obs_data_get_json(settings);
+	const std::string text = json ? json : "";
+	obs_data_release(settings);
+	return text;
+}
+
+} // namespace yavcu

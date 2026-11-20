@@ -23,8 +23,10 @@ add_executable(yavcu_tests
   test_shader_cache_format.cpp
   test_frame_limit.cpp
   test_plugin_list.cpp
-  test_filter_rules.cpp)
-target_link_libraries(yavcu_tests PRIVATE yavcu_core)
+  test_filter_rules.cpp
+  test_filter_file.cpp)
+# yavcu_engine for the filters.json module (plan 15), which uses libobs's obs_data; the engine is not started.
+target_link_libraries(yavcu_tests PRIVATE yavcu_core yavcu_engine)
 yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)
 set_tests_properties(unit PROPERTIES

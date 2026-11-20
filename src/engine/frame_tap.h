@@ -55,6 +55,9 @@ public:
 	void forceLateCopiesForCheck(uint32_t count);
 	// For the engine check only: how many frames are waiting for their GPU copy now. Any thread.
 	uint32_t pendingForCheck() const;
+	// For the engine check only (plan 15): B, G, R, A of the pixel (x, y) of the newest frame published. False before the first
+	// frame, outside the frame, or when the copy cannot be read. Owner thread.
+	bool pixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4]);
 
 	// The sync test (plan 10). armSyncMark (any thread): the next sound packet the filter sees sets the beep's time B (that
 	// packet's time plus kBeepLeadNs, core/sync_tone.h), the beep is mixed into the source's sound from B, and the first video

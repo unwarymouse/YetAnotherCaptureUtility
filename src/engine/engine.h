@@ -4,7 +4,10 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "core/filter_rules.h"
 #include "core/plugin_list.h"
+
+struct obs_source; // libobs's obs_source_t, for the filter windows' panel (plan 15)
 
 namespace yavcu {
 
@@ -69,6 +72,13 @@ struct PluginLoadOptions {
 	std::vector<std::string> crashed; // [plugins] crashed
 };
 
+// The user's filters at start (plan 15): filters.json, the crash guard's marker, and the filters held back.
+struct FilterSetup {
+	std::string file_path;            // filters.json
+	std::string marker_path;          // filter_loading.txt; empty: no guard
+	std::vector<std::string> crashed; // [filters] crashed: these filters are held back
+};
+
 class Engine {
 public:
 	Engine();
@@ -131,6 +141,33 @@ public:
 	// The preview window's frames (plan 13): FrameTap::previewSource, fed only while setPreviewFrames(true).
 	IFrameSource &previewFrames();
 	void setPreviewFrames(bool on); // FrameTap::setPreviewOn; any thread
+
+	// The user's filters (plan 15, engine/filter_chain.h). Owner thread. They are on every source after the frame tap and the
+	// sync beep, in their lists' order (video, then audio), and they stay when the source changes. Every call that runs a
+	// filter's own set-up or change code is guarded by the marker file of the last loadFilters (see FilterChain).
+	// Replaces the lists with the filters of setup.file_path, set up one at a time (the current source gets them at once).
+	FilterFileStatus loadFilters(const FilterSetup &setup, bool *kept_bad);
+	bool saveFilters(const std::string &path) const;
+	std::vector<FilterType> filterTypes(FilterKind kind) const;   // the Add menu, sorted
+	std::string filterTypeName(const std::string &type_id) const; // the display name; the id when it is not registered
+	std::vector<FilterRow> filters(FilterKind kind) const;
+	uint64_t addFilter(FilterKind kind, const std::string &type_id); // 0: not added
+	void removeFilter(uint64_t id);
+	bool renameFilter(uint64_t id, const std::string &name);
+	void setFilterEnabled(uint64_t id, bool enabled);
+	bool moveFilter(uint64_t id, int delta);
+	void changeFilterSettings(uint64_t id, const std::string &settings_json);
+	void resetFilterSettings(uint64_t id);
+	bool retryFilter(uint64_t id);
+	obs_source *filterSource(uint64_t id) const; // for the properties panel; null unless the filter is set up
+	// The self-test: the graphics-card time of drawing the capture with its filters (FilterChain::setTiming).
+	void setFilterTiming(bool on);
+	void filterTimingTotals(uint64_t *frames, uint64_t *total_ns) const;
+	// Checks: the filters on the current source in the order applied, the program's own included (empty without a source); a
+	// filter's settings as JSON; a pixel of the newest frame published (FrameTap::pixelForCheck).
+	std::vector<std::string> sourceFilterNamesForCheck() const;
+	std::string filterSettingsJsonForCheck(uint64_t id) const;
+	bool canvasPixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4]);
 
 private:
 	struct Impl;

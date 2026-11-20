@@ -8,9 +8,11 @@
 #include <string>
 #include <vector>
 #include "engine/engine.h"
+#include "engine/filter_file.h"
 #include "engine/frame_tap.h"
 #include "engine/loopback_capture.h"
 #include "core/clock.h"
+#include "core/filter_rules.h"
 #include "core/plugin_list.h"
 
 static int g_failures = 0;
@@ -715,6 +717,135 @@ int main()
 			std::printf("loopback: not opened: %s\n", loopback_error.c_str());
 			Check(!loopback_error.empty(), "the loopback recorder says why it could not open the default output device");
 		}
+	}
+
+	// Plan 15: the user's filters on the test pattern with sound.
+	{
+		using yavcu::FilterKind;
+		using yavcu::FilterState;
+		auto drain = [&] {
+			yavcu::FrameMessage m;
+			while (tap.pop(&m)) {
+			}
+		};
+		// The pixel (8, 8) of the newest frame, 300 ms after a change (frames are consumed meanwhile, so they are published).
+		auto pixel = [&](uint8_t out[4]) {
+			WaitFor([&] { drain(); return false; }, 300);
+			return engine.canvasPixelForCheck(8, 8, out);
+		};
+		auto differs = [](const uint8_t *a, const uint8_t *b, int by) {
+			for (int i = 0; i < 3; ++i)
+				if (std::abs((int)a[i] - (int)b[i]) > by)
+					return true;
+			return false;
+		};
+		auto names_text = [](const std::vector<std::string> &names) {
+			std::string text;
+			for (const std::string &n : names)
+				text += (text.empty() ? "" : " | ") + n;
+			return text;
+		};
+		uint8_t plain[4] = {}, graded[4] = {}, restored[4] = {}, after_change[4] = {};
+		const bool read_plain = pixel(plain);
+		const uint64_t color = engine.addFilter(FilterKind::Video, "color_filter_v2");
+		engine.changeFilterSettings(color, "{\"gamma\":1.0}");
+		const bool read_graded = pixel(graded);
+		engine.setFilterEnabled(color, false);
+		const bool read_restored = pixel(restored);
+		engine.setFilterEnabled(color, true);
+		std::printf("Color Correction, gamma 1.0, at (8,8): B=%d G=%d R=%d without, B=%d G=%d R=%d with, B=%d G=%d R=%d turned off\n",
+			    plain[0], plain[1], plain[2], graded[0], graded[1], graded[2], restored[0], restored[1], restored[2]);
+		Check(color != 0 && read_plain && read_graded && differs(plain, graded, 8),
+		      "a Color Correction filter with gamma 1.0 changes the test pattern's pixels");
+		Check(read_restored && !differs(plain, restored, 3), "turning it off restores them");
+		std::vector<std::string> names = engine.sourceFilterNamesForCheck();
+		std::printf("filters on the source, in the order applied: %s\n", names_text(names).c_str());
+		Check(names == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep", "Color Correction"}),
+		      "the frame tap and the sync beep stay first, the user's filter follows");
+		const std::vector<yavcu::FilterRow> video_rows = engine.filters(FilterKind::Video);
+		Check(video_rows.size() == 1 && video_rows[0].name == "Color Correction" && video_rows[0].state == FilterState::Ready &&
+			      engine.filters(FilterKind::Audio).empty(),
+		      "the lists hold only the user's filter: the program's own stay hidden");
+
+		const uint64_t sharpen = engine.addFilter(FilterKind::Video, "sharpness_filter_v2");
+		const uint64_t noise = engine.addFilter(FilterKind::Audio, "noise_suppress_filter_v2");
+		names = engine.sourceFilterNamesForCheck();
+		Check(sharpen && noise &&
+			      names == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep", "Color Correction", "Sharpen",
+								 "Noise Suppression"}),
+		      "Sharpen and Noise Suppression follow in the order of their lists (video, then audio)");
+		const bool moved = engine.moveFilter(sharpen, -1);
+		names = engine.sourceFilterNamesForCheck();
+		Check(moved && names == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep", "Sharpen", "Color Correction",
+								   "Noise Suppression"}),
+		      "Move Up puts Sharpen before Color Correction, still after the program's own filters");
+		Check(!engine.moveFilter(sharpen, -1) && engine.sourceFilterNamesForCheck() == names,
+		      "the first filter of a list does not move up past the program's filters");
+		engine.moveFilter(sharpen, 1);
+
+		// A source change keeps them, in order, with their state.
+		engine.setTestPattern(640, 360, 30, true);
+		WaitFor([&] {
+			uint32_t fw = 0, fh = 0;
+			return engine.sourceSize(&fw, &fh);
+		}, 3000);
+		names = engine.sourceFilterNamesForCheck();
+		std::printf("after a source change: %s\n", names_text(names).c_str());
+		Check(names == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep", "Color Correction", "Sharpen",
+							 "Noise Suppression"}),
+		      "the filters survive a source change, in order, after the program's own");
+		Check(pixel(after_change) && differs(plain, after_change, 8), "and Color Correction still changes the picture");
+
+		// Save and load: the same lists and settings, attached again.
+		const std::string path = std::string(temp) + "yavcu-engine-check-filters.json";
+		const std::string color_settings = engine.filterSettingsJsonForCheck(color);
+		Check(engine.saveFilters(path), "the filters are saved to a file");
+		yavcu::FilterSetup setup;
+		setup.file_path = path;
+		bool kept = false;
+		Check(engine.loadFilters(setup, &kept) == yavcu::FilterFileStatus::Loaded, "the file is loaded again");
+		const std::vector<yavcu::FilterRow> loaded_video = engine.filters(FilterKind::Video);
+		const std::vector<yavcu::FilterRow> loaded_audio = engine.filters(FilterKind::Audio);
+		Check(loaded_video.size() == 2 && loaded_video[0].name == "Color Correction" && loaded_video[1].name == "Sharpen" &&
+			      loaded_audio.size() == 1 && loaded_audio[0].name == "Noise Suppression" &&
+			      engine.filterSettingsJsonForCheck(loaded_video[0].id) == color_settings,
+		      "a save and load round trip gives the same lists and settings");
+		Check(engine.sourceFilterNamesForCheck() == names, "and attaches them again in the same order");
+
+		// An entry of a type that is not registered: kept as not available and written back unchanged.
+		std::vector<yavcu::SavedFilter> saved;
+		yavcu::ReadFilterFile(path, &saved);
+		std::vector<std::string> entries;
+		for (const yavcu::SavedFilter &s : saved)
+			entries.push_back(s.json);
+		entries.push_back(R"({"id":"yavcu_no_such_filter","versioned_id":"yavcu_no_such_filter","name":"Missing One",)"
+				  R"("enabled":true,"settings":{"strength":7},"private_settings":{"yavcu_kind":"video"}})");
+		yavcu::WriteFilterFile(path, entries);
+		std::vector<yavcu::SavedFilter> with_unknown;
+		yavcu::ReadFilterFile(path, &with_unknown);
+		const std::string unknown_before = with_unknown.empty() ? std::string() : with_unknown.back().json;
+		engine.loadFilters(setup, &kept);
+		const std::vector<yavcu::FilterRow> rows_unknown = engine.filters(FilterKind::Video);
+		Check(rows_unknown.size() == 3 && rows_unknown[2].name == "Missing One" &&
+			      rows_unknown[2].state == FilterState::NotAvailable &&
+			      yavcu::FilterRowText(rows_unknown[2]) == "Missing One (not available)",
+		      "an entry of a type that is not registered stays in the list as not available");
+		Check(engine.sourceFilterNamesForCheck() == names, "and is not attached to the source");
+		engine.saveFilters(path);
+		std::vector<yavcu::SavedFilter> written;
+		yavcu::ReadFilterFile(path, &written);
+		// It is in the video list, so it is written before the audio list's Noise Suppression.
+		Check(!unknown_before.empty() && written.size() == 4 && written[2].name == "Missing One" &&
+			      written[2].json == unknown_before,
+		      "and is written back unchanged");
+
+		for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
+			for (const yavcu::FilterRow &row : engine.filters(kind))
+				engine.removeFilter(row.id);
+		DeleteFileA(path.c_str());
+		Check(engine.sourceFilterNamesForCheck() == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep"}) &&
+			      engine.filters(FilterKind::Video).empty(),
+		      "removing every filter leaves the program's own filters only");
 	}
 
 	engine.clearCapture();

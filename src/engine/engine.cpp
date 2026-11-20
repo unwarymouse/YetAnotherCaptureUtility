@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "engine/engine.h"
+#include "engine/filter_chain.h"
 #include "engine/frame_tap.h"
 #include "engine/obs_log.h"
 #include "engine/plugin_loader.h"
@@ -120,6 +121,7 @@ struct Engine::Impl {
 	bool video_failed = false; // the canvas could neither be changed nor restored
 	std::vector<PluginRow> plugin_rows;
 	FrameTap tap;
+	FilterChain filters; // the user's filters (plan 15)
 
 	void applyAudio()
 	{
@@ -146,6 +148,7 @@ struct Engine::Impl {
 		// be a copy of the empty canvas.
 		obs_set_output_source(0, source);
 		tap.attachTo(source);
+		filters.attachTo(source); // the user's filters after the program's own (plan 15)
 		applyAudio();
 	}
 
@@ -157,6 +160,7 @@ struct Engine::Impl {
 		// without the source; when detach returns nothing of the source can be published any more.
 		// It is also detached before the release, so libobs never destroys a source the tap's
 		// filter is still on.
+		filters.detach(); // the user's filters stay for the next source (plan 15)
 		tap.detach();
 		obs_set_output_source(0, nullptr);
 		// Monitoring off first, so the release does not depend on libobs's own clean-up order.
@@ -238,6 +242,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	d->tap.install();
 	if (!d->tap.installed())
 		return fail("The frame handoff could not be set up.", true);
+	d->filters.install();
 
 	blog(LOG_INFO, "YAVCU engine started, libobs %s", obs_get_version_string());
 	d->running = true;
@@ -249,6 +254,7 @@ void Engine::stop()
 	if (!d->running)
 		return;
 	d->clearSource();
+	d->filters.uninstall();
 	d->tap.uninstall();
 	obs_shutdown();
 	blog(LOG_INFO, "Number of memory leaks: %ld", bnum_allocs());
@@ -475,6 +481,114 @@ IFrameSource &Engine::previewFrames()
 void Engine::setPreviewFrames(bool on)
 {
 	d->tap.setPreviewOn(on);
+}
+
+FilterFileStatus Engine::loadFilters(const FilterSetup &setup, bool *kept_bad)
+{
+	if (kept_bad)
+		*kept_bad = false;
+	if (!d->running)
+		return FilterFileStatus::Missing;
+	return d->filters.load(setup.file_path, setup.marker_path, setup.crashed, kept_bad);
+}
+
+bool Engine::saveFilters(const std::string &path) const
+{
+	return d->running && d->filters.save(path);
+}
+
+std::vector<FilterType> Engine::filterTypes(FilterKind kind) const
+{
+	return d->running ? d->filters.types(kind) : std::vector<FilterType>();
+}
+
+std::string Engine::filterTypeName(const std::string &type_id) const
+{
+	const char *name = d->running ? obs_source_get_display_name(type_id.c_str()) : nullptr;
+	return name && *name ? std::string(name) : type_id;
+}
+
+std::vector<FilterRow> Engine::filters(FilterKind kind) const
+{
+	return d->running ? d->filters.rows(kind) : std::vector<FilterRow>();
+}
+
+uint64_t Engine::addFilter(FilterKind kind, const std::string &type_id)
+{
+	return d->running ? d->filters.add(kind, type_id) : 0;
+}
+
+void Engine::removeFilter(uint64_t id)
+{
+	if (d->running)
+		d->filters.remove(id);
+}
+
+bool Engine::renameFilter(uint64_t id, const std::string &name)
+{
+	return d->running && d->filters.rename(id, name);
+}
+
+void Engine::setFilterEnabled(uint64_t id, bool enabled)
+{
+	if (d->running)
+		d->filters.setEnabled(id, enabled);
+}
+
+bool Engine::moveFilter(uint64_t id, int delta)
+{
+	return d->running && d->filters.move(id, delta);
+}
+
+void Engine::changeFilterSettings(uint64_t id, const std::string &settings_json)
+{
+	if (d->running)
+		d->filters.changeSettings(id, settings_json);
+}
+
+void Engine::resetFilterSettings(uint64_t id)
+{
+	if (d->running)
+		d->filters.resetSettings(id);
+}
+
+bool Engine::retryFilter(uint64_t id)
+{
+	return d->running && d->filters.retry(id);
+}
+
+obs_source *Engine::filterSource(uint64_t id) const
+{
+	return d->running ? d->filters.source(id) : nullptr;
+}
+
+void Engine::setFilterTiming(bool on)
+{
+	if (d->running)
+		d->filters.setTiming(on);
+}
+
+void Engine::filterTimingTotals(uint64_t *frames, uint64_t *total_ns) const
+{
+	*frames = 0;
+	*total_ns = 0;
+	if (d->running)
+		d->filters.timingTotals(frames, total_ns);
+}
+
+std::vector<std::string> Engine::sourceFilterNamesForCheck() const
+{
+	return d->running ? d->filters.attachedNames() : std::vector<std::string>();
+}
+
+std::string Engine::filterSettingsJsonForCheck(uint64_t id) const
+{
+	return d->running ? d->filters.settingsJson(id) : std::string();
+}
+
+bool Engine::canvasPixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4])
+{
+	return d->running && d->tap.pixelForCheck(x, y, bgra);
 }
 
 } // namespace yavcu

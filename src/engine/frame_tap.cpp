@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #include <obs.h>
 #include <graphics/graphics.h>
@@ -918,6 +919,43 @@ void FrameTap::forceLateCopiesForCheck(uint32_t count)
 uint32_t FrameTap::pendingForCheck() const
 {
 	return d->pending_now.load(std::memory_order_relaxed);
+}
+
+bool FrameTap::pixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4])
+{
+	if (!d->installed)
+		return false;
+	bool ok = false;
+	// Inside the graphics context: OnMainRendered, the only writer of the slots and of protected_slot, runs inside it too.
+	obs_enter_graphics();
+	const uint32_t slot = d->protected_slot;
+	if (d->device && d->context && slot < kRingSlots && d->textures[slot] && x < d->ring.width && y < d->ring.height) {
+		D3D11_TEXTURE2D_DESC desc = {};
+		d->textures[slot]->GetDesc(&desc);
+		desc.Width = 1;
+		desc.Height = 1;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.SampleDesc.Count = 1;
+		desc.SampleDesc.Quality = 0;
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		desc.MiscFlags = 0;
+		ComPtr<ID3D11Texture2D> staging;
+		if (SUCCEEDED(d->device->CreateTexture2D(&desc, nullptr, &staging))) {
+			const D3D11_BOX box = {x, y, 0, x + 1, y + 1, 1};
+			d->context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, d->textures[slot].Get(), 0, &box);
+			D3D11_MAPPED_SUBRESOURCE mapped = {};
+			if (SUCCEEDED(d->context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+				std::memcpy(bgra, mapped.pData, 4);
+				d->context->Unmap(staging.Get(), 0);
+				ok = true;
+			}
+		}
+	}
+	obs_leave_graphics();
+	return ok;
 }
 
 bool FrameTap::armSyncMark()
