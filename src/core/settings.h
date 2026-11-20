@@ -37,6 +37,15 @@ struct PluginSettings {
 	bool operator==(const PluginSettings &) const = default;
 };
 
+// Video > Filters... and Audio > Filters... (plan 15, core/filter_rules.h): the two windows' places, and the filters that closed
+// the program while they were set up ("video:<name>" or "audio:<name>", CrashedFilterItem); those are held back until Try Again.
+struct FilterSettings {
+	QByteArray video_window_geometry;
+	QByteArray audio_window_geometry;
+	QStringList crashed;
+	bool operator==(const FilterSettings &) const = default;
+};
+
 struct Settings {
 	// capture
 	QString device_id;   // win-dshow device id; empty = pick the first device
@@ -100,6 +109,7 @@ struct Settings {
 	QString key_sync_test = QString::fromLatin1(kDefaultKeySyncTest);
 	PreviewSettings preview;
 	PluginSettings plugins;
+	FilterSettings filters;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {

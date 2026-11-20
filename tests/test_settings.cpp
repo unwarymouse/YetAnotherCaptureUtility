@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <windows.h>
 
+using yavcu::FilterSettings;
 using yavcu::LoadResult;
 using yavcu::LoadSettings;
 using yavcu::SaveSettings;
@@ -152,6 +153,38 @@ TEST(settings_plugin_lists_trim_and_drop_empty_items)
 	CHECK(s.plugins.crashed.isEmpty());
 	CHECK(warnings.isEmpty());
 	CHECK(Settings{}.plugins.off.isEmpty() && Settings{}.plugins.crashed.isEmpty());
+}
+
+TEST(settings_filters_round_trip)
+{
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	Settings s;
+	s.filters.video_window_geometry = QByteArray("\x01\x02video", 7);
+	s.filters.audio_window_geometry = QByteArray("audio\xff", 6);
+	s.filters.crashed = QStringList({QStringLiteral("video:Crash Test"), QStringLiteral("audio:Gain%2C loud")});
+	CHECK(SaveSettings(path, s));
+	Settings back;
+	CHECK(LoadSettings(path, &back) == LoadResult::Loaded);
+	CHECK(back.filters == s.filters);
+	CHECK(back == s);
+	CHECK(ReadBytes(path).contains("\n[filters]\nvideo_window_geometry=" + s.filters.video_window_geometry.toBase64() +
+				       "\naudio_window_geometry=" + s.filters.audio_window_geometry.toBase64() +
+				       "\ncrashed=video:Crash Test,audio:Gain%2C loud\n"));
+}
+
+TEST(settings_filters_crashed_items_trimmed)
+{
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	CHECK(WriteBytes(path, "[filters]\ncrashed= video:A , ,audio:B,\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.filters.crashed == QStringList({QStringLiteral("video:A"), QStringLiteral("audio:B")}));
+	CHECK(s.filters.video_window_geometry.isEmpty() && s.filters.audio_window_geometry.isEmpty());
+	CHECK(warnings.isEmpty());
+	CHECK(Settings{}.filters == FilterSettings{});
 }
 
 TEST(settings_file_is_plain_ini_text)
