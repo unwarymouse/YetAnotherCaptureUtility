@@ -124,6 +124,12 @@ current; Tab leaves the table for OK and Cancel; a line under the table says "Ch
 a change stores the lists and puts "Plugin changes apply when the program starts again." on the status bar; Cancel changes nothing.
 A row's Load box shows the stored lists (ticked unless its name is in `off` or `crashed`, compared without case), not this run's
 state, so reopening the dialog in the same session shows the choice made before; the State column keeps describing this run.
+After owner step 54 (2026-11-20: "spacebar seems to do nothing", on a machine with only OBS's own plugins), rows without a box say
+"always" (the six OBS plugins the program loads) or "never" (the rest of OBS's own, a duplicate) in the Load column; Space on such
+a row puts "OBS's own plugins cannot be turned off here." (or, on a duplicate, "This plugin cannot be loaded: another plugin has
+the same name.") on a line under the table, cleared when another row becomes current; and when no third-party plugin was found a
+line says "No third-party plugins were found in %ProgramData%\obs-studio\plugins or the installed OBS's plugin folder." The ui
+check's Plugins section checks all three (branch `plugins-dialog-notes`).
 Ticking a crashed plugin removes it from `crashed` (and `off`), so it is tried again at the next start (and caught again if it
 still crashes). `yavcu.ini` has a new group `[plugins]` with the keys `off` (names turned off) and `crashed` (names that closed the
 program), comma-separated, items trimmed, empty items dropped, in the order kept, names compared without case; unknown names are
@@ -1995,6 +2001,9 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     example a filter plugin) into `%ProgramData%\obs-studio\plugins\<name>\bin\64bit`, start the program again, and it is listed as
     loaded. Untick it, press OK: the status bar says "Plugin changes apply when the program starts again."; after a restart it
     says "turned off". Report what you heard and saw.
+    Done on 2026-11-20 with only OBS's own plugins installed: "spacebar seems to do nothing" (as designed: those rows have no
+    box, but nothing said so). Since then the Load column says always or never, Space says why, and a note says none were
+    found. Repeat the step: Space on win-dshow shows the line under the table; the note is under it.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window

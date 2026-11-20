@@ -5,10 +5,12 @@
 #include "core/plugin_list.h"
 #include "core/settings.h"
 
+class QLabel;
 class QTableWidget;
 
 // Help > Plugins... (plan 14): every plugin found, OBS's own and third-party, with its folder and state, and a Load tick for
-// each third-party one that is not a duplicate. Changes apply at the next start. OK and Cancel.
+// each third-party one that is not a duplicate (the other rows say "always" or "never" in the Load column). A note says when no
+// third-party plugin was found. Changes apply at the next start. OK and Cancel.
 class PluginsDialog : public QDialog {
 	Q_OBJECT
 public:
@@ -17,11 +19,12 @@ public:
 	yavcu::PluginSettings pluginSettings() const;
 
 protected:
-	// Space toggles the current row's Load tick, whichever column is current.
+	// Space toggles the current row's Load tick, whichever column is current; on a row without one it says why under the table.
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
 	QTableWidget *table_;
+	QLabel *space_note_;
 	std::vector<yavcu::PluginRow> rows_;
 	yavcu::PluginSettings current_;
 };

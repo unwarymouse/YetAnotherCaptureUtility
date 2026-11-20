@@ -171,9 +171,37 @@ void CheckPlugins(Engine &engine, MainWindow &window, bool test_plugins)
 		table->setCurrentCell(r_dshow, 1);
 		PressSpace(table);
 		Check(!table->item(r_dshow, 0)->data(Qt::CheckStateRole).isValid(), "Space on an OBS row changes nothing");
+		// The owner's step 54 (2026-11-20): Space on a row without a box seemed to do nothing. The Load column says
+		// always or never there, Space says why under the table, and a note says when no third-party plugin was found.
+		QLabel *space_note = dialog.findChild<QLabel *>(QStringLiteral("pluginsSpaceNote"));
+		QLabel *none_found = dialog.findChild<QLabel *>(QStringLiteral("pluginsNoneFound"));
+		const int r_frontend = TableRowOf(*table, QStringLiteral("frontend-tools"));
+		Check(table->item(r_dshow, 0)->text() == QStringLiteral("always"), "win-dshow's Load column says always");
+		Check(r_frontend >= 0 && table->item(r_frontend, 0)->text() == QStringLiteral("never"),
+		      "frontend-tools' Load column says never");
+		Check(table->item(r_ok, 0)->text().isEmpty(), "a row with a Load box has no Load text");
+		Check(space_note && space_note->text() == QStringLiteral("OBS's own plugins cannot be turned off here."),
+		      "Space on an OBS row says OBS's own plugins cannot be turned off here");
+		table->setCurrentCell(r_ok, 1);
+		Check(space_note && space_note->text().isEmpty(), "moving to another row clears that line");
+		Check(none_found && none_found->isHidden(), "with third-party plugins found, the none-found note is hidden");
 		const PluginSettings result = dialog.pluginSettings();
 		Check(result.off.contains(QStringLiteral("yavcu-test-ok")) && !result.crashed.contains(QStringLiteral("yavcu-test-crash")),
 		      "the dialog's result turns yavcu-test-ok off and tries yavcu-test-crash again");
+	}
+	// Without third-party plugins (the owner's machine today): the note says none were found.
+	{
+		std::vector<PluginRow> obs_rows;
+		for (const PluginRow &row : rows) {
+			if (!row.third_party())
+				obs_rows.push_back(row);
+		}
+		PluginsDialog dialog(obs_rows, PluginSettings{}, &window);
+		QLabel *none_found = dialog.findChild<QLabel *>(QStringLiteral("pluginsNoneFound"));
+		Check(none_found && !none_found->isHidden() &&
+			      none_found->text() == QStringLiteral("No third-party plugins were found in %ProgramData%\\obs-studio\\plugins "
+								   "or the installed OBS's plugin folder."),
+		      "with only OBS's own plugins, a note says no third-party plugins were found");
 	}
 
 	// Through the menu entry: Cancel changes nothing, OK stores the lists and says so.

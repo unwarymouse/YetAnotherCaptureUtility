@@ -9,6 +9,7 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -52,6 +53,12 @@ PluginsDialog::PluginsDialog(const std::vector<PluginRow> &rows, const PluginSet
 					    !current_.crashed.contains(name, Qt::CaseInsensitive);
 			load->setCheckState(ticked ? Qt::Checked : Qt::Unchecked);
 			load->setData(Qt::AccessibleTextRole, tr("Load %1").arg(name));
+		} else {
+			// No tick (owner, 2026-11-20: Space seemed to do nothing): the cell says whether the plugin loads at every
+			// start (one of OBS's own the program uses) or never (the rest of OBS's own, a duplicate).
+			const std::vector<std::string> &used = UsedObsPlugins();
+			const bool always = !row.third_party() && std::find(used.begin(), used.end(), row.plugin.name) != used.end();
+			load->setText(always ? tr("always") : tr("never"));
 		}
 		table_->setItem(r, 0, load);
 		table_->setItem(r, 1, TextItem(name));
@@ -65,6 +72,24 @@ PluginsDialog::PluginsDialog(const std::vector<PluginRow> &rows, const PluginSet
 	table_->installEventFilter(this);
 	layout->addWidget(label);
 	layout->addWidget(table_);
+	// Said under the table after Space on a row without a Load tick; cleared when another row becomes current.
+	space_note_ = new QLabel(this);
+	space_note_->setObjectName(QStringLiteral("pluginsSpaceNote"));
+	space_note_->setWordWrap(true);
+	layout->addWidget(space_note_);
+	connect(table_, &QTableWidget::currentCellChanged, this,
+		[this](int row, int, int previous_row, int) {
+			if (row != previous_row)
+				space_note_->clear();
+		});
+	const bool any_third_party = std::any_of(rows_.begin(), rows_.end(), [](const PluginRow &row) { return row.third_party(); });
+	QLabel *none_found = new QLabel(tr("No third-party plugins were found in %ProgramData%\\obs-studio\\plugins or the installed "
+					  "OBS's plugin folder."),
+				       this);
+	none_found->setObjectName(QStringLiteral("pluginsNoneFound"));
+	none_found->setWordWrap(true);
+	none_found->setVisible(!any_third_party);
+	layout->addWidget(none_found);
 	QLabel *note = new QLabel(tr("Changes apply when the program starts again."), this);
 	note->setObjectName(QStringLiteral("pluginsNote"));
 	layout->addWidget(note);
@@ -109,8 +134,14 @@ bool PluginsDialog::eventFilter(QObject *watched, QEvent *event)
 	if (watched == table_ && event->type() == QEvent::KeyPress &&
 	    static_cast<QKeyEvent *>(event)->key() == Qt::Key_Space) {
 		QTableWidgetItem *load = table_->currentRow() >= 0 ? table_->item(table_->currentRow(), 0) : nullptr;
-		if (load && (load->flags() & Qt::ItemIsUserCheckable))
+		if (load && (load->flags() & Qt::ItemIsUserCheckable)) {
 			load->setCheckState(load->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+		} else if (load) {
+			const PluginRow &row = rows_[(size_t)table_->currentRow()];
+			space_note_->setText(row.third_party()
+						     ? tr("This plugin cannot be loaded: another plugin has the same name.")
+						     : tr("OBS's own plugins cannot be turned off here."));
+		}
 		return true;
 	}
 	return QDialog::eventFilter(watched, event);
