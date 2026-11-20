@@ -21,7 +21,8 @@ add_executable(yavcu_tests
   test_sync_tone.cpp
   test_sync_test.cpp
   test_shader_cache_format.cpp
-  test_frame_limit.cpp)
+  test_frame_limit.cpp
+  test_plugin_list.cpp)
 target_link_libraries(yavcu_tests PRIVATE yavcu_core)
 yavcu_common(yavcu_tests)
 add_test(NAME unit COMMAND yavcu_tests)

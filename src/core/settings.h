@@ -29,6 +29,14 @@ struct PreviewSettings {
 	bool operator==(const PreviewSettings &) const = default;
 };
 
+// Help > Plugins... (plan 14, core/plugin_list.h): the third-party plugins the owner turned off, and those that closed the
+// program while loading; neither is loaded. Names as the plugin's DLL is named, compared without case.
+struct PluginSettings {
+	QStringList off;
+	QStringList crashed;
+	bool operator==(const PluginSettings &) const = default;
+};
+
 struct Settings {
 	// capture
 	QString device_id;   // win-dshow device id; empty = pick the first device
@@ -91,6 +99,7 @@ struct Settings {
 	// The key of Audio > Sync Test (plan 10), in the same text; empty = no key.
 	QString key_sync_test = QString::fromLatin1(kDefaultKeySyncTest);
 	PreviewSettings preview;
+	PluginSettings plugins;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {

@@ -38,7 +38,8 @@ static QByteArray ToIni(const Settings &s)
 				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n"
 				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test: the key of each screenshot action and of "
 				     "Audio > Sync Test, in Qt's text such as F11 or Ctrl+Shift+F5; empty = no key.\n"
-				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n");
+				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n"
+				     "; [plugins] off, crashed: comma-separated plugin names that are turned off (Help > Plugins...) and that closed the program while loading; neither is loaded.\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
 		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
@@ -113,6 +114,9 @@ static QByteArray ToIni(const Settings &s)
 	put("sharpness_fsr1", QString::number(p.sharpness_fsr1));
 	put("sharpness_nis", QString::number(p.sharpness_nis));
 	put("sharpness_sgsr", QString::number(p.sharpness_sgsr));
+	section("plugins");
+	put("off", s.plugins.off.join(QLatin1Char(',')));
+	put("crashed", s.plugins.crashed.join(QLatin1Char(',')));
 	return out.toUtf8();
 }
 
@@ -309,6 +313,18 @@ public:
 		return value;
 	}
 
+	// A comma-separated list: each item trimmed, empty items dropped.
+	QStringList names(const QString &key) const
+	{
+		QStringList out;
+		for (const QString &item : values_.value(key).split(QLatin1Char(','))) {
+			const QString name = item.trimmed();
+			if (!name.isEmpty())
+				out.append(name);
+		}
+		return out;
+	}
+
 private:
 	void warn(const QString &key, const QString &value, const QString &expected) const
 	{
@@ -443,6 +459,8 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 					 .arg(QString::fromLatin1(FrameGenModeName(p.framegen_mode))));
 		p.framegen_mode = FrameGenMode::Off;
 	}
+	s.plugins.off = r.names(QStringLiteral("plugins.off"));
+	s.plugins.crashed = r.names(QStringLiteral("plugins.crashed"));
 	return s;
 }
 

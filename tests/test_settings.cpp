@@ -108,6 +108,35 @@ TEST(settings_round_trip)
 	CHECK(warnings.isEmpty());
 }
 
+TEST(settings_plugins_round_trip)
+{
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	Settings s;
+	s.plugins.off = QStringList({QStringLiteral("obs-shaderfilter"), QStringLiteral("move-transition")});
+	s.plugins.crashed = QStringList({QStringLiteral("bad-plugin")});
+	CHECK(SaveSettings(path, s));
+	Settings back;
+	CHECK(LoadSettings(path, &back) == LoadResult::Loaded);
+	CHECK(back.plugins == s.plugins);
+	CHECK(back == s);
+	CHECK(ReadBytes(path).contains("\n[plugins]\noff=obs-shaderfilter,move-transition\ncrashed=bad-plugin\n"));
+}
+
+TEST(settings_plugin_lists_trim_and_drop_empty_items)
+{
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	CHECK(WriteBytes(path, "[plugins]\noff= a , ,b,\ncrashed=\n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.plugins.off == QStringList({QStringLiteral("a"), QStringLiteral("b")}));
+	CHECK(s.plugins.crashed.isEmpty());
+	CHECK(warnings.isEmpty());
+	CHECK(Settings{}.plugins.off.isEmpty() && Settings{}.plugins.crashed.isEmpty());
+}
+
 TEST(settings_file_is_plain_ini_text)
 {
 	QTemporaryDir dir;
