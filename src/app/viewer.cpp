@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <string>
+#include "app/plugin_start.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/shader_cache.h"
@@ -23,9 +24,34 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	const QString settings_path = settings_folder.filePath(QStringLiteral("yavcu.ini"));
 	const QString log_path = folder.filePath(QStringLiteral("yavcu.log"));
 
+	// The settings first (plan 14): the plugins the engine loads depend on them, and a plugin that closed the program while
+	// it loaded at the last start is recorded before anything is loaded again.
+	const bool existed = QFileInfo::exists(settings_path);
+	yavcu::Settings settings;
+	QStringList warnings;
+	yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings, &warnings);
+	bool migrated = false;
+	bool legacy_unreadable = false;
+	if (loaded == yavcu::LoadResult::Missing && !options.legacy_settings_path.isEmpty()) {
+		migrated = yavcu::LoadLegacyJsonSettings(options.legacy_settings_path, &settings);
+		legacy_unreadable = !migrated && QFileInfo::exists(options.legacy_settings_path);
+	}
+	// A file with unusable lines is copied before anything writes it (the crash marker may save at once).
+	const bool bad_lines = loaded == yavcu::LoadResult::Loaded && !warnings.isEmpty();
+	const bool kept = bad_lines && yavcu::KeepCopyOfSettingsFile(settings_path);
+	// An unreadable file must not be overwritten: an empty path turns saving off.
+	const bool unreadable = loaded == yavcu::LoadResult::Unreadable;
+	const bool no_saving = unreadable || legacy_unreadable;
+	const QString save_path = no_saving ? QString() : settings_path;
+	QString marker_log;
+	const QString crashed_plugin = TakePluginCrashMarker(settings_folder.path(), &settings, save_path, &marker_log);
+	const yavcu::PluginLoadOptions plugin_options =
+		PluginOptions(settings_folder.path(), settings, options.system_plugins, options.check_plugin_folder);
+
 	yavcu::Engine engine;
 	std::string error;
-	if (!engine.start(log_path.toStdString(), folder.filePath(QStringLiteral("plugin_config")).toStdString(), &error)) {
+	if (!engine.start(log_path.toStdString(), folder.filePath(QStringLiteral("plugin_config")).toStdString(), &error,
+			  &plugin_options)) {
 		if (window_report) {
 			window_report->engine_error = QString::fromStdString(error);
 			return 1;
@@ -38,44 +64,30 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	// The shader cache tells its problems in the engine's log. The folder was set before the engine started: what the cache
 	// told before this line was kept and is logged now.
 	yavcu::SetShaderCacheLog([&engine](const std::string &text) { engine.log(text); });
+	if (!marker_log.isEmpty())
+		engine.log(marker_log.toStdString());
 
 	int result = 0;
 	{
-		const bool existed = QFileInfo::exists(settings_path);
-		yavcu::Settings settings;
-		QStringList warnings;
-		yavcu::LoadResult loaded = yavcu::LoadSettings(settings_path, &settings, &warnings);
-		bool migrated = false;
-		bool legacy_unreadable = false;
-		if (loaded == yavcu::LoadResult::Missing && !options.legacy_settings_path.isEmpty()) {
-			migrated = yavcu::LoadLegacyJsonSettings(options.legacy_settings_path, &settings);
-			if (!migrated && QFileInfo::exists(options.legacy_settings_path)) {
-				legacy_unreadable = true;
-				engine.log("settings: settings.json exists but could not be read: " +
-					   options.legacy_settings_path.toStdString());
-			}
-		}
+		if (legacy_unreadable)
+			engine.log("settings: settings.json exists but could not be read: " +
+				   options.legacy_settings_path.toStdString());
 		for (const QString &warning : warnings)
 			engine.log("settings: " + warning.toStdString());
 		if (migrated)
 			engine.log("settings: no yavcu.ini; the settings were read from " +
 				   options.legacy_settings_path.toStdString());
-		if (loaded == yavcu::LoadResult::Loaded && !warnings.isEmpty()) {
-			const bool kept = yavcu::KeepCopyOfSettingsFile(settings_path);
-			engine.log("settings: yavcu.ini had " + std::to_string(warnings.size()) +
-				   " unusable lines; " +
+		if (bad_lines)
+			engine.log("settings: yavcu.ini had " + std::to_string(warnings.size()) + " unusable lines; " +
 				   (kept ? "a copy is kept as yavcu.ini.bad" : "a copy could not be kept"));
-		}
 		if (options.force_muted)
 			settings.muted = true;
 		// Before the window is constructed, so nothing is shown in the other theme first.
 		yavcu::ApplyTheme(settings.dark_mode);
-		// An unreadable file must not be overwritten: an empty path turns saving off.
-		const bool unreadable = loaded == yavcu::LoadResult::Unreadable;
-		const bool no_saving = unreadable || legacy_unreadable;
 		MainWindow window(engine, settings, no_saving ? QString() : settings_path, options.data_folder, false,
 				  options.no_activate);
 		window.show();
+		(void)crashed_plugin; // Task 4 shows the notice.
 		window.warmShaders();
 		if (window_report) {
 			window_report->settings_existed = existed;

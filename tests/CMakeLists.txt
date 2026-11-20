@@ -48,8 +48,14 @@ add_test(NAME ui
 # 300 s: plan 9's x3 and x4 section starts the generator once more (about 7 s) and runs it about 10 s, and its restored-window
 # check opens three windows; the ui check took 211 s of 240 on the merged master of plan 8.
 set_tests_properties(ui PROPERTIES TIMEOUT 300)
+add_test(NAME plugins
+  COMMAND yavcu --plugin-check "${CMAKE_BINARY_DIR}/plugin-check-report.txt" "${CMAKE_BINARY_DIR}/test-plugins"
+  WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+# Five starts of the engine as a child process, each a few seconds.
+set_tests_properties(plugins PROPERTIES TIMEOUT 120)
 add_executable(yavcu_frc_check frc_check.cpp)
 target_link_libraries(yavcu_frc_check PRIVATE yavcu_output d3d11 dxgi)
 yavcu_common(yavcu_frc_check)
 add_test(NAME frc COMMAND yavcu_frc_check)
 set_tests_properties(frc PROPERTIES TIMEOUT 120)
+add_subdirectory(test_plugins)

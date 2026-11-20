@@ -23,6 +23,8 @@ struct ViewerOptions {
 	// that time, and the close follows 500 ms after it returns, so what it changes has settled when
 	// the window saves its settings.
 	std::function<void(MainWindow &)> before_close;
+	bool system_plugins = false;  // the normal start: third-party plugins of %ProgramData% and the installed OBS (plan 14)
+	QString check_plugin_folder;  // checks only: a plugin folder searched instead (empty: none)
 };
 
 // What a check needs to know about one run of the viewer. Filling it changes nothing the window does;
