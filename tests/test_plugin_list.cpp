@@ -81,6 +81,10 @@ TEST(plugin_list_ticks_shown)
 	CHECK(!obs.third_party() && !obs.has_tick());
 	CHECK(dup.third_party() && !dup.has_tick());
 	CHECK(third.third_party() && third.has_tick());
+	third.state = PluginState::TurnedOff;
+	CHECK(third.has_tick());
+	third.state = PluginState::Load;
+	CHECK(third.has_tick());
 }
 
 TEST(plugin_list_marker)
@@ -125,4 +129,39 @@ TEST(plugin_list_ticks_change_the_lists)
 	ApplyPluginTicks({{"A", true}, {"b", false}, {"d", true}, {"e", false}, {"f", true}, {"c", false}}, &off, &crashed);
 	CHECK(off == std::vector<std::string>({"c", "b"}));
 	CHECK(crashed == std::vector<std::string>({"e"}));
+}
+
+TEST(plugin_list_ticks_keep_names_they_were_not_given)
+{
+	// Names in the lists that no row names (a plugin that is not found any more) stay, in place.
+	std::vector<std::string> off = {"gone-off", "a"};
+	std::vector<std::string> crashed = {"gone-crashed", "b"};
+	ApplyPluginTicks({{"a", true}, {"c", false}}, &off, &crashed);
+	CHECK(off == std::vector<std::string>({"gone-off", "c"}));
+	CHECK(crashed == std::vector<std::string>({"gone-crashed", "b"}));
+	ApplyPluginTicks({}, &off, &crashed);
+	CHECK(off == std::vector<std::string>({"gone-off", "c"}));
+	CHECK(crashed == std::vector<std::string>({"gone-crashed", "b"}));
+}
+
+TEST(plugin_list_unticked_crashed_stays_crashed_only)
+{
+	std::vector<std::string> off;
+	std::vector<std::string> crashed = {"x"};
+	ApplyPluginTicks({{"X", false}}, &off, &crashed);
+	CHECK(off.empty());
+	CHECK(crashed == std::vector<std::string>({"x"}));
+}
+
+TEST(plugin_list_name_in_both_lists)
+{
+	// Unticked, it stays in both (and is not added to off a second time); ticked, it leaves both.
+	std::vector<std::string> off = {"x"};
+	std::vector<std::string> crashed = {"x"};
+	ApplyPluginTicks({{"x", false}}, &off, &crashed);
+	CHECK(off == std::vector<std::string>({"x"}));
+	CHECK(crashed == std::vector<std::string>({"x"}));
+	ApplyPluginTicks({{"x", true}}, &off, &crashed);
+	CHECK(off.empty());
+	CHECK(crashed.empty());
 }

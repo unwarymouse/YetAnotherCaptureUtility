@@ -260,6 +260,10 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(settings.frame_interval));
 	}
 
+	// As at a normal start, the plugin that closed the program is in the window's crashed list (main.cpp's engine options
+	// hold yavcu-test-crash back the same way).
+	if (options.test_plugins)
+		settings.plugins.crashed = QStringList({QStringLiteral("yavcu-test-crash")});
 	settings.framegen_mode = options.live ? options.framegen : yavcu::FrameGenMode::Off;
 	if (options.live) {
 		settings.preferred_display = options.display;

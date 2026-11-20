@@ -55,6 +55,7 @@ int RunPluginChild(const QString &settings_folder, const QString &plugin_folder,
 namespace {
 
 struct ChildRun {
+	bool started = false; // the child process started at all
 	bool finished = false;
 	int code = -1;
 	QStringList lines; // the rows file's lines
@@ -68,8 +69,9 @@ ChildRun RunChild(const QString &settings_folder, const QString &plugin_folder)
 	child.start(QCoreApplication::applicationFilePath(),
 		    {QStringLiteral("--plugin-child"), settings_folder, plugin_folder, rows});
 	ChildRun run;
-	run.finished = child.waitForFinished(60000);
-	if (!run.finished) {
+	run.started = child.waitForStarted(30000);
+	run.finished = run.started && child.waitForFinished(60000);
+	if (run.started && !run.finished) {
 		child.kill();
 		child.waitForFinished(5000);
 	}
@@ -100,7 +102,9 @@ QString MarkerName(const QString &settings_folder)
 
 void Print(const ChildRun &run, const QString &label)
 {
-	Line(QStringLiteral("%1: %2, exit code %3").arg(label, run.finished ? QStringLiteral("ended") : QStringLiteral("timed out")).arg(run.code));
+	const QString how = !run.started ? QStringLiteral("did not start")
+					 : run.finished ? QStringLiteral("ended") : QStringLiteral("timed out");
+	Line(QStringLiteral("%1: %2, exit code %3").arg(label, how).arg(run.code));
 	for (const QString &line : run.lines)
 		Line(QStringLiteral("  %1").arg(line));
 }
@@ -158,15 +162,23 @@ int RunPluginCheck(const QString &report_path, const QString &plugin_folder)
 	Check(third.lines.contains(QStringLiteral("filter yavcu_test_filter: no")), "run 3 does not have yavcu-test-ok's filter type");
 	Check(StateIn(third, QStringLiteral("yavcu-test-crash")) == closed, "run 3 still holds yavcu-test-crash back");
 
-	// Run 4: ticking the crashed plugin in the dialog (its rule) tries it again, and the guard catches it again.
+	// Run 4: ticking both plugins in the dialog (its rule, applied to the lists as saved) tries the crashed one again and
+	// turns the other on again, and the guard catches the crash again.
 	std::vector<std::string> off;
-	std::vector<std::string> crashed = {"yavcu-test-crash"};
-	yavcu::ApplyPluginTicks({{"yavcu-test-crash", true}}, &off, &crashed);
+	std::vector<std::string> crashed;
+	for (const QString &name : saved.plugins.off)
+		off.push_back(name.toStdString());
+	for (const QString &name : saved.plugins.crashed)
+		crashed.push_back(name.toStdString());
+	yavcu::ApplyPluginTicks({{"yavcu-test-crash", true}, {"yavcu-test-ok", true}}, &off, &crashed);
 	saved.plugins.off.clear();
 	saved.plugins.crashed.clear();
+	for (const std::string &name : off)
+		saved.plugins.off.append(QString::fromStdString(name));
 	for (const std::string &name : crashed)
 		saved.plugins.crashed.append(QString::fromStdString(name));
-	Check(saved.plugins.crashed.isEmpty() && yavcu::SaveSettings(ini, saved), "ticking yavcu-test-crash clears [plugins] crashed");
+	Check(saved.plugins.off.isEmpty() && saved.plugins.crashed.isEmpty() && yavcu::SaveSettings(ini, saved),
+	      "ticking yavcu-test-crash and yavcu-test-ok clears both [plugins] lists");
 	const ChildRun fourth = RunChild(folder, plugin_folder);
 	Print(fourth, QStringLiteral("run 4"));
 	Check(fourth.finished && fourth.code == 3, "run 4 tried yavcu-test-crash again and ended inside it");
@@ -175,5 +187,7 @@ int RunPluginCheck(const QString &report_path, const QString &plugin_folder)
 	Print(fifth, QStringLiteral("run 5"));
 	Check(fifth.finished && fifth.code == 0 && StateIn(fifth, QStringLiteral("yavcu-test-crash")) == closed,
 	      "run 5 holds yavcu-test-crash back again");
+	Check(StateIn(fifth, QStringLiteral("yavcu-test-ok")) == QStringLiteral("loaded"),
+	      "run 5 loads yavcu-test-ok again (it was turned off, then ticked)");
 	return check::Finish();
 }

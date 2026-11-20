@@ -47,7 +47,9 @@ PluginsDialog::PluginsDialog(const std::vector<PluginRow> &rows, const PluginSet
 		QTableWidgetItem *load = TextItem(QString());
 		if (row.has_tick()) {
 			load->setFlags(load->flags() | Qt::ItemIsUserCheckable);
-			const bool ticked = row.state != PluginState::TurnedOff && row.state != PluginState::Crashed;
+			// The box shows the stored lists, not this run's state: the state does not change when the lists do.
+			const bool ticked = !current_.off.contains(name, Qt::CaseInsensitive) &&
+					    !current_.crashed.contains(name, Qt::CaseInsensitive);
 			load->setCheckState(ticked ? Qt::Checked : Qt::Unchecked);
 			load->setData(Qt::AccessibleTextRole, tr("Load %1").arg(name));
 		}

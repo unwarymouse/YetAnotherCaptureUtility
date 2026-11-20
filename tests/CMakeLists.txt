@@ -51,7 +51,7 @@ set_tests_properties(ui PROPERTIES TIMEOUT 300)
 add_test(NAME plugins
   COMMAND yavcu --plugin-check "${CMAKE_BINARY_DIR}/plugin-check-report.txt" "${CMAKE_BINARY_DIR}/test-plugins"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
-# Five starts of the engine as a child process, each a few seconds.
+# Five starts of the engine as a child process; all five take about 1 to 2 s in all. The limit stays at 120 s.
 set_tests_properties(plugins PROPERTIES TIMEOUT 120)
 add_executable(yavcu_frc_check frc_check.cpp)
 target_link_libraries(yavcu_frc_check PRIVATE yavcu_output d3d11 dxgi)

@@ -123,6 +123,23 @@ TEST(settings_plugins_round_trip)
 	CHECK(ReadBytes(path).contains("\n[plugins]\noff=obs-shaderfilter,move-transition\ncrashed=bad-plugin\n"));
 }
 
+TEST(settings_plugins_unknown_names_are_kept)
+{
+	// A name that no plugin found has (a plugin that was removed) survives a load and a save unchanged.
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	CHECK(WriteBytes(path, "[plugins]\noff=no-such-plugin,Another-Missing\ncrashed=gone-for-good\n"));
+	Settings s;
+	CHECK(LoadSettings(path, &s) == LoadResult::Loaded);
+	CHECK(s.plugins.off == QStringList({QStringLiteral("no-such-plugin"), QStringLiteral("Another-Missing")}));
+	CHECK(s.plugins.crashed == QStringList({QStringLiteral("gone-for-good")}));
+	CHECK(SaveSettings(path, s));
+	Settings back;
+	CHECK(LoadSettings(path, &back) == LoadResult::Loaded);
+	CHECK(back.plugins == s.plugins);
+	CHECK(ReadBytes(path).contains("\n[plugins]\noff=no-such-plugin,Another-Missing\ncrashed=gone-for-good\n"));
+}
+
 TEST(settings_plugin_lists_trim_and_drop_empty_items)
 {
 	QTemporaryDir dir;

@@ -216,9 +216,12 @@ void MainWindow::buildMenus()
 		PluginsDialog dialog(engine_.plugins(), settings_.plugins, this);
 		if (checks_only_)
 			dialog.setAttribute(Qt::WA_ShowWithoutActivating); // a check's window never takes the keyboard focus
-		if (dialog.exec() != QDialog::Accepted || dialog.pluginSettings() == settings_.plugins)
+		if (dialog.exec() != QDialog::Accepted)
 			return;
-		applyPluginSettings(dialog.pluginSettings());
+		const yavcu::PluginSettings chosen = dialog.pluginSettings();
+		if (chosen == settings_.plugins)
+			return;
+		applyPluginSettings(chosen);
 	});
 	QAction *log_folder = help->addAction(tr("Open &Log Folder"));
 	connect(log_folder, &QAction::triggered, this,

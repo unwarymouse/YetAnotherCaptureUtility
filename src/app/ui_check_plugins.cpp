@@ -68,6 +68,7 @@ bool RunDialog(MainWindow &window, QAction *action, const std::function<void(Plu
 {
 	// Shared and copied: if no dialog opened, the timer fires after this function has returned.
 	const std::shared_ptr<bool> seen = std::make_shared<bool>(false);
+	const std::shared_ptr<bool> done = std::make_shared<bool>(false);
 	QTimer::singleShot(300, &window, [seen, act, ok] {
 		PluginsDialog *dialog = qobject_cast<PluginsDialog *>(QApplication::activeModalWidget());
 		if (!dialog)
@@ -79,11 +80,15 @@ bool RunDialog(MainWindow &window, QAction *action, const std::function<void(Plu
 		else
 			dialog->reject();
 	});
-	QTimer::singleShot(5000, &window, [&window] {
+	// The safety timer does nothing once this function has returned, so it never closes a dialog a later section opened.
+	QTimer::singleShot(5000, &window, [&window, done] {
+		if (*done)
+			return;
 		for (PluginsDialog *dialog : window.findChildren<PluginsDialog *>())
 			dialog->reject();
 	});
 	action->trigger();
+	*done = true;
 	return *seen;
 }
 
@@ -180,7 +185,31 @@ void CheckPlugins(Engine &engine, MainWindow &window, bool test_plugins)
 	Check(window.settings().plugins.off.contains(QStringLiteral("yavcu-test-ok")), "OK stores [plugins] off=yavcu-test-ok");
 	Check(window.messagesForCheck().contains(QStringLiteral("Plugin changes apply when the program starts again.")),
 	      "the status bar says the changes apply at the next start");
+
+	// Reopened in the same session: the boxes show the stored lists, and OK without a change stores nothing.
+	const PluginSettings stored = window.settings().plugins;
+	window.clearMessagesForCheck();
+	bool ok_unticked = false;
+	bool crash_unticked = false;
+	Check(RunDialog(window,
+			action,
+			[&ok_unticked, &crash_unticked](PluginsDialog &dialog) {
+				QTableWidget *table = dialog.findChild<QTableWidget *>(QStringLiteral("pluginTable"));
+				const int r_ok = table ? TableRowOf(*table, QStringLiteral("yavcu-test-ok")) : -1;
+				const int r_crash = table ? TableRowOf(*table, QStringLiteral("yavcu-test-crash")) : -1;
+				ok_unticked = r_ok >= 0 && table->item(r_ok, 0)->checkState() == Qt::Unchecked;
+				crash_unticked = r_crash >= 0 && table->item(r_crash, 0)->checkState() == Qt::Unchecked;
+			},
+			true),
+	      "Help > Plugins... opened its dialog again (OK without a change)");
+	Check(ok_unticked, "reopened, yavcu-test-ok's Load box is still unticked");
+	Check(crash_unticked, "reopened, yavcu-test-crash's Load box is still unticked");
+	Check(window.settings().plugins == stored && window.settings().plugins.off.contains(QStringLiteral("yavcu-test-ok")),
+	      "OK without a change keeps [plugins] as it was");
+	Check(!window.messagesForCheck().contains(QStringLiteral("Plugin changes apply when the program starts again.")),
+	      "OK without a change puts no \"Plugin changes apply\" message on the status bar");
 	window.applyPluginSettings(before);
+	window.clearMessagesForCheck();
 
 	// The crash notice: recorded once for one call.
 	const int from = (int)window.noticesForCheck().size();
