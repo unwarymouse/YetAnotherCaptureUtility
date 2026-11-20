@@ -43,7 +43,7 @@ add_test(NAME selftest
 # scenarios had made it about 140 s and plan 8's 100 to 115 s.
 set_tests_properties(selftest PROPERTIES TIMEOUT 240)
 add_test(NAME ui
-  COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt"
+  COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt" "${CMAKE_BINARY_DIR}/test-plugins"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
 # 300 s: plan 9's x3 and x4 section starts the generator once more (about 7 s) and runs it about 10 s, and its restored-window
 # check opens three windows; the ui check took 211 s of 240 on the merged master of plan 8.

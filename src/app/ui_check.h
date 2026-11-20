@@ -33,6 +33,7 @@ struct UiCheckOptions {
 	bool preview = false;
 	// Live only: 5 sync tests after the measuring period (plan 10).
 	bool sync_test = false;
+	bool test_plugins = false; // the test plugins are loaded (plan 14; yavcu-test-crash listed as crashed)
 };
 
 // Opens the real main window, lets it run, and checks what it shows. Uses a

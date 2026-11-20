@@ -100,10 +100,31 @@ void MainWindow::showFrameGenTurnedLimitOffNoticeOnce()
 	queueOlderNotices();
 }
 
+QString MainWindow::pluginCrashNoticeText(const QString &name)
+{
+	return tr("The plugin %1 closed the program while it was loading, so it is not loaded any more. "
+		  "Help > Plugins... can try it again.")
+		.arg(name);
+}
+
+void MainWindow::notePluginCrash(const QString &name)
+{
+	if (name.isEmpty())
+		return;
+	if (checks_only_) {
+		notices_for_check_ << pluginCrashNoticeText(name);
+		return;
+	}
+	// Posted like the other notices: RunViewer calls this before the event loop runs.
+	plugin_crash_pending_ = name;
+	queueOlderNotices();
+}
+
 void MainWindow::queueOlderNotices()
 {
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
-				     !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_))
+				     !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
+				     plugin_crash_pending_.isEmpty()))
 		return;
 	older_notice_queued_ = true;
 	QTimer::singleShot(0, this, [this] {
@@ -148,6 +169,10 @@ void MainWindow::showOlderNotice()
 		settings_.framegen_limit_off_notice_shown = true;
 		scheduleSave();
 		QMessageBox::information(this, tr("Frame rate limit"), frameGenTurnedLimitOffNoticeText());
+	} else if (!plugin_crash_pending_.isEmpty()) {
+		const QString name = plugin_crash_pending_;
+		plugin_crash_pending_.clear();
+		QMessageBox::information(this, tr("Plugin not loaded"), pluginCrashNoticeText(name));
 	}
 	queueOlderNotices(); // the other one, if it waits, in a box of its own
 }

@@ -546,7 +546,7 @@ void MainWindow::poll()
 	if (!screenshot_failures_.isEmpty())
 		queueScreenshotFailures();
 	if (framegen_notice_pending_ || save_failure_pending_ || adaptive_notice_pending_ || limit_off_gen_notice_pending_ ||
-	    gen_off_limit_notice_pending_)
+	    gen_off_limit_notice_pending_ || !plugin_crash_pending_.isEmpty())
 		queueOlderNotices();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;

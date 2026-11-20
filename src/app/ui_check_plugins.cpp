@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The UI check's Plugins section (plan 14): Help > Plugins..., its dialog by keyboard, and the crash notice.
+#include <QAction>
+#include <QApplication>
+#include <QDialogButtonBox>
+#include <QHeaderView>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMenu>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTimer>
+#include <functional>
+#include <memory>
+#include "app/check_harness.h"
+#include "app/ui_check_sections.h"
+#include "core/plugin_list.h"
+#include "engine/engine.h"
+#include "ui/main_window.h"
+#include "ui/plugins_dialog.h"
+
+using check::Check;
+using check::Line;
+using namespace yavcu;
+
+namespace {
+
+const PluginRow *RowOf(const std::vector<PluginRow> &rows, const char *name)
+{
+	for (const PluginRow &row : rows) {
+		if (row.plugin.name == name)
+			return &row;
+	}
+	return nullptr;
+}
+
+int TableRowOf(const QTableWidget &table, const QString &name)
+{
+	for (int r = 0; r < table.rowCount(); ++r) {
+		if (table.item(r, 1) && table.item(r, 1)->text() == name)
+			return r;
+	}
+	return -1;
+}
+
+void PressSpace(QTableWidget *table)
+{
+	QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+	QApplication::sendEvent(table, &press);
+	QKeyEvent release(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+	QApplication::sendEvent(table, &release);
+}
+
+// Untick yavcu-test-ok in a dialog (its row made current, Space).
+void UntickOk(PluginsDialog &dialog)
+{
+	QTableWidget *table = dialog.findChild<QTableWidget *>(QStringLiteral("pluginTable"));
+	const int row = table ? TableRowOf(*table, QStringLiteral("yavcu-test-ok")) : -1;
+	if (row < 0)
+		return;
+	table->setCurrentCell(row, 1);
+	PressSpace(table);
+}
+
+// Triggers Help > Plugins...; while its dialog is open, `act` changes it, then it is accepted (ok) or rejected. A dialog that
+// did not appear where expected is closed after 5 s, so the check cannot hang.
+bool RunDialog(MainWindow &window, QAction *action, const std::function<void(PluginsDialog &)> &act, bool ok)
+{
+	// Shared and copied: if no dialog opened, the timer fires after this function has returned.
+	const std::shared_ptr<bool> seen = std::make_shared<bool>(false);
+	QTimer::singleShot(300, &window, [seen, act, ok] {
+		PluginsDialog *dialog = qobject_cast<PluginsDialog *>(QApplication::activeModalWidget());
+		if (!dialog)
+			return;
+		*seen = true;
+		act(*dialog);
+		if (ok)
+			dialog->accept();
+		else
+			dialog->reject();
+	});
+	QTimer::singleShot(5000, &window, [&window] {
+		for (PluginsDialog *dialog : window.findChildren<PluginsDialog *>())
+			dialog->reject();
+	});
+	action->trigger();
+	return *seen;
+}
+
+} // namespace
+
+namespace uicheck {
+
+void CheckPlugins(Engine &engine, MainWindow &window, bool test_plugins)
+{
+	Line(QStringLiteral("plugins:"));
+	QMenu *help = window.findChild<QMenu *>(QStringLiteral("helpMenu"));
+	QAction *action = window.findChild<QAction *>(QStringLiteral("plugins"));
+	Check(help && EntryTexts(*help) == QStringList({QStringLiteral("&About"), QStringLiteral("&Plugins..."),
+							QStringLiteral("Open &Log Folder")}),
+	      "the Help menu holds About, Plugins... and Open Log Folder");
+	QStringList keys;
+	Check(help && UniqueKeys(EntryTexts(*help), &keys), QStringLiteral("the Help menu's access keys are unique: %1").arg(keys.join(QStringLiteral(", "))));
+	Check(action != nullptr, "Help > Plugins... has the object name plugins");
+
+	const std::vector<PluginRow> &rows = engine.plugins();
+	for (const PluginRow &row : rows)
+		Line(QStringLiteral("  %1: %2").arg(QString::fromStdString(row.plugin.name), QString::fromStdString(PluginStateText(row))));
+	const PluginRow *dshow = RowOf(rows, "win-dshow");
+	const PluginRow *frontend = RowOf(rows, "frontend-tools");
+	Check(dshow && !dshow->third_party() && dshow->state == PluginState::Loaded, "win-dshow is listed as OBS's own and loaded");
+	Check(frontend && frontend->state == PluginState::ObsNotUsed, "frontend-tools is listed as OBS's own, not used");
+	Check(test_plugins, "the test plugins were given (the ui check runs through ctest with build\\app\\test-plugins)");
+	if (!help || !action || !test_plugins)
+		return;
+	const PluginRow *crash = RowOf(rows, "yavcu-test-crash");
+	const PluginRow *fail = RowOf(rows, "yavcu-test-fail");
+	const PluginRow *ok = RowOf(rows, "yavcu-test-ok");
+	Check(crash && crash->state == PluginState::Crashed, "yavcu-test-crash is held back as crashed");
+	Check(fail && fail->state == PluginState::FailedToLoad, "yavcu-test-fail failed to load");
+	Check(ok && ok->state == PluginState::Loaded, "yavcu-test-ok is loaded");
+	if (!crash || !fail || !ok)
+		return;
+
+	// The dialog by itself: its controls, names, ticks and Space.
+	{
+		PluginsDialog dialog(rows, window.settings().plugins, &window);
+		QTableWidget *table = dialog.findChild<QTableWidget *>(QStringLiteral("pluginTable"));
+		QLabel *note = dialog.findChild<QLabel *>(QStringLiteral("pluginsNote"));
+		QDialogButtonBox *buttons = dialog.findChild<QDialogButtonBox *>();
+		Check(table && note && buttons, "the dialog has its table, its note and OK and Cancel");
+		if (!table || !note || !buttons)
+			return;
+		Check(dialog.windowTitle() == QStringLiteral("Plugins"), "the dialog's title is Plugins");
+		Check(table->rowCount() == (int)rows.size(), "the table has a row for every plugin");
+		QStringList headers;
+		for (int c = 0; c < table->columnCount(); ++c)
+			headers << table->horizontalHeaderItem(c)->text();
+		Check(headers == QStringList({QStringLiteral("Load"), QStringLiteral("Name"), QStringLiteral("Folder"), QStringLiteral("State")}),
+		      "the columns are Load, Name, Folder, State");
+		Check(table->accessibleName() == QStringLiteral("Plugins"), "the table's accessible name is Plugins");
+		Check(note->text() == QStringLiteral("Changes apply when the program starts again."), "the note says changes apply at the next start");
+		QPushButton *ok_button = buttons->button(QDialogButtonBox::Ok);
+		Check(ok_button && ok_button->isDefault() && buttons->button(QDialogButtonBox::Cancel), "OK is the default button; Cancel is there");
+		Check(dialog.focusWidget() == table, "the keyboard focus starts in the table");
+		const int r_ok = TableRowOf(*table, QStringLiteral("yavcu-test-ok"));
+		const int r_crash = TableRowOf(*table, QStringLiteral("yavcu-test-crash"));
+		const int r_dshow = TableRowOf(*table, QStringLiteral("win-dshow"));
+		Check(r_ok >= 0 && r_crash >= 0 && r_dshow >= 0, "the table lists yavcu-test-ok, yavcu-test-crash and win-dshow");
+		if (r_ok < 0 || r_crash < 0 || r_dshow < 0)
+			return;
+		Check((table->item(r_ok, 0)->flags() & Qt::ItemIsUserCheckable) && table->item(r_ok, 0)->checkState() == Qt::Checked,
+		      "yavcu-test-ok has a ticked Load box");
+		Check(table->item(r_crash, 0)->checkState() == Qt::Unchecked, "yavcu-test-crash's Load box is not ticked");
+		Check(table->item(r_crash, 3)->text() == QStringLiteral("closed the program while loading"), "yavcu-test-crash's state text");
+		Check(table->item(r_ok, 0)->data(Qt::AccessibleTextRole).toString() == QStringLiteral("Load yavcu-test-ok"),
+		      "a Load box's accessible text names its plugin");
+		Check(!(table->item(r_dshow, 0)->flags() & Qt::ItemIsUserCheckable) && !table->item(r_dshow, 0)->data(Qt::CheckStateRole).isValid(),
+		      "OBS's own rows have no Load box");
+		table->setCurrentCell(r_ok, 1);
+		PressSpace(table);
+		Check(table->item(r_ok, 0)->checkState() == Qt::Unchecked, "Space on the Name column unticks yavcu-test-ok");
+		table->setCurrentCell(r_crash, 3);
+		PressSpace(table);
+		Check(table->item(r_crash, 0)->checkState() == Qt::Checked, "Space on the State column ticks yavcu-test-crash");
+		table->setCurrentCell(r_dshow, 1);
+		PressSpace(table);
+		Check(!table->item(r_dshow, 0)->data(Qt::CheckStateRole).isValid(), "Space on an OBS row changes nothing");
+		const PluginSettings result = dialog.pluginSettings();
+		Check(result.off.contains(QStringLiteral("yavcu-test-ok")) && !result.crashed.contains(QStringLiteral("yavcu-test-crash")),
+		      "the dialog's result turns yavcu-test-ok off and tries yavcu-test-crash again");
+	}
+
+	// Through the menu entry: Cancel changes nothing, OK stores the lists and says so.
+	const PluginSettings before = window.settings().plugins;
+	Check(RunDialog(window, action, UntickOk, false), "Help > Plugins... opened its dialog (Cancel)");
+	Check(window.settings().plugins == before, "Cancel leaves [plugins] as it was");
+	window.clearMessagesForCheck();
+	Check(RunDialog(window, action, UntickOk, true), "Help > Plugins... opened its dialog (OK)");
+	Check(window.settings().plugins.off.contains(QStringLiteral("yavcu-test-ok")), "OK stores [plugins] off=yavcu-test-ok");
+	Check(window.messagesForCheck().contains(QStringLiteral("Plugin changes apply when the program starts again.")),
+	      "the status bar says the changes apply at the next start");
+	window.applyPluginSettings(before);
+
+	// The crash notice: recorded once for one call.
+	const int from = (int)window.noticesForCheck().size();
+	window.notePluginCrash(QStringLiteral("yavcu-test-crash"));
+	check::RunFor(100);
+	Check(NoticesWith(window, from, QStringLiteral("The plugin yavcu-test-crash closed the program while it was loading")) == 1,
+	      "the crash notice is recorded once");
+	Check(MainWindow::pluginCrashNoticeText(QStringLiteral("x")) ==
+		      QStringLiteral("The plugin x closed the program while it was loading, so it is not loaded any more. "
+				     "Help > Plugins... can try it again."),
+	      "the crash notice's text");
+}
+
+} // namespace uicheck

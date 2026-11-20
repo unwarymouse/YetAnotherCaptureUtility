@@ -71,6 +71,12 @@ public:
 	// The texts of the notices that a window made for a check would have shown in a message box; in that
 	// mode no box is opened (it would block the check and take the keyboard focus).
 	QStringList noticesForCheck() const { return notices_for_check_; }
+	// Help > Plugins... (plan 14): stores the [plugins] lists (they apply at the next start) and says so on the status bar.
+	void applyPluginSettings(const yavcu::PluginSettings &plugins);
+	// Tells the owner that a plugin closed the program while it loaded at the last start: posted like the other notices,
+	// recorded in a check's window. RunViewer calls it once at such a start.
+	void notePluginCrash(const QString &name);
+	static QString pluginCrashNoticeText(const QString &name);
 	// The texts feedback() put on the status bar since the last clear; kept only in a check's window.
 	QStringList messagesForCheck() const { return messages_for_check_; }
 	// The warnings the window itself wrote to the log (a screenshot key it could not use); kept only in a check's window.
@@ -395,6 +401,7 @@ private:
 	bool adaptive_notice_pending_ = false; // the Adaptive notice waits for a moment when it may open
 	bool limit_off_gen_notice_pending_ = false; // the "limit turned frame generation off" notice waits likewise
 	bool gen_off_limit_notice_pending_ = false; // the "frame generation turned the limit off" notice waits likewise
+	QString plugin_crash_pending_; // the plugin of the crash notice that waits for a moment when it may open
 	bool older_notice_queued_ = false;     // a call of showOlderNotice is queued
 	bool closing_ = false;                 // closeEvent has begun
 	// Windows asked to save for a logoff or shutdown (it may be cancelled, so nothing was torn down); the preview's closeEvent

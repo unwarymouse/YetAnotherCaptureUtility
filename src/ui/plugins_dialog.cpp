@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "ui/plugins_dialog.h"
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QVBoxLayout>
+#include <string>
+#include <utility>
+
+using namespace yavcu;
+
+namespace {
+
+QTableWidgetItem *TextItem(const QString &text)
+{
+	QTableWidgetItem *item = new QTableWidgetItem(text);
+	item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+	return item;
+}
+
+} // namespace
+
+PluginsDialog::PluginsDialog(const std::vector<PluginRow> &rows, const PluginSettings &current, QWidget *parent)
+	: QDialog(parent), rows_(rows), current_(current)
+{
+	setWindowTitle(tr("Plugins"));
+	QVBoxLayout *layout = new QVBoxLayout(this);
+	QLabel *label = new QLabel(tr("&Plugins:"), this);
+	table_ = new QTableWidget((int)rows_.size(), 4, this);
+	table_->setObjectName(QStringLiteral("pluginTable"));
+	table_->setAccessibleName(tr("Plugins"));
+	table_->setHorizontalHeaderLabels({tr("Load"), tr("Name"), tr("Folder"), tr("State")});
+	table_->verticalHeader()->hide();
+	table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+	table_->setSelectionMode(QAbstractItemView::SingleSelection);
+	table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	table_->setTabKeyNavigation(false); // Tab leaves the table for the buttons
+	label->setBuddy(table_);
+	for (int r = 0; r < (int)rows_.size(); ++r) {
+		const PluginRow &row = rows_[(size_t)r];
+		const QString name = QString::fromStdString(row.plugin.name);
+		QTableWidgetItem *load = TextItem(QString());
+		if (row.has_tick()) {
+			load->setFlags(load->flags() | Qt::ItemIsUserCheckable);
+			const bool ticked = row.state != PluginState::TurnedOff && row.state != PluginState::Crashed;
+			load->setCheckState(ticked ? Qt::Checked : Qt::Unchecked);
+			load->setData(Qt::AccessibleTextRole, tr("Load %1").arg(name));
+		}
+		table_->setItem(r, 0, load);
+		table_->setItem(r, 1, TextItem(name));
+		table_->setItem(r, 2, TextItem(QDir::toNativeSeparators(QFileInfo(QString::fromStdString(row.plugin.bin_path)).absolutePath())));
+		table_->setItem(r, 3, TextItem(QString::fromStdString(PluginStateText(row))));
+	}
+	table_->resizeColumnsToContents();
+	table_->horizontalHeader()->setStretchLastSection(true);
+	if (!rows_.empty())
+		table_->setCurrentCell(0, 1);
+	table_->installEventFilter(this);
+	layout->addWidget(label);
+	layout->addWidget(table_);
+	QLabel *note = new QLabel(tr("Changes apply when the program starts again."), this);
+	note->setObjectName(QStringLiteral("pluginsNote"));
+	layout->addWidget(note);
+
+	QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+	layout->addWidget(buttons);
+	QPushButton *ok = buttons->button(QDialogButtonBox::Ok);
+	QPushButton *cancel = buttons->button(QDialogButtonBox::Cancel);
+	ok->setDefault(true);
+	setTabOrder(table_, ok);
+	setTabOrder(ok, cancel);
+	resize(900, 480);
+	table_->setFocus();
+}
+
+PluginSettings PluginsDialog::pluginSettings() const
+{
+	std::vector<std::pair<std::string, bool>> ticks;
+	for (int r = 0; r < (int)rows_.size(); ++r) {
+		if (rows_[(size_t)r].has_tick())
+			ticks.push_back({rows_[(size_t)r].plugin.name, table_->item(r, 0)->checkState() == Qt::Checked});
+	}
+	std::vector<std::string> off;
+	std::vector<std::string> crashed;
+	for (const QString &name : current_.off)
+		off.push_back(name.toStdString());
+	for (const QString &name : current_.crashed)
+		crashed.push_back(name.toStdString());
+	ApplyPluginTicks(ticks, &off, &crashed);
+	PluginSettings out;
+	for (const std::string &name : off)
+		out.off.append(QString::fromStdString(name));
+	for (const std::string &name : crashed)
+		out.crashed.append(QString::fromStdString(name));
+	return out;
+}
+
+bool PluginsDialog::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == table_ && event->type() == QEvent::KeyPress &&
+	    static_cast<QKeyEvent *>(event)->key() == Qt::Key_Space) {
+		QTableWidgetItem *load = table_->currentRow() >= 0 ? table_->item(table_->currentRow(), 0) : nullptr;
+		if (load && (load->flags() & Qt::ItemIsUserCheckable))
+			load->setCheckState(load->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+		return true;
+	}
+	return QDialog::eventFilter(watched, event);
+}

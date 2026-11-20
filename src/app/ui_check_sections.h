@@ -61,6 +61,11 @@ void CheckFrameRateLimit(MainWindow &window);
 // Leaves the preview closed, both limits Off and frame generation Off.
 void CheckPreviewWindow(MainWindow &window);
 
+// Help > Plugins... (plan 14): the Help menu, OBS's own rows, the test plugins' rows (test_plugins: the ui check was given
+// build\app\test-plugins; yavcu-test-crash is held back as crashed), the dialog's controls, names, ticks and Space, Cancel and
+// OK through the menu entry, and the crash notice recorded once. Leaves [plugins] as it found it.
+void CheckPlugins(yavcu::Engine &engine, MainWindow &window, bool test_plugins);
+
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
 // "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.

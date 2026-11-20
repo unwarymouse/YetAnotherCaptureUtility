@@ -98,7 +98,7 @@ add_executable(yavcu
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp
-  app/ui_check_sync.cpp app/ui_check_preview.cpp
+  app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/flow_layout.h ui/flow_layout.cpp
@@ -113,6 +113,7 @@ add_executable(yavcu
   ui/sharpness_dialog.h ui/sharpness_dialog.cpp ui/scale_factor_dialog.h ui/scale_factor_dialog.cpp
   ui/target_frame_rate_dialog.h ui/target_frame_rate_dialog.cpp
   ui/frame_rate_limit_dialog.h ui/frame_rate_limit_dialog.cpp
+  ui/plugins_dialog.h ui/plugins_dialog.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
 target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)

@@ -14,6 +14,7 @@
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
+#include "ui/plugins_dialog.h"
 #include "ui/preview_window.h"
 #include "ui/settings_dialog.h"
 #include "ui/theme.h"
@@ -196,6 +197,7 @@ void MainWindow::buildMenus()
 	QMenu *audio = buildAudioMenu();
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
+	help->setObjectName(QStringLiteral("helpMenu"));
 	QAction *about = help->addAction(tr("&About"));
 	connect(about, &QAction::triggered, this, [this] {
 		QMessageBox::about(this, tr("About"),
@@ -208,6 +210,16 @@ void MainWindow::buildMenus()
 				      "beside the program.")
 					   .arg(QApplication::applicationVersion()));
 	});
+	QAction *plugins = help->addAction(tr("&Plugins..."));
+	plugins->setObjectName(QStringLiteral("plugins"));
+	connect(plugins, &QAction::triggered, this, [this] {
+		PluginsDialog dialog(engine_.plugins(), settings_.plugins, this);
+		if (checks_only_)
+			dialog.setAttribute(Qt::WA_ShowWithoutActivating); // a check's window never takes the keyboard focus
+		if (dialog.exec() != QDialog::Accepted || dialog.pluginSettings() == settings_.plugins)
+			return;
+		applyPluginSettings(dialog.pluginSettings());
+	});
 	QAction *log_folder = help->addAction(tr("Open &Log Folder"));
 	connect(log_folder, &QAction::triggered, this,
 		[this] { QDesktopServices::openUrl(QUrl::fromLocalFile(data_folder_)); });
@@ -216,4 +228,11 @@ void MainWindow::buildMenus()
 	// The menu bar is hidden in fullscreen; adding the actions to the window keeps their shortcuts alive.
 	for (QMenu *menu : menus_)
 		addActions(menu->actions());
+}
+
+void MainWindow::applyPluginSettings(const yavcu::PluginSettings &plugins)
+{
+	settings_.plugins = plugins;
+	scheduleSave();
+	feedback(tr("Plugin changes apply when the program starts again."));
 }

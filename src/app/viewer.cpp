@@ -87,7 +87,8 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		MainWindow window(engine, settings, no_saving ? QString() : settings_path, options.data_folder, false,
 				  options.no_activate);
 		window.show();
-		(void)crashed_plugin; // Task 4 shows the notice.
+		if (!crashed_plugin.isEmpty())
+			window.notePluginCrash(crashed_plugin);
 		window.warmShaders();
 		if (window_report) {
 			window_report->settings_existed = existed;

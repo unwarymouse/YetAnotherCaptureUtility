@@ -1,9 +1,18 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 13 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+State: the branch `plan-14-plugins` (from `master`, not merged) holds plan 14, third-party OBS plugin loading; see the paragraph
+"Plan 14 (plugins)" below and the build figures right after it. `master` holds plans 1 to 13 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
 in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 13 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64 and plan 13 on 2026-11-19 at 785d56a, all by the owner's choice, as fast-forwards).
+
+Branch `plan-14-plugins`, 2026-11-20 (Task 4, full `.\build.bat`, log `build\task4-build.log`, not kept in git): no compiler
+warning; `unit` (0.5 s), `selftest` (188.4 s), `ui` (191.9 s), `plugins` (1.2 s) and `frc` (0.4 s) passed; `engine` (35.6 s)
+failed on its two sound lines (`audio_monitor_init_wasapi` 8889000A, and the loopback recorder line) and, in that one run, on "no
+upstream gap is estimated for the 30 fps test pattern in the phases without a canvas or source change" (3 gaps in the first
+steady phase); a rerun of the entry (35.5 s) had 0 gaps and failed the two sound lines only. The first `ui` run of the day
+failed "no window of the check took the keyboard focus" only (the viewer took the focus from the owner's trainer window, the known
+flake, before any section ran) and passed on a rerun (552 checks). The live and first-run checks of plan 14 are not run.
 
 Merged `master`, 2026-11-19 (785d56a, plan 13, full `.\build.bat`, log `.superpowers\sdd\plan-13-merged-master-build.log`): no
 compiler warning; `unit`, `selftest` (165.1 s), `ui` (186.4 s) and `frc` passed; `engine` failed on its two sound lines only
@@ -73,6 +82,59 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 14 (plugins) is built on the branch `plan-14-plugins` (from `master`, not merged; the paragraphs for the older plans follow,
+newest first). Design `docs/superpowers/specs/2026-11-19-filters-and-plugins-design.md` (section "Plan 14"), plan
+`docs/superpowers/plans/2026-11-19-yavcu-plan-14-plugins.md`. What the owner gets: third-party OBS plugins load at start, from two
+folders: `%ProgramData%\obs-studio\plugins\<name>\bin\64bit\<name>.dll` (data in `<name>\data`), and the legacy layout of an
+installed OBS, `<install>\obs-plugins\64bit\<name>.dll` with its data in `<install>\data\obs-plugins\<name>`, where `<install>`
+is the default value of the registry key `HKLM\SOFTWARE\OBS Studio` (no key, no legacy folder). OBS's own plugins that the
+program loads are `win-dshow`, `win-wasapi`, `obs-filters`, `obs-vst`, `obs-vst3` (new: the VST 3 filter; its scanner
+`obs-vst3-scanner.exe` was already beside the program) and `nv-filters`; the others of OBS stay unloaded for the reasons in
+`engine.cpp`. The rules (`src/core/plugin_list.{h,cpp}`, unit-tested): a plugin whose name is one of OBS's own is never loaded
+from either folder, and OBS's own plugins found in an installed OBS's `obs-plugins\64bit` are not listed (nor are DLLs there that
+are not OBS plugins, such as `libcef.dll`); the first candidate of a name takes the name, whatever its state, and later ones are
+listed as "not loaded: another plugin has the same name" (the spec's wording "... is loaded" is wrong when the first one is
+turned off). The third-party plugins load one at a time after OBS's own, each with `obs_open_module` (given slash paths) and
+`obs_init_module`; a plugin that fails without crashing (a missing DLL it needs, built for a newer OBS, `obs_module_load` false)
+is logged and listed as "failed to load: <reason>" and the rest load. The crash guard: before each third-party plugin the program
+writes its name and DLL path to `plugin_loading.txt` in the settings folder (where `yavcu.ini` is) and flushes it, and deletes the
+file after the plugin's `obs_init_module` returned. At the next start (`src/app/plugin_start.{h,cpp}`, before the engine starts)
+a file left there names the plugin that closed the program: it is added to `[plugins] crashed` and `yavcu.ini` is saved at once,
+the file is deleted, the plugin is held back, and one box tells the owner (title "Plugin not loaded", text "The plugin <name>
+closed the program while it was loading, so it is not loaded any more. Help > Plugins... can try it again."; posted like the other
+notices, recorded instead in a check's window; no "This message is shown once." line, because it is shown once per crash). Help >
+&Plugins... (Alt+H, P; object name `plugins`) opens a dialog, "Plugins", with a table (object name `pluginTable`, accessible name
+"Plugins") of every plugin found, OBS's own once (from the folders of `dist\core`) and the third-party ones, in the columns Load,
+Name, Folder and State. The states: loaded, turned off, closed the program while loading, not loaded: another plugin has the same
+name, OBS's own, not used by this program, failed to load (with its reason). Third-party rows that are not duplicates have a Load
+tick (accessible text "Load <name>"); OBS's own rows have none. Space toggles the tick of the current row whichever column is
+current; Tab leaves the table for OK and Cancel; a line under the table says "Changes apply when the program starts again." OK with
+a change stores the lists and puts "Plugin changes apply when the program starts again." on the status bar; Cancel changes nothing.
+Ticking a crashed plugin removes it from `crashed` (and `off`), so it is tried again at the next start (and caught again if it
+still crashes). `yavcu.ini` has a new group `[plugins]` with the keys `off` (names turned off) and `crashed` (names that closed the
+program), comma-separated, items trimmed, empty items dropped, in the order kept, names compared without case; unknown names are
+kept. The checks: unit (`plugin_list` and the `[plugins]` keys), the `engine` check (every used OBS plugin loads and its types
+exist), the ctest entry `plugins` (`yavcu.exe --plugin-check <report> <test plugin folder>`; it runs the program as a child, mode
+`--plugin-child`, five times with a temporary settings folder: run 1 dies inside `yavcu-test-crash` and leaves the marker; run 2
+lists it as closed the program, `yavcu-test-fail` as failed to load, loads `yavcu-test-ok` and leaves no marker; run 3 with
+`off=yavcu-test-ok` does not load it; run 4 ticks the crashed plugin again and the guard catches it again; run 5 holds it back
+again), and the `ui` section "plugins:" (the Help menu's entries, OBS's own rows, the test plugins' rows, the dialog's controls,
+names, ticks and Space, Cancel and OK through the menu, the crash notice recorded once). The test plugins are built with the
+program into `build\app\test-plugins` (never into `dist`): `yavcu-test-ok` (registers a pass-through video filter,
+`yavcu_test_filter`, for plan 15), `yavcu-test-fail` (its load function returns false) and `yavcu-test-crash` (it ends the
+process with `TerminateProcess(GetCurrentProcess(), 3)`, not `abort()`: the same sudden end without Windows Error Reporting's
+window, which would block an unattended check). `--ui-check` takes a new fourth argument, the test plugin folder, and its engine
+loads them with `yavcu-test-crash` already in its crashed list (it would end the check); the live and first-run checks load no
+third-party plugin. The Help menu's object name is `helpMenu`; its entries are About, Plugins... and Open Log Folder (the one `ui`
+line that read the Help menu is the new line in the plugins section; no other check changed). Files: `src/core/plugin_list.{h,cpp}`,
+`src/core/settings.{h,cpp}` (`PluginSettings`), `src/engine/plugin_loader.{h,cpp}`, `src/engine/engine.{h,cpp}`
+(`PluginLoadOptions`, `Engine::plugins()`), `src/app/plugin_start.{h,cpp}`, `src/app/plugin_check.{h,cpp}`, `src/app/viewer.cpp`,
+`src/app/main.cpp`, `src/ui/plugins_dialog.{h,cpp}`, `src/ui/main_window*.cpp`, `src/app/ui_check_plugins.cpp`, `tests/test_plugins/`.
+Known limits: a plugin whose start-up failed stays in libobs's module list (libobs frees only the modules it loads itself), so
+libobs still calls its `obs_module_post_load` if it has one; a crash after the plugin loaded is not caught (it cannot be tied to
+a plugin); Qt and the OBS frontend API are the program's, so a plugin built for another Qt fails to load, and one that needs OBS's
+main window gets empty answers from the frontend API (`obs-frontend-api.dll` has no frontend behind it). Owner step 54 is below.
 
 Plan 13 (a preview window) was built on the branch `plan-13-preview-window` (from `master`) and merged into `master` on
 2026-11-19 at 785d56a (the text below was written before the merge). Design
@@ -1896,6 +1958,15 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     filter in the preview only. Change the main window's crop: the preview follows. Close the program with the preview open and
     start it again: the preview reopens with its settings. Report what you saw.
 
+54. Help > Plugins... (Alt+H, P): read the list by keyboard. The focus starts in the table; the arrow keys move between plugins
+    (what the screen reader reads for a row is not checked by any program check; tell me what it says); Space on a third-party row (any column) ticks or unticks
+    its Load box; Tab goes to OK, then Cancel. OBS's own rows (win-dshow, win-wasapi, obs-filters, obs-vst, obs-vst3, nv-filters
+    loaded; the rest "OBS's own, not used by this program") have no Load box. If a third-party OBS plugin is installed (in
+    `%ProgramData%\obs-studio\plugins` or an installed OBS's `obs-plugins\64bit`), its row says loaded. Optionally install one (for
+    example a filter plugin) into `%ProgramData%\obs-studio\plugins\<name>\bin\64bit`, start the program again, and it is listed as
+    loaded. Untick it, press OK: the status bar says "Plugin changes apply when the program starts again."; after a restart it
+    says "turned off". Report what you heard and saw.
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -2285,10 +2356,11 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    skipped no frame during the check" line); (5) a fake-presenter harness for the rebuild race of the compile-ahead and the
    generator; (6) the bench's missing content types: pixel art (printed only), CRT masks, non-rigid sprites, palette cycling;
    (7) an Adaptive pacing trace in the live check (D over time, the length of the holds, which the lower delay needs); (8) whether x2's audio delay should follow the panel's or the composition rate.
-1. Filters windows for video and audio, third-party plugin loading (`%ProgramData%\obs-studio\plugins`
-   and the legacy `obs-plugins\64bit` layout), the source saved in OBS's own format. Settle first:
-   how the plugins that need the OBS main window are kept out (the safe list) without losing
-   third-party ones.
+1. Third-party plugin loading (`%ProgramData%\obs-studio\plugins` and the legacy `obs-plugins\64bit` layout) is done in plan 14,
+   on the branch `plan-14-plugins` (not merged; see the plan 14 paragraph at the top). Next is plan 15, the filter windows for
+   video and audio (Video > Filters... and Audio > Filters..., with OBS's own properties panel for each filter), then the source
+   saved in OBS's own format. The plugins that need the OBS main window are not kept out: they load, and the frontend API gives
+   them empty answers; one that crashes on that is caught by plan 14's guard.
 2. Direct3D 12 and Direct3D 10 presenters, the Renderer menu, FRC on Direct3D 12. Settle first:
    probe a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's
    on-time wait).

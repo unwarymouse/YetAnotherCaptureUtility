@@ -323,7 +323,14 @@ int main(int argc, char **argv)
 
 	yavcu::Engine engine;
 	std::string error;
-	if (!engine.start(log_path.toStdString(), QDir(folder).filePath("plugin_config").toStdString(), &error)) {
+	// The ui check loads the test plugins (plan 14), with yavcu-test-crash already held back: it would end the check.
+	yavcu::PluginLoadOptions plugin_options;
+	plugin_options.check_folder = test_plugin_folder;
+	plugin_options.crashed = {"yavcu-test-crash"};
+	plugin_options.marker_path = QDir::toNativeSeparators(QDir(folder).filePath(QStringLiteral("plugin_loading.txt"))).toStdString();
+	const bool with_test_plugins = ui_check && !test_plugin_folder.empty();
+	if (!engine.start(log_path.toStdString(), QDir(folder).filePath("plugin_config").toStdString(), &error,
+			  with_test_plugins ? &plugin_options : nullptr)) {
 		WriteFailedReport(QString::fromStdString(report), QString::fromStdString(error));
 		return 1;
 	}
@@ -349,6 +356,7 @@ int main(int argc, char **argv)
 	options.frame_rate_limit = frame_rate_limit;
 	options.preview = preview;
 	options.sync_test = sync_test;
+	options.test_plugins = with_test_plugins;
 	const int result = RunUiCheck(engine, options);
 	yavcu::SetShaderCacheLog(nullptr); // before the engine goes away
 	engine.stop();
