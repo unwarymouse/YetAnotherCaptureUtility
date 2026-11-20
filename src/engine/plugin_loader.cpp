@@ -193,8 +193,16 @@ void LoadThirdPartyPlugins(std::vector<PluginRow> *rows, const std::string &mark
 		if (!marker_path.empty() && !guarded)
 			blog(LOG_WARNING, "plugins: the crash guard's file %s could not be written; %s is loaded without it",
 			     marker_path.c_str(), row.plugin.name.c_str());
+		// libobs takes the module's name from what follows the last '/' of the path (obs_open_module in
+		// obs-module.c). With backslashes the name would be the whole path, which breaks
+		// obs_module_config_path and obs_get_module, so the paths are converted here as libobs's own core
+		// loader does. The rows keep their backslash paths for the marker and the dialog.
+		std::string bin_path = row.plugin.bin_path;
+		std::string data_path = row.plugin.data_path;
+		std::replace(bin_path.begin(), bin_path.end(), '\\', '/');
+		std::replace(data_path.begin(), data_path.end(), '\\', '/');
 		obs_module_t *module = nullptr;
-		const int code = obs_open_module(&module, row.plugin.bin_path.c_str(), row.plugin.data_path.c_str());
+		const int code = obs_open_module(&module, bin_path.c_str(), data_path.c_str());
 		if (code != MODULE_SUCCESS) {
 			row.state = PluginState::FailedToLoad;
 			row.failure = FailureOf(code);
@@ -204,8 +212,10 @@ void LoadThirdPartyPlugins(std::vector<PluginRow> *rows, const std::string &mark
 		} else {
 			row.state = PluginState::Loaded;
 		}
-		if (guarded)
-			DeleteFileW(Wide(marker_path).c_str());
+		// A marker that stays would mark this plugin as crashed at the next start, so a failure is logged.
+		if (guarded && !DeleteFileW(Wide(marker_path).c_str()))
+			blog(LOG_WARNING, "plugins: the crash guard's file %s could not be deleted (error %lu)",
+			     marker_path.c_str(), GetLastError());
 	}
 }
 

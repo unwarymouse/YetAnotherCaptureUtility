@@ -187,6 +187,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 		if (shutdown)
 			obs_shutdown();
 		CloseLog();
+		d->plugin_rows.clear();
 		if (error)
 			*error = message;
 		return false;
@@ -252,6 +253,7 @@ void Engine::stop()
 	obs_shutdown();
 	blog(LOG_INFO, "Number of memory leaks: %ld", bnum_allocs());
 	CloseLog();
+	d->plugin_rows.clear();
 	d->running = false;
 }
 

@@ -99,7 +99,6 @@ int main()
 		bool all_named = true;
 		const yavcu::PluginRow *dshow = nullptr;
 		const yavcu::PluginRow *frontend = nullptr;
-		const yavcu::PluginRow *vst3 = nullptr;
 		for (const yavcu::PluginRow &row : rows) {
 			std::printf("  %s: %s\n", row.plugin.name.c_str(), yavcu::PluginStateText(row).c_str());
 			all_obs = all_obs && !row.third_party();
@@ -108,13 +107,18 @@ int main()
 				dshow = &row;
 			if (row.plugin.name == "frontend-tools")
 				frontend = &row;
-			if (row.plugin.name == "obs-vst3")
-				vst3 = &row;
 		}
 		Check(all_obs, "without plugin options only OBS's own plugins are listed");
 		Check(all_named, "every folder under dist\\core is one of OBS's plugin names");
 		Check(dshow && dshow->state == yavcu::PluginState::Loaded, "win-dshow is listed as loaded");
-		Check(vst3 && vst3->state == yavcu::PluginState::Loaded, "obs-vst3 is listed as loaded");
+		// Every OBS plugin the program uses is listed as loaded (win-dshow is also checked above).
+		for (const std::string &name : yavcu::UsedObsPlugins()) {
+			const std::string what = "the used OBS plugin " + name + " is listed as loaded";
+			bool loaded = false;
+			for (const yavcu::PluginRow &row : rows)
+				loaded = loaded || (row.plugin.name == name && row.state == yavcu::PluginState::Loaded);
+			Check(loaded, what.c_str());
+		}
 		Check(frontend && frontend->state == yavcu::PluginState::ObsNotUsed,
 		      "frontend-tools is listed as OBS's own, not used by this program");
 	}
