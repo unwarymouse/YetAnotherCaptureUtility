@@ -6,6 +6,16 @@ in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64 and plan 13 on 2026-11-19 at 785d56a, all by the owner's choice, as fast-forwards).
 
+Branch `plan-14-plugins`, 2026-11-20, the final fix pass (full `.\build.bat`, 403 s, log not kept in git): no compiler warning;
+`unit` (0.3 s), `selftest` (172.7 s), `plugins` (0.8 s) and `frc` (0.3 s) passed; `engine` (35.4 s) failed on its two sound lines
+only (`audio_monitor_init_wasapi` 8889000A, and the loopback recorder line); `ui` (191.0 s, 557 checks) failed on "the frame tap
+skipped no frame during the check" only (25 skipped over the whole check; the same single line in two earlier runs of the pass, 191.9
+s and 191.1 s; the line is known to fail on this PC under load, see Known limits). The engine entry's line "no upstream gap is
+estimated for the 30 fps test pattern in the phases without a canvas or source change" passed in 12 runs of this pass (7 as the
+branch is, this build's among them, and 5 with `obs-vst3` taken out of the used list); see "Known limits" for the two earlier
+failures. The
+live and first-run checks of plan 14 are not run.
+
 Branch `plan-14-plugins`, 2026-11-20 (Task 4, full `.\build.bat`, log `build\task4-build.log`, not kept in git): no compiler
 warning; `unit` (0.5 s), `selftest` (188.4 s), `ui` (191.9 s), `plugins` (1.2 s) and `frc` (0.4 s) passed; `engine` (35.6 s)
 failed on its two sound lines (`audio_monitor_init_wasapi` 8889000A, and the loopback recorder line) and, in that one run, on "no
@@ -111,6 +121,8 @@ name, OBS's own, not used by this program, failed to load (with its reason). Thi
 tick (accessible text "Load <name>"); OBS's own rows have none. Space toggles the tick of the current row whichever column is
 current; Tab leaves the table for OK and Cancel; a line under the table says "Changes apply when the program starts again." OK with
 a change stores the lists and puts "Plugin changes apply when the program starts again." on the status bar; Cancel changes nothing.
+A row's Load box shows the stored lists (ticked unless its name is in `off` or `crashed`, compared without case), not this run's
+state, so reopening the dialog in the same session shows the choice made before; the State column keeps describing this run.
 Ticking a crashed plugin removes it from `crashed` (and `off`), so it is tried again at the next start (and caught again if it
 still crashes). `yavcu.ini` has a new group `[plugins]` with the keys `off` (names turned off) and `crashed` (names that closed the
 program), comma-separated, items trimmed, empty items dropped, in the order kept, names compared without case; unknown names are
@@ -118,14 +130,17 @@ kept. The checks: unit (`plugin_list` and the `[plugins]` keys), the `engine` ch
 exist), the ctest entry `plugins` (`yavcu.exe --plugin-check <report> <test plugin folder>`; it runs the program as a child, mode
 `--plugin-child`, five times with a temporary settings folder: run 1 dies inside `yavcu-test-crash` and leaves the marker; run 2
 lists it as closed the program, `yavcu-test-fail` as failed to load, loads `yavcu-test-ok` and leaves no marker; run 3 with
-`off=yavcu-test-ok` does not load it; run 4 ticks the crashed plugin again and the guard catches it again; run 5 holds it back
-again), and the `ui` section "plugins:" (the Help menu's entries, OBS's own rows, the test plugins' rows, the dialog's controls,
-names, ticks and Space, Cancel and OK through the menu, the crash notice recorded once). The test plugins are built with the
+`off=yavcu-test-ok` does not load it; run 4 applies the dialog's rule for ticking both plugins to the saved lists, so the crashed
+plugin is tried again and the guard catches it again; run 5 holds it back again and loads `yavcu-test-ok` again; the five runs take
+about 1 to 2 s in all), and the `ui` section "plugins:" (the Help menu's entries, OBS's own rows, the test plugins' rows, the
+dialog's controls, names, ticks and Space, Cancel and OK through the menu, the dialog reopened after an OK showing the stored
+boxes and an unchanged OK storing nothing and saying nothing, the crash notice recorded once). The test plugins are built with the
 program into `build\app\test-plugins` (never into `dist`): `yavcu-test-ok` (registers a pass-through video filter,
 `yavcu_test_filter`, for plan 15), `yavcu-test-fail` (its load function returns false) and `yavcu-test-crash` (it ends the
 process with `TerminateProcess(GetCurrentProcess(), 3)`, not `abort()`: the same sudden end without Windows Error Reporting's
-window, which would block an unattended check). `--ui-check` takes a new fourth argument, the test plugin folder, and its engine
-loads them with `yavcu-test-crash` already in its crashed list (it would end the check); the live and first-run checks load no
+window, which would block an unattended check). `--ui-check` takes a new third argument (after the mode and the report), the test plugin folder, and its engine
+loads them with `yavcu-test-crash` already in its crashed list (it would end the check; the check's window gets the same
+`[plugins] crashed=yavcu-test-crash` in its settings, as a normal start would); the live and first-run checks load no
 third-party plugin. The Help menu's object name is `helpMenu`; its entries are About, Plugins... and Open Log Folder (the one `ui`
 line that read the Help menu is the new line in the plugins section; no other check changed). Files: `src/core/plugin_list.{h,cpp}`,
 `src/core/settings.{h,cpp}` (`PluginSettings`), `src/engine/plugin_loader.{h,cpp}`, `src/engine/engine.{h,cpp}`
@@ -134,7 +149,10 @@ line that read the Help menu is the new line in the plugins section; no other ch
 Known limits: a plugin whose start-up failed stays in libobs's module list (libobs frees only the modules it loads itself), so
 libobs still calls its `obs_module_post_load` if it has one; a crash after the plugin loaded is not caught (it cannot be tied to
 a plugin); Qt and the OBS frontend API are the program's, so a plugin built for another Qt fails to load, and one that needs OBS's
-main window gets empty answers from the frontend API (`obs-frontend-api.dll` has no frontend behind it). Owner step 54 is below.
+main window gets empty answers from the frontend API (`obs-frontend-api.dll` has no frontend behind it); when `yavcu.ini` cannot
+be saved (it is unreadable, so the program saves nothing that session), the crash record is lost, so a plugin that closes the
+program does so at every other start until the file is fixed; on a machine with VST 3 plugins installed, `obs-vst3` runs its
+scanner (`obs-vst3-scanner.exe`) at every engine start, the checks included. Owner step 54 is below.
 
 Plan 13 (a preview window) was built on the branch `plan-13-preview-window` (from `master`) and merged into `master` on
 2026-11-19 at 785d56a (the text below was written before the merge). Design
@@ -482,7 +500,8 @@ fail with it. Find the cause before the next plan relies on these checks.
 ## What exists
 - `yavcu.exe` in `dist\bin\64bit`: a live viewer for a capture card on the OBS engine (libobs
   33.0.1 from `obs-studio/` at fe1ed79, loading only the core plugins `win-dshow`, `win-wasapi`,
-  `obs-filters`, `obs-vst` and `nv-filters`), with:
+  `obs-filters`, `obs-vst`, `obs-vst3` and `nv-filters` (plan 14 added `obs-vst3`), and the third-party OBS plugins found in
+  `%ProgramData%\obs-studio\plugins` and an installed OBS's `obs-plugins\64bit` (plan 14)), with:
   - Direct3D 11 output, its back buffer sized from the picture's native window;
   - sound through OBS monitoring (Audio > Output Device, Volume Up and Down, Mute);
   - File / View / Video / Audio / Help menus, a status bar of six fields, the Capture Device dialog;
@@ -1417,15 +1436,24 @@ How frames are returned:
   loses half or more of its frames (it learns the slower rate), counts a bounded burst after a
   rate drop without an interruption, and counts nothing across an interruption (more than 10
   intervals or 250 ms).
+- The `engine` line "no upstream gap is estimated for the 30 fps test pattern in the phases without a canvas or source change"
+  failed in 2 of about 5 runs early in plan 14 (the one run kept: 3 gaps in the first steady phase and 1 in the sound block) and
+  passed on rerun; 117 saved engine logs from before the branch show 0 gaps. Measured in the final fix pass with the machine as usual (the
+  WSL VM `vmmem` holding about 5 GB and the most CPU time, then `System`, `MsMpEng` and `RadeonSoftware`): 5 back-to-back runs as
+  the branch is, and 5 with `obs-vst3` removed from `UsedObsPlugins()` (not committed), all had 0 gaps in all phases (35.4 to
+  35.6 s each; the second set also failed the "vst3_filter is registered" line, as it must without the plugin), and so did the full build's run. The failures did not reproduce and nothing ties them to `obs-vst3` (it
+  starts no scanner here, there being no VST 3 folder); treat the line as load-dependent, like the generator timing lines
+  below, and rerun the entry once when it fails.
 - The delay figure excludes the capture card's own delay and the engine's tick wait; it is a mean.
 - Shared machine-wide folder: libobs's Direct3D 11 renderer reads, writes and may delete entries in
   `C:\ProgramData\obs-studio\shader-cache`, which the installed OBS Studio also uses (entries keyed
   by shader text, additive; cannot be redirected without changing `obs-studio`). The final runs
   left it unchanged (161 files, newest 2025-12-23 05:11:38). See `docs/notes/obs-build.md`.
-- Plugins not loaded in plan 1: every core plugin except `win-dshow`, `win-wasapi`, `obs-filters`,
-  `obs-vst` and `nv-filters` (the safe list), in particular `win-capture` (it rewrites
-  `C:\ProgramData\obs-studio-hook`) and `rtmp-services` (it contacts obsproject.com); no third-party
-  plugins. The hook folder was restored on 2026-11-14 and is hash-identical to the installed OBS's.
+- Plugins not loaded (plan 1, with plan 14's changes): every core plugin except `win-dshow`, `win-wasapi`, `obs-filters`,
+  `obs-vst`, `obs-vst3` and `nv-filters` (the safe list; `obs-vst3` was added in plan 14), in particular `win-capture` (it
+  rewrites `C:\ProgramData\obs-studio-hook`) and `rtmp-services` (it contacts obsproject.com). Plan 1 loaded no third-party
+  plugin; since plan 14 they load from the two folders named under "What exists" (see the plan 14 paragraph at the top). The hook
+  folder was restored on 2026-11-14 and is hash-identical to the installed OBS's.
 - Theme: under Windows high contrast NVDA reads "Dark Mode, unavailable" without the reason (Qt 6.11
   menu items expose no description); the reason is shown in the status bar message of the change and as
   the tooltip of the disabled View > Dark Mode entry. The
@@ -1959,8 +1987,8 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     start it again: the preview reopens with its settings. Report what you saw.
 
 54. Help > Plugins... (Alt+H, P): read the list by keyboard. The focus starts in the table; the arrow keys move between plugins
-    (what the screen reader reads for a row is not checked by any program check; tell me what it says); Space on a third-party row (any column) ticks or unticks
-    its Load box; Tab goes to OK, then Cancel. OBS's own rows (win-dshow, win-wasapi, obs-filters, obs-vst, obs-vst3, nv-filters
+    (the screen reader's reading of a row is not checked by any program check; tell me what it says). Space on a third-party row
+    (any column) ticks or unticks its Load box; Tab goes to OK, then Cancel. OBS's own rows (win-dshow, win-wasapi, obs-filters, obs-vst, obs-vst3, nv-filters
     loaded; the rest "OBS's own, not used by this program") have no Load box. If a third-party OBS plugin is installed (in
     `%ProgramData%\obs-studio\plugins` or an installed OBS's `obs-plugins\64bit`), its row says loaded. Optionally install one (for
     example a filter plugin) into `%ProgramData%\obs-studio\plugins\<name>\bin\64bit`, start the program again, and it is listed as
