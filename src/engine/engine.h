@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "core/plugin_list.h"
 
 namespace yavcu {
 
@@ -59,16 +60,31 @@ enum class CanvasChange {
 	Failed,    // the engine is not running, the size is zero, or libobs could not change it
 };
 
+// Third-party plugin loading (plan 14). Engine::start without options loads none.
+struct PluginLoadOptions {
+	bool system_folders = false; // %ProgramData%\obs-studio\plugins and the installed OBS's obs-plugins\64bit
+	std::string check_folder;    // checks: a folder in the %ProgramData% layout, searched instead of the system folders
+	std::string marker_path;     // plugin_loading.txt of the crash guard; empty: no guard
+	std::vector<std::string> off;     // [plugins] off
+	std::vector<std::string> crashed; // [plugins] crashed
+};
+
 class Engine {
 public:
 	Engine();
 	~Engine();
 	// The working directory must be dist\bin\64bit. plugin_config_dir is a UTF-8 folder path outside
-	// dist where OBS plugins keep their own files; it is created if missing.
+	// dist where OBS plugins keep their own files; it is created if missing. With `plugins`, third-party plugins are
+	// loaded after OBS's own (see PluginLoadOptions).
 	// Returns false and sets *error on failure.
-	bool start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error);
+	bool start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error,
+		   const PluginLoadOptions *plugins = nullptr);
 	void stop();
 	bool running() const;
+	// Every plugin found at start: OBS's own (the folders of dist\core) first, then the third-party ones in loading order.
+	const std::vector<PluginRow> &plugins() const;
+	// Whether a source, filter or transition type of this id is registered (a loaded plugin provides it).
+	bool hasSourceType(const std::string &id) const;
 	// Writes a warning line to the log file. Thread-safe; does nothing when the engine is not running.
 	void log(const std::string &text);
 

@@ -32,8 +32,9 @@ add_library(yavcu_engine STATIC
   engine/test_pattern.h engine/test_pattern.cpp
   engine/engine.h engine/engine.cpp
   engine/frame_tap.h engine/frame_tap.cpp
-  engine/loopback_capture.h engine/loopback_capture.cpp)
-target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 dxgi ole32)
+  engine/loopback_capture.h engine/loopback_capture.cpp
+  engine/plugin_loader.h engine/plugin_loader.cpp)
+target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 dxgi ole32 advapi32)
 yavcu_common(yavcu_engine)
 set(AMF_ROOT "${CMAKE_SOURCE_DIR}/third_party/amf/amf" CACHE PATH "The 'amf' folder of the AMF SDK")
 if(NOT EXISTS "${AMF_ROOT}/public/include/components/FRC.h")

@@ -11,6 +11,7 @@
 #include "engine/frame_tap.h"
 #include "engine/loopback_capture.h"
 #include "core/clock.h"
+#include "core/plugin_list.h"
 
 static int g_failures = 0;
 
@@ -85,6 +86,38 @@ int main()
 	if (!started)
 		return 1;
 	Check(engine.running(), "engine reports running");
+
+	// Plan 14: OBS's VST 3 plugin is loaded beside the five of before; OBS's own rows come from dist\core and every one of
+	// its folders is one of OBS's names; without plugin options nothing third-party is listed.
+	Check(engine.hasSourceType("vst_filter"), "OBS's VST 2 filter is registered (vst_filter)");
+	Check(engine.hasSourceType("vst3_filter"), "OBS's VST 3 filter is registered (vst3_filter)");
+	Check(!engine.hasSourceType("yavcu_no_such_type"), "an unknown type is not registered");
+	{
+		const std::vector<yavcu::PluginRow> &rows = engine.plugins();
+		std::printf("plugins: %zu rows\n", rows.size());
+		bool all_obs = !rows.empty();
+		bool all_named = true;
+		const yavcu::PluginRow *dshow = nullptr;
+		const yavcu::PluginRow *frontend = nullptr;
+		const yavcu::PluginRow *vst3 = nullptr;
+		for (const yavcu::PluginRow &row : rows) {
+			std::printf("  %s: %s\n", row.plugin.name.c_str(), yavcu::PluginStateText(row).c_str());
+			all_obs = all_obs && !row.third_party();
+			all_named = all_named && yavcu::IsObsPluginName(row.plugin.name);
+			if (row.plugin.name == "win-dshow")
+				dshow = &row;
+			if (row.plugin.name == "frontend-tools")
+				frontend = &row;
+			if (row.plugin.name == "obs-vst3")
+				vst3 = &row;
+		}
+		Check(all_obs, "without plugin options only OBS's own plugins are listed");
+		Check(all_named, "every folder under dist\\core is one of OBS's plugin names");
+		Check(dshow && dshow->state == yavcu::PluginState::Loaded, "win-dshow is listed as loaded");
+		Check(vst3 && vst3->state == yavcu::PluginState::Loaded, "obs-vst3 is listed as loaded");
+		Check(frontend && frontend->state == yavcu::PluginState::ObsNotUsed,
+		      "frontend-tools is listed as OBS's own, not used by this program");
+	}
 
 	const yavcu::CaptureOptions options = engine.captureOptions({});
 	std::printf("capture devices: %zu\n", options.devices.size());

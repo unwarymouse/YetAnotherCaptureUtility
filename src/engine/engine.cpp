@@ -2,6 +2,7 @@
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "engine/obs_log.h"
+#include "engine/plugin_loader.h"
 #include "engine/test_pattern.h"
 #include <algorithm>
 #include <atomic>
@@ -117,6 +118,7 @@ struct Engine::Impl {
 	bool muted = false;
 	int audio_delay_ms = 0;
 	bool video_failed = false; // the canvas could neither be changed nor restored
+	std::vector<PluginRow> plugin_rows;
 	FrameTap tap;
 
 	void applyAudio()
@@ -175,7 +177,8 @@ Engine::~Engine()
 	stop();
 }
 
-bool Engine::start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error)
+bool Engine::start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error,
+		   const PluginLoadOptions *plugins)
 {
 	if (d->running)
 		return true;
@@ -209,13 +212,23 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	// obs_load_core_modules() would otherwise try all 28 bundled plugins: frontend-tools crashes the
 	// process without the OBS main window, win-capture rewrites the machine-wide OBS hook folder, and
 	// rtmp-services contacts obsproject.com. Core plugins not on a non-empty safe list are skipped.
-	static const char *const kCorePlugins[] = {"win-dshow", "win-wasapi", "obs-filters", "obs-vst", "nv-filters"};
-	for (const char *name : kCorePlugins)
-		obs_add_safe_module(name);
+	// The list is UsedObsPlugins (plan 14 added obs-vst3).
+	for (const std::string &name : UsedObsPlugins())
+		obs_add_safe_module(name.c_str());
 
 	// Only win-dshow is required; it is checked below.
 	if (!obs_load_core_modules())
 		blog(LOG_WARNING, "One or more OBS plugins failed to load.");
+	d->plugin_rows = ObsPluginRows(FindObsCorePlugins());
+	// Third-party plugins (plan 14) after OBS's own and before the post-load calls, as OBS itself does.
+	if (plugins) {
+		std::vector<PluginRow> third = DecidePlugins(FindThirdPartyPlugins(*plugins), plugins->off, plugins->crashed);
+		LoadThirdPartyPlugins(&third, plugins->marker_path);
+		d->plugin_rows.insert(d->plugin_rows.end(), third.begin(), third.end());
+	}
+	for (const PluginRow &row : d->plugin_rows)
+		blog(LOG_INFO, "plugin %s (%s): %s", row.plugin.name.c_str(), row.plugin.bin_path.c_str(),
+		     PluginStateText(row).c_str());
 	obs_post_load_modules();
 	if (!obs_source_get_display_name("dshow_input"))
 		return fail("The capture plugin (win-dshow) did not load. Is the program running from dist\\bin\\64bit?",
@@ -245,6 +258,16 @@ void Engine::stop()
 bool Engine::running() const
 {
 	return d->running;
+}
+
+const std::vector<PluginRow> &Engine::plugins() const
+{
+	return d->plugin_rows;
+}
+
+bool Engine::hasSourceType(const std::string &id) const
+{
+	return d->running && obs_source_get_display_name(id.c_str()) != nullptr;
 }
 
 void Engine::log(const std::string &text)
