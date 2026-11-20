@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "ui/plugins_dialog.h"
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
@@ -67,11 +68,15 @@ PluginsDialog::PluginsDialog(const std::vector<PluginRow> &rows, const PluginSet
 	}
 	table_->resizeColumnsToContents();
 	table_->horizontalHeader()->setStretchLastSection(true);
-	if (!rows_.empty())
-		table_->setCurrentCell(0, 1);
 	table_->installEventFilter(this);
 	layout->addWidget(label);
 	layout->addWidget(table_);
+	// The owner, 2026-11-20: rows that can never be turned off (OBS's own, duplicates) are hidden unless this is ticked.
+	show_all_ = new QCheckBox(tr("&Show all plugins"), this);
+	show_all_->setObjectName(QStringLiteral("showAllPlugins"));
+	layout->addWidget(show_all_);
+	connect(show_all_, &QCheckBox::toggled, this, [this] { applyShowAll(); });
+	applyShowAll();
 	// Said under the table after Space on a row without a Load tick; cleared when another row becomes current.
 	space_note_ = new QLabel(this);
 	space_note_->setObjectName(QStringLiteral("pluginsSpaceNote"));
@@ -101,10 +106,31 @@ PluginsDialog::PluginsDialog(const std::vector<PluginRow> &rows, const PluginSet
 	QPushButton *ok = buttons->button(QDialogButtonBox::Ok);
 	QPushButton *cancel = buttons->button(QDialogButtonBox::Cancel);
 	ok->setDefault(true);
-	setTabOrder(table_, ok);
+	setTabOrder(table_, show_all_);
+	setTabOrder(show_all_, ok);
 	setTabOrder(ok, cancel);
 	resize(900, 480);
 	table_->setFocus();
+}
+
+void PluginsDialog::applyShowAll()
+{
+	const bool all = show_all_->isChecked();
+	int first_shown = -1;
+	for (int r = 0; r < (int)rows_.size(); ++r) {
+		const bool hidden = !all && !rows_[(size_t)r].has_tick();
+		table_->setRowHidden(r, hidden);
+		if (!hidden && first_shown < 0)
+			first_shown = r;
+	}
+	// The current row stays where it is while it is shown; otherwise the first shown row becomes current (none: no row).
+	const int current = table_->currentRow();
+	if (current < 0 || table_->isRowHidden(current)) {
+		if (first_shown >= 0)
+			table_->setCurrentCell(first_shown, 1);
+		else
+			table_->setCurrentCell(-1, -1);
+	}
 }
 
 PluginSettings PluginsDialog::pluginSettings() const

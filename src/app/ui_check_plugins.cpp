@@ -2,6 +2,7 @@
 // The UI check's Plugins section (plan 14): Help > Plugins..., its dialog by keyboard, and the crash notice.
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -162,6 +163,17 @@ void CheckPlugins(Engine &engine, MainWindow &window, bool test_plugins)
 		      "a Load box's accessible text names its plugin");
 		Check(!(table->item(r_dshow, 0)->flags() & Qt::ItemIsUserCheckable) && !table->item(r_dshow, 0)->data(Qt::CheckStateRole).isValid(),
 		      "OBS's own rows have no Load box");
+		// The owner, 2026-11-20: rows that can never be turned off are hidden unless Show all plugins is ticked.
+		QCheckBox *show_all = dialog.findChild<QCheckBox *>(QStringLiteral("showAllPlugins"));
+		Check(show_all && show_all->text() == QStringLiteral("&Show all plugins") && !show_all->isChecked(),
+		      "the dialog has Show all plugins, not ticked");
+		if (!show_all)
+			return;
+		Check(table->isRowHidden(r_dshow) && !table->isRowHidden(r_ok) && !table->isRowHidden(r_crash),
+		      "by default OBS's own rows are hidden and the third-party rows are shown");
+		Check(table->currentRow() >= 0 && !table->isRowHidden(table->currentRow()), "a shown row is current at the start");
+		show_all->setChecked(true);
+		Check(!table->isRowHidden(r_dshow), "Show all plugins shows OBS's own rows");
 		table->setCurrentCell(r_ok, 1);
 		PressSpace(table);
 		Check(table->item(r_ok, 0)->checkState() == Qt::Unchecked, "Space on the Name column unticks yavcu-test-ok");
@@ -185,6 +197,26 @@ void CheckPlugins(Engine &engine, MainWindow &window, bool test_plugins)
 		table->setCurrentCell(r_ok, 1);
 		Check(space_note && space_note->text().isEmpty(), "moving to another row clears that line");
 		Check(none_found && none_found->isHidden(), "with third-party plugins found, the none-found note is hidden");
+		table->setCurrentCell(r_dshow, 1);
+		show_all->setChecked(false);
+		Check(table->isRowHidden(r_dshow) && table->currentRow() >= 0 && !table->isRowHidden(table->currentRow()),
+		      "unticking Show all plugins hides OBS's own rows again and moves the current row to a shown one");
+		QDialogButtonBox *box = dialog.findChild<QDialogButtonBox *>();
+		// The widget Tab reaches next: the first in the focus chain after w that takes Tab focus and is neither w nor one of
+		// its children (the table's viewport, header and scroll bars come right after it in the chain).
+		auto next_tab = [](QWidget *w) {
+			QWidget *next = w->nextInFocusChain();
+			while (next && next != w && (next == w || w->isAncestorOf(next) || !(next->focusPolicy() & Qt::TabFocus)))
+				next = next->nextInFocusChain();
+			return next;
+		};
+		QWidget *after_table = next_tab(table);
+		QWidget *after_show_all = next_tab(show_all);
+		Line(QStringLiteral("Tab after the table: %1; after Show all plugins: %2")
+			     .arg(after_table ? after_table->metaObject()->className() : "(none)",
+				  after_show_all ? after_show_all->metaObject()->className() : "(none)"));
+		Check(after_table == show_all && box && after_show_all == box->button(QDialogButtonBox::Ok),
+		      "Tab goes from the table to Show all plugins, then to OK");
 		const PluginSettings result = dialog.pluginSettings();
 		Check(result.off.contains(QStringLiteral("yavcu-test-ok")) && !result.crashed.contains(QStringLiteral("yavcu-test-crash")),
 		      "the dialog's result turns yavcu-test-ok off and tries yavcu-test-crash again");
@@ -197,6 +229,18 @@ void CheckPlugins(Engine &engine, MainWindow &window, bool test_plugins)
 				obs_rows.push_back(row);
 		}
 		PluginsDialog dialog(obs_rows, PluginSettings{}, &window);
+		QTableWidget *table = dialog.findChild<QTableWidget *>(QStringLiteral("pluginTable"));
+		QCheckBox *show_all = dialog.findChild<QCheckBox *>(QStringLiteral("showAllPlugins"));
+		bool all_hidden = table && !obs_rows.empty();
+		for (int r = 0; table && r < table->rowCount(); ++r)
+			all_hidden = all_hidden && table->isRowHidden(r);
+		Check(all_hidden && table->currentRow() < 0, "with only OBS's own plugins every row is hidden by default and none is current");
+		if (show_all)
+			show_all->setChecked(true);
+		bool all_shown = table && show_all;
+		for (int r = 0; table && r < table->rowCount(); ++r)
+			all_shown = all_shown && !table->isRowHidden(r);
+		Check(all_shown && table->currentRow() >= 0, "Show all plugins shows them all and makes the first current");
 		QLabel *none_found = dialog.findChild<QLabel *>(QStringLiteral("pluginsNoneFound"));
 		Check(none_found && !none_found->isHidden() &&
 			      none_found->text() == QStringLiteral("No third-party plugins were found in %ProgramData%\\obs-studio\\plugins "

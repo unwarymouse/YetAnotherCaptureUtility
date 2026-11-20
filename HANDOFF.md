@@ -129,7 +129,11 @@ After owner step 54 (2026-11-20: "spacebar seems to do nothing", on a machine wi
 a row puts "OBS's own plugins cannot be turned off here." (or, on a duplicate, "This plugin cannot be loaded: another plugin has
 the same name.") on a line under the table, cleared when another row becomes current; and when no third-party plugin was found a
 line says "No third-party plugins were found in %ProgramData%\obs-studio\plugins or the installed OBS's plugin folder." The ui
-check's Plugins section checks all three (branch `plugins-dialog-notes`).
+check's Plugins section checks all three (branch `plugins-dialog-notes`). Then (the owner, 2026-11-20) a tick box "&Show all
+plugins" (object name `showAllPlugins`) under the table, not ticked at each opening (not saved): rows without a Load box (those
+that can never be turned off: OBS's own, duplicates) are hidden unless it is ticked. The current row stays while it is shown,
+else the first shown row becomes current (none when no row is shown). Tab order: the table, Show all plugins, OK, Cancel. The ui
+check covers the default, ticking and unticking it, the current row, the Tab order, and a list of only OBS's own rows.
 Ticking a crashed plugin removes it from `crashed` (and `off`), so it is tried again at the next start (and caught again if it
 still crashes). `yavcu.ini` has a new group `[plugins]` with the keys `off` (names turned off) and `crashed` (names that closed the
 program), comma-separated, items trimmed, empty items dropped, in the order kept, names compared without case; unknown names are
@@ -2003,7 +2007,9 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     says "turned off". Report what you heard and saw.
     Done on 2026-11-20 with only OBS's own plugins installed: "spacebar seems to do nothing" (as designed: those rows have no
     box, but nothing said so). Since then the Load column says always or never, Space says why, and a note says none were
-    found. Repeat the step: Space on win-dshow shows the line under the table; the note is under it.
+    found. Then OBS's own rows were hidden behind "Show all plugins". Repeat the step: with no third-party plugin the list is
+    empty and the note says none were found; Tab to Show all plugins, Space ticks it and the rows appear; Shift+Tab back to the
+    list, Space on win-dshow shows the line under the table.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
