@@ -129,7 +129,7 @@ After owner step 54 (2026-11-20: "spacebar seems to do nothing", on a machine wi
 a row puts "OBS's own plugins cannot be turned off here." (or, on a duplicate, "This plugin cannot be loaded: another plugin has
 the same name.") on a line under the table, cleared when another row becomes current; and when no third-party plugin was found a
 line says "No third-party plugins were found in %ProgramData%\obs-studio\plugins or the installed OBS's plugin folder." The ui
-check's Plugins section checks all three (branch `plugins-dialog-notes`). Then (the owner, 2026-11-20) a tick box "&Show all
+check's Plugins section checks all three (branch `plugins-dialog-notes`, merged into `master` on 2026-11-20 at 43bfb4e). Then (the owner, 2026-11-20) a tick box "&Show all
 plugins" (object name `showAllPlugins`) under the table, not ticked at each opening (not saved): rows without a Load box (those
 that can never be turned off: OBS's own, duplicates) are hidden unless it is ticked. The current row stays while it is shown,
 else the first shown row becomes current (none when no row is shown). Tab order: the table, Show all plugins, OK, Cancel. The ui
