@@ -1,10 +1,11 @@
 # YAVCU handoff
 
-State: the branch `plan-14-plugins` (from `master`, not merged) holds plan 14, third-party OBS plugin loading; see the paragraph
-"Plan 14 (plugins)" below and the build figures right after it. `master` holds plans 1 to 13 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 13 are merged too, and their branches are gone; plan 7
+State: `master` holds plans 1 to 14 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 and 14 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
-2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64 and plan 13 on 2026-11-19 at 785d56a, all by the owner's choice, as fast-forwards).
+2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64, plan 13 on 2026-11-19 at 785d56a
+and plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" below) on 2026-11-20 at 053086d, all by the
+owner's choice, as fast-forwards). The build figures of plan 14 below are the branch's; `master` at 053086d is the same commit.
 
 Branch `plan-14-plugins`, 2026-11-20, the final fix pass (full `.\build.bat`, 403 s, log not kept in git): no compiler warning;
 `unit` (0.3 s), `selftest` (172.7 s), `plugins` (0.8 s) and `frc` (0.3 s) passed; `engine` (35.4 s) failed on its two sound lines
@@ -93,7 +94,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 14 (plugins) is built on the branch `plan-14-plugins` (from `master`, not merged; the paragraphs for the older plans follow,
+Plan 14 (plugins) was built on the branch `plan-14-plugins` and merged into `master` on 2026-11-20 at 053086d (the paragraphs for the older plans follow,
 newest first). Design `docs/superpowers/specs/2026-11-19-filters-and-plugins-design.md` (section "Plan 14"), plan
 `docs/superpowers/plans/2026-11-19-yavcu-plan-14-plugins.md`. What the owner gets: third-party OBS plugins load at start, from two
 folders: `%ProgramData%\obs-studio\plugins\<name>\bin\64bit\<name>.dll` (data in `<name>\data`), and the legacy layout of an
@@ -2385,7 +2386,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    generator; (6) the bench's missing content types: pixel art (printed only), CRT masks, non-rigid sprites, palette cycling;
    (7) an Adaptive pacing trace in the live check (D over time, the length of the holds, which the lower delay needs); (8) whether x2's audio delay should follow the panel's or the composition rate.
 1. Third-party plugin loading (`%ProgramData%\obs-studio\plugins` and the legacy `obs-plugins\64bit` layout) is done in plan 14,
-   on the branch `plan-14-plugins` (not merged; see the plan 14 paragraph at the top). Next is plan 15, the filter windows for
+   merged into `master` on 2026-11-20 (see the plan 14 paragraph at the top). Next is plan 15, the filter windows for
    video and audio (Video > Filters... and Audio > Filters..., with OBS's own properties panel for each filter), then the source
    saved in OBS's own format. The plugins that need the OBS main window are not kept out: they load, and the frontend API gives
    them empty answers; one that crashes on that is caught by plan 14's guard.
