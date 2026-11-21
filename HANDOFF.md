@@ -1,13 +1,13 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 14 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 and 14 are merged too, and their branches are gone; plan 7
+State: `master` holds plans 1 to 15 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 and 15 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64, plan 13 on 2026-11-19 at 785d56a
-and plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" below) on 2026-11-20 at 053086d, all by the
-owner's choice, as fast-forwards). The branch `plan-15-filter-windows` (from `master`) holds plan 15, the Video and Audio filter
-windows (see the paragraph "Plan 15 (filter windows)" below); it is not merged, and `master` is still plan 14. The build figures of
-plan 14 further down are the branch's; `master` at 053086d is the same commit.
+plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" below) on 2026-11-20 at 053086d and plan 15 (the
+Video and Audio filter windows; see the paragraph "Plan 15 (filter windows)" below) on 2026-11-20 at 3e744de, all by the owner's
+choice, as fast-forwards). The build figures of plans 14 and 15 further down are their branches'; `master` at each merge is the
+same commit.
 
 Branch `plan-15-filter-windows`, 2026-11-20, the final fix pass (full `.\build.bat`, log `build\p15-final-build.log`, not kept
 in git; 432.3 s, the seven entries 428.7 s in all): no compiler warning; `unit` (0.3 s), `selftest` (179.7 s, 729 checks passed),
@@ -122,7 +122,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 15 (filter windows) was built on the branch `plan-15-filter-windows` (from `master`, not merged; the paragraphs for the older plans
+Plan 15 (filter windows) was built on the branch `plan-15-filter-windows` and merged into `master` on 2026-11-20 at 3e744de (the paragraphs for the older plans
 follow, newest first). Design `docs/superpowers/specs/2026-11-19-filters-and-plugins-design.md` (section "Plan 15: filter windows"),
 plan `docs/superpowers/plans/2026-11-20-yavcu-plan-15-filter-windows.md`; the decisions the plan added to the spec are in
 `.superpowers\sdd\p15-constraints.md`. What the owner gets: filters on the capture, as OBS has them, in two windows. Video >
@@ -2576,7 +2576,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
 1. Third-party plugin loading (`%ProgramData%\obs-studio\plugins` and the legacy `obs-plugins\64bit` layout) is done in plan 14,
    merged into `master` on 2026-11-20 (see the plan 14 paragraph at the top). Plan 15, the filter windows for
    video and audio (Video > Filters... and Audio > Filters..., with OBS's own properties panel for each filter), is done on the
-   branch `plan-15-filter-windows` (not merged; see its paragraph at the top; owner step 55). Next is the next roadmap item, the source
+   branch `plan-15-filter-windows`, merged into `master` on 2026-11-20 (see its paragraph at the top; owner step 55). Next is the next roadmap item, the source
    saved in OBS's own format. The plugins that need the OBS main window are not kept out: they load, and the frontend API gives
    them empty answers; one that crashes on that is caught by plan 14's guard.
 2. Direct3D 12 and Direct3D 10 presenters, the Renderer menu, FRC on Direct3D 12. Settle first:
