@@ -13,6 +13,8 @@ Decisions of the owner (2026-11-21):
 - A test run on the owner's card first decides how fullscreen reaches the screen (child window as today, or a separate top-level
   window).
 
+Scope change (owner, 2026-11-21, after the probe): no setup went straight to the screen on either display (docs/notes/fullscreen-probe-results.md), so only the Driver frame generation entry is built; the fullscreen type, exclusive fullscreen and the fullscreen output window are dropped.
+
 Background (researched 2026-11-20): AFMF works with Direct3D 11 and 12, only in borderless or exclusive fullscreen with VSync off.
 In a window Windows composes every present (one refresh more on the screen; HANDOFF Known limits, plan 6's "compositor adds one
 refresh to every present of a window"). A flip-model swap chain that covers the whole screen can be flipped by the driver directly

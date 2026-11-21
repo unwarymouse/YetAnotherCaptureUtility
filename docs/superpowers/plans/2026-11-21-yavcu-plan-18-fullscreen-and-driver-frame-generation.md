@@ -18,6 +18,14 @@
 6. **Exclusive and release.** `IOutputDevice::release()` leaves exclusive first (DXGI requires the windowed state before a swap chain goes). Exclusive is asked for by the window through `OutputStage::setExclusive(bool)` and applied by the output thread after each build and on a change.
 7. **The `FullscreenOutput` window** is a `VideoWidget` (the picture's class) made top-level and frameless, so its size signal, redraw signal and double-click work as the picture's. It holds every `QAction` of its owner window (`addActions`), so all shortcuts work in it; an event filter in the owner sends Escape to the owner's fullscreen toggle. In a check's window it is shown without activation.
 
+**Scope change (owner, 2026-11-21, after Task 1):** the probe found that no setup goes straight to the screen on either of the owner's displays (`docs/notes/fullscreen-probe-results.md`), so plan 18 builds **Driver mode only**:
+- Task 1: done (the probe and its note stay).
+- Task 2: only the Driver parts: `FrameGenMode::Driver`, its texts, `[framegen] driver_notice_shown` and the mode warnings. No `core/fullscreen`, no `FullscreenType`, no `[video] fullscreen_type`, no `tests/test_fullscreen.cpp`, no fullscreen-type settings tests.
+- Tasks 3 and 4: as written.
+- Task 5: dropped (no exclusive, no `FullscreenOutput`, no Video > Fullscreen Type; `CheckVideoMenu` is unchanged).
+- Task 6: `--fullscreen` is a flag without a type (`run-check.ps1 -Fullscreen` a switch): the live window enters today's fullscreen for the warm-up and the measuring period; the report prints `fullscreen: yes`. The first-run lines cover `mode=driver` only. HANDOFF records the probe's findings, the scope change, and that the fullscreen delay saving is not available on this PC (cause unknown); owner step 58 without the fullscreen type.
+The Global Constraints' texts for the fullscreen type and exclusive no longer apply.
+
 ## Global Constraints
 
 - Work on branch `plan-18-fullscreen` (made from `master` in Task 1); never commit to or switch to `master`.
