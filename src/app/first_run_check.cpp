@@ -13,6 +13,7 @@
 #include "app/foreground_watch.h"
 #include "app/viewer.h"
 #include "core/check_rules.h"
+#include "core/renderer.h"
 #include "core/settings.h"
 #include "ui/main_window.h"
 
@@ -112,6 +113,9 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	QRect default_frame;
 	options.before_close = [&](MainWindow &window) {
 		check::CheckPresentedPicture(window, report_path + QStringLiteral(".run1.png"), QStringLiteral("run 1: "));
+		// Plan 16: run 2 must start on the Direct3D 12 chosen here.
+		if (QAction *d3d12 = window.findChild<QAction *>(QStringLiteral("renderer12")))
+			d3d12->trigger();
 		default_frame = window.frameGeometry();
 		QAction *down = window.findChild<QAction *>(QStringLiteral("volumeDown"));
 		if (down) {
@@ -185,8 +189,14 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 		     .arg(YesNo(saved.muted)));
 
 	// Run 2: the same folder, nothing changed before it closes; its picture is kept too.
+	QString run2_renderer_field;
+	bool run2_d3d12_ticked = false;
 	options.before_close = [&](MainWindow &window) {
 		check::CheckPresentedPicture(window, report_path + QStringLiteral(".run2.png"), QStringLiteral("run 2: "));
+		const QStringList status = window.statusTexts();
+		run2_renderer_field = status.size() == 6 ? status[3] : QString();
+		const QAction *d3d12 = window.findChild<QAction *>(QStringLiteral("renderer12"));
+		run2_d3d12_ticked = d3d12 && d3d12->isChecked();
 	};
 	ViewerReport second;
 	const int second_code = RunViewer(app, options, &second);
@@ -213,6 +223,12 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	      "run 2: the window's device, resolution and rate equal the saved ones");
 	Check(second.settings_at_close.volume_percent == 90 && second.settings_at_close.muted == saved.muted,
 	      "run 2: the volume is the saved 90 and the mute equals the saved one");
+	Line(QStringLiteral("run 2: renderer setting %1, Direct3D 12 ticked %2, Renderer field %3")
+		     .arg(QString::fromLatin1(RendererIniValue(second.settings_at_close.renderer)), YesNo(run2_d3d12_ticked),
+			  run2_renderer_field));
+	Check(saved.renderer == Renderer::D3D12 && second.settings_at_close.renderer == Renderer::D3D12 && run2_d3d12_ticked &&
+		      run2_renderer_field == QStringLiteral("Direct3D 12"),
+	      "run 2: the renderer is the saved Direct3D 12 (ticked, and the Renderer field reads it)");
 	Line(QStringLiteral("run 2: window frame %1 (run 1 closed at %2, the default was %3), saved geometry the same bytes "
 			    "again: %4")
 		     .arg(RectText(second.frame_geometry), RectText(first.frame_geometry), RectText(default_frame),

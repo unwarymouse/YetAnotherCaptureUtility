@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QUrl>
+#include "core/renderer.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
@@ -182,6 +183,30 @@ void MainWindow::buildMenus()
 	});
 
 	AddVsyncAction(video, settings_, actions);
+
+	// Plan 16: Video > Renderer, the main window's only (the preview follows it).
+	QMenu *renderer_menu = video->addMenu(tr("&Renderer"));
+	renderer_menu->setObjectName(QStringLiteral("renderer"));
+	renderer_menu->setStatusTip(tr("Choose the graphics interface that draws the picture."));
+	QActionGroup *renderer_group = new QActionGroup(renderer_menu);
+	renderer_group->setExclusive(true);
+	const struct {
+		Renderer renderer;
+		const char *object;
+		QString text;
+	} renderer_entries[] = {
+		{Renderer::D3D11, "renderer11", tr("Direct3D 1&1")},
+		{Renderer::D3D12, "renderer12", tr("Direct3D 1&2")},
+	};
+	for (const auto &entry : renderer_entries) {
+		QAction *choice = renderer_menu->addAction(entry.text);
+		choice->setObjectName(QString::fromLatin1(entry.object));
+		choice->setCheckable(true);
+		choice->setChecked(settings_.renderer == entry.renderer);
+		renderer_group->addAction(choice);
+		const Renderer renderer = entry.renderer;
+		connect(choice, &QAction::triggered, this, [this, renderer] { applyRenderer(renderer); });
+	}
 
 	QAction *crop_action = video->addAction(tr("&Crop..."));
 	crop_action->setObjectName(QStringLiteral("crop"));

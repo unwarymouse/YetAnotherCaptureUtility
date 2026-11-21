@@ -66,10 +66,12 @@ PreviewWindow::PreviewWindow(MainWindow &owner, Engine &engine, bool show_withou
 	stage_ = std::make_unique<OutputStage>(engine_.previewFrames(), std::make_unique<D3D11Presenter>());
 	stage_->setLog([this](const std::string &text) { engine_.log("preview: " + text); });
 	std::string error;
+	stage_->setRenderer(main.renderer); // the preview follows the main window (plan 16)
 	stage_ok_ = stage_->start(reinterpret_cast<void *>(video_->winId()), &error);
 	if (!stage_ok_) {
 		engine_.log("preview: the output could not start: " + error);
-		message_->setText(tr("The Direct3D 11 output could not start.\n%1").arg(QString::fromStdString(error)));
+		message_->setText(tr("The %1 output could not start.\n%2")
+					  .arg(QString::fromLatin1(stage_->apiName()), QString::fromStdString(error)));
 		stack_->setCurrentWidget(message_);
 	}
 	stage_->setKeepAspect(view_.keep_aspect);
@@ -318,6 +320,21 @@ void PreviewWindow::followKeepAspect(bool keep)
 	stage_->setKeepAspect(keep);
 }
 
+void PreviewWindow::followRenderer(Renderer renderer)
+{
+	stage_->setRenderer(renderer);
+}
+
+void PreviewWindow::failRendererForCheck(RendererFailPoint point)
+{
+	stage_->failRendererForCheck(point);
+}
+
+QString PreviewWindow::rendererForCheck() const
+{
+	return QString::fromLatin1(stage_->apiName());
+}
+
 double PreviewWindow::monitorHz() const
 {
 	if (!monitor_hz_clock_.isValid() || monitor_hz_clock_.elapsed() >= 1000) {
@@ -343,6 +360,10 @@ void PreviewWindow::poll()
 {
 	if (closed_)
 		return;
+	// A fallback of the preview's output: the main window shows the box, once per run for both windows (plan 16).
+	std::string fallback;
+	while (stage_->takeRendererFallback(&fallback))
+		owner_.noteRendererFallback(QString::fromStdString(fallback));
 	if (stage_ok_) {
 		const StatsSnapshot s = stage_->stats();
 		// A scaling filter that failed in the preview, or its first fallback to Lanczos: told once through the main window's

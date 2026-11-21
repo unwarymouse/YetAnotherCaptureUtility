@@ -17,6 +17,7 @@
 #include "core/frame_stats.h"
 #include "core/framegen.h"
 #include "core/pace_trace.h"
+#include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/screenshot.h"
 #include "core/settings.h"
@@ -166,6 +167,9 @@ public:
 	// through the normal failure path (OutputStage::failScalingFilterForCheck). With -1 a filter that has already failed
 	// stays on Bilinear until the output is built again.
 	void failScalingFilterForCheck(int filter);
+	// Checks (plan 16): Direct3D 12 fails at that point in both windows' outputs from their next build on
+	// (OutputStage::failRendererForCheck).
+	void failRendererForCheck(yavcu::RendererFailPoint point);
 	bool captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height, uint32_t timeout_ms);
 	// Screenshots (View > Take Screenshot ...) go to a folder beside the program, made on first use. A check's window never
 	// writes there: it saves into the folder it was given here, and without one it refuses to save (the failure is
@@ -213,6 +217,17 @@ protected:
 	bool nativeEvent(const QByteArray &event_type, void *message, qintptr *result) override;
 
 private:
+	// Video > Renderer (plan 16).
+	void applyRenderer(yavcu::Renderer renderer);
+	void updateRendererMessage(); // the poll: the message of a choice, once the build has held still for a second
+	void noteRendererFallback(const QString &reason); // the box, once per run for both windows
+	bool renderer_message_due_ = false;
+	uint64_t renderer_builds_at_choice_ = 0;
+	uint64_t renderer_builds_seen_ = 0;
+	QElapsedTimer renderer_builds_clock_;
+	bool renderer_fallback_noted_ = false;
+	QString renderer_fallback_pending_; // the box's text while it waits for a moment when it may open
+
 	// A message that says one setting turned another off stays longer than the usual 3 seconds (the owner's wish, 2026-11-19).
 	static constexpr int kTurnedOffMessageMs = 10000;
 	// The preview was closed by its close button, its View > Close Preview or View > Preview Window unticked: the entry's

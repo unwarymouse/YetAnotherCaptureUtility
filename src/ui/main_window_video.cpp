@@ -19,6 +19,50 @@
 
 using namespace yavcu;
 
+// Video > Renderer (plan 16): a choice takes effect at once in both windows. The ticked entry chosen again builds the outputs again
+// only while the renderer in use is not the one ticked (after a fallback).
+void MainWindow::applyRenderer(Renderer renderer)
+{
+	if (settings_.renderer == renderer && stage_->rendererInUse() == renderer)
+		return;
+	if (settings_.renderer != renderer) {
+		settings_.renderer = renderer;
+		scheduleSave();
+	}
+	stage_->setRenderer(renderer);
+	if (preview_)
+		preview_->followRenderer(renderer);
+	renderer_message_due_ = true;
+	renderer_builds_at_choice_ = stage_->buildCount();
+	renderer_builds_seen_ = renderer_builds_at_choice_;
+	renderer_builds_clock_.start();
+}
+
+// Plan decision 6: the message names the renderer in use once the main window's output was built after the choice and no build
+// has followed for a second (a fallback at the capture's frames builds once more right after the first).
+void MainWindow::updateRendererMessage()
+{
+	if (!renderer_message_due_)
+		return;
+	const uint64_t builds = stage_->buildCount();
+	if (builds != renderer_builds_seen_) {
+		renderer_builds_seen_ = builds;
+		renderer_builds_clock_.start();
+		return;
+	}
+	if (builds > renderer_builds_at_choice_ && renderer_builds_clock_.elapsed() >= 1000) {
+		renderer_message_due_ = false;
+		feedback(tr("Renderer: %1").arg(QString::fromLatin1(stage_->apiName())));
+	}
+}
+
+void MainWindow::failRendererForCheck(RendererFailPoint point)
+{
+	stage_->failRendererForCheck(point);
+	if (preview_)
+		preview_->failRendererForCheck(point);
+}
+
 bool MainWindow::frameGenerationActive() const
 {
 	return stage_ && stage_->frameGenerationActive();

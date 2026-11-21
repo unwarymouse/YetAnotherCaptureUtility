@@ -221,6 +221,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	stage_ = std::make_unique<OutputStage>(engine_.frames(), std::make_unique<D3D11Presenter>());
 	stage_->setLog([&engine](const std::string &text) { engine.log(text); });
 	std::string error;
+	stage_->setRenderer(settings_.renderer);
 	stage_ok_ = stage_->start(reinterpret_cast<void *>(video_->winId()), &error);
 	stage_error_ = QString::fromStdString(error);
 	stage_->setKeepAspect(settings_.keep_aspect);
@@ -533,6 +534,11 @@ void MainWindow::poll()
 	}
 
 	const StatsSnapshot s = stage_->stats();
+	// Plan 16: a fallback from Direct3D 12 (its box once per run, queued) and the message of a renderer choice.
+	std::string fallback;
+	while (stage_->takeRendererFallback(&fallback))
+		noteRendererFallback(QString::fromStdString(fallback));
+	updateRendererMessage();
 	adaptive_delay_ms_ = s.adaptive_delay_ms;
 	// Scaling: a filter that could not be built, and the first fallback to Lanczos (both from the output's last
 	// presents). A message box runs its own event loop, so it never opens from inside this poll: it is queued and
@@ -580,10 +586,10 @@ void MainWindow::poll()
 		// Nothing can be shown any more; this message stays.
 		showPicture(false, tr("The graphics device was reset. Close and restart the program."));
 	} else if (!stage_ok_) {
-		showPicture(false, tr("The Direct3D 11 output could not start.\n%1").arg(stage_error_));
+		showPicture(false, tr("The %1 output could not start.\n%2").arg(QString::fromLatin1(stage_->apiName()), stage_error_));
 	} else if (!output_error.empty() && !presented_recently) {
-		showPicture(false, tr("The Direct3D 11 output stopped and is being restarted.\n%1")
-					   .arg(QString::fromStdString(output_error)));
+		showPicture(false, tr("The %1 output stopped and is being restarted.\n%2")
+					   .arg(QString::fromLatin1(stage_->apiName()), QString::fromStdString(output_error)));
 	} else if (settings_.device_id.isEmpty()) {
 		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Device."));
 	} else if (had_frames_) {

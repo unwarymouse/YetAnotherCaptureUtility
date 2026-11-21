@@ -3,6 +3,7 @@
 // (split out of main_window.cpp in plan 9).
 #include "ui/main_window.h"
 #include <QMessageBox>
+#include "core/renderer.h"
 #include "core/status_text.h"
 
 using namespace yavcu;
@@ -143,11 +144,27 @@ void MainWindow::noteFilterFileUnreadable(bool kept)
 	queueOlderNotices();
 }
 
+void MainWindow::noteRendererFallback(const QString &reason)
+{
+	// Once per run for both windows (plan 16); a later fallback is only logged, by the output stage.
+	if (renderer_fallback_noted_)
+		return;
+	renderer_fallback_noted_ = true;
+	const QString text = QString::fromStdString(RendererFallbackNoticeText(reason.toStdString()));
+	if (checks_only_) {
+		notices_for_check_ << text;
+		return;
+	}
+	renderer_fallback_pending_ = text;
+	queueOlderNotices();
+}
+
 void MainWindow::queueOlderNotices()
 {
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
 				     !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
-				     plugin_crash_pending_.isEmpty() && filter_notices_pending_.isEmpty()))
+				     plugin_crash_pending_.isEmpty() && renderer_fallback_pending_.isEmpty() &&
+				     filter_notices_pending_.isEmpty()))
 		return;
 	older_notice_queued_ = true;
 	QTimer::singleShot(0, this, [this] {
@@ -196,6 +213,10 @@ void MainWindow::showOlderNotice()
 		const QString name = plugin_crash_pending_;
 		plugin_crash_pending_.clear();
 		QMessageBox::information(this, tr("Plugin not loaded"), pluginCrashNoticeText(name));
+	} else if (!renderer_fallback_pending_.isEmpty()) {
+		const QString text = renderer_fallback_pending_;
+		renderer_fallback_pending_.clear();
+		QMessageBox::warning(this, QString::fromLatin1(RendererFallbackNoticeTitle()), text);
 	} else if (!filter_notices_pending_.isEmpty()) {
 		const QPair<QString, QString> notice = filter_notices_pending_.takeFirst();
 		QMessageBox::information(this, notice.first, notice.second);

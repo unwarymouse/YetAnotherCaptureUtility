@@ -106,6 +106,15 @@ int AudioFigureMs(const MainWindow &window);
 // quarter). Leaves VSync on and no crop.
 void CheckVideoMenu(MainWindow &window);
 
+// Video > Renderer (plan 16) on the 30 fps test pattern: its place after VSync, entries, access keys, ticks and status tip; the
+// preview without an entry, following the main window; Direct3D 12 (message, tick, setting, field, frames); the ticked entry
+// chosen again doing nothing; a fallback made by the check in both windows (the message, the tick kept, the field, one notice
+// with its reason); chosen again; a second fallback with no second notice. Leaves Direct3D 11, no failure and the preview closed.
+// (A check's window saves no yavcu.ini; the saved setting is checked by the first-run check.)
+void CheckRenderer(MainWindow &window);
+// A window started with Direct3D 12, as a saved yavcu.ini gives it: the entry ticked, Direct3D 12 in use, no notice.
+void CheckRendererRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+
 // Video > Scaling on the test pattern: the submenu's place, order, ticks and unique access keys; each filter's
 // message, setting and Sharpness... state; the Filter figure; a filter that cannot be built (made to fail by the
 // check) and the fallback notice, each recorded once; the Sharpness and Scale Factor dialogs' controls, names,
