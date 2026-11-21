@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/d3d11_presenter.h"
-#include <d3d10.h>
+#include "output/d3d11_output_device.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -43,7 +43,6 @@ void D3D11Presenter::releaseAll()
 	previous_error_.clear();
 	for (Probe &p : probes_)
 		p = Probe{};
-	target_.Reset();
 	captured_.Reset();
 	captured_raw_.Reset();
 	frame_view_.Reset();
@@ -51,89 +50,36 @@ void D3D11Presenter::releaseAll()
 	for (auto &t : ring_)
 		t.Reset();
 	chain_.release();
-	if (waitable_) {
-		CloseHandle(waitable_);
-		waitable_ = nullptr;
-	}
-	swap2_.Reset();
-	last_displayed_count_ = 0;
 	last_present_count_ = 0;
-	swap_.Reset();
-	if (context_) {
-		// ClearState drops the context's own references to the objects released above; Flush then
-		// destroys them now instead of later, so a new swap chain can be created on the same window.
-		context_->ClearState();
-		context_->Flush();
-	}
+	// The presenter's references go first, so the device's release destroys the device and the swap chain now.
 	context_.Reset();
 	device1_.Reset();
 	device_.Reset();
-	frame_w_ = frame_h_ = back_w_ = back_h_ = 0;
+	if (out_) {
+		out_->release();
+		out_.reset();
+	}
+	frame_w_ = frame_h_ = 0;
 	have_frame_ = false;
-	tearing_ = false;
-	swap_flags_ = 0;
 }
 
 bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 {
 	releaseAll();
-	// Every failure releases what was built, so a failed init never leaves a presenter that presents.
-	auto fail = [this, error](const char *what, HRESULT hr) {
+	auto device = std::make_unique<D3D11OutputDevice>();
+	if (!device->create(static_cast<HWND>(hwnd_ptr), error)) {
 		releaseAll();
-		return Fail(error, what, hr);
-	};
-	HWND hwnd = static_cast<HWND>(hwnd_ptr);
+		return false;
+	}
+	return adoptDevice(std::move(device), error);
+}
 
-	ComPtr<IDXGIFactory2> factory;
-	HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
-	if (FAILED(hr))
-		return fail("Could not create the DXGI factory", hr);
-	// libobs renders on adapter 0; shared textures need the same adapter.
-	ComPtr<IDXGIAdapter1> adapter;
-	hr = factory->EnumAdapters1(0, &adapter);
-	if (FAILED(hr))
-		return fail("No graphics adapter was found", hr);
-
-	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-	hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
-			       2, D3D11_SDK_VERSION, &device_, nullptr, &context_);
-	if (FAILED(hr))
-		return fail("Could not create the Direct3D 11 device", hr);
-	hr = device_.As(&device1_);
-	if (FAILED(hr))
-		return fail("Direct3D 11.1 is not available", hr);
-	// AMF works on this device from the output thread's calls and its own worker threads.
-	ComPtr<ID3D10Multithread> multithread;
-	if (SUCCEEDED(device_.As(&multithread)))
-		multithread->SetMultithreadProtected(TRUE);
-
-	ComPtr<IDXGIFactory5> factory5;
-	BOOL allow_tearing = FALSE;
-	if (SUCCEEDED(factory.As(&factory5)) &&
-	    SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow_tearing,
-						    sizeof(allow_tearing))))
-		tearing_ = allow_tearing != FALSE;
-	swap_flags_ = (tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0) | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-
-	RECT rc = {};
-	GetClientRect(hwnd, &rc);
-	DXGI_SWAP_CHAIN_DESC1 sd = {};
-	sd.Width = (UINT)std::max<LONG>(rc.right - rc.left, 8);
-	sd.Height = (UINT)std::max<LONG>(rc.bottom - rc.top, 8);
-	sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-	sd.SampleDesc.Count = 1;
-	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	sd.BufferCount = 3;
-	sd.Scaling = DXGI_SCALING_STRETCH;
-	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-	sd.Flags = swap_flags_;
-	hr = factory->CreateSwapChainForHwnd(device_.Get(), hwnd, &sd, nullptr, nullptr, &swap_);
-	if (FAILED(hr))
-		return fail("Could not create the swap chain", hr);
-	factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
-	setupPacing();
-
+bool D3D11Presenter::adoptDevice(std::unique_ptr<IOutputDevice> device, std::string *error)
+{
+	out_ = std::move(device);
+	device_ = out_->device();
+	device1_ = out_->device1();
+	context_ = out_->context();
 	std::string chain_error;
 	if (!chain_.init(device_.Get(), context_.Get(), &chain_error)) {
 		releaseAll();
@@ -141,41 +87,24 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 			*error = chain_error;
 		return false;
 	}
-
 	if (detectionWanted())
 		startDetector(); // compiled ahead for the new device
 	if (adaptive_wanted_)
 		startGenerator(); // compiled ahead; the textures come with the first ring
-	if (!createTarget())
-		return fail("Could not create the render target", E_FAIL);
 	return true;
-}
-
-bool D3D11Presenter::createTarget()
-{
-	ComPtr<ID3D11Texture2D> back;
-	if (FAILED(swap_->GetBuffer(0, IID_PPV_ARGS(&back))))
-		return false;
-	D3D11_TEXTURE2D_DESC desc;
-	back->GetDesc(&desc);
-	back_w_ = desc.Width;
-	back_h_ = desc.Height;
-	return SUCCEEDED(device_->CreateRenderTargetView(back.Get(), nullptr, &target_));
 }
 
 bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 {
-	if (!device1_)
-		return Fail(error, "The Direct3D 11 output is not built", E_FAIL);
+	if (!out_)
+		return Fail(error, "The output is not built", E_FAIL);
 	// Everything is opened into temporaries first: a ring that does not open leaves the current one.
 	std::array<ComPtr<ID3D11Texture2D>, kRingSlots> opened;
 	for (uint32_t i = 0; i < kRingSlots; ++i) {
 		if (!ring.handles[i])
 			return Fail(error, "The frame ring has no shared texture", E_INVALIDARG);
-		const HRESULT hr =
-			device1_->OpenSharedResource1(static_cast<HANDLE>(ring.handles[i]), IID_PPV_ARGS(&opened[i]));
-		if (FAILED(hr))
-			return Fail(error, "Could not open a shared frame texture", hr);
+		if (!out_->openShared(static_cast<HANDLE>(ring.handles[i]), &opened[i], error))
+			return false;
 	}
 	ComPtr<ID3D11Texture2D> frame;
 	ComPtr<ID3D11ShaderResourceView> frame_view;
@@ -234,7 +163,9 @@ bool D3D11Presenter::acquire(uint32_t slot)
 {
 	if (slot >= kRingSlots || !ring_[slot] || !frame_)
 		return false;
+	out_->beginShared(ring_[slot].Get());
 	context_->CopyResource(frame_.Get(), ring_[slot].Get());
+	out_->endShared(ring_[slot].Get());
 	have_frame_ = true;
 	++acquired_;
 	if (detectionWanted())
@@ -795,18 +726,17 @@ bool D3D11Presenter::takeRowProbe(RowProbe *probe)
 bool D3D11Presenter::present(const PresentParams &params)
 {
 	releaseFinishedCompiles();
-	if (!swap_)
+	if (!out_ || !out_->beginFrame())
 		return false;
-	if (!target_ && !createTarget())
-		return false;
+	ID3D11RenderTargetView *target = out_->target();
 	const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-	context_->OMSetRenderTargets(1, target_.GetAddressOf(), nullptr);
-	context_->ClearRenderTargetView(target_.Get(), black);
+	context_->OMSetRenderTargets(1, &target, nullptr);
+	context_->ClearRenderTargetView(target, black);
 	if (have_frame_) {
 		// The plan for this present (core/scaling.h); with Bilinear and the window's fit it is the draw of before
 		// plan 7: the cropped picture fitted into the back buffer by the same shader.
 		const Size frame_size{(int)frame_w_, (int)frame_h_};
-		const Size back{(int)back_w_, (int)back_h_};
+		const Size back{(int)out_->width(), (int)out_->height()};
 		ScalingPlan plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, params.scaling);
 		ID3D11ShaderResourceView *view = params.adaptive && adaptive_view_      ? adaptive_view_
 						 : params.generated && between_view_ ? between_view_.Get()
@@ -832,31 +762,29 @@ bool D3D11Presenter::present(const PresentParams &params)
 			break;
 		}
 		failure.clear();
-		if (!chain_.draw(view, frame_size, plan, target_.Get(), &failure) && plan.used != ScalingFilter::Bilinear) {
+		if (!chain_.draw(view, frame_size, plan, target, &failure) && plan.used != ScalingFilter::Bilinear) {
 			// A device that was removed or reset fails every draw: that is no reason to tell the user the filter could
 			// not be started (the present's own failure leads to the rebuild, and the chain tries the filter again).
 			if (!chain_.deviceRemoved())
 				noteScalingFailure(plan.used, failure.empty() ? "The filter's draw failed." : failure);
 			plan = PlanScaling(frame_size, params.crop, back, params.keep_aspect, BilinearInstead(params.scaling));
-			chain_.draw(view, frame_size, plan, target_.Get(), &failure);
+			chain_.draw(view, frame_size, plan, target, &failure);
 		}
 		scaling_used_ = plan.used;
 		scaling_fell_back_ = plan.fell_back;
 	}
 	captured_.Reset();
 	if (params.capture) {
-		// Before Present: a flip-model back buffer is undefined afterwards. Buffer 0 is the current one.
-		ComPtr<ID3D11Texture2D> back;
-		if (SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&back)))) {
-			D3D11_TEXTURE2D_DESC desc;
-			back->GetDesc(&desc);
-			desc.BindFlags = 0;
-			desc.MiscFlags = 0;
-			desc.Usage = D3D11_USAGE_STAGING;
-			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-			if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &captured_)))
-				context_->CopyResource(captured_.Get(), back.Get());
-		}
+		// Before Present: a flip-model back buffer is undefined afterwards.
+		ID3D11Texture2D *back = out_->backBuffer();
+		D3D11_TEXTURE2D_DESC desc;
+		back->GetDesc(&desc);
+		desc.BindFlags = 0;
+		desc.MiscFlags = 0;
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &captured_)))
+			context_->CopyResource(captured_.Get(), back);
 	}
 	captured_raw_.Reset();
 	// The frame shown as the capture source delivered it: with Adaptive the kept frame the present shows (a screenshot is
@@ -872,10 +800,10 @@ bool D3D11Presenter::present(const PresentParams &params)
 		if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &captured_raw_)))
 			context_->CopyResource(captured_raw_.Get(), raw_source);
 	}
-	const bool tear = !params.vsync && tearing_;
-	const HRESULT hr = swap_->Present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	const bool tear = !params.vsync && out_->tearing();
+	const HRESULT hr = out_->present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
 	UINT count = 0;
-	last_present_count_ = SUCCEEDED(hr) && SUCCEEDED(swap_->GetLastPresentCount(&count)) ? count : 0;
+	last_present_count_ = SUCCEEDED(hr) && SUCCEEDED(out_->swapChain()->GetLastPresentCount(&count)) ? count : 0;
 	return SUCCEEDED(hr);
 }
 
@@ -930,35 +858,19 @@ bool D3D11Presenter::readRawFrame(std::vector<uint8_t> *bgra, uint32_t *width, u
 
 bool D3D11Presenter::resize(uint32_t width, uint32_t height)
 {
-	if (!swap_)
+	if (!out_)
 		return false;
 	if (!width || !height)
 		return true;
 	context_->OMSetRenderTargets(0, nullptr, nullptr);
-	target_.Reset();
-	if (FAILED(swap_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, swap_flags_)))
-		return false;
-	setupPacing();
-	return createTarget();
-}
-
-void D3D11Presenter::setupPacing()
-{
-	if (waitable_) {
-		CloseHandle(waitable_);
-		waitable_ = nullptr;
-	}
-	swap2_.Reset();
-	if (!swap_ || FAILED(swap_.As(&swap2_)))
-		return; // no waitable object: waitForPace does not wait
-	swap2_->SetMaximumFrameLatency(1);
-	waitable_ = swap2_->GetFrameLatencyWaitableObject();
+	return out_->resize(width, height);
 }
 
 bool D3D11Presenter::waitForPace(uint32_t timeout_ms)
 {
-	if (waitable_)
-		return WaitForSingleObjectEx(waitable_, timeout_ms, FALSE) != WAIT_TIMEOUT;
+	const HANDLE waitable = out_ ? out_->waitable() : nullptr;
+	if (waitable)
+		return WaitForSingleObjectEx(waitable, timeout_ms, FALSE) != WAIT_TIMEOUT;
 	return true;
 }
 
@@ -969,7 +881,8 @@ bool D3D11Presenter::pollDisplayed(DisplayedPresent *shown)
 	// present, and SyncRefreshCount equals PresentRefreshCount). A failure (statistics disjoint or not
 	// available yet) means nothing new.
 	DXGI_FRAME_STATISTICS fs = {};
-	if (!swap_ || FAILED(swap_->GetFrameStatistics(&fs)) || fs.SyncQPCTime.QuadPart <= 0)
+	IDXGISwapChain1 *swap = out_ ? out_->swapChain() : nullptr;
+	if (!swap || FAILED(swap->GetFrameStatistics(&fs)) || fs.SyncQPCTime.QuadPart <= 0)
 		return false;
 	if (fs.PresentCount == last_displayed_count_)
 		return false;

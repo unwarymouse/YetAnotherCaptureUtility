@@ -2,8 +2,6 @@
 #pragma once
 #include <windows.h>
 #include <d3d11_1.h>
-#include <dxgi1_3.h>
-#include <dxgi1_5.h>
 #include <wrl/client.h>
 #include <array>
 #include <deque>
@@ -12,6 +10,7 @@
 #include <vector>
 #include "output/amf_frc.h"
 #include "output/frame_generator.h"
+#include "output/output_device.h"
 #include "output/presenter.h"
 #include "output/repeat_detector.h"
 #include "output/scaling_chain.h"
@@ -57,12 +56,14 @@ public:
 	bool takeGeneratorTime(double *ms, bool *new_pair) override { return generator_.takeGpuTime(ms, new_pair); }
 	void setRowProbe(int row) override;
 	bool takeRowProbe(RowProbe *probe) override;
-	void *paceHandle() const override { return waitable_; }
+	void *paceHandle() const override { return out_ ? out_->waitable() : nullptr; }
 	uint64_t scalingTexturesMade() const override { return chain_.texturesMade(); }
 
 private:
 	void releaseAll();
-	bool createTarget();
+	// Takes the new device's interfaces and builds what lives on it (the scaling chain, the compiles ahead). On failure
+	// everything is released and *error says why.
+	bool adoptDevice(std::unique_ptr<IOutputDevice> device, std::string *error);
 	bool buildGeneration(std::string *error);
 	void stopGeneration();
 
@@ -157,16 +158,13 @@ private:
 	std::vector<std::pair<ScalingFilter, std::string>> scaling_failures_; // reported by present(), taken by takeScalingFailure
 	void noteScalingFailure(ScalingFilter filter, const std::string &text);
 
+	// The device and the swap chain (plan 16); the three interfaces below are the presenter's own references to its device.
+	std::unique_ptr<IOutputDevice> out_;
 	Microsoft::WRL::ComPtr<ID3D11Device> device_;
 	Microsoft::WRL::ComPtr<ID3D11Device1> device1_;
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
-	Microsoft::WRL::ComPtr<IDXGISwapChain1> swap_;
-	Microsoft::WRL::ComPtr<IDXGISwapChain2> swap2_;
 	UINT last_displayed_count_ = 0; // PresentCount of the last reported display time
 	UINT last_present_count_ = 0;   // the swap chain's count of the last successful present(); 0: unknown
-	HANDLE waitable_ = nullptr; // owned: closed in releaseAll
-	void setupPacing();         // latency 1 and the waitable handle; after creating or resizing the swap chain
-	Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target_;
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, kRingSlots> ring_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;
@@ -174,11 +172,7 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> captured_raw_; // staging copy of the frame shown (screenshots)
 	uint32_t frame_w_ = 0;
 	uint32_t frame_h_ = 0;
-	uint32_t back_w_ = 0;
-	uint32_t back_h_ = 0;
 	bool have_frame_ = false;
-	bool tearing_ = false;
-	UINT swap_flags_ = 0;
 };
 
 } // namespace yavcu
