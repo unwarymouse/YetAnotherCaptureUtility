@@ -37,7 +37,8 @@ public:
 	// For the panel's update callback (file-local in filter_panel.cpp): whether this panel shows the filter source, and the
 	// settings it changed, as JSON.
 	bool showsSource(const void *source) const;
-	void takeSettings(const std::string &settings_json);
+	// Hands the settings to the engine; true (and settingsChanged) only when the engine applied them.
+	bool takeSettings(const std::string &settings_json);
 
 signals:
 	void rebuilt();         // the controls were made (again)
@@ -50,6 +51,8 @@ private:
 	void build();
 	void fixControls();
 	void disconnectSource();
+	void syncCopy();
+	void restoreFocus();
 
 	yavcu::Engine &engine_;
 	uint64_t id_ = 0;
@@ -57,4 +60,7 @@ private:
 	QLabel *note_ = nullptr;
 	OBSPropertiesView *view_ = nullptr;
 	void *signal_source_ = nullptr; // obs_source_t * (one reference) whose update_properties signal is connected
+	std::string last_sent_;         // the copy's JSON as the filter last took it (or as the copy was made)
+	int pending_focus_ = -1;        // reload(): the index of the control that had the keyboard focus
+	QString pending_focus_name_;    // and its accessible name
 };

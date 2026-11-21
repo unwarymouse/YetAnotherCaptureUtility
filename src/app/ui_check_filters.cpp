@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The UI check's filter sections (plan 15): OBS's properties panel with the program's fixes, and (Task 5) the filter windows.
+#include <QAbstractScrollArea>
 #include <QAbstractSlider>
 #include <QApplication>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QScrollBar>
 #include <QWheelEvent>
 #include <string>
 #include "app/check_harness.h"
@@ -44,10 +47,11 @@ void GammaControls(const FilterPanel &panel, QDoubleSpinBox **spin, QAbstractSli
 	}
 }
 
-void Wheel(QWidget *target)
+// A turn of the wheel over the widget (negative: towards the user, which scrolls down and moves a combo box to its next entry).
+void Wheel(QWidget *target, int delta = -120)
 {
 	const QPointF inside(5, 5);
-	QWheelEvent wheel(inside, target->mapToGlobal(inside), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+	QWheelEvent wheel(inside, target->mapToGlobal(inside), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
 			  Qt::NoScrollPhase, false);
 	QApplication::sendEvent(target, &wheel);
 }
@@ -86,14 +90,15 @@ void CheckFilterPanel(Engine &engine, bool test_plugins)
 	GammaControls(panel, &gamma, &gamma_slider);
 	Check(gamma && gamma_slider, "the Gamma property has a slider and a spin box, both named Gamma");
 	if (gamma && gamma_slider) {
-		// The wheel: OBS's own spin boxes and sliders take it while they have the focus; the panel's filter scrolls instead.
-		gamma->setFocus();
+		// OBS's own spin boxes and sliders ignore the wheel without the keyboard focus, and a check's window never has it, so
+		// this line shows only that; the panel's own filter is tested on a plain combo box below.
 		const double spin_before = gamma->value();
 		const int slider_before = gamma_slider->value();
 		Wheel(gamma);
 		Wheel(gamma_slider);
-		Check(gamma->value() == spin_before && gamma_slider->value() == slider_before,
-		      "the mouse wheel changes neither Gamma control, also with the focus on the spin box");
+		Check(!gamma->hasFocus() && !gamma_slider->hasFocus() && gamma->value() == spin_before &&
+			      gamma_slider->value() == slider_before,
+		      "the mouse wheel changes neither Gamma control (OBS's own widgets ignore it without the focus, which neither has)");
 		gamma->setValue(1.0);
 		RunFor(100);
 		const std::string json = Compact(engine.filterSettingsJsonForCheck(id));
@@ -107,6 +112,44 @@ void CheckFilterPanel(Engine &engine, bool test_plugins)
 	GammaControls(panel, &gamma, &gamma_slider);
 	Check(gamma && gamma->value() == 0.0 && Compact(engine.filterSettingsJsonForCheck(id)).find("gamma") == std::string::npos,
 	      "after the reset the panel shows Gamma 0 and the filter holds no gamma of its own");
+	// The wheel on a control that takes it without the focus: a plain combo box (Chroma Key's key colour type). Its entry must not
+	// change; the panel scrolls instead, when it has room to.
+	const uint64_t chroma = engine.addFilter(FilterKind::Video, "chroma_key_filter_v2");
+	Check(chroma != 0, "a Chroma Key filter is added through the engine");
+	if (chroma) {
+		panel.setFixedSize(640, 200); // short enough for the panel to scroll
+		panel.showFilter(chroma, QString());
+		RunFor(500);
+		QComboBox *key_type = nullptr;
+		for (QWidget *control : panel.controls())
+			if (control->accessibleName() == QStringLiteral("Key Color Type"))
+				key_type = qobject_cast<QComboBox *>(control);
+		Check(key_type != nullptr, "Chroma Key's Key Color Type is a combo box named Key Color Type");
+		QAbstractScrollArea *area = qobject_cast<QAbstractScrollArea *>(panel.view());
+		if (key_type && area) {
+			int changes = 0;
+			QObject::connect(&panel, &FilterPanel::settingsChanged, [&changes] { ++changes; });
+			const int index_before = key_type->currentIndex();
+			const int scroll_before = area->verticalScrollBar()->value();
+			Wheel(key_type);
+			Line(QStringLiteral("  Key Color Type entry %1 -> %2, panel scroll %3 -> %4 (range 0 to %5, panel %6 high)")
+				     .arg(index_before)
+				     .arg(key_type->currentIndex())
+				     .arg(scroll_before)
+				     .arg(area->verticalScrollBar()->value())
+				     .arg(area->verticalScrollBar()->maximum())
+				     .arg(panel.height()));
+			Check(key_type->currentIndex() == index_before && changes == 0,
+			      "the mouse wheel over a combo box without the focus changes neither its entry nor the filter");
+			Check(area->verticalScrollBar()->maximum() > 0 && area->verticalScrollBar()->value() > scroll_before,
+			      "the mouse wheel over a control scrolls the panel instead");
+		}
+		panel.setMinimumSize(0, 0);
+		panel.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+		panel.resize(640, 520);
+		panel.showFilter(0, QString());
+		engine.removeFilter(chroma);
+	}
 	// A filter without settings (the test plugin's): OBS's text for it, through the program's translator.
 	if (test_plugins) {
 		const uint64_t plain = engine.addFilter(FilterKind::Video, "yavcu_test_filter");
@@ -121,6 +164,24 @@ void CheckFilterPanel(Engine &engine, bool test_plugins)
 			      .arg(texts.join(QStringLiteral(" | "))));
 		panel.showFilter(0, QString());
 		engine.removeFilter(plain);
+	}
+	// A panel that still shows a filter after it was removed: an edit there reaches nothing and breaks nothing.
+	const uint64_t doomed = engine.addFilter(FilterKind::Video, "color_filter_v2");
+	if (doomed) {
+		panel.showFilter(doomed, QString());
+		RunFor(500);
+		QDoubleSpinBox *doomed_gamma = nullptr;
+		QAbstractSlider *doomed_slider = nullptr;
+		GammaControls(panel, &doomed_gamma, &doomed_slider);
+		engine.removeFilter(doomed);
+		int changes = 0;
+		QObject::connect(&panel, &FilterPanel::settingsChanged, [&changes] { ++changes; });
+		if (doomed_gamma)
+			doomed_gamma->setValue(2.0);
+		RunFor(100);
+		Check(doomed_gamma && changes == 0 && engine.filterSettingsJsonForCheck(doomed).find("gamma") == std::string::npos &&
+			      !panel.takeSettings("{\"gamma\":2.0}"),
+		      "an edit in the panel after its filter was removed breaks nothing and reaches no filter");
 	}
 	panel.showFilter(0, QStringLiteral("No filter is selected."));
 	RunFor(100);

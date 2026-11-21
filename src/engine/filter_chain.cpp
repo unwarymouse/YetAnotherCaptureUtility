@@ -589,23 +589,24 @@ bool FilterChain::move(uint64_t id, int delta)
 	return true;
 }
 
-void FilterChain::changeSettings(uint64_t id, const std::string &settings_json)
+bool FilterChain::changeSettings(uint64_t id, const std::string &settings_json)
 {
 	Impl::Entry *e = d->find(id);
 	if (!e || e->state != FilterState::Ready)
-		return;
+		return false;
 	obs_data_t *data = obs_data_create_from_json(settings_json.c_str());
 	if (!data)
-		return;
+		return false;
 	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), [&] { obs_source_update(e->source, data); });
 	obs_data_release(data);
+	return true;
 }
 
-void FilterChain::resetSettings(uint64_t id)
+bool FilterChain::resetSettings(uint64_t id)
 {
 	Impl::Entry *e = d->find(id);
 	if (!e || e->state != FilterState::Ready)
-		return;
+		return false;
 	// As OBS's Defaults does (OBSBasicFilters::ResetFilters): every user value goes, and the filter takes its defaults.
 	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), [&] {
 		obs_data_t *live = obs_source_get_settings(e->source);
@@ -613,6 +614,7 @@ void FilterChain::resetSettings(uint64_t id)
 		obs_data_release(live);
 		obs_source_update(e->source, nullptr);
 	});
+	return true;
 }
 
 bool FilterChain::retry(uint64_t id)

@@ -113,7 +113,7 @@ add_library(obs_properties_view STATIC
   "${OBS_SHARED}/qt/obs-spinbox/DoubleSpinBox.hpp"
   "${OBS_SHARED}/qt/obs-spinbox/SpinBox.cpp"
   "${OBS_SHARED}/qt/obs-spinbox/SpinBox.hpp")
-target_include_directories(obs_properties_view PUBLIC
+set(OBS_PANEL_INCLUDES
   "${OBS_SHARED}/properties-view"
   "${OBS_SHARED}/qt/wrappers"
   "${OBS_SHARED}/qt/plain-text-edit"
@@ -121,7 +121,10 @@ target_include_directories(obs_properties_view PUBLIC
   "${OBS_SHARED}/qt/slider-ignorewheel"
   "${OBS_SHARED}/qt/icon-label"
   "${OBS_SHARED}/qt/obs-spinbox")
-target_link_libraries(obs_properties_view PUBLIC OBS::libobs OBS::obs-frontend-api Qt6::Widgets)
+# PRIVATE: only ui/filter_panel.cpp (below) sees OBS's and libobs's headers besides the library itself, so the build still
+# enforces that OBS headers stay out of the program's other files.
+target_include_directories(obs_properties_view PRIVATE ${OBS_PANEL_INCLUDES})
+target_link_libraries(obs_properties_view PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Widgets)
 target_compile_options(obs_properties_view PRIVATE /W3 /utf-8 /permissive- /Zc:__cplusplus /Zc:preprocessor)
 target_compile_definitions(obs_properties_view PRIVATE NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 # AUTOMOC handles the files' own includes of moc_<name>.cpp; properties-view.moc.hpp, which no file includes that way, is moc'd
@@ -167,6 +170,9 @@ add_executable(yavcu
   ui/filter_panel.h ui/filter_panel.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
+# filter_panel.cpp includes OBS's panel (properties-view.hpp) and libobs; no other file of yavcu gets their include paths.
+set_source_files_properties(ui/filter_panel.cpp PROPERTIES
+  INCLUDE_DIRECTORIES "${OBS_PANEL_INCLUDES};$<TARGET_PROPERTY:OBS::libobs,INTERFACE_INCLUDE_DIRECTORIES>")
 target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output obs_properties_view Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
 # A GUI program whose entry point is the ordinary main().
@@ -203,4 +209,10 @@ add_custom_command(TARGET yavcu POST_BUILD
 add_custom_command(TARGET yavcu POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/xbr/xbr-lv2-standalone.slang"
           "${YAVCU_DIST}/bin/64bit/third-party-licences/xbr.txt"
+  VERBATIM)
+# OBS's properties panel (obs-studio/shared/properties-view and helpers) is compiled into yavcu.exe, GPL-2.0-or-later: the
+# licence text beside the program.
+add_custom_command(TARGET yavcu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OBS_ROOT}/COPYING"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/obs-studio.txt"
   VERBATIM)

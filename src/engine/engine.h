@@ -156,8 +156,9 @@ public:
 	bool renameFilter(uint64_t id, const std::string &name);
 	void setFilterEnabled(uint64_t id, bool enabled);
 	bool moveFilter(uint64_t id, int delta);
-	void changeFilterSettings(uint64_t id, const std::string &settings_json);
-	void resetFilterSettings(uint64_t id);
+	// True when the change was applied: false when the engine is not running, the filter is not set up or the JSON does not parse.
+	bool changeFilterSettings(uint64_t id, const std::string &settings_json);
+	bool resetFilterSettings(uint64_t id); // true when applied (as changeFilterSettings)
 	bool retryFilter(uint64_t id);
 	// For the properties panel; null unless the filter is set up. The pointer is borrowed (the chain owns the reference) and is
 	// valid until removeFilter of that filter, loadFilters or stop; do not keep it longer or release it.

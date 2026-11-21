@@ -48,8 +48,8 @@ public:
 	bool rename(uint64_t id, const std::string &name); // Ready rows; false when the name is empty or taken
 	void setEnabled(uint64_t id, bool enabled);        // Ready rows
 	bool move(uint64_t id, int delta);                 // -1 up, +1 down; false at an end of the list
-	void changeSettings(uint64_t id, const std::string &settings_json); // obs_source_update (step "change")
-	void resetSettings(uint64_t id);                   // every value back to its default (step "change")
+	bool changeSettings(uint64_t id, const std::string &settings_json); // obs_source_update (step "change"); false: not applied
+	bool resetSettings(uint64_t id);                   // every value back to its default (step "change"); false: not applied
 	bool retry(uint64_t id);                           // Try Again on a HeldBack row (step "set up"): true when it is Ready
 	obs_source *source(uint64_t id) const;             // Ready rows; null otherwise
 

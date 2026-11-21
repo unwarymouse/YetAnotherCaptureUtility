@@ -205,8 +205,9 @@ void MainWindow::buildMenus()
 				      "A live viewer for capture cards, built on the OBS Studio engine (libobs).\n\n"
 				      "Licence: GNU General Public License, version 2 or later.\n\n"
 				      "Contains code from AMD FidelityFX FSR 1 and CAS (MIT licence), NVIDIA Image Scaling (MIT licence), "
-				      "Qualcomm Snapdragon Game Super Resolution (BSD 3-clause licence), Anime4K by bloc97 (MIT licence) "
-				      "and xBR by Hyllian (MIT licence). Their licence texts are in the folder third-party-licences "
+				      "Qualcomm Snapdragon Game Super Resolution (BSD 3-clause licence), Anime4K by bloc97 (MIT licence), "
+				      "xBR by Hyllian (MIT licence) and OBS Studio's properties panel (GNU General Public License, version 2 or later). "
+				      "Their licence texts are in the folder third-party-licences "
 				      "beside the program.")
 					   .arg(QApplication::applicationVersion()));
 	});

@@ -4,6 +4,7 @@
 #include <QAbstractScrollArea>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
+#include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QEvent>
@@ -79,6 +80,21 @@ void InstallPanelTexts()
 const std::pair<const char *, const char *> kIconTexts[] = {
 	{"icon-plus", "Add"}, {"icon-trash", "Remove"}, {"icon-gear", "Edit"}, {"icon-up", "Move Up"}, {"icon-down", "Move Down"}};
 
+// The panel's copy of the filter's settings: the type's defaults (already in the copy) with the filter's own values on them.
+void FillCopy(obs_source_t *source, obs_data_t *copy)
+{
+	obs_data_clear(copy); // the user values only; the defaults stay
+	obs_data_t *live = obs_source_get_settings(source);
+	obs_data_apply(copy, live);
+	obs_data_release(live);
+}
+
+std::string JsonOf(obs_data_t *data)
+{
+	const char *json = data ? obs_data_get_json(data) : nullptr;
+	return json ? json : "{}";
+}
+
 QList<FilterPanel *> &Panels()
 {
 	static QList<FilterPanel *> panels;
@@ -90,8 +106,7 @@ void OnPanelChange(void *source, obs_data_t *settings)
 {
 	for (FilterPanel *panel : Panels()) {
 		if (panel->showsSource(source)) {
-			const char *json = obs_data_get_json(settings);
-			panel->takeSettings(json ? json : "{}");
+			panel->takeSettings(JsonOf(settings));
 			return;
 		}
 	}
@@ -266,7 +281,30 @@ void FilterPanel::showFilter(uint64_t id, const QString &note)
 
 void FilterPanel::reload()
 {
-	build();
+	obs_source_t *source = id_ ? engine_.filterSource(id_) : nullptr;
+	if (!view_ || !source || source != signal_source_) {
+		build();
+		return;
+	}
+	// As OBS's filters window does (OBSBasicFilters, ReloadProperties of the same view): the view stays, so the scroll position
+	// stays; the keyboard focus is put back on the control that had it once the controls are made again.
+	pending_focus_ = -1;
+	pending_focus_name_.clear();
+	if (QWidget *focus = QApplication::focusWidget()) {
+		const QList<QWidget *> list = controls();
+		for (int i = 0; i < list.size(); ++i) {
+			if (list[i] == focus || list[i]->isAncestorOf(focus)) {
+				pending_focus_ = i;
+				pending_focus_name_ = list[i]->accessibleName();
+				break;
+			}
+		}
+	}
+	obs_data_t *copy = view_->GetSettings();
+	FillCopy(source, copy);
+	last_sent_ = JsonOf(copy);
+	view_->ReloadProperties();
+	pending_focus_ = -1;
 }
 
 QWidget *FilterPanel::view() const
@@ -279,10 +317,27 @@ bool FilterPanel::showsSource(const void *source) const
 	return id_ && source && engine_.filterSource(id_) == source;
 }
 
-void FilterPanel::takeSettings(const std::string &settings_json)
+bool FilterPanel::takeSettings(const std::string &settings_json)
 {
-	engine_.changeFilterSettings(id_, settings_json);
+	// Only a change the engine applied is reported (it does nothing when it is not running, the filter is not set up or the
+	// settings do not parse).
+	if (!engine_.changeFilterSettings(id_, settings_json))
+		return false;
+	last_sent_ = settings_json;
 	emit settingsChanged();
+	return true;
+}
+
+void FilterPanel::syncCopy()
+{
+	obs_source_t *source = id_ ? engine_.filterSource(id_) : nullptr;
+	if (!view_ || !source || source != signal_source_)
+		return;
+	obs_data_t *copy = view_->GetSettings();
+	if (JsonOf(copy) != last_sent_)
+		return; // an edit the filter did not take: keep it
+	FillCopy(source, copy);
+	last_sent_ = JsonOf(copy);
 }
 
 QList<QWidget *> FilterPanel::controls() const
@@ -313,9 +368,8 @@ void FilterPanel::build()
 	obs_data_t *settings = obs_get_source_defaults(obs_source_get_id(source));
 	if (!settings)
 		settings = obs_data_create();
-	obs_data_t *live = obs_source_get_settings(source);
-	obs_data_apply(settings, live);
-	obs_data_release(live);
+	FillCopy(source, settings);
+	last_sent_ = JsonOf(settings);
 	view_ = new OBSPropertiesView(OBSData(settings), source, (PropertiesReloadCallback)obs_source_properties, nullptr,
 				      OnPanelChange);
 	obs_data_release(settings);
@@ -325,8 +379,17 @@ void FilterPanel::build()
 	// The scroll area is no tab stop: Tab goes from control to control (and still scrolls each into view).
 	view_->setFocusPolicy(Qt::NoFocus);
 	layout_->addWidget(view_, 1);
-	connect(view_, &OBSPropertiesView::PropertiesRefreshed, this, [this] {
+	// An old view may still have a refresh queued when a new one replaces it: only the current view's signals count.
+	connect(view_, &OBSPropertiesView::PropertiesRefreshed, this, [this, v = view_] {
+		if (v != view_)
+			return;
 		fixControls();
+		// OBS calls the visual update callback before a property's modified callback, so what that callback wrote into the
+		// copy has not gone to the filter yet: send it now when the copy differs from what the filter was last given.
+		const std::string json = JsonOf(view_->GetSettings());
+		if (json != last_sent_)
+			takeSettings(json);
+		restoreFocus();
 		emit rebuilt();
 	});
 	signal_source_ = obs_source_get_ref(source);
@@ -355,7 +418,35 @@ void FilterPanel::fixControls()
 		if (qobject_cast<QAbstractSpinBox *>(control) || qobject_cast<QAbstractSlider *>(control) ||
 		    qobject_cast<QComboBox *>(control))
 			control->installEventFilter(this);
+		// A property's button runs the filter's own code on the live source (obs_property_button_clicked), outside the
+		// engine's "change" guard (decision 8): it may write settings of its own. After OBS's own handler (connected first), take
+		// the filter's settings into the copy, so the next edit does not send the old values back. OBS refreshes the panel when
+		// the button's callback returns true; the copy is reloaded in either case.
+		if (QPushButton *button = qobject_cast<QPushButton *>(control))
+			connect(button, &QPushButton::clicked, this, [this, v = view_] {
+				if (v == view_)
+					syncCopy();
+			});
 	}
+}
+
+void FilterPanel::restoreFocus()
+{
+	if (pending_focus_ < 0)
+		return;
+	const QList<QWidget *> list = controls();
+	QWidget *target = nullptr;
+	for (QWidget *control : list) {
+		if (control->accessibleName() == pending_focus_name_) {
+			target = control;
+			break;
+		}
+	}
+	if (!target && pending_focus_ < list.size())
+		target = list[pending_focus_];
+	pending_focus_ = -1;
+	if (target)
+		target->setFocus(Qt::OtherFocusReason);
 }
 
 bool FilterPanel::eventFilter(QObject *watched, QEvent *event)

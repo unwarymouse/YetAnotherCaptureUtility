@@ -539,16 +539,14 @@ bool Engine::moveFilter(uint64_t id, int delta)
 	return d->running && d->filters.move(id, delta);
 }
 
-void Engine::changeFilterSettings(uint64_t id, const std::string &settings_json)
+bool Engine::changeFilterSettings(uint64_t id, const std::string &settings_json)
 {
-	if (d->running)
-		d->filters.changeSettings(id, settings_json);
+	return d->running && d->filters.changeSettings(id, settings_json);
 }
 
-void Engine::resetFilterSettings(uint64_t id)
+bool Engine::resetFilterSettings(uint64_t id)
 {
-	if (d->running)
-		d->filters.resetSettings(id);
+	return d->running && d->filters.resetSettings(id);
 }
 
 bool Engine::retryFilter(uint64_t id)
