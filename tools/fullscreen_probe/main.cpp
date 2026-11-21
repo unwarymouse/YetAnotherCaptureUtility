@@ -12,6 +12,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>
@@ -66,6 +67,7 @@ struct Figures {
 	double off_median_ms = -1.0; // Present to screen, VSync off
 	int off_presents = 0;
 	std::string composition;   // IDXGISwapChainMedia's mode of the last present, or "not available"
+	std::string mode;          // the display mode while in exclusive fullscreen
 };
 
 const char *CompositionName(DXGI_FRAME_PRESENTATION_MODE mode)
@@ -135,7 +137,7 @@ void Measure(ID3D11Device *device, ID3D11DeviceContext *context, IDXGISwapChain1
 
 // One setup: a swap chain on `target_window`; exclusive asks for SetFullscreenState(TRUE) first.
 Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactory2 *factory, HWND target_window, bool exclusive,
-		 bool tearing)
+		 bool tearing, bool latency_object = true)
 {
 	Figures f;
 	RECT rc = {};
@@ -150,7 +152,8 @@ Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactor
 	sd.Scaling = DXGI_SCALING_STRETCH;
 	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-	sd.Flags = (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0) | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+	sd.Flags = (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0) |
+		   (latency_object ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0);
 	ComPtr<IDXGISwapChain1> swap;
 	HRESULT hr = factory->CreateSwapChainForHwnd(device, target_window, &sd, nullptr, nullptr, &swap);
 	if (FAILED(hr)) {
@@ -169,15 +172,33 @@ Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactor
 			snprintf(text, sizeof(text), "exclusive fullscreen failed (0x%08lx)", (unsigned long)hr);
 			f.error = text;
 			swap->SetFullscreenState(FALSE, nullptr);
+			swap.Reset();
+			context->ClearState();
+			context->Flush(); // the failed swap chain goes now, not at some later flush
 			return f;
 		}
 		Sleep(1000); // the mode switch settles
+		ComPtr<IDXGIOutput> output;
+		DXGI_OUTPUT_DESC od = {};
+		DEVMODEW dm = {};
+		dm.dmSize = sizeof(dm);
+		if (SUCCEEDED(swap->GetContainingOutput(&output)) && SUCCEEDED(output->GetDesc(&od)) &&
+		    EnumDisplaySettingsW(od.DeviceName, ENUM_CURRENT_SETTINGS, &dm)) {
+			char text[96];
+			snprintf(text, sizeof(text), "%lux%lu at %lu Hz", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency);
+			f.mode = text;
+		}
 	}
 	ComPtr<IDXGISwapChain2> swap2;
 	HANDLE waitable = nullptr;
-	if (SUCCEEDED(swap.As(&swap2))) {
-		swap2->SetMaximumFrameLatency(1);
-		waitable = swap2->GetFrameLatencyWaitableObject();
+	ComPtr<IDXGIDevice1> device1;
+	if (latency_object) {
+		if (SUCCEEDED(swap.As(&swap2))) {
+			swap2->SetMaximumFrameLatency(1);
+			waitable = swap2->GetFrameLatencyWaitableObject();
+		}
+	} else if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&device1)))) {
+		device1->SetMaximumFrameLatency(1); // without the waitable object the device's queue limit throttles Present
 	}
 	std::vector<double> latencies, intervals, off;
 	int presents = 0, off_presents = 0;
@@ -193,6 +214,8 @@ Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactor
 	}
 	if (waitable)
 		CloseHandle(waitable);
+	if (device1)
+		device1->SetMaximumFrameLatency(3); // the device's default again
 	context->ClearState();
 	context->Flush();
 	f.made = f.error.empty();
@@ -215,9 +238,9 @@ void Print(const char *name, const Figures &f)
 		return;
 	}
 	std::printf("%s: %s; VSync on: Present to screen median %.2f ms, mean %.2f ms, %d presents seen, refresh %.3f ms; VSync off: "
-		    "median %.2f ms over %d presents; composition mode %s\n",
+		    "median %.2f ms over %d presents; composition mode %s%s%s\n",
 		    name, f.error.empty() ? "made" : f.error.c_str(), f.median_ms, f.mean_ms, f.seen, f.refresh_ms, f.off_median_ms,
-		    f.off_presents, f.composition.c_str());
+		    f.off_presents, f.composition.c_str(), f.mode.empty() ? "" : "; exclusive mode ", f.mode.c_str());
 }
 
 bool Straight(const Figures &f, const Figures &baseline)
@@ -226,10 +249,125 @@ bool Straight(const Figures &f, const Figures &baseline)
 	return f.made && f.seen >= 60 && baseline.seen >= 60 && f.median_ms <= baseline.median_ms - 0.7 * refresh;
 }
 
+// Brings `w` to the foreground (exclusive fullscreen is refused, 0x887a0022, for a window that is not the foreground one). Windows may
+// refuse SetForegroundWindow to a process that has not had the last input; a tap of the Alt key lifts that for this call.
+void ForceForeground(HWND w)
+{
+	for (int attempt = 0; attempt < 5 && GetForegroundWindow() != w; ++attempt) {
+		keybd_event(VK_MENU, 0, 0, 0);
+		keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+		SetForegroundWindow(w);
+		Pump();
+		Sleep(200);
+	}
+}
+
+struct Monitor {
+	HMONITOR handle = nullptr;
+	RECT rect = {};
+	bool primary = false;
+	std::wstring device; // \.\DISPLAYn
+};
+
+BOOL CALLBACK CollectMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM param)
+{
+	MONITORINFOEXW info = {};
+	info.cbSize = sizeof(info);
+	if (!GetMonitorInfoW(monitor, &info))
+		return TRUE;
+	Monitor m;
+	m.handle = monitor;
+	m.rect = info.rcMonitor;
+	m.primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
+	m.device = info.szDevice;
+	((std::vector<Monitor> *)param)->push_back(m);
+	return TRUE;
+}
+
+// The program's rule for "display N" (core/display_choice.cpp, PreferredDisplayIndex): 1 is the primary display, 2 the first display that
+// is not the primary one (in the order EnumDisplayMonitors gives, which is Qt's order after the primary one), or the primary one when there
+// is no other. Returns the index into `monitors`, or -1.
+int ChooseMonitor(int preferred, const std::vector<Monitor> &monitors)
+{
+	int primary = -1;
+	for (int i = 0; i < (int)monitors.size(); ++i)
+		if (monitors[i].primary)
+			primary = i;
+	if (primary < 0)
+		return -1;
+	if (preferred == 1)
+		return primary;
+	if (preferred == 2) {
+		for (int i = 0; i < (int)monitors.size(); ++i)
+			if (i != primary)
+				return i;
+		return primary;
+	}
+	return -1;
+}
+
+// Lists the display adapters (EnumDisplayDevicesW) of the chosen display and every DXGI adapter with its outputs, and says where the chosen
+// display sits.
+void PrintDisplayDiagnostics(IDXGIFactory2 *factory, const std::vector<Monitor> &monitors, int chosen)
+{
+	std::printf("monitors (EnumDisplayMonitors order):\n");
+	for (int i = 0; i < (int)monitors.size(); ++i) {
+		const Monitor &m = monitors[i];
+		std::printf("  %d%s: %ls, desktop rectangle %ld,%ld to %ld,%ld (%ldx%ld)\n", i + 1, m.primary ? " (primary)" : "",
+			    m.device.c_str(), m.rect.left, m.rect.top, m.rect.right, m.rect.bottom, m.rect.right - m.rect.left,
+			    m.rect.bottom - m.rect.top);
+		DISPLAY_DEVICEW adapter_device = {};
+		adapter_device.cb = sizeof(adapter_device);
+		for (DWORD n = 0; EnumDisplayDevicesW(nullptr, n, &adapter_device, 0); ++n) {
+			if (m.device == adapter_device.DeviceName) {
+				std::printf("      display device string: %ls (state flags 0x%08lx, id %ls)\n", adapter_device.DeviceString,
+					    adapter_device.StateFlags, adapter_device.DeviceID);
+				break;
+			}
+			adapter_device.cb = sizeof(adapter_device);
+		}
+		DISPLAY_DEVICEW monitor_device = {};
+		monitor_device.cb = sizeof(monitor_device);
+		if (EnumDisplayDevicesW(m.device.c_str(), 0, &monitor_device, 0))
+			std::printf("      monitor string: %ls (id %ls)\n", monitor_device.DeviceString, monitor_device.DeviceID);
+	}
+	std::printf("DXGI adapters:\n");
+	std::string where = "not an output of any DXGI adapter";
+	ComPtr<IDXGIAdapter1> adapter;
+	for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+		DXGI_ADAPTER_DESC1 d = {};
+		adapter->GetDesc1(&d);
+		std::printf("  adapter %u: %ls (vendor 0x%04x, device 0x%04x, flags 0x%x)\n", a, d.Description, d.VendorId, d.DeviceId, d.Flags);
+		ComPtr<IDXGIOutput> output;
+		for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+			DXGI_OUTPUT_DESC od = {};
+			output->GetDesc(&od);
+			std::printf("    output %u: %ls, desktop rectangle %ld,%ld to %ld,%ld, attached: %s\n", o, od.DeviceName,
+				    od.DesktopCoordinates.left, od.DesktopCoordinates.top, od.DesktopCoordinates.right,
+				    od.DesktopCoordinates.bottom, od.AttachedToDesktop ? "yes" : "no");
+			if (chosen >= 0 && od.Monitor == monitors[chosen].handle) {
+				char text[160];
+				snprintf(text, sizeof(text), "output %u of adapter %u", o, a);
+				where = text;
+			}
+			output.Reset();
+		}
+		adapter.Reset();
+	}
+	std::printf("the chosen display (%ls) is %s\n", chosen >= 0 ? monitors[chosen].device.c_str() : L"none", where.c_str());
+}
+
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+	int display = 1;
+	if (argc > 1)
+		display = std::atoi(argv[1]);
+	if (display != 1 && display != 2) {
+		std::printf("usage: fullscreen_probe [display]   (1 = the primary display, the default; 2 = the next display)\nRESULT: FAIL\n");
+		return 1;
+	}
 	QueryPerformanceFrequency(&g_freq);
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	ComPtr<IDXGIFactory2> factory;
@@ -252,11 +390,20 @@ int main()
 			     SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))) && allow;
 	DXGI_ADAPTER_DESC1 desc = {};
 	adapter->GetDesc1(&desc);
-	MONITORINFO mi = {sizeof(mi)};
-	GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
-	const RECT screen = mi.rcMonitor;
+	std::vector<Monitor> monitors;
+	EnumDisplayMonitors(nullptr, nullptr, CollectMonitor, (LPARAM)&monitors);
+	const int chosen = ChooseMonitor(display, monitors);
+	if (chosen < 0) {
+		std::printf("No display found.\nRESULT: FAIL\n");
+		return 1;
+	}
+	if (display == 2 && monitors[chosen].primary)
+		std::printf("There is no second display; the primary display is used (the program's rule).\n");
+	const RECT screen = monitors[chosen].rect;
 	const int sw = screen.right - screen.left, sh = screen.bottom - screen.top;
-	std::printf("adapter 0: %ls; primary display %dx%d; tearing allowed: %s\n", desc.Description, sw, sh, tearing ? "yes" : "no");
+	std::printf("adapter 0: %ls; display %d (%ls) %dx%d; tearing allowed: %s\n", desc.Description, display,
+		    monitors[chosen].device.c_str(), sw, sh, tearing ? "yes" : "no");
+	PrintDisplayDiagnostics(factory.Get(), monitors, chosen);
 
 	const HINSTANCE instance = GetModuleHandleW(nullptr);
 	WNDCLASSW wc = {};
@@ -270,7 +417,7 @@ int main()
 					 nullptr, nullptr, instance, nullptr);
 		ShowWindow(w, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
 		if (activate)
-			SetForegroundWindow(w);
+			ForceForeground(w);
 		Pump();
 		Sleep(500);
 		Pump();
@@ -278,7 +425,8 @@ int main()
 	};
 
 	// 1. The composed baseline.
-	HWND window = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"YAVCU fullscreen probe", WS_OVERLAPPEDWINDOW, 100, 100, 640,
+	HWND window = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"YAVCU fullscreen probe", WS_OVERLAPPEDWINDOW, screen.left + 100,
+				      screen.top + 100, 640,
 				      400, nullptr, nullptr, instance, nullptr);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	Pump();
@@ -309,9 +457,20 @@ int main()
 	const Figures top_exclusive = RunSetup(device.Get(), context.Get(), factory.Get(), top_ex, true, tearing);
 	Print("4 exclusive top-level", top_exclusive);
 	DestroyWindow(top_ex);
+	// 4b. Exclusive on a top-level window, the swap chain without the frame-latency waitable object.
+	HWND top_ex2 = popup(true);
+	const Figures top_exclusive_plain = RunSetup(device.Get(), context.Get(), factory.Get(), top_ex2, true, tearing, false);
+	Print("4b exclusive top-level without the latency object", top_exclusive_plain);
+	DestroyWindow(top_ex2);
+	// 4c. As 4b and without the tearing flag as well (exclusive fullscreen does not take tearing presents).
+	HWND top_ex3 = popup(true);
+	const Figures top_exclusive_plain_vsync =
+		RunSetup(device.Get(), context.Get(), factory.Get(), top_ex3, true, false, false);
+	Print("4c exclusive top-level without the latency object and without tearing", top_exclusive_plain_vsync);
+	DestroyWindow(top_ex3);
 	// 5. Exclusive on setup 2's child.
 	ShowWindow(parent, SW_SHOW);
-	SetForegroundWindow(parent);
+	ForceForeground(parent);
 	Pump();
 	const Figures child_exclusive = RunSetup(device.Get(), context.Get(), factory.Get(), child, true, tearing);
 	Print("5 exclusive child", child_exclusive);
@@ -325,6 +484,10 @@ int main()
 		    top_exclusive.made ? "PASS" : "FAIL", yes(Straight(top_exclusive, baseline)));
 	std::printf("summary: exclusive on the child window: %s, straight to the screen: %s\n", child_exclusive.made ? "PASS" : "FAIL",
 		    yes(Straight(child_exclusive, baseline)));
+	std::printf("summary: exclusive on the top-level window without the latency object: %s, straight to the screen: %s\n",
+		    top_exclusive_plain.made ? "PASS" : "FAIL", yes(Straight(top_exclusive_plain, baseline)));
+	std::printf("summary: exclusive on the top-level window without the latency object and without tearing: %s, straight to the screen: %s\n",
+		    top_exclusive_plain_vsync.made ? "PASS" : "FAIL", yes(Straight(top_exclusive_plain_vsync, baseline)));
 	std::printf("RESULT: done\n");
 	return 0;
 }
