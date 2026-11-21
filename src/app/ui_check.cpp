@@ -270,6 +270,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		settings.scaling = options.scaling;
 		settings.framegen_target_fps = options.target_fps;
 		settings.frame_rate_limit = options.frame_rate_limit;
+		settings.renderer = options.renderer;
 	}
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
 	ApplyTheme(settings.dark_mode);
@@ -504,7 +505,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			      "the frame generation field reads \"Limit: N fps\"");
 		else if (!options.live || options.framegen == yavcu::FrameGenMode::Off)
 			Check(status[2] == QStringLiteral("Frame gen: off"), "the frame generation field reads \"Frame gen: off\"");
-		Check(status[3] == QStringLiteral("Direct3D 11"), "the renderer field reads \"Direct3D 11\"");
+		const yavcu::Renderer asked = options.live ? options.renderer : yavcu::Renderer::D3D11;
+		const QString asked_name = QString::fromLatin1(yavcu::RendererName(asked));
+		if (options.live)
+			Line(QStringLiteral("renderer: asked %1, in use %2").arg(asked_name, status[3]));
+		Check(status[3] == asked_name,
+		      QStringLiteral("the renderer field reads \"%1\" (the renderer asked for, no fallback)").arg(asked_name));
 	}
 
 	// The default size: the check's settings hold no window geometry.

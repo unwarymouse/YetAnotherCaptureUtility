@@ -14,6 +14,8 @@
 #   ... -Mode live ... -Display 0|1|2 [-Filter <filter>] [-Target <fps>] [-SyncTest]
 #       -SyncTest: five sync tests after the measuring period: the PC beeps five times at half volume; printed, not judged.
 #   ... -Mode live ... [-Limit <fps>]: the window's frame rate limit, 1 to 240; frame generation off.
+#   ... -Mode selftest|live ... [-Renderer d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 is also the
+#       ctest entry selftest-d3d12. On the program's command line it comes after the positional arguments, before --limit.
 #   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
 #       beside the main window's (plan 13). The order on the program's command line: --limit, --preview, --sync-test.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
@@ -28,7 +30,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target or -Limit, or -Preview or -SyncTest outside the live mode), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview or -SyncTest outside the live mode), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -42,6 +44,7 @@ param(
     [string]$Filter = '',
     [int]$Target = 0,
     [int]$Limit = 0,
+    [string]$Renderer = '',
     [switch]$Preview,
     [switch]$SyncTest,
     [string]$Report = ''
@@ -107,6 +110,12 @@ if ($limitGiven -and ($Mode -ne 'live' -or $Limit -lt 1 -or $Limit -gt 240 -or (
     exit 4
 }
 
+$rendererGiven = $PSBoundParameters.ContainsKey('Renderer')
+if ($rendererGiven -and (($Mode -ne 'live' -and $Mode -ne 'selftest') -or @('d3d11', 'd3d12') -notcontains $Renderer.ToLower())) {
+    Write-Host "-Renderer applies to the selftest and live modes only and takes d3d11 or d3d12. The check was not started."
+    exit 4
+}
+
 if ($Preview -and $Mode -ne 'live') {
     Write-Host "-Preview applies to the live mode only. The check was not started."
     exit 4
@@ -166,7 +175,10 @@ function Quote([string]$text) {
 # ctest's limit), the UI check 180 (it takes about 205 to 220 s with plan 9's section; the limit below is this plus 120 s),
 # the first-run check two runs of 8 seconds plus their start and stop, the live check its measuring time plus its warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {
-    'selftest' { $arguments = @('--selftest', $Report); $duration = 240 }
+    'selftest' {
+        $arguments = @('--selftest', $Report); $duration = 240
+        if ($rendererGiven) { $arguments += '--renderer'; $arguments += $Renderer.ToLower() }
+    }
     'ui' { $arguments = @('--ui-check', $Report); $duration = 180 }
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)
@@ -177,6 +189,7 @@ switch ($Mode) {
         if ($filterGiven) { $arguments += $Filter.ToLower() } elseif ($targetGiven) { $arguments += 'bilinear' }
         if ($targetGiven) { $arguments += [string]$Target }
         $duration = $Seconds + 90
+        if ($rendererGiven) { $arguments += '--renderer'; $arguments += $Renderer.ToLower() }
         if ($limitGiven) { $arguments += '--limit'; $arguments += [string]$Limit }
         if ($Preview) { $arguments += '--preview' }
         if ($SyncTest) { $arguments += '--sync-test'; $duration += 35 }

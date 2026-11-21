@@ -2,6 +2,7 @@
 #pragma once
 #include <QString>
 #include "core/framegen.h"
+#include "core/renderer.h"
 #include "core/scaling.h"
 
 namespace yavcu {
@@ -28,6 +29,8 @@ struct UiCheckOptions {
 	int target_fps = 0;
 	// Live only: the window's frame rate limit (Settings::frame_rate_limit), 0 = none (plan 12); exclusive with frame generation.
 	int frame_rate_limit = 0;
+	// Live only: the window's renderer (Settings::renderer, plan 16); Direct3D 11, the default, when not given.
+	yavcu::Renderer renderer = yavcu::Renderer::D3D11;
 	// Live only: the preview window is open during the warm-up and the measuring period (plan 13); its figures are printed and
 	// judged beside the main window's, which stay as they are.
 	bool preview = false;

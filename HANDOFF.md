@@ -122,6 +122,54 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
+Plan 16 (Direct3D 12 renderer) is built on the branch `plan-16-direct3d-12` and is not merged yet. Design
+`docs/superpowers/specs/2026-11-21-direct3d-12-renderer-design.md`, plan
+`docs/superpowers/plans/2026-11-21-yavcu-plan-16-direct3d-12-renderer.md`; the decisions the plan added to the spec are in
+`.superpowers\sdd\p16-decisions.md` (the constraints in `p16-constraints.md`, one report per task in `p16-task-N-report.md`). The
+owner chose on 2026-11-20 that Direct3D 12 comes first, before the fullscreen mode and Direct3D 10. What the owner gets: Video >
+Renderer, right after VSync, with two tick entries, Direct3D 11 and Direct3D 12 (object names `renderer`, `renderer11` and
+`renderer12`); the setting `[video] renderer=d3d11|d3d12` in `yavcu.ini` (a bad value reads as Direct3D 11 with a warning);
+choosing a renderer switches the output at once, with the status message "Renderer: Direct3D 12" or "Renderer: Direct3D 11" once the
+new output runs; the preview window follows the main window's renderer; if Direct3D 12 cannot be used, the output uses Direct3D 11
+and a box "Direct3D 12 not used" gives the reason once per run (the menu's tick and the saved setting stay Direct3D 12, so the next
+start tries it again, as does choosing it again); and the Renderer field (the fourth field of the status bar) shows the renderer in
+use, not the one asked for. How it works: the Direct3D 11 presenter keeps its drawing code and puts the device and the swap chain
+behind the interface `IOutputDevice` (`src/output/output_device.h`). `D3D11OutputDevice` is the old swap chain, moved. `D3D12OutputDevice`
+makes a Direct3D 12 device, a direct queue, a fence and a flip-discard swap chain of three buffers on that queue, and runs the
+Direct3D 11 drawing on the 11-on-12 device above it: the back buffers are wrapped once with the PRESENT state in and out (no Direct3D 12
+command touches them), acquired in `beginFrame` and released, flushed and presented in `present`. The capture's frames are opened in
+two ways, the first that works on the device being used for all of its frames: way 1, `OpenSharedResource1` on the 11-on-12 device;
+way 2, `OpenSharedHandle` on the Direct3D 12 device and a wrapped resource, acquired and released around every use. The release order
+is: the wrapped buffers and their views, `ClearState` and `Flush`, a fence wait of at most 2 s, then the swap chain and the devices (a
+new swap chain on the same window succeeds after it). The presenter chooses the device (`setRenderer`) and falls back to Direct3D 11
+on a device failure, and also when the frames cannot be opened (it remembers that until the renderer is chosen again, and asks the
+stage for a rebuild instead of rebuilding under the frame producer's lock). The `OutputStage` has `setRenderer` (a choice with a serial
+number), `buildCount` and the fallback relay (at most 8 kept for the window, one log line `Direct3D 12 could not be used; the output
+uses Direct3D 11. Reason: ...` for each distinct reason); the window shows the status message once the build count has held still for
+a second. The probe (`tools/d3d12_probe`, results in `docs/notes/d3d12-probe-results.md`, on the RX 7900 XTX) printed four summary lines,
+all passing: `frames way 1 read-only PASS, way 2 read-only PASS, way 1 read-write PASS, way 2 read-write PASS`; `amf x2 on 11-on-12:
+PASS`; `timing queries PASS, multithread protection yes`; `frame-latency wait PASS, frame statistics PASS, resize PASS`. So this card
+opens the frames with way 1, read-only handles are enough (the frame tap was not changed), and AMD's x2 works on the 11-on-12 device,
+so Task 6's conditional steps (refusing x2 on Direct3D 12) were skipped and plan 17, AMD's Direct3D 12 engine, is not needed. The
+checks: the ctest entry `selftest-d3d12` (`yavcu --selftest <report> --renderer d3d12`) runs the whole self-test with every output
+stage on Direct3D 12 (the main, the preview's and the recovery's), without the two benches that use devices of their own (the scaling
+filters' still frames and the generator's bench: 432 checks, so with the section below it has 420 fewer than `selftest`), and has a section "renderer fallback" (12 checks:
+Direct3D 12 made to fail at its device, chosen again, the frames made to fail, the rebuild after it, the log lines); the `ui` check has
+a section for Video > Renderer (the menu, the message, the field, the preview following, the fallback notice once for both windows,
+a window started with Direct3D 12) and its Video menu line lists Renderer after VSync; the first-run check's run 1 chooses Direct3D 12
+and its run 2 must restore it; and the live check takes `--renderer d3d11|d3d12` (`run-check.ps1 -Renderer`, for the `selftest` and
+`live` modes), prints `renderer: asked ..., in use ...` and fails when the renderer in use is not the one asked for. The live and
+first-run checks were not run by the implementers; the controller's runs are asked for in "Live runs of plan 16" and owner step 57 is
+below. The final `.uild.bat` of the branch (2026-11-21, task 7, log `build	ask7-build.log`, not kept in git; 635.6 s with the
+build, the eight entries 632.8 s in all): no compiler warning; `unit` (0.5 s, 429 tests, 0 failures), `selftest` (182.0 s, 730
+checks passed), `selftest-d3d12` (175.7 s, 310 checks passed), `plugins` (1.4 s, 23), `filters` (2.1 s, 27) and `frc` (0.3 s) passed;
+`engine` (37.9 s) failed on its two sound lines only (the loopback recorder line, and `audio_monitor_init_wasapi` 8889000A); `ui`
+(232.8 s, 676 checks passed) failed on "the frame tap skipped no frame during the check" only, and a rerun of the entry passed
+(234.6 s, 677 checks). Lines seen to fail once under load during the work are under Known limits. Spec deviation to know: the `ui`
+check cannot see `renderer=d3d12` in its `yavcu.ini` (a check's window never saves in test-pattern mode), so it checks the setting in
+the window and in a restored window instead; the file round trip is covered by the unit tests and the first-run check's run 2. Next
+plans are under "Next plans, in order".
+
 Plan 15 (filter windows) was built on the branch `plan-15-filter-windows` and merged into `master` on 2026-11-20 at 3e744de (the paragraphs for the older plans
 follow, newest first). Design `docs/superpowers/specs/2026-11-19-filters-and-plugins-design.md` (section "Plan 15: filter windows"),
 plan `docs/superpowers/plans/2026-11-20-yavcu-plan-15-filter-windows.md`; the decisions the plan added to the spec are in
@@ -1136,13 +1184,17 @@ fail with it. Find the cause before the next plan relies on these checks.
   time). The live check writes it as `<report>.pace.csv` and prints `pace:` summary lines; the
   self-test prints the summary.
 - Check modes of `yavcu.exe` (each writes a report; started through `scripts\run-check.ps1`):
-  - `--selftest`: output stage on a synthetic source (frames, picture, recovery, stop).
+  - `--selftest <report> [--renderer d3d11|d3d12]`: output stage on a synthetic source (frames, picture, recovery, stop). With
+    `--renderer d3d12` (the ctest entry `selftest-d3d12`, plan 16) every output stage it makes runs on Direct3D 12, the two benches that
+    use devices of their own are left out, and a section checks the fallback to Direct3D 11.
   - `--ui-check`: the window on the test pattern (menus, status bar messages, restarts,
     dialog, audio, frame generation, the Video menu, Video > Scaling, screenshots, Adaptive, theme, high contrast,
     focus).
   - `--live-check`: the window on a real capture card (seconds to measure, part of the device
     name, optionally an fps, a frame generation mode (off, auto, always or adaptive), a display, a scaling filter by its
-    `yavcu.ini` value and an Adaptive target frame rate, 0 or 30 to 240, in that order). It prints a `scaling:` line (the filter chosen,
+    `yavcu.ini` value and an Adaptive target frame rate, 0 or 30 to 240, in that order; then `--renderer d3d11|d3d12` (plan 16: the
+    window's renderer, printed as `renderer: asked ..., in use ...`, and a fallback fails the run), `--limit`, `--preview`,
+    `--sync-test`). It prints a `scaling:` line (the filter chosen,
     the one in use, whether it was Lanczos standing in for a filter that only enlarges, its graphics-card time per present
     and the number of presents measured, the filters that could not be built); the line is printed, not judged. It prints
     the `repeat figures:` line in runs with frame generation Off or Adaptive (the distribution of the block figures of each
@@ -1229,7 +1281,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   check was run by the controller (section "Live runs of plan 7").
 - `run.bat` starts the viewer (`dist\bin\64bit\yavcu.exe`); arguments are passed on.
 - `scripts\run-check.ps1 -Mode <selftest|ui|live|first-run> [-Seconds n] [-Device text] [-Fps n]
-  [-FrameGen off|auto|always|adaptive|x3|x4] [-Display 0|1|2] [-Filter <filter>] [-Target <fps>] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
+  [-FrameGen off|auto|always|adaptive|x3|x4] [-Display 0|1|2] [-Filter <filter>] [-Target <fps>] [-Renderer d3d11|d3d12] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
   otherwise), prints the report and returns its exit code (0 passed, 1 failed, 2 wrong arguments,
   3 a stop() watchdog fired, 4 refused, 5 time limit). It refuses the card modes while OBS Studio
   runs and keeps the report's companion files (`.png`, `.log`, `.run1.*`, `.run2.*`,
@@ -1511,6 +1563,18 @@ How frames are returned:
   2.82 ms submit twice.
 
 ## Known limits
+- Direct3D 12 (plan 16), lines seen to fail once under load, each passing on a rerun, none fixed and no check changed: in
+  `selftest-d3d12`, "x3, a 15 fps game in the 60 fps pattern: the rate shown is 45 fps (within 1)" (43.8 fps with 149 presents instead
+  of 150: one missed vertical blank in the last second the reading covers; the Direct3D 11 run shows such misses as often) and "at least
+  30 frames are presented in the 1.5 seconds after a rebuild" (21 frames once, while the machine was loaded); in `selftest`, the
+  generator-shaders-ready line (already known; it failed in two of three runs on one day, also on the commit before the plan's
+  fallback task); in `ui`, "the frame tap skipped no frame during the check" (already known; it failed in about 8 runs of Task 6
+  and also on the unmodified branch head, so it is the machine's load). The `ui` check cannot see `renderer=d3d12` in its
+  `yavcu.ini`, because a check's window never saves in test-pattern mode; the section checks the setting in the window and in a
+  restored window (`CheckRendererRestored`) instead, and the file round trip is covered by the unit tests and the first-run check's
+  run 2. The `ui` entry takes about 230 s of its 300 s limit since this plan (about 209 s before). The self-test's closing line
+  still says "the time limits are 180 s" while the ctest limit is 240 s (older text, not changed). The Direct3D 12 way 2 of opening
+  the capture's frames (`OpenSharedHandle` and a wrapped resource) is built but not run on this card, which opens them with way 1.
 - Settings protections: a `settings.json` that exists, with no `yavcu.ini`, but cannot be read: the
   log says so, nothing is saved in that session and a message says to fix or delete it. A
   `yavcu.ini` that loads with unusable lines: a copy is kept as `yavcu.ini.bad` before the first
@@ -1518,7 +1582,7 @@ How frames are returned:
 - Preferred display: Display 2 is the first screen in Qt's screen order that is not the primary one;
   with three or more monitors which one that is was not checked. A window saved maximized and moved
   by the preference was not checked (owner's step 21).
-- Frame generation: Direct3D 11 only; AMD only (no AMF runtime: a status message and mode off for the
+- Frame generation: runs on the Direct3D 11 device, or on the Direct3D 11 device that sits on the Direct3D 12 one (plan 16: AMD's x2 passed the probe there); AMD only (no AMF runtime: a status message and mode off for the
   session); the in-between frame uses `FRC_x2_PRESENT`, profile high. The audio delay moves in steps
   of 3 ms. Behaviour with late frame tap copies (possibly graphics-card load from other programs, not confirmed) was seen
   once, by accident, on the evening of 2026-11-15 (next bullet but one); it was not measured on purpose; frame quality on real video is not judged by a check.
@@ -2241,6 +2305,13 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     ticks. Then Audio > Sync Test with F9 (no longer F8): the gray frame and the beep, and the status bar's figure as in step 49.
     Report what the screen reader said for the entries, the messages and the line.
 
+57. Direct3D 12 on the console (plan 16): Video > Renderer > Direct3D 12. The picture pauses about a second, then the status bar
+    says "Renderer: Direct3D 12" and the Renderer field (the fourth field of the status bar) reads Direct3D 12. Play for a while:
+    the picture and the delay should feel as on Direct3D 11. Try Video > Frame Generation > Adaptive, Always x3 and Auto (the
+    probe found AMD's x2 working on Direct3D 12, so Auto and Always x2 are not greyed there). Open View >
+    Preview Window: it follows to Direct3D 12. Choose Direct3D 11 again and compare. Close the program with Direct3D 12 chosen
+    and start it: it starts on Direct3D 12. No box should appear; if "Direct3D 12 not used" appears, note its reason.
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -2592,6 +2663,17 @@ least half of the main window's frames, and the check judges that; its own delay
 picture beside the report is the main window's. The preview opens with the settings the check's window has (the first open
 copies them) and closes at the end of the measuring period.
 
+## Live runs of plan 16 (for the controller)
+With the console on and a game in motion, the GC573 at 1080p 60, `-Display 1`, the saved pictures looked at. Plan 16 is built on the
+branch `plan-16-direct3d-12`; the implementers did not run the live or first-run check.
+- `scriptsun-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Renderer d3d12 -Report build\plan16\live-d3d12-off.txt`
+- the same with `-FrameGen adaptive` (`live-d3d12-adaptive.txt`), and with `-FrameGen auto` (`live-d3d12-auto.txt`; the probe passed AMD's x2 on the
+  11-on-12 device, so this run is asked for);
+- the same runs with `-Renderer d3d11` the same day (`live-d3d11-off.txt`, `live-d3d11-adaptive.txt`, `live-d3d11-auto.txt`) for the comparison.
+  Printed, not judged: "To screen", the pickup-to-screen delay and the generator's time on both renderers. Judged: the existing limits
+  (plan 8's decision 43 for Adaptive), and the renderer line (`renderer: asked Direct3D 12, in use ...`: a fallback fails the run);
+- `scriptsun-check.ps1 -Mode first-run -Device GC573 -Report build\plan16irst-run.txt` (run 2 must restore Direct3D 12).
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -2636,10 +2718,14 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    branch `plan-15-filter-windows`, merged into `master` on 2026-11-20 (see its paragraph at the top; owner step 55). Next is the next roadmap item, the source
    saved in OBS's own format. The plugins that need the OBS main window are not kept out: they load, and the frontend API gives
    them empty answers; one that crashes on that is caught by plan 14's guard.
-2. Direct3D 12 and Direct3D 10 presenters, the Renderer menu, FRC on Direct3D 12. Settle first:
-   probe a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's
-   on-time wait).
-3. Driver-assisted fullscreen mode, Options dialog (fullscreen type; VSync is in the Video menu now), NVIDIA NvOFFRUC.
+2. Plan 16, the Direct3D 12 renderer, is built on the branch `plan-16-direct3d-12` (not merged yet; see its paragraph at the top and
+   owner step 57). The owner decided on 2026-11-20 that Direct3D 12 comes first, before Direct3D 10 and the fullscreen mode. The
+   order that follows: plan 17, AMD's Direct3D 12 engine, only if the probe had found AMD's x2 failing on the 11-on-12 device (it
+   passed on the owner's card, so plan 17 is dropped unless a live run or the owner's step 57 shows otherwise); plan 18,
+   driver-assisted fullscreen on Direct3D 11 and 12; plan 19, Direct3D 10 presenting what Direct3D 11 drew. Still open from the old
+   list: a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's on-time wait), FRC on a native
+   Direct3D 12 device.
+3. Driver-assisted fullscreen mode (plan 18, above), Options dialog (fullscreen type; VSync is in the Video menu now), NVIDIA NvOFFRUC.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still
