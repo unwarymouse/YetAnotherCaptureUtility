@@ -153,19 +153,25 @@ opens the frames with way 1, read-only handles are enough (the frame tap was not
 so Task 6's conditional steps (refusing x2 on Direct3D 12) were skipped and plan 17, AMD's Direct3D 12 engine, is not needed. The
 checks: the ctest entry `selftest-d3d12` (`yavcu --selftest <report> --renderer d3d12`) runs the whole self-test with every output
 stage on Direct3D 12 (the main, the preview's and the recovery's), without the two benches that use devices of their own (the scaling
-filters' still frames and the generator's bench: 432 checks, so with the section below it has 420 fewer than `selftest`), and has a section "renderer fallback" (12 checks:
+filters' still frames and the generator's bench, which have 432 checks between them; the section below adds 12, so `selftest-d3d12`
+has 420 checks fewer than `selftest`), and has a section "renderer fallback" (12 checks:
 Direct3D 12 made to fail at its device, chosen again, the frames made to fail, the rebuild after it, the log lines); the `ui` check has
 a section for Video > Renderer (the menu, the message, the field, the preview following, the fallback notice once for both windows,
 a window started with Direct3D 12) and its Video menu line lists Renderer after VSync; the first-run check's run 1 chooses Direct3D 12
 and its run 2 must restore it; and the live check takes `--renderer d3d11|d3d12` (`run-check.ps1 -Renderer`, for the `selftest` and
 `live` modes), prints `renderer: asked ..., in use ...` and fails when the renderer in use is not the one asked for. The live and
 first-run checks were not run by the implementers; the controller's runs are asked for in "Live runs of plan 16" and owner step 57 is
-below. The final `.uild.bat` of the branch (2026-11-21, task 7, log `build	ask7-build.log`, not kept in git; 635.6 s with the
+below. The final `.\build.bat` of the branch (2026-11-21, task 7, log `build\task7-build.log`, not kept in git; 635.6 s with the
 build, the eight entries 632.8 s in all): no compiler warning; `unit` (0.5 s, 429 tests, 0 failures), `selftest` (182.0 s, 730
 checks passed), `selftest-d3d12` (175.7 s, 310 checks passed), `plugins` (1.4 s, 23), `filters` (2.1 s, 27) and `frc` (0.3 s) passed;
 `engine` (37.9 s) failed on its two sound lines only (the loopback recorder line, and `audio_monitor_init_wasapi` 8889000A); `ui`
 (232.8 s, 676 checks passed) failed on "the frame tap skipped no frame during the check" only, and a rerun of the entry passed
-(234.6 s, 677 checks). Lines seen to fail once under load during the work are under Known limits. Spec deviation to know: the `ui`
+(234.6 s, 677 checks). The final fix pass (the whole-branch and Task 7 reviews' items, `.superpowers\sdd\p16-final-fixes.md`, report
+`p16-final-fixes-report.md`) ran the full `.\build.bat` again on 2026-11-21 (ctest 638.5 s): no compiler warning; `unit` (429 tests),
+`selftest-d3d12` (178.8 s, 311 checks: both self-test entries gained the check that the preview runs on the main window's renderer),
+`ui` (229.5 s, 677 checks), `plugins`, `filters` and `frc` passed; `engine` failed on its two sound lines only; `selftest` failed on
+the generator-shaders-ready line only (the generator's bench stops there), and a rerun of the entry passed (180.5 s, 731 checks).
+Lines seen to fail once under load during the work are under Known limits. Spec deviation to know: the `ui`
 check cannot see `renderer=d3d12` in its `yavcu.ini` (a check's window never saves in test-pattern mode), so it checks the setting in
 the window and in a restored window instead; the file round trip is covered by the unit tests and the first-run check's run 2. Next
 plans are under "Next plans, in order".
@@ -1294,8 +1300,10 @@ fail with it. Find the cause before the next plan relies on these checks.
   -Display 1 [-Target 40]`. The self-test's ctest limit is 240 s (180 s before the final fix pass of plan 10, plan 10's sync section having added about 14 s; 150 s before plan 9; plan 8's generator and Adaptive sections had made the self-test take
   about 109 s, plan 9's x3 and x4 scenarios about 22 s more: 136.4 s in the last full build, 137 to 146 s in earlier runs on the
   branch; it prints a line when it takes more than 150 s; the scaling section alone had made it about 44 to 47 s); the script's
-  duration for it is 240 s plus the 120 s it adds to every limit. The `ui` check's ctest limit is 300 s (240 s before plan 9, 180 s
-  before plan 8's final fix pass); it took 204.8 s in the last full build (218 s in Task 6's; 211 s on plan 8's merged
+  duration for it is 240 s plus the 120 s it adds to every limit. The `ui` check's ctest limit is 360 s since plan 16's final fix
+  pass, and the script's ui duration 240 s plus the 120 s (plan 16's Renderer section made the check take about 233 s; before it the
+  limit was 300 s and the script's duration 180 s). The limit was 300 s from plan 9 (240 s before plan 9, 180 s
+  before plan 8's final fix pass); it took 204.8 s in plan 9's last full build (218 s in Task 6's; 211 s on plan 8's merged
   `master`), with plan 9's section in it (the generator started once more, two more windows). Plan 9's last full build: see the
   plan 9 paragraph at the top.
 
@@ -1563,18 +1571,29 @@ How frames are returned:
   2.82 ms submit twice.
 
 ## Known limits
-- Direct3D 12 (plan 16), lines seen to fail once under load, each passing on a rerun, none fixed and no check changed: in
-  `selftest-d3d12`, "x3, a 15 fps game in the 60 fps pattern: the rate shown is 45 fps (within 1)" (43.8 fps with 149 presents instead
-  of 150: one missed vertical blank in the last second the reading covers; the Direct3D 11 run shows such misses as often) and "at least
-  30 frames are presented in the 1.5 seconds after a rebuild" (21 frames once, while the machine was loaded); in `selftest`, the
-  generator-shaders-ready line (already known; it failed in two of three runs on one day, also on the commit before the plan's
+- Direct3D 12 (plan 16), lines that depend on the machine's load, none fixed and no check changed. In both self-test entries,
+  `selftest` and `selftest-d3d12`: the x3 and x4 lines "...: the rate shown is N fps (within 1)" and "at least 30 frames are presented
+  in the 1.5 seconds after a rebuild". Seen to fail once, each passing on a rerun: in `selftest-d3d12`, "x3, a 15 fps game in the 60
+  fps pattern: the rate shown is 45 fps (within 1)" (43.8 fps with 149 presents instead of 150: one missed vertical blank in the last
+  second the reading covers; the Direct3D 11 run shows such misses as often) and the rebuild line (21 frames once, while the machine
+  was loaded; the final review measured about 2 frames of extra rebuild cost on Direct3D 12, against the line's slack of 0.5 s, so that
+  failure was the load); in `selftest`, the generator-shaders-ready line (already known; it failed in two of three runs on one day, also on the commit before the plan's
   fallback task); in `ui`, "the frame tap skipped no frame during the check" (already known; it failed in about 8 runs of Task 6
   and also on the unmodified branch head, so it is the machine's load). The `ui` check cannot see `renderer=d3d12` in its
   `yavcu.ini`, because a check's window never saves in test-pattern mode; the section checks the setting in the window and in a
   restored window (`CheckRendererRestored`) instead, and the file round trip is covered by the unit tests and the first-run check's
-  run 2. The `ui` entry takes about 230 s of its 300 s limit since this plan (about 209 s before). The self-test's closing line
-  still says "the time limits are 180 s" while the ctest limit is 240 s (older text, not changed). The Direct3D 12 way 2 of opening
-  the capture's frames (`OpenSharedHandle` and a wrapped resource) is built but not run on this card, which opens them with way 1.
+  run 2. The `ui` entry takes about 233 s since this plan (about 209 s before; the Renderer section added about 22 s), so the final
+  fix pass raised its ctest limit from 300 s to 360 s and the ui mode's duration in `scripts\run-check.ps1` from 180 s to 240 s (its
+  limit is that plus 120 s, 360 s). The self-test's closing line still says "the time limits are 180 s" while the ctest limit is
+  240 s (older text, not changed). The Direct3D 12 way 2 of opening the capture's frames (`OpenSharedHandle` on the Direct3D 12
+  device and a wrapped resource, acquired and released around each copy) is built but never run by a check on this card, where way 1
+  works: no check makes way 1 fail, so way 2 is untested.
+- Direct3D 12 after a graphics driver reset (TDR, plan 16; the owner chose on 2026-11-21 to document it): the output's recovery can
+  meet the capture's old ring before libobs makes a new one. That counts as "the capture's frames could not be opened on Direct3D
+  12", so the output stays on Direct3D 11 for the rest of the run, and the box "Direct3D 12 not used" (if it is the run's first
+  fallback) blames the capture's frames. Choosing Direct3D 12 again in Video > Renderer, or a restart, brings Direct3D 12 back. Plan
+  decision 2 remembers any frames failure; narrowing it is left for a later plan. A live run with a forced reset is asked for in
+  "Live runs of plan 16".
 - Settings protections: a `settings.json` that exists, with no `yavcu.ini`, but cannot be read: the
   log says so, nothing is saved in that session and a message says to fix or delete it. A
   `yavcu.ini` that loads with unusable lines: a copy is kept as `yavcu.ini.bad` before the first
@@ -2666,13 +2685,17 @@ copies them) and closes at the end of the measuring period.
 ## Live runs of plan 16 (for the controller)
 With the console on and a game in motion, the GC573 at 1080p 60, `-Display 1`, the saved pictures looked at. Plan 16 is built on the
 branch `plan-16-direct3d-12`; the implementers did not run the live or first-run check.
-- `scriptsun-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Renderer d3d12 -Report build\plan16\live-d3d12-off.txt`
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Renderer d3d12 -Report build\plan16\live-d3d12-off.txt`
 - the same with `-FrameGen adaptive` (`live-d3d12-adaptive.txt`), and with `-FrameGen auto` (`live-d3d12-auto.txt`; the probe passed AMD's x2 on the
   11-on-12 device, so this run is asked for);
 - the same runs with `-Renderer d3d11` the same day (`live-d3d11-off.txt`, `live-d3d11-adaptive.txt`, `live-d3d11-auto.txt`) for the comparison.
   Printed, not judged: "To screen", the pickup-to-screen delay and the generator's time on both renderers. Judged: the existing limits
   (plan 8's decision 43 for Adaptive), and the renderer line (`renderer: asked Direct3D 12, in use ...`: a fallback fails the run);
-- `scriptsun-check.ps1 -Mode first-run -Device GC573 -Report build\plan16irst-run.txt` (run 2 must restore Direct3D 12).
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan16\first-run.txt` (run 2 must restore Direct3D 12);
+- on Direct3D 12, a forced graphics driver reset (`dxcap -forcetdr`, from the Windows Graphics Tools) during a live check or the
+  viewer: note whether the output comes back on Direct3D 12 or stays on Direct3D 11, and the text of the box "Direct3D 12 not used"
+  if it appears (Known limits says why it may stay on Direct3D 11 and blame the capture's frames; a live check then fails its
+  renderer line, which is this run's finding, not a new fault).
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is

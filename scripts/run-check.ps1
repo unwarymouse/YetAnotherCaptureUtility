@@ -172,14 +172,15 @@ function Quote([string]$text) {
     return '"' + $out.ToString() + '"'
 }
 # The mode's own duration in seconds: the self-test 240 (it takes about 148 to 159 with plan 10's sync section; the same as
-# ctest's limit), the UI check 180 (it takes about 205 to 220 s with plan 9's section; the limit below is this plus 120 s),
+# ctest's limit), the UI check 240 (it takes about 233 s with plan 16's Renderer section; the limit below is this plus 120 s,
+# 360 s, the same as ctest's limit),
 # the first-run check two runs of 8 seconds plus their start and stop, the live check its measuring time plus its warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {
     'selftest' {
         $arguments = @('--selftest', $Report); $duration = 240
         if ($rendererGiven) { $arguments += '--renderer'; $arguments += $Renderer.ToLower() }
     }
-    'ui' { $arguments = @('--ui-check', $Report); $duration = 180 }
+    'ui' { $arguments = @('--ui-check', $Report); $duration = 240 }
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)
         if ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device

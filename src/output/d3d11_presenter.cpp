@@ -53,7 +53,8 @@ void D3D11Presenter::releaseAll()
 	chain_.release();
 	last_displayed_count_ = 0;
 	last_present_count_ = 0;
-	// The presenter's references go first, so the device's release destroys the device and the swap chain now.
+	// The presenter's references go first, so that, normally, the device's release destroys the device and the swap chain at once
+	// (not while a frame generator build still runs on the shared compile worker: it holds a reference of its own to the device).
 	context_.Reset();
 	device1_.Reset();
 	device_.Reset();
@@ -69,26 +70,30 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 {
 	releaseAll();
 	const HWND hwnd = static_cast<HWND>(hwnd_ptr);
-	std::unique_ptr<IOutputDevice> device;
+	// Plan 16: Direct3D 12 when it is wanted, unless the capture's frames would not open on it. Any failure on it, at its device
+	// or at what is built on that device (adoptDevice: the scaling chain on the 11-on-12 device), is a fallback to Direct3D 11.
+	bool fell_back = false;
+	std::string reason;
 	if (wanted_ == Renderer::D3D12 && !frames_failed_on_d3d12_) {
 		auto d3d12 = std::make_unique<D3D12OutputDevice>();
-		std::string reason;
 		const bool made = fail_point_ == RendererFailPoint::Device
 					  ? Fail(&reason, "Direct3D 12 was made to fail by a check", E_FAIL)
 					  : d3d12->create(hwnd, &reason);
-		if (made)
-			device = std::move(d3d12);
-		else
-			noteRendererFallback(reason); // Direct3D 11 below
+		if (made && adoptDevice(std::move(d3d12), &reason))
+			return true;
+		fell_back = true; // a failed adoptDevice has released everything: Direct3D 11 is built afresh below
 	}
-	if (!device) {
-		device = std::make_unique<D3D11OutputDevice>();
-		if (!device->create(hwnd, error)) {
-			releaseAll();
-			return false;
-		}
+	auto d3d11 = std::make_unique<D3D11OutputDevice>();
+	if (!d3d11->create(hwnd, error)) {
+		releaseAll();
+		return false;
 	}
-	return adoptDevice(std::move(device), error);
+	if (!adoptDevice(std::move(d3d11), error))
+		return false;
+	// Noted only now that Direct3D 11 runs: the log line and the box say the output uses Direct3D 11.
+	if (fell_back)
+		noteRendererFallback(reason);
+	return true;
 }
 
 void D3D11Presenter::noteRendererFallback(const std::string &reason)

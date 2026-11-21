@@ -44,6 +44,8 @@ public:
 	void followRenderer(yavcu::Renderer renderer);
 	void failRendererForCheck(yavcu::RendererFailPoint point);
 	QString rendererForCheck() const;
+	yavcu::Renderer rendererInUse() const; // the renderer of the preview's output now built (OutputStage::rendererInUse)
+	uint64_t buildCountForCheck() const;   // checks: the preview's output builds (OutputStage::buildCount)
 	// Copy Settings from Main Window: the preview's video settings become the main window's.
 	void copyFromMain();
 	yavcu::StatsSnapshot stats() const; // the preview stage's (checks)

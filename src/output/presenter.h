@@ -196,8 +196,9 @@ public:
 	// Checks: how many textures the scaling chain has created since the presenter was made. From any thread.
 	virtual uint64_t scalingTexturesMade() const { return 0; }
 	// Video > Renderer (plan 16). setRenderer: the renderer the next init builds, called by the output stage before an init (on
-	// the thread that inits) when the choice was made anew. rendererInUse: the renderer of the last successful init, from any
-	// thread. The defaults: Direct3D 11 only.
+	// the thread that inits) when the choice was made anew. rendererInUse: the renderer of the device the last init adopted, set
+	// when the device is adopted and before what lives on it (the scaling chain) is built, so after an init that failed there it
+	// names the renderer that was tried; from any thread. The defaults: Direct3D 11 only.
 	virtual void setRenderer(Renderer wanted) { (void)wanted; }
 	virtual Renderer rendererInUse() const { return Renderer::D3D11; }
 	// A fallback from Direct3D 12 to Direct3D 11 since the last call: true once per fallback, with its reason (plan 16).

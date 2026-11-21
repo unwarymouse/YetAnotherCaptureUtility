@@ -171,7 +171,9 @@ private:
 	// The device and the swap chain (plan 16); the three interfaces below are the presenter's own references to its device.
 	std::unique_ptr<IOutputDevice> out_;
 	Renderer wanted_ = Renderer::D3D11;              // the renderer the next init builds (setRenderer)
-	std::atomic<Renderer> in_use_{Renderer::D3D11}; // the last successful init's; read from any thread (plan decision 7)
+	// The renderer of the device last adopted (adoptDevice), set before the scaling chain is built on it, so after an init that
+	// failed there it names the renderer that was tried; read from any thread (plan decision 7).
+	std::atomic<Renderer> in_use_{Renderer::D3D11};
 	// Plan 16: the fallback. The frames would not open on Direct3D 12: Direct3D 11 until the renderer is chosen again (plan
 	// decision 2). A fallback waits here until the stage takes it.
 	void noteRendererFallback(const std::string &reason);

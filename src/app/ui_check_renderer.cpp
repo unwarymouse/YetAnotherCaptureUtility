@@ -135,13 +135,20 @@ void CheckRenderer(MainWindow &window)
 		      PreviewRenderer(window) == QStringLiteral("Direct3D 11"),
 	      "Direct3D 11 again: its message, the Renderer field and the preview");
 	window.failRendererForCheck(RendererFailPoint::Device);
+	// The preview's builds before the choice: its half of the check below needs a build of its own after the choice, not the
+	// state of before.
+	PreviewWindow *open_preview = window.previewWindow();
+	const uint64_t preview_builds = open_preview ? open_preview->buildCountForCheck() : 0;
 	messages = Choose(window, d3d12, QStringLiteral("Direct3D 12 made to fail"));
 	RunFor(1000); // the preview's fallback is taken at its own poll
+	const bool same_preview = open_preview && window.previewWindow() == open_preview;
+	const uint64_t preview_builds_after = same_preview ? open_preview->buildCountForCheck() : 0;
+	Line(QStringLiteral("the preview's output builds: %1 before the choice, %2 after it").arg(preview_builds).arg(preview_builds_after));
 	Check(messages.contains(QStringLiteral("Renderer: Direct3D 11")) && d3d12->isChecked() &&
 		      window.settings().renderer == Renderer::D3D12 && RendererField(window) == QStringLiteral("Direct3D 11") &&
-		      PreviewRenderer(window) == QStringLiteral("Direct3D 11"),
-	      "a fallback: the message names Direct3D 11, the tick and the setting stay Direct3D 12, the field and the preview read "
-	      "Direct3D 11");
+		      same_preview && preview_builds_after > preview_builds && PreviewRenderer(window) == QStringLiteral("Direct3D 11"),
+	      "a fallback: the message names Direct3D 11, the tick and the setting stay Direct3D 12, the field and the preview (built "
+	      "again after the choice) read Direct3D 11");
 	const QString expected_notice =
 		QString::fromStdString(RendererFallbackNoticeText("Direct3D 12 was made to fail by a check (0x80004005)"));
 	Check(FallbackNotices(window) == 1 && window.noticesForCheck().contains(expected_notice),
@@ -157,10 +164,11 @@ void CheckRenderer(MainWindow &window)
 	// A second fallback in the same run is not shown again.
 	Choose(window, d3d11, QStringLiteral("Direct3D 11 before the second fallback"));
 	window.failRendererForCheck(RendererFailPoint::Device);
-	Choose(window, d3d12, QStringLiteral("the second fallback"));
+	messages = Choose(window, d3d12, QStringLiteral("the second fallback"));
 	RunFor(1000);
-	Check(RendererField(window) == QStringLiteral("Direct3D 11") && FallbackNotices(window) == 1,
-	      "a second fallback in the same run records no second notice");
+	Check(messages.contains(QStringLiteral("Renderer: Direct3D 11")) && RendererField(window) == QStringLiteral("Direct3D 11") &&
+		      FallbackNotices(window) == 1,
+	      "a second fallback in the same run (its message names Direct3D 11) records no second notice");
 
 	// Leaves Direct3D 11, no failure, the preview closed.
 	window.failRendererForCheck(RendererFailPoint::None);

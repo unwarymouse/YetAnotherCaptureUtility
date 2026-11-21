@@ -1419,6 +1419,7 @@ In `src/output/d3d11_presenter.cpp`:
 	for (auto &t : ring_)
 		t.Reset();
 	chain_.release();
+	last_displayed_count_ = 0;
 	last_present_count_ = 0;
 	// The presenter's references go first, so the device's release destroys the device and the swap chain now.
 	context_.Reset();
@@ -1431,6 +1432,8 @@ In `src/output/d3d11_presenter.cpp`:
 	frame_w_ = frame_h_ = 0;
 	have_frame_ = false;
 ```
+
+(Corrected during execution: master reset `last_displayed_count_` here, and the first version of this block dropped it.)
 
 - Replace `D3D11Presenter::init` and `D3D11Presenter::createTarget` with:
 

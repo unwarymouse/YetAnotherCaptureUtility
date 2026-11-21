@@ -335,6 +335,16 @@ QString PreviewWindow::rendererForCheck() const
 	return QString::fromLatin1(stage_->apiName());
 }
 
+Renderer PreviewWindow::rendererInUse() const
+{
+	return stage_->rendererInUse();
+}
+
+uint64_t PreviewWindow::buildCountForCheck() const
+{
+	return stage_->buildCount();
+}
+
 double PreviewWindow::monitorHz() const
 {
 	if (!monitor_hz_clock_.isValid() || monitor_hz_clock_.elapsed() >= 1000) {

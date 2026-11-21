@@ -20,22 +20,24 @@
 using namespace yavcu;
 
 // Video > Renderer (plan 16): a choice takes effect at once in both windows. The ticked entry chosen again builds the outputs again
-// only while the renderer in use is not the one ticked (after a fallback).
+// only while the renderer in use in the main window or the open preview is not the one ticked (after a fallback).
 void MainWindow::applyRenderer(Renderer renderer)
 {
-	if (settings_.renderer == renderer && stage_->rendererInUse() == renderer)
+	if (settings_.renderer == renderer && stage_->rendererInUse() == renderer &&
+	    (!preview_ || preview_->rendererInUse() == renderer))
 		return;
 	if (settings_.renderer != renderer) {
 		settings_.renderer = renderer;
 		scheduleSave();
 	}
-	stage_->setRenderer(renderer);
-	if (preview_)
-		preview_->followRenderer(renderer);
+	// The build count before the choice: a build that ends before the count is read must still bring the message.
 	renderer_message_due_ = true;
 	renderer_builds_at_choice_ = stage_->buildCount();
 	renderer_builds_seen_ = renderer_builds_at_choice_;
 	renderer_builds_clock_.start();
+	stage_->setRenderer(renderer);
+	if (preview_)
+		preview_->followRenderer(renderer);
 }
 
 // Plan decision 6: the message names the renderer in use once the main window's output was built after the choice and no build

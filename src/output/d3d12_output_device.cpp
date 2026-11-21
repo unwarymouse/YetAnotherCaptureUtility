@@ -132,8 +132,13 @@ void D3D12OutputDevice::waitForQueue()
 	if (FAILED(queue_->Signal(fence_.Get(), value)))
 		return;
 	// A removed device reports UINT64_MAX as done, so this does not wait then; otherwise at most 2 s.
-	if (fence_->GetCompletedValue() < value && SUCCEEDED(fence_->SetEventOnCompletion(value, fence_event_)))
-		WaitForSingleObject(fence_event_, 2000);
+	if (fence_->GetCompletedValue() < value) {
+		// A wait that timed out leaves the event to be signalled later, and nothing resets it then: without this reset the next
+		// wait would end at once.
+		ResetEvent(fence_event_);
+		if (SUCCEEDED(fence_->SetEventOnCompletion(value, fence_event_)))
+			WaitForSingleObject(fence_event_, 2000);
+	}
 }
 
 void D3D12OutputDevice::setupPacing()
@@ -235,7 +240,7 @@ bool D3D12OutputDevice::beginFrame()
 	if (current_ < kBuffers)
 		return true; // begun and not presented yet
 	const UINT index = swap_->GetCurrentBackBufferIndex();
-	if (index >= kBuffers || !wrapped_[index])
+	if (index >= kBuffers || !wrapped_[index] || !targets_[index])
 		return false;
 	ID3D11Resource *buffer = wrapped_[index].Get();
 	on12_->AcquireWrappedResources(&buffer, 1);

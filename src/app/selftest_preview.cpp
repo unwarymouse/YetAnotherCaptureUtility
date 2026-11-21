@@ -50,6 +50,8 @@ void CheckPreviewStage(Engine &engine, OutputStage &main_stage)
 			Line("preview output error: " + error);
 		Check(started, "the preview's output stage starts on the preview source");
 		if (started) {
+			Check(preview_stage.rendererInUse() == main_stage.rendererInUse(),
+			      "the preview's output runs on the main window's renderer");
 			PumpFor(500);
 			// The preview stage's own figures start here, once it runs (the first frames are its start-up).
 			const uint64_t handoffs_before = tap.handoffs();
