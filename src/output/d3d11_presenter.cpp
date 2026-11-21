@@ -50,6 +50,7 @@ void D3D11Presenter::releaseAll()
 	for (auto &t : ring_)
 		t.Reset();
 	chain_.release();
+	last_displayed_count_ = 0;
 	last_present_count_ = 0;
 	// The presenter's references go first, so the device's release destroys the device and the swap chain now.
 	context_.Reset();
