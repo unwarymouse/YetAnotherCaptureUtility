@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Plan 18, task 1: which swap chain setups Windows flips straight to the screen on this PC (no composition: about one refresh less
-// from Present to the screen). On the primary display, with a Direct3D 11 device on adapter 0 and the program's swap chain (flip
-// discard, 3 BGRA buffers, the frame-latency object at latency 1, tearing allowed when the system allows it), each setup presents
-// for 3 s with VSync and 1 s with VSync off. Setups: 1 a 640x360 window (the composed baseline); 2 a borderless window covering the
-// display with a child window covering it, the swap chain on the child (the program's fullscreen today); 3 a borderless window
-// covering the display, the swap chain on it; 4 setup 3 in exclusive fullscreen; 5 exclusive fullscreen tried on setup 2's child.
-// Straight to the screen: the median Present-to-screen time with VSync at least 0.7 refresh below setup 1's (plan 18 decision 1).
+// from Present to the screen). Usage: fullscreen_probe [display]; 1 is the primary display (the default), 2 the first display that is
+// not the primary one (the program's rule for "display 2"). It uses a Direct3D 11 device on adapter 0 and the program's swap chain (flip
+// discard, 3 BGRA buffers, the frame-latency object at latency 1, tearing allowed when the system allows it); each setup presents for
+// 3 s with VSync and 1 s with VSync off. Setups: 1 a 640x400 window on the display (the composed baseline); 2 a borderless window
+// covering the display with a child window covering it, the swap chain on the child (the program's fullscreen today), the window shown
+// without activation; 2b setup 2 with the window activated and in the foreground; 3 a borderless window covering the display, the swap
+// chain on it, not activated; 3b setup 3 activated and in the foreground; 3c setup 3b with DXGI_SCALING_NONE; 4 setup 3b in exclusive
+// fullscreen; 4b setup 4 without the frame-latency object; 4c setup 4b without the tearing flag; 5 exclusive fullscreen tried on a
+// child window like setup 2's. Straight to the screen: the median Present-to-screen time with VSync at least 0.7 refresh below setup
+// 1's (plan 18 decision 1); "not measurable" when the setup was not made or fewer than 60 presents were seen (in it or in setup 1).
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_5.h>
@@ -66,7 +70,7 @@ struct Figures {
 	double refresh_ms = -1.0;  // median interval between consecutive screen times
 	double off_median_ms = -1.0; // Present to screen, VSync off
 	int off_presents = 0;
-	std::string composition;   // IDXGISwapChainMedia's mode of the last present, or "not available"
+	std::string media;         // IDXGISwapChainMedia's figures after the VSync phase (informational only)
 	std::string mode;          // the display mode while in exclusive fullscreen
 };
 
@@ -85,10 +89,11 @@ const char *CompositionName(DXGI_FRAME_PRESENTATION_MODE mode)
 	return "?";
 }
 
-// Presents for `ms` milliseconds (VSync on or off) and collects the Present-to-screen times.
+// Presents for `ms` milliseconds (VSync on or off) and collects the Present-to-screen times. When `media` is not null, it gets the
+// swap chain's media statistics as text after the loop (informational only; no verdict uses them).
 void Measure(ID3D11Device *device, ID3D11DeviceContext *context, IDXGISwapChain1 *swap, HANDLE waitable, bool tearing,
 	     bool vsync, int ms, std::vector<double> *latencies, std::vector<double> *intervals, int *presents,
-	     std::string *composition)
+	     std::string *media)
 {
 	ComPtr<ID3D11Texture2D> back;
 	ComPtr<ID3D11RenderTargetView> target;
@@ -127,17 +132,25 @@ void Measure(ID3D11Device *device, ID3D11DeviceContext *context, IDXGISwapChain1
 			last_sync = fs.SyncQPCTime.QuadPart;
 		}
 	}
-	ComPtr<IDXGISwapChainMedia> media;
+	if (!media)
+		return;
+	ComPtr<IDXGISwapChainMedia> swap_media;
 	DXGI_FRAME_STATISTICS_MEDIA stats = {};
-	if (SUCCEEDED(swap->QueryInterface(IID_PPV_ARGS(&media))) && SUCCEEDED(media->GetFrameStatisticsMedia(&stats)))
-		*composition = CompositionName(stats.CompositionMode);
-	else
-		*composition = "not available";
+	char text[200];
+	HRESULT hr = swap->QueryInterface(IID_PPV_ARGS(&swap_media));
+	if (FAILED(hr)) {
+		snprintf(text, sizeof(text), "IDXGISwapChainMedia not available (0x%08lx)", (unsigned long)hr);
+	} else {
+		hr = swap_media->GetFrameStatisticsMedia(&stats);
+		snprintf(text, sizeof(text), "CompositionMode %d (%s), PresentCount %u, GetFrameStatisticsMedia 0x%08lx",
+			 (int)stats.CompositionMode, CompositionName(stats.CompositionMode), stats.PresentCount, (unsigned long)hr);
+	}
+	*media = text;
 }
 
 // One setup: a swap chain on `target_window`; exclusive asks for SetFullscreenState(TRUE) first.
 Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactory2 *factory, HWND target_window, bool exclusive,
-		 bool tearing, bool latency_object = true)
+		 bool tearing, bool latency_object = true, DXGI_SCALING scaling = DXGI_SCALING_STRETCH)
 {
 	Figures f;
 	RECT rc = {};
@@ -149,7 +162,7 @@ Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactor
 	sd.SampleDesc.Count = 1;
 	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 	sd.BufferCount = 3;
-	sd.Scaling = DXGI_SCALING_STRETCH;
+	sd.Scaling = scaling;
 	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 	sd.Flags = (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0) |
@@ -202,9 +215,8 @@ Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactor
 	}
 	std::vector<double> latencies, intervals, off;
 	int presents = 0, off_presents = 0;
-	std::string ignored;
-	Measure(device, context, swap.Get(), waitable, tearing, true, 3000, &latencies, &intervals, &presents, &ignored);
-	Measure(device, context, swap.Get(), waitable, tearing, false, 1000, &off, nullptr, &off_presents, &f.composition);
+	Measure(device, context, swap.Get(), waitable, tearing, true, 3000, &latencies, &intervals, &presents, &f.media);
+	Measure(device, context, swap.Get(), waitable, tearing, false, 1000, &off, nullptr, &off_presents, nullptr);
 	if (exclusive) {
 		BOOL still = FALSE;
 		swap->GetFullscreenState(&still, nullptr);
@@ -216,6 +228,8 @@ Figures RunSetup(ID3D11Device *device, ID3D11DeviceContext *context, IDXGIFactor
 		CloseHandle(waitable);
 	if (device1)
 		device1->SetMaximumFrameLatency(3); // the device's default again
+	swap2.Reset();
+	swap.Reset(); // the swap chain goes before the context is flushed, so that the next setup starts clean
 	context->ClearState();
 	context->Flush();
 	f.made = f.error.empty();
@@ -238,15 +252,19 @@ void Print(const char *name, const Figures &f)
 		return;
 	}
 	std::printf("%s: %s; VSync on: Present to screen median %.2f ms, mean %.2f ms, %d presents seen, refresh %.3f ms; VSync off: "
-		    "median %.2f ms over %d presents; composition mode %s%s%s\n",
+		    "median %.2f ms over %d presents%s%s; media statistics (informational): %s\n",
 		    name, f.error.empty() ? "made" : f.error.c_str(), f.median_ms, f.mean_ms, f.seen, f.refresh_ms, f.off_median_ms,
-		    f.off_presents, f.composition.c_str(), f.mode.empty() ? "" : "; exclusive mode ", f.mode.c_str());
+		    f.off_presents, f.mode.empty() ? "" : "; exclusive mode ", f.mode.c_str(), f.media.c_str());
 }
 
-bool Straight(const Figures &f, const Figures &baseline)
+// "yes" or "no" by plan 18 decision 1's rule; "not measurable" when the setup was not made or fewer than 60 presents were seen (in the
+// setup or in the baseline).
+const char *Verdict(const Figures &f, const Figures &baseline)
 {
+	if (!f.made || f.seen < 60 || baseline.seen < 60)
+		return "not measurable";
 	const double refresh = baseline.refresh_ms > 0.0 ? baseline.refresh_ms : 16.667;
-	return f.made && f.seen >= 60 && baseline.seen >= 60 && f.median_ms <= baseline.median_ms - 0.7 * refresh;
+	return f.median_ms <= baseline.median_ms - 0.7 * refresh ? "yes" : "no";
 }
 
 // Brings `w` to the foreground (exclusive fullscreen is refused, 0x887a0022, for a window that is not the foreground one). Windows may
@@ -266,7 +284,7 @@ struct Monitor {
 	HMONITOR handle = nullptr;
 	RECT rect = {};
 	bool primary = false;
-	std::wstring device; // \.\DISPLAYn
+	std::wstring device; // the display's name, like \\.\DISPLAY1
 };
 
 BOOL CALLBACK CollectMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM param)
@@ -306,8 +324,8 @@ int ChooseMonitor(int preferred, const std::vector<Monitor> &monitors)
 	return -1;
 }
 
-// Lists the display adapters (EnumDisplayDevicesW) of the chosen display and every DXGI adapter with its outputs, and says where the chosen
-// display sits.
+// Lists every display with its current desktop mode and its display device and monitor strings, then every DXGI adapter with its
+// outputs, and says where the chosen display sits.
 void PrintDisplayDiagnostics(IDXGIFactory2 *factory, const std::vector<Monitor> &monitors, int chosen)
 {
 	std::printf("monitors (EnumDisplayMonitors order):\n");
@@ -316,6 +334,11 @@ void PrintDisplayDiagnostics(IDXGIFactory2 *factory, const std::vector<Monitor> 
 		std::printf("  %d%s: %ls, desktop rectangle %ld,%ld to %ld,%ld (%ldx%ld)\n", i + 1, m.primary ? " (primary)" : "",
 			    m.device.c_str(), m.rect.left, m.rect.top, m.rect.right, m.rect.bottom, m.rect.right - m.rect.left,
 			    m.rect.bottom - m.rect.top);
+		DEVMODEW dm = {};
+		dm.dmSize = sizeof(dm);
+		if (EnumDisplaySettingsW(m.device.c_str(), ENUM_CURRENT_SETTINGS, &dm))
+			std::printf("      current desktop mode%s: %lux%lu at %lu Hz\n", i == chosen ? " (the chosen display)" : "",
+				    dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency);
 		DISPLAY_DEVICEW adapter_device = {};
 		adapter_device.cb = sizeof(adapter_device);
 		for (DWORD n = 0; EnumDisplayDevicesW(nullptr, n, &adapter_device, 0); ++n) {
@@ -412,6 +435,7 @@ int main(int argc, char **argv)
 	wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
 	wc.lpszClassName = L"YavcuFullscreenProbe";
 	RegisterClassW(&wc);
+	// A borderless window covering the display; activated, it is also brought to the foreground (and says whether that worked).
 	auto popup = [&](bool activate) {
 		HWND w = CreateWindowExW(0, wc.lpszClassName, L"YAVCU fullscreen probe", WS_POPUP, screen.left, screen.top, sw, sh,
 					 nullptr, nullptr, instance, nullptr);
@@ -421,32 +445,64 @@ int main(int argc, char **argv)
 		Pump();
 		Sleep(500);
 		Pump();
+		if (activate)
+			std::printf("  (the window is activated; in the foreground: %s)\n", GetForegroundWindow() == w ? "yes" : "no");
 		return w;
+	};
+	auto child_of = [&](HWND parent) {
+		HWND c = CreateWindowExW(0, wc.lpszClassName, L"child", WS_CHILD | WS_VISIBLE, 0, 0, sw, sh, parent, nullptr, instance,
+					 nullptr);
+		Pump();
+		return c;
+	};
+	auto run = [&](HWND w, bool exclusive, bool tearing_allowed, bool latency_object = true,
+		       DXGI_SCALING scaling = DXGI_SCALING_STRETCH) {
+		return RunSetup(device.Get(), context.Get(), factory.Get(), w, exclusive, tearing_allowed, latency_object, scaling);
 	};
 
 	// 1. The composed baseline.
 	HWND window = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"YAVCU fullscreen probe", WS_OVERLAPPEDWINDOW, screen.left + 100,
-				      screen.top + 100, 640,
-				      400, nullptr, nullptr, instance, nullptr);
+				      screen.top + 100, 640, 400, nullptr, nullptr, instance, nullptr);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	Pump();
-	const Figures baseline = RunSetup(device.Get(), context.Get(), factory.Get(), window, false, tearing);
+	const Figures baseline = run(window, false, tearing);
 	DestroyWindow(window);
 	Print("1 window", baseline);
 
-	// 2. Today's fullscreen: the swap chain on a child covering a borderless window that covers the display.
+	// 2. Today's fullscreen: the swap chain on a child covering a borderless window that covers the display (not activated).
 	HWND parent = popup(false);
-	HWND child = CreateWindowExW(0, wc.lpszClassName, L"child", WS_CHILD | WS_VISIBLE, 0, 0, sw, sh, parent, nullptr, instance,
-				     nullptr);
-	Pump();
-	const Figures child_full = RunSetup(device.Get(), context.Get(), factory.Get(), child, false, tearing);
+	const Figures child_full = run(child_of(parent), false, tearing);
 	Print("2 child fullscreen", child_full);
+	DestroyWindow(parent);
+	Pump();
 
-	// 3. The swap chain on the borderless window itself.
+	// 2b. Setup 2 with the window activated and in the foreground, as the program's fullscreen is.
+	parent = popup(true);
+	const Figures child_full_active = run(child_of(parent), false, tearing);
+	Print("2b child fullscreen, activated", child_full_active);
+	DestroyWindow(parent);
+	Pump();
+
+	// 3. The swap chain on the borderless window itself (not activated).
 	HWND top = popup(false);
-	const Figures top_full = RunSetup(device.Get(), context.Get(), factory.Get(), top, false, tearing);
+	const Figures top_full = run(top, false, tearing);
 	Print("3 top-level fullscreen", top_full);
 	DestroyWindow(top);
+	Pump();
+
+	// 3b. Setup 3 with the window activated and in the foreground.
+	top = popup(true);
+	const Figures top_full_active = run(top, false, tearing);
+	Print("3b top-level fullscreen, activated", top_full_active);
+	DestroyWindow(top);
+	Pump();
+
+	// 3c. Setup 3b with DXGI_SCALING_NONE.
+	top = popup(true);
+	const Figures top_full_none = run(top, false, tearing, true, DXGI_SCALING_NONE);
+	Print("3c top-level fullscreen, activated, scaling none", top_full_none);
+	DestroyWindow(top);
+	Pump();
 
 	std::printf("Exclusive fullscreen next: the screen may go black and this window takes the keyboard focus for about 8 s. "
 		    "Starting in 5 s.\n");
@@ -454,40 +510,41 @@ int main(int argc, char **argv)
 	Sleep(5000);
 	// 4. Exclusive on a top-level window.
 	HWND top_ex = popup(true);
-	const Figures top_exclusive = RunSetup(device.Get(), context.Get(), factory.Get(), top_ex, true, tearing);
+	const Figures top_exclusive = run(top_ex, true, tearing);
 	Print("4 exclusive top-level", top_exclusive);
 	DestroyWindow(top_ex);
 	// 4b. Exclusive on a top-level window, the swap chain without the frame-latency waitable object.
 	HWND top_ex2 = popup(true);
-	const Figures top_exclusive_plain = RunSetup(device.Get(), context.Get(), factory.Get(), top_ex2, true, tearing, false);
+	const Figures top_exclusive_plain = run(top_ex2, true, tearing, false);
 	Print("4b exclusive top-level without the latency object", top_exclusive_plain);
 	DestroyWindow(top_ex2);
 	// 4c. As 4b and without the tearing flag as well (exclusive fullscreen does not take tearing presents).
 	HWND top_ex3 = popup(true);
-	const Figures top_exclusive_plain_vsync =
-		RunSetup(device.Get(), context.Get(), factory.Get(), top_ex3, true, false, false);
+	const Figures top_exclusive_plain_vsync = run(top_ex3, true, false, false);
 	Print("4c exclusive top-level without the latency object and without tearing", top_exclusive_plain_vsync);
 	DestroyWindow(top_ex3);
-	// 5. Exclusive on setup 2's child.
-	ShowWindow(parent, SW_SHOW);
-	ForceForeground(parent);
-	Pump();
-	const Figures child_exclusive = RunSetup(device.Get(), context.Get(), factory.Get(), child, true, tearing);
+	// 5. Exclusive on a child window like setup 2's.
+	parent = popup(true);
+	const Figures child_exclusive = run(child_of(parent), true, tearing);
 	Print("5 exclusive child", child_exclusive);
 	DestroyWindow(parent);
 	Pump();
 
-	auto yes = [](bool b) { return b ? "yes" : "no"; };
-	std::printf("summary: child fullscreen straight to the screen: %s\n", yes(Straight(child_full, baseline)));
-	std::printf("summary: top-level fullscreen straight to the screen: %s\n", yes(Straight(top_full, baseline)));
+	std::printf("summary: child fullscreen straight to the screen: %s\n", Verdict(child_full, baseline));
+	std::printf("summary: top-level fullscreen straight to the screen: %s\n", Verdict(top_full, baseline));
 	std::printf("summary: exclusive on the top-level window: %s, straight to the screen: %s\n",
-		    top_exclusive.made ? "PASS" : "FAIL", yes(Straight(top_exclusive, baseline)));
+		    top_exclusive.made ? "PASS" : "FAIL", Verdict(top_exclusive, baseline));
 	std::printf("summary: exclusive on the child window: %s, straight to the screen: %s\n", child_exclusive.made ? "PASS" : "FAIL",
-		    yes(Straight(child_exclusive, baseline)));
+		    Verdict(child_exclusive, baseline));
 	std::printf("summary: exclusive on the top-level window without the latency object: %s, straight to the screen: %s\n",
-		    top_exclusive_plain.made ? "PASS" : "FAIL", yes(Straight(top_exclusive_plain, baseline)));
-	std::printf("summary: exclusive on the top-level window without the latency object and without tearing: %s, straight to the screen: %s\n",
-		    top_exclusive_plain_vsync.made ? "PASS" : "FAIL", yes(Straight(top_exclusive_plain_vsync, baseline)));
+		    top_exclusive_plain.made ? "PASS" : "FAIL", Verdict(top_exclusive_plain, baseline));
+	std::printf("summary: exclusive on the top-level window without the latency object and without tearing: %s, straight to the "
+		    "screen: %s\n",
+		    top_exclusive_plain_vsync.made ? "PASS" : "FAIL", Verdict(top_exclusive_plain_vsync, baseline));
+	std::printf("summary: child fullscreen, activated, straight to the screen: %s\n", Verdict(child_full_active, baseline));
+	std::printf("summary: top-level fullscreen, activated, straight to the screen: %s\n", Verdict(top_full_active, baseline));
+	std::printf("summary: top-level fullscreen, activated, scaling none, straight to the screen: %s\n",
+		    Verdict(top_full_none, baseline));
 	std::printf("RESULT: done\n");
 	return 0;
 }
