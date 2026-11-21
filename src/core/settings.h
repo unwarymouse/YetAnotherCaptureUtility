@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 #include "core/framegen.h"
+#include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/screenshot.h"
 
@@ -82,6 +83,8 @@ struct Settings {
 	// Video: presenting with VSync (off: at once, may tear), and the pixels trimmed from each edge of the
 	// captured picture (core/crop.h), 0 to 8192 each.
 	bool vsync = true;
+	// Video > Renderer (plan 16): the graphics interface of both windows' outputs; the preview follows the main window.
+	Renderer renderer = Renderer::D3D11;
 	int frame_rate_limit = 0; // Video > Frame Rate Limit (core/frame_limit.h): 0 off, else 1 to 240 fps
 	// The one-time notices that a frame rate limit turned frame generation off, and that frame generation turned a limit off.
 	bool limit_framegen_off_notice_shown = false;

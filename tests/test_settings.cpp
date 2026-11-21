@@ -101,6 +101,7 @@ TEST(settings_round_trip)
 	a.dark_mode = false;
 	a.preferred_display = 2;
 	a.window_geometry = QByteArray::fromHex("01d9d0cb0003000000");
+	a.renderer = yavcu::Renderer::D3D12;
 	CHECK(SaveSettings(path, a));
 	Settings b;
 	QStringList warnings;
@@ -439,7 +440,7 @@ TEST(settings_video_round_trips)
 	a.crop_right = 12;
 	CHECK(SaveSettings(path, a));
 	const QByteArray text = ReadBytes(path);
-	CHECK(text.contains("[video]\nvsync=false\nframe_rate_limit=0\ncrop_top=140\ncrop_bottom=150\ncrop_left=8\ncrop_right=12\n"));
+	CHECK(text.contains("[video]\nvsync=false\nrenderer=d3d11\nframe_rate_limit=0\ncrop_top=140\ncrop_bottom=150\ncrop_left=8\ncrop_right=12\n"));
 	Settings b;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
@@ -1115,4 +1116,42 @@ TEST(settings_preview_video_fields_are_each_copied_and_not_swapped)
 	CHECK_EQ(main.preview.sharpness_nis, 30);
 	CHECK_EQ(main.preview.sharpness_sgsr, 40);
 	CHECK(main.framegen_mode == original.framegen_mode && main.scale_percent == original.scale_percent); // main stays
+}
+
+TEST(settings_renderer_is_written_and_read)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	CHECK(s.renderer == yavcu::Renderer::D3D11); // the default
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("\nrenderer=d3d11\n"));
+	s.renderer = yavcu::Renderer::D3D12;
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("\nrenderer=d3d12\n"));
+	CHECK(ReadBytes(path).contains("renderer: d3d11 or d3d12 (Video > Renderer)."));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back.renderer == yavcu::Renderer::D3D12);
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_bad_renderer_reads_as_d3d11_with_a_warning)
+{
+	for (const char *value : {"d3d10", "D3D12", "12", ""}) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		CHECK(WriteBytes(path, QByteArray("[video]\nrenderer=") + value + "\nvsync=false\n"));
+		Settings s;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+		CHECK(s.renderer == yavcu::Renderer::D3D11);
+		CHECK_EQ(s.vsync, false); // the rest of the section is kept
+		CHECK_EQ(warnings.size(), 1);
+		CHECK(!warnings.isEmpty() && warnings.first() == QStringLiteral("video.renderer=%1: expected d3d11 or d3d12; the default is used")
+									.arg(QString::fromLatin1(value)));
+	}
 }
