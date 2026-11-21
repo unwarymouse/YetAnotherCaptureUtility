@@ -9,6 +9,18 @@ owner's choice, as fast-forwards). The branch `plan-15-filter-windows` (from `ma
 windows (see the paragraph "Plan 15 (filter windows)" below); it is not merged, and `master` is still plan 14. The build figures of
 plan 14 further down are the branch's; `master` at 053086d is the same commit.
 
+Branch `plan-15-filter-windows`, 2026-11-20, the final fix pass (full `.\build.bat`, log `build\p15-final-build.log`, not kept
+in git; 432.3 s, the seven entries 428.7 s in all): no compiler warning; `unit` (0.3 s), `selftest` (179.7 s, 729 checks passed),
+`plugins` (0.9 s), `filters` (1.8 s) and `frc` (0.3 s) passed; `engine` (36.9 s) failed on its two sound lines only (the loopback
+recorder line, and `audio_monitor_init_wasapi` 8889000A), the same in a rerun (36.8 s); `ui` (208.7 s, 635 checks passed) failed on
+"the frame tap skipped no frame during the check" only (22 skipped, 31 late over the whole check), and a rerun (208.6 s, 635
+passed) failed the same single line (21 skipped, 42 late); WSL's `vmmem` was running (Known limits). The self-test's filter
+section printed: 90 frames handed off, 90 presented, 0 dropped, 0 held back, 0 skipped by the tap; drawing the capture with its
+three filters took 0.043 ms per frame on the graphics card (360 frames timed); without the filters 0.010 ms (180 frames timed);
+the three filters added about 0.034 ms. "Frames timed" are the graphics thread's draws of the capture (about 120 a second, so 360
+in the 3 s), not the 30 fps pattern's frames, so 360 timed beside 90 handed off is expected. The live and first-run checks of
+plan 15 are not run.
+
 Branch `plan-15-filter-windows`, 2026-11-20 (Task 6, full `.\build.bat`, log `build\task6-build.log`, not kept in git; the seven
 entries took 429.9 s in all): no compiler warning; `unit` (0.3 s), `selftest` (181.4 s, 728 checks passed), `plugins` (1.0 s),
 `filters` (1.8 s) and `frc` (0.3 s) passed; `engine` (36.7 s) failed on its two sound lines only (the loopback recorder line, and
