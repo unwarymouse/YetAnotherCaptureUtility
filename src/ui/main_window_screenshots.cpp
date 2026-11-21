@@ -134,6 +134,8 @@ std::vector<yavcu::KeyUse> MainWindow::shortcutUses() const
 			uses.push_back({(QStringLiteral("Alt+") + text.at(at + 1).toUpper()).toStdString(),
 					yavcu::PlainEntryTitle(text.toStdString())});
 	}
+	// F2 renames a filter in the two Filters windows, whose own list takes it before a window-wide key of the same name.
+	uses.push_back({"F2", "Rename in the Filters windows"});
 	return uses;
 }
 

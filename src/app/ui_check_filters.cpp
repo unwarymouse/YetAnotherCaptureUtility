@@ -904,6 +904,19 @@ void CheckFilterToggles(Engine &engine, MainWindow &window)
 		fw->refresh(id);
 		RunFor(200);
 		const std::vector<std::string> with_filter = engine.sourceFilterNamesForCheck();
+		// The toggled list must hold the new filter, or the off and on lines below would pass with nothing toggled: always for
+		// video, for audio when the source has sound (the program's own filters include the sync beep; Noise Suppression is not
+		// attached to a source without sound).
+		const bool own_has_beep = std::find(own.begin(), own.end(), std::string("YAVCU sync beep")) != own.end();
+		if (k.kind == FilterKind::Video || own_has_beep)
+			Check(with_filter.size() == own.size() + 1,
+			      QStringLiteral("the %1 filter just added is on the source before it is toggled (%2 names, the program's own %3)")
+				      .arg(QLatin1String(k.name))
+				      .arg(with_filter.size())
+				      .arg(own.size()));
+		else
+			Line(QStringLiteral("  the source has no sound, so no audio filter is on it to toggle (the audio half has nothing to "
+					    "take off)"));
 
 		// Off.
 		window.clearMessagesForCheck();

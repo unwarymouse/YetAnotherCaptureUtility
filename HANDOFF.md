@@ -750,7 +750,9 @@ fail with it. Find the cause before the next plan relies on these checks.
     default F7, and `[keys] audio_filters`, default F8, validated like the others; the refusal of a taken key covers all six
     rows). Sync Test's default moved from F8 to F9 then (`kDefaultKeySyncTest`); a `yavcu.ini` with `sync_test=F8` and no
     `audio_filters` line (written before the change) reads Sync Test as F9, a file with an `audio_filters` line keeps whatever
-    `sync_test` holds. When OK changes several keys, the one message names the three screenshot keys and each changed one of
+    `sync_test` holds. An older `yavcu.ini` whose screenshot or Sync Test key was F7 or F8 starts the matching filter toggle
+    with no key (a log warning says so); set one in File > Settings. F2 (Rename in the Filters windows) is refused as a key for
+    all six actions like any key another entry has. When OK changes several keys, the one message names the three screenshot keys and each changed one of
     the other three ("..., Both F10, Video filters on/off Ctrl+F7").
   - Keys that are never accepted (the rule is `ShortcutAccepted` in `src/core/screenshot.cpp`, with unit tests; the box and
     a value from `yavcu.ini` both use it; design `docs/superpowers/specs/2026-11-15-screenshots-design.md`). Added in the

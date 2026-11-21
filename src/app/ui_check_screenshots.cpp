@@ -484,6 +484,8 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			const Case cases[] = {{"changeKeySyncTest", Qt::Key_F7, "F7 is already used by Video filters on/off."},
 					      {"changeKeyVideoFilters", Qt::Key_F8, "F8 is already used by Audio filters on/off."},
 					      {"changeKeyVideoFilters", Qt::Key_F10, "F10 is already used by Take Screenshot (Both)."},
+					      // F2 renames a filter in the Filters windows.
+					      {"changeKeyVideoFilters", Qt::Key_F2, "F2 is already used by Rename in the Filters windows."},
 					      {"changeKeyAudioFilters", Qt::Key_F7, "F7 is already used by Video filters on/off."},
 					      {"changeKeyAudioFilters", Qt::Key_F9, "F9 is already used by Sync Test."}};
 			bool refused = true;
