@@ -239,7 +239,7 @@ windows). Files: `src/core/filter_rules.{h,cpp}`, `src/core/settings.{h,cpp}` (`
 `src/app/filter_start.{h,cpp}`, `src/app/filter_check.{h,cpp}`, `src/app/selftest_filters.{h,cpp}`,
 `src/app/ui_check_filters.cpp`, `tests/test_plugins/`. Owner step 55 is below.
 
-Filter toggles (branch `filter-toggle-keys`, from `master` 52fe5e4). The owner's request, 2026-11-20: "Add F7 as a toggle for
+Filter toggles (branch `filter-toggle-keys`, from `master` 52fe5e4, merged into `master` on 2026-11-20 at 9831f7c). The owner's request, 2026-11-20: "Add F7 as a toggle for
 video filters, and add F8 as a toggle for audio filters."; the owner chose that each key turns all filters of its kind off and on
 at once (a quick before and after), and that Sync Test's default key moves from F8 to F9. What the owner gets: Video > Filters
 &Enabled (object name `videoFiltersEnabled`, right after Video > Filters..., key F7) and Audio > Filters &Enabled
