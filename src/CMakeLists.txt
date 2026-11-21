@@ -91,6 +91,7 @@ add_executable(yavcu
   app/foreground_watch.h app/foreground_watch.cpp
   app/check_harness.h app/check_harness.cpp
   app/plugin_start.h app/plugin_start.cpp app/plugin_check.h app/plugin_check.cpp
+  app/filter_start.h app/filter_start.cpp app/filter_check.h app/filter_check.cpp
   app/selftest.h app/selftest.cpp
   app/selftest_common.h app/selftest_scaling.h app/selftest_scaling.cpp app/selftest_scaling_bench.cpp
   app/selftest_framegen.h app/selftest_framegen.cpp app/selftest_adaptive.h app/selftest_adaptive.cpp

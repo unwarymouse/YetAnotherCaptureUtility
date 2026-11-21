@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <string>
+#include "app/filter_start.h"
 #include "app/plugin_start.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
@@ -45,6 +46,12 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	const QString save_path = no_saving ? QString() : settings_path;
 	QString marker_log;
 	const QString crashed_plugin = TakePluginCrashMarker(settings_folder.path(), &settings, save_path, &marker_log);
+	// Plan 15: a filter that closed the program while it was set up at the last start is recorded before any filter is set up
+	// again.
+	yavcu::FilterMarker filter_marker;
+	QString filter_marker_log;
+	const bool filter_crashed =
+		TakeFilterCrashMarker(settings_folder.path(), &settings, save_path, &filter_marker, &filter_marker_log);
 	const yavcu::PluginLoadOptions plugin_options =
 		PluginOptions(settings_folder.path(), settings, options.system_plugins, options.check_plugin_folder);
 
@@ -66,6 +73,18 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	yavcu::SetShaderCacheLog([&engine](const std::string &text) { engine.log(text); });
 	if (!marker_log.isEmpty())
 		engine.log(marker_log.toStdString());
+	if (!filter_marker_log.isEmpty())
+		engine.log(filter_marker_log.toStdString());
+	// The saved filters (plan 15), set up one at a time under the crash guard before the window starts the first capture.
+	bool filters_kept = false;
+	const yavcu::FilterFileStatus filters_status =
+		engine.loadFilters(FilterSetupFor(settings_folder.path(), settings), &filters_kept);
+	// Task 5 of plan 15 shows these in boxes; until then they go to the log.
+	if (filter_crashed)
+		engine.log("filters: notice: " +
+			   yavcu::FilterCrashNoticeText(filter_marker, engine.filterTypeName(filter_marker.type_id)));
+	if (filters_status == yavcu::FilterFileStatus::Unreadable)
+		engine.log("filters: notice: " + yavcu::FilterFileNoticeText(filters_kept));
 
 	int result = 0;
 	{

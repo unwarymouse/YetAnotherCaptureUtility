@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include "app/filter_check.h"
 #include "app/first_run_check.h"
 #include "app/plugin_check.h"
 #include "app/selftest.h"
@@ -55,7 +56,8 @@ static void PrintUsage()
 			     "       yavcu --ui-check <report> [test plugin folder]\n"
 			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
-			     "       yavcu --plugin-check <report> <test plugin folder>\n");
+			     "       yavcu --plugin-check <report> <test plugin folder>\n"
+			     "       yavcu --filter-check <report> <test plugin folder>\n");
 }
 
 // Writes a failing report, so a stale passing report cannot survive.
@@ -151,6 +153,12 @@ int main(int argc, char **argv)
 		return RunPluginChild(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]),
 				      QString::fromLocal8Bit(argv[4]));
 	}
+	// The filter check's child (plan 15), like the plugin check's.
+	if (argc == 6 && std::string(argv[1]) == "--filter-child") {
+		SetWorkingDirectoryToExe();
+		return RunFilterChild(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), QString::fromLocal8Bit(argv[4]),
+				      QString::fromLocal8Bit(argv[5]));
+	}
 	// --sync-test (plan 10): only as the last argument of --live-check; taken off before the positional arguments are read.
 	bool sync_test = false;
 	if (argc >= 5 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 1]) == "--sync-test") {
@@ -186,7 +194,8 @@ int main(int argc, char **argv)
 	const bool live_check = mode == "--live-check" && argc >= 4 && argc <= 10;
 	const bool first_run_check = mode == "--first-run-check" && (argc == 3 || argc == 4);
 	const bool plugin_check = mode == "--plugin-check" && argc == 4;
-	if (!viewer && !selftest && !ui_check && !live_check && !first_run_check && !plugin_check) {
+	const bool filter_check = mode == "--filter-check" && argc == 4;
+	if (!viewer && !selftest && !ui_check && !live_check && !first_run_check && !plugin_check && !filter_check) {
 		PrintUsage();
 		return 2;
 	}
@@ -268,7 +277,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	std::string test_plugin_folder; // --plugin-check and --ui-check: the test plugins (plan 14)
-	if ((plugin_check || (ui_check && argc == 4)) && !FullPath(argv[3], &test_plugin_folder)) {
+	if ((plugin_check || filter_check || (ui_check && argc == 4)) && !FullPath(argv[3], &test_plugin_folder)) {
 		std::fprintf(stderr, "The test plugin folder %s could not be resolved.\n", argv[3]);
 		return 2;
 	}
@@ -285,6 +294,8 @@ int main(int argc, char **argv)
 	yavcu::ApplyTheme(yavcu::Settings{}.dark_mode);
 	if (plugin_check)
 		return RunPluginCheck(QString::fromStdString(report), QString::fromStdString(test_plugin_folder));
+	if (filter_check)
+		return RunFilterCheck(QString::fromStdString(report), QString::fromStdString(test_plugin_folder));
 
 	if (viewer) {
 		// Only the normal start takes the lock: the check modes use their own folders.
