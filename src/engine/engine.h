@@ -159,7 +159,9 @@ public:
 	void changeFilterSettings(uint64_t id, const std::string &settings_json);
 	void resetFilterSettings(uint64_t id);
 	bool retryFilter(uint64_t id);
-	obs_source *filterSource(uint64_t id) const; // for the properties panel; null unless the filter is set up
+	// For the properties panel; null unless the filter is set up. The pointer is borrowed (the chain owns the reference) and is
+	// valid until removeFilter of that filter, loadFilters or stop; do not keep it longer or release it.
+	obs_source *filterSource(uint64_t id) const;
 	// The self-test: the graphics-card time of drawing the capture with its filters (FilterChain::setTiming).
 	void setFilterTiming(bool on);
 	void filterTimingTotals(uint64_t *frames, uint64_t *total_ns) const;

@@ -91,10 +91,16 @@ TEST(filter_file_unreadable)
 	const std::string path = PathIn(dir, "filters.json");
 	std::vector<SavedFilter> saved;
 	for (const char *bad : {"not json at all", "", "[1, 2]", R"({"filters": "none"})", R"({"other": []})",
-				R"({"filters": [{"id": "color_filter"}]})", R"({"filters": [{"name": "No Type"}]})"}) {
+				R"({"filters": [{"id": "color_filter"}]})", R"({"filters": [{"name": "No Type"}]})",
+				// libobs drops the items that are not objects: such an array is unreadable, not empty.
+				R"({"filters": [1, "x"]})",
+				R"({"filters": [{"name": "A", "id": "color_filter"}, 3]})"}) {
 		CHECK(Write(path, bad));
 		CHECK(ReadFilterFile(path, &saved) == FilterFileStatus::Unreadable && saved.empty());
 	}
+	// Brackets, commas and quotes inside strings and other keys do not confuse the count of the items.
+	CHECK(Write(path, R"({"x": [1, [2]], "filters": [{"name": "a]\",[", "id": "color_filter", "settings": {"l": [1, 2]}}]})"));
+	CHECK(ReadFilterFile(path, &saved) == FilterFileStatus::Loaded && saved.size() == 1);
 	CHECK(Write(path, R"({"filters": []})"));
 	CHECK(ReadFilterFile(path, &saved) == FilterFileStatus::Loaded && saved.empty());
 	// Kept as filters.bad.json, replacing an older one.

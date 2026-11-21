@@ -504,8 +504,7 @@ std::vector<FilterType> Engine::filterTypes(FilterKind kind) const
 
 std::string Engine::filterTypeName(const std::string &type_id) const
 {
-	const char *name = d->running ? obs_source_get_display_name(type_id.c_str()) : nullptr;
-	return name && *name ? std::string(name) : type_id;
+	return d->running ? FilterChain::typeName(type_id) : type_id;
 }
 
 std::vector<FilterRow> Engine::filters(FilterKind kind) const

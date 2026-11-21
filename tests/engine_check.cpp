@@ -820,24 +820,31 @@ int main()
 			entries.push_back(s.json);
 		entries.push_back(R"({"id":"yavcu_no_such_filter","versioned_id":"yavcu_no_such_filter","name":"Missing One",)"
 				  R"("enabled":true,"settings":{"strength":7},"private_settings":{"yavcu_kind":"video"}})");
+		// And one of the program's own types (the frame tap): registered, but never created from a file.
+		entries.push_back(R"({"id":"yavcu_frame_tap","versioned_id":"yavcu_frame_tap","name":"Own Tap",)"
+				  R"("enabled":true,"settings":{},"private_settings":{"yavcu_kind":"video"}})");
 		yavcu::WriteFilterFile(path, entries);
 		std::vector<yavcu::SavedFilter> with_unknown;
 		yavcu::ReadFilterFile(path, &with_unknown);
-		const std::string unknown_before = with_unknown.empty() ? std::string() : with_unknown.back().json;
+		const std::string unknown_before = with_unknown.size() == 5 ? with_unknown[3].json : std::string();
+		const std::string own_before = with_unknown.size() == 5 ? with_unknown[4].json : std::string();
 		engine.loadFilters(setup, &kept);
 		const std::vector<yavcu::FilterRow> rows_unknown = engine.filters(FilterKind::Video);
-		Check(rows_unknown.size() == 3 && rows_unknown[2].name == "Missing One" &&
+		Check(rows_unknown.size() == 4 && rows_unknown[2].name == "Missing One" &&
 			      rows_unknown[2].state == FilterState::NotAvailable &&
 			      yavcu::FilterRowText(rows_unknown[2]) == "Missing One (not available)",
 		      "an entry of a type that is not registered stays in the list as not available");
-		Check(engine.sourceFilterNamesForCheck() == names, "and is not attached to the source");
+		Check(rows_unknown.size() == 4 && rows_unknown[3].name == "Own Tap" &&
+			      rows_unknown[3].state == FilterState::NotAvailable,
+		      "an entry of one of the program's own types is not available either");
+		Check(engine.sourceFilterNamesForCheck() == names, "and neither is attached to the source");
 		engine.saveFilters(path);
 		std::vector<yavcu::SavedFilter> written;
 		yavcu::ReadFilterFile(path, &written);
-		// It is in the video list, so it is written before the audio list's Noise Suppression.
-		Check(!unknown_before.empty() && written.size() == 4 && written[2].name == "Missing One" &&
-			      written[2].json == unknown_before,
-		      "and is written back unchanged");
+		// They are in the video list, so they are written before the audio list's Noise Suppression.
+		Check(!unknown_before.empty() && !own_before.empty() && written.size() == 5 && written[2].name == "Missing One" &&
+			      written[2].json == unknown_before && written[3].name == "Own Tap" && written[3].json == own_before,
+		      "and both are written back unchanged");
 
 		for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
 			for (const yavcu::FilterRow &row : engine.filters(kind))

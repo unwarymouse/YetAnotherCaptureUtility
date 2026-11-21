@@ -9,6 +9,7 @@
 #include <utility>
 #include "core/clock.h"
 #include "engine/filter_file.h"
+#include "engine/win_file.h"
 
 namespace yavcu {
 
@@ -19,32 +20,6 @@ constexpr size_t kTimerSlots = 8;
 // A step on a video filter waits for the graphics thread's next ticks at most this long (the canvas runs at 120 fps).
 constexpr uint64_t kTickWaitNs = 250'000'000ull;
 
-std::wstring Wide(const std::string &utf8)
-{
-	if (utf8.empty())
-		return std::wstring();
-	const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
-	std::wstring out((size_t)size, L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), out.data(), size);
-	return out;
-}
-
-// Written with WriteFile: once it returns the text is Windows', so a crash of the program cannot lose it. flush also asks
-// Windows to put it on the disk (FlushFileBuffers), which only matters for a crash of Windows itself; the step "change" can
-// run a hundred times a second while a slider moves and does without it.
-bool WriteMarker(const std::string &path, const std::string &text, bool flush)
-{
-	HANDLE file = CreateFileW(Wide(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-	if (file == INVALID_HANDLE_VALUE)
-		return false;
-	DWORD written = 0;
-	bool ok = WriteFile(file, text.data(), (DWORD)text.size(), &written, nullptr) && written == text.size();
-	if (ok && flush)
-		ok = FlushFileBuffers(file) != 0;
-	CloseHandle(file);
-	return ok;
-}
-
 // Whether libobs lists the id as a filter type (a registered type that is not a filter, such as a capture source, is not one).
 bool IsFilterType(const std::string &id)
 {
@@ -53,6 +28,12 @@ bool IsFilterType(const std::string &id)
 		if (type && id == type)
 			return true;
 	return false;
+}
+
+// The program's own hidden filters: never created from a file, like a type that is not registered.
+bool IsOwnType(const std::string &id)
+{
+	return id == "yavcu_frame_tap" || id == "yavcu_sync_beep" || id == kTimerId;
 }
 
 std::string TypeName(const std::string &id)
@@ -226,6 +207,9 @@ struct FilterChain::Impl {
 		const uint64_t deadline = NowNs() + kTickWaitNs;
 		while (ticks.load() < start + count && NowNs() < deadline)
 			Sleep(1);
+		if (ticks.load() < start + count)
+			blog(LOG_WARNING, "filters: the graphics thread did not tick %llu times within %llu ms; the step ends without waiting",
+			     (unsigned long long)count, (unsigned long long)(kTickWaitNs / 1'000'000ull));
 	}
 
 	// One guarded step: the marker (plan 15's crash guard) is written before `work` and deleted after it. A step that created
@@ -248,8 +232,9 @@ struct FilterChain::Impl {
 		work();
 		if (written && video_work)
 			waitTicks(2);
-		if (written)
-			DeleteFileW(Wide(marker_path).c_str());
+		if (written && !DeleteFileW(Wide(marker_path).c_str()))
+			blog(LOG_WARNING, "filters: the crash guard's file %s could not be deleted (error %lu); the next start will blame %s",
+			     marker_path.c_str(), (unsigned long)GetLastError(), e.name.c_str());
 	}
 
 	// Puts an attached filter at its place among the attached ones (libobs added it at index 0).
@@ -364,7 +349,8 @@ void FilterChain::install()
 	obs_source_info info = {};
 	info.id = kTimerId;
 	info.type = OBS_SOURCE_TYPE_FILTER;
-	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED; // hidden from every list
+	// Hidden from every list. SRGB: a pass-through wrapper must not turn linear sRGB off for the filters it wraps.
+	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED | OBS_SOURCE_SRGB;
 	info.get_name = TimerName;
 	info.create = TimerCreate;
 	info.destroy = TimerDestroy;
@@ -414,7 +400,8 @@ FilterFileStatus FilterChain::load(const std::string &file_path, const std::stri
 		e.name = s.name;
 		e.type_id = s.type_id;
 		e.kind = s.kind;
-		const bool known = IsFilterType(s.type_id);
+		// The program's own types are not available either: TapCreate would hand out the one global instance a second time.
+		const bool known = IsFilterType(s.type_id) && !IsOwnType(s.type_id);
 		if (!s.kind_saved && known) {
 			const uint32_t flags = obs_get_source_output_flags(s.type_id.c_str());
 			e.kind = (flags & OBS_SOURCE_AUDIO) && !(flags & OBS_SOURCE_VIDEO) ? FilterKind::Audio : FilterKind::Video;
@@ -482,6 +469,11 @@ void FilterChain::detach()
 		for (Impl::Entry &e : *l)
 			d->detachEntry(e);
 	d->parent = nullptr;
+}
+
+std::string FilterChain::typeName(const std::string &type_id)
+{
+	return TypeName(type_id);
 }
 
 std::vector<FilterType> FilterChain::types(FilterKind kind) const

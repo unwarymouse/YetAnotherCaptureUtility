@@ -6,22 +6,13 @@
 #include <wrl/client.h>
 #include <cstdio>
 #include "core/clock.h"
+#include "engine/win_file.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace yavcu {
 
 namespace {
-
-std::wstring Wide(const std::string &utf8)
-{
-	if (utf8.empty())
-		return {};
-	const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
-	std::wstring w((size_t)n, L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), w.data(), n);
-	return w;
-}
 
 std::string HrText(const char *what, HRESULT hr)
 {

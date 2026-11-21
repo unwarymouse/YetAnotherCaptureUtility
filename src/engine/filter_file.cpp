@@ -2,25 +2,140 @@
 #include "engine/filter_file.h"
 #include <windows.h>
 #include <obs-data.h>
+#include <fstream>
+#include <iterator>
+#include "engine/win_file.h"
 
 namespace yavcu {
 
 namespace {
 
-std::wstring Wide(const std::string &utf8)
-{
-	if (utf8.empty())
-		return std::wstring();
-	const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
-	std::wstring out((size_t)size, L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), out.data(), size);
-	return out;
-}
-
 bool IsFile(const std::string &path)
 {
 	const DWORD attributes = GetFileAttributesW(Wide(path).c_str());
 	return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool SkipSpace(const std::string &t, size_t &i)
+{
+	while (i < t.size() && (t[i] == ' ' || t[i] == '\t' || t[i] == '\r' || t[i] == '\n'))
+		++i;
+	return i < t.size();
+}
+
+// At the opening quote; leaves i after the closing one.
+bool SkipString(const std::string &t, size_t &i)
+{
+	++i;
+	while (i < t.size()) {
+		const char c = t[i++];
+		if (c == '\\')
+			++i;
+		else if (c == '"')
+			return true;
+	}
+	return false;
+}
+
+bool SkipValue(const std::string &t, size_t &i)
+{
+	if (!SkipSpace(t, i))
+		return false;
+	if (t[i] == '"')
+		return SkipString(t, i);
+	if (t[i] == '{' || t[i] == '[') {
+		int depth = 0;
+		while (i < t.size()) {
+			const char c = t[i];
+			if (c == '"') {
+				if (!SkipString(t, i))
+					return false;
+				continue;
+			}
+			if (c == '{' || c == '[')
+				++depth;
+			else if (c == '}' || c == ']')
+				--depth;
+			++i;
+			if (depth == 0)
+				return true;
+		}
+		return false;
+	}
+	while (i < t.size() && std::string(",]} \t\r\n").find(t[i]) == std::string::npos)
+		++i;
+	return true;
+}
+
+// The number of items of the array at i (its '['); leaves i at its ']'. -1 when the text is not what a JSON array looks like.
+long long CountItems(const std::string &t, size_t &i)
+{
+	++i;
+	if (!SkipSpace(t, i))
+		return -1;
+	if (t[i] == ']')
+		return 0;
+	long long count = 0;
+	for (;;) {
+		if (!SkipValue(t, i))
+			return -1;
+		++count;
+		if (!SkipSpace(t, i))
+			return -1;
+		if (t[i] == ',') {
+			++i;
+			continue;
+		}
+		if (t[i] == ']')
+			return count;
+		return -1;
+	}
+}
+
+// The number of items of the top-level "filters" array in the raw JSON text, counted without libobs (which drops the items
+// that are not objects); -1 when there is no such array or the text cannot be followed.
+long long RawFilterCount(const std::string &path)
+{
+	std::ifstream in(Wide(path), std::ios::binary);
+	const std::string t((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	size_t i = 0;
+	if (!SkipSpace(t, i) || t[i] != '{')
+		return -1;
+	++i;
+	long long found = -1;
+	if (!SkipSpace(t, i) || t[i] == '}')
+		return -1;
+	for (;;) {
+		if (!SkipSpace(t, i) || t[i] != '"')
+			return -1;
+		const size_t key_start = i + 1;
+		if (!SkipString(t, i))
+			return -1;
+		const bool is_filters = t.compare(key_start, i - 1 - key_start, "filters") == 0 && i - 1 - key_start == 7;
+		if (!SkipSpace(t, i) || t[i] != ':')
+			return -1;
+		++i;
+		if (!SkipSpace(t, i))
+			return -1;
+		if (is_filters && t[i] == '[') {
+			found = CountItems(t, i);
+			if (found < 0)
+				return -1;
+			++i;
+		} else {
+			if (is_filters)
+				found = -1;
+			if (!SkipValue(t, i))
+				return -1;
+		}
+		if (!SkipSpace(t, i))
+			return -1;
+		if (t[i] == ',') {
+			++i;
+			continue;
+		}
+		return t[i] == '}' ? found : -1;
+	}
 }
 
 // {"filters": [entries]}; null when an entry is not a JSON object.
@@ -62,6 +177,10 @@ FilterFileStatus ReadFilterFile(const std::string &path, std::vector<SavedFilter
 	if (filters) {
 		status = FilterFileStatus::Loaded;
 		const size_t count = obs_data_array_count(filters);
+		// libobs drops the items that are not objects, so a shorter array than the file's means such an item.
+		const long long raw_count = RawFilterCount(path);
+		if (raw_count >= 0 && (size_t)raw_count != count)
+			status = FilterFileStatus::Unreadable;
 		for (size_t i = 0; i < count && status == FilterFileStatus::Loaded; ++i) {
 			obs_data_t *item = obs_data_array_item(filters, i);
 			SavedFilter saved;

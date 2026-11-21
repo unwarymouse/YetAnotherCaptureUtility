@@ -4,30 +4,11 @@
 #include <obs.h>
 #include <util/platform.h>
 #include <algorithm>
+#include "engine/win_file.h"
 
 namespace yavcu {
 
 namespace {
-
-std::string Utf8(const std::wstring &wide)
-{
-	if (wide.empty())
-		return std::string();
-	const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), nullptr, 0, nullptr, nullptr);
-	std::string out((size_t)size, '\0');
-	WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), out.data(), size, nullptr, nullptr);
-	return out;
-}
-
-std::wstring Wide(const std::string &utf8)
-{
-	if (utf8.empty())
-		return std::wstring();
-	const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
-	std::wstring out((size_t)size, L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), out.data(), size);
-	return out;
-}
 
 bool IsFile(const std::wstring &path)
 {
@@ -112,20 +93,6 @@ PluginFailure FailureOf(int code)
 	}
 }
 
-// Written with WriteFile and flushed, so the text is on disk before the plugin's code runs: a crash in it ends the process
-// at once.
-bool WriteMarker(const std::string &path, const std::string &text)
-{
-	HANDLE file = CreateFileW(Wide(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-	if (file == INVALID_HANDLE_VALUE)
-		return false;
-	DWORD written = 0;
-	const bool ok = WriteFile(file, text.data(), (DWORD)text.size(), &written, nullptr) && written == text.size() &&
-			FlushFileBuffers(file);
-	CloseHandle(file);
-	return ok;
-}
-
 } // namespace
 
 std::vector<PluginCandidate> FindObsCorePlugins()
@@ -189,7 +156,7 @@ void LoadThirdPartyPlugins(std::vector<PluginRow> *rows, const std::string &mark
 	for (PluginRow &row : *rows) {
 		if (row.state != PluginState::Load)
 			continue;
-		const bool guarded = !marker_path.empty() && WriteMarker(marker_path, PluginMarkerText(row.plugin));
+		const bool guarded = !marker_path.empty() && WriteMarker(marker_path, PluginMarkerText(row.plugin), true);
 		if (!marker_path.empty() && !guarded)
 			blog(LOG_WARNING, "plugins: the crash guard's file %s could not be written; %s is loaded without it",
 			     marker_path.c_str(), row.plugin.name.c_str());

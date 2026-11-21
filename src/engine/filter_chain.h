@@ -37,6 +37,8 @@ public:
 	void attachTo(obs_source *source); // after the frame tap; each filter_add is a "set up" step
 	void detach();
 
+	// The display name of a type; the id when it is not registered.
+	static std::string typeName(const std::string &type_id);
 	std::vector<FilterType> types(FilterKind kind) const;
 	std::vector<FilterRow> rows(FilterKind kind) const;
 	// A new filter of the type at the end of its list, named after the type's display name (step "add"): its id, 0 when the
