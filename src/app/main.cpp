@@ -17,6 +17,7 @@
 #include "app/ui_check.h"
 #include "app/viewer.h"
 #include "core/adaptive.h"
+#include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/settings.h"
 #include "engine/engine.h"
@@ -52,7 +53,7 @@ static bool FullPath(const char *path, std::string *full_path)
 static void PrintUsage()
 {
 	std::fprintf(stderr, "Usage: yavcu\n"
-			     "       yavcu --selftest <report>\n"
+			     "       yavcu --selftest <report> [--renderer d3d11|d3d12]\n"
 			     "       yavcu --ui-check <report> [test plugin folder]\n"
 			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4] [display 0|1|2] [scaling filter] [target fps] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
@@ -185,6 +186,16 @@ int main(int argc, char **argv)
 		}
 		argc -= 2;
 	}
+	// --renderer d3d11|d3d12 (plan 16): with --selftest after the report; taken off here, after --limit.
+	yavcu::Renderer renderer = yavcu::Renderer::D3D11;
+	if (argc >= 5 && std::string(argv[1]) == "--selftest" && std::string(argv[argc - 2]) == "--renderer") {
+		if (!yavcu::ParseRenderer(argv[argc - 1], &renderer)) {
+			std::fprintf(stderr, "The renderer %s is not d3d11 or d3d12.\n", argv[argc - 1]);
+			PrintUsage();
+			return 2;
+		}
+		argc -= 2;
+	}
 	// Only no arguments at all starts the viewer; any other command line must be a complete check
 	// mode, or the program ends before it opens anything.
 	const std::string mode = argc >= 2 ? argv[1] : "";
@@ -284,7 +295,7 @@ int main(int argc, char **argv)
 	SetWorkingDirectoryToExe();
 
 	if (selftest)
-		return yavcu::RunSelfTest(report);
+		return yavcu::RunSelfTest(report, renderer);
 
 	QApplication app(argc, argv);
 	QApplication::setApplicationName(QStringLiteral("Yet Another Video Capture Utility"));

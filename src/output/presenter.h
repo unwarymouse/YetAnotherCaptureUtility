@@ -7,6 +7,7 @@
 #include "core/adaptive.h"
 #include "core/frame_message.h"
 #include "core/scaling.h"
+#include "core/renderer.h"
 
 namespace yavcu {
 
@@ -194,6 +195,11 @@ public:
 	virtual void *paceHandle() const { return nullptr; }
 	// Checks: how many textures the scaling chain has created since the presenter was made. From any thread.
 	virtual uint64_t scalingTexturesMade() const { return 0; }
+	// Video > Renderer (plan 16). setRenderer: the renderer the next init builds, called by the output stage before an init (on
+	// the thread that inits) when the choice was made anew. rendererInUse: the renderer of the last successful init, from any
+	// thread. The defaults: Direct3D 11 only.
+	virtual void setRenderer(Renderer wanted) { (void)wanted; }
+	virtual Renderer rendererInUse() const { return Renderer::D3D11; }
 	virtual const char *apiName() const = 0;
 };
 

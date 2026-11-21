@@ -209,9 +209,12 @@ void CheckFirstUseGap(OutputStage &stage)
 
 } // namespace
 
-void CheckScaling(OutputStage &stage)
+void CheckScaling(OutputStage &stage, bool bench)
 {
-	CheckScalingBench();
+	if (bench)
+		CheckScalingBench();
+	else
+		Line("the scaling filters' still frames on a device of their own are left out of this run");
 
 	Line("scaling on the output stage");
 	stage.setKeepAspect(true);

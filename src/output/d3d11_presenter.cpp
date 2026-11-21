@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/d3d11_presenter.h"
 #include "output/d3d11_output_device.h"
+#include "output/d3d12_output_device.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -67,7 +68,11 @@ void D3D11Presenter::releaseAll()
 bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 {
 	releaseAll();
-	auto device = std::make_unique<D3D11OutputDevice>();
+	std::unique_ptr<IOutputDevice> device;
+	if (wanted_ == Renderer::D3D12)
+		device = std::make_unique<D3D12OutputDevice>();
+	else
+		device = std::make_unique<D3D11OutputDevice>();
 	if (!device->create(static_cast<HWND>(hwnd_ptr), error)) {
 		releaseAll();
 		return false;
@@ -78,6 +83,7 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 bool D3D11Presenter::adoptDevice(std::unique_ptr<IOutputDevice> device, std::string *error)
 {
 	out_ = std::move(device);
+	in_use_ = out_->renderer();
 	device_ = out_->device();
 	device1_ = out_->device1();
 	context_ = out_->context();

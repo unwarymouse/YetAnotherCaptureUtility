@@ -69,6 +69,7 @@ bool OutputStage::start(void *hwnd, std::string *error)
 	}
 	hwnd_ = hwnd;
 	std::string init_error;
+	applyRendererChoice();
 	const bool ok = presenter_->init(hwnd, &init_error);
 	{
 		std::lock_guard<std::mutex> lock(error_mutex_);
@@ -81,6 +82,8 @@ bool OutputStage::start(void *hwnd, std::string *error)
 			log_(init_error); // the output thread is not running: called on this thread
 		return false;
 	}
+	renderer_in_use_ = presenter_->rendererInUse();
+	++build_count_;
 	opened_generation_ = 0;
 	prepared_scaling_ = -1; // the new presenter compiles the chosen filter ahead
 	repeat_figures_applied_ = false; // and is told about the repeat figures again
@@ -194,6 +197,22 @@ void OutputStage::rebuild()
 {
 	rebuild_requested_ = true;
 	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+void OutputStage::setRenderer(Renderer renderer)
+{
+	renderer_wanted_ = renderer;
+	++renderer_serial_; // after the choice: a reader that sees the new serial sees the new choice
+	rebuild();
+}
+
+void OutputStage::applyRendererChoice()
+{
+	const uint32_t serial = renderer_serial_.load();
+	if (serial == renderer_serial_applied_)
+		return;
+	renderer_serial_applied_ = serial;
+	presenter_->setRenderer(renderer_wanted_.load());
 }
 
 void OutputStage::setGeneration(GenerationKind kind, int target_fps, int multiplier)
@@ -730,13 +749,17 @@ void OutputStage::run()
 					break; // stopping: skip window work the stopping thread would wait for
 				next_rebuild_ns = now + kRebuildIntervalNs;
 				std::string error;
+				applyRendererChoice();
 				const bool ok = presenter_->init(hwnd_, &error);
 				const uint64_t rebuild_took_ns = NowNs() - now;
 				if (rebuild_took_ns >= kSlowCallNs && log_)
 					log_("The output's rebuild took " + std::to_string(rebuild_took_ns / 1'000'000ull) + " ms.");
-				noteResult(ok, error.empty() ? std::string("Could not build the Direct3D 11 output again.")
+				noteResult(ok, error.empty() ? std::string("Could not build the ") + RendererName(renderer_wanted_.load()) +
+								       " output again."
 							     : error);
 				if (ok) {
+					renderer_in_use_ = presenter_->rendererInUse();
+					++build_count_;
 					needs_rebuild = false;
 					opened_generation_ = 0; // the new device opens the ring again
 					prepared_scaling_ = -1; // the new device compiles the chosen filter again

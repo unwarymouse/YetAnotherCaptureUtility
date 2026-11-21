@@ -43,6 +43,7 @@ void CheckPreviewStage(Engine &engine, OutputStage &main_stage)
 		const IFrameSource::SourceLoss open_loss_before = tap.loss();
 		const StatsSnapshot open_main_before = main_stage.stats();
 		OutputStage preview_stage(engine.previewFrames(), std::make_unique<D3D11Presenter>());
+		preview_stage.setRenderer(main_stage.rendererInUse()); // the preview follows the main window (plan 16)
 		std::string error;
 		const bool started = preview_stage.start(hwnd, &error);
 		if (!started)

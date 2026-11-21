@@ -10,7 +10,8 @@ class OutputStage;
 // fallbacks, sharpness, properties of the ports); then each filter on the output stage, enlarging and shrinking
 // (the picture's size, the filter in use, the graphics card's time per present). Leaves the stage with Bilinear,
 // fit, keep-aspect off and a 400x300 back buffer, as CheckCropAndVsync left it.
-void CheckScaling(OutputStage &stage);
+// bench false (the Direct3D 12 run, plan 16): the still frames on a device of their own are left out.
+void CheckScaling(OutputStage &stage, bool bench = true);
 // The first part of CheckScaling: the filters on a still frame on a device of their own (selftest_scaling_bench.cpp).
 void CheckScalingBench();
 

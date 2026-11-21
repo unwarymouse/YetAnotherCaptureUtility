@@ -25,6 +25,7 @@
 #include "core/geometry.h"
 #include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
+#include "core/renderer.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/d3d11_presenter.h"
@@ -519,6 +520,8 @@ public:
 	}
 	void prepareScaling(ScalingFilter filter) override { inner_->prepareScaling(filter); }
 	const char *apiName() const override { return inner_->apiName(); }
+	void setRenderer(Renderer wanted) override { inner_->setRenderer(wanted); }
+	Renderer rendererInUse() const override { return inner_->rendererInUse(); }
 
 private:
 	std::unique_ptr<IPresenter> inner_;
@@ -543,7 +546,7 @@ LRESULT CALLBACK RecoveryWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPAR
 
 // The output stage's recovery, pinned with a presenter that fails on request: one failed present,
 // then two failed rebuilds; and a stop() while init sends a message to the window.
-void CheckRecovery(IFrameSource &frames, HINSTANCE instance)
+void CheckRecovery(IFrameSource &frames, HINSTANCE instance, Renderer renderer)
 {
 	g_ping_message = RegisterWindowMessageW(L"YavcuSelfTestPing");
 	WNDCLASSW wc = {};
@@ -558,6 +561,7 @@ void CheckRecovery(IFrameSource &frames, HINSTANCE instance)
 	auto flaky_owned = std::make_unique<FlakyPresenter>(std::make_unique<D3D11Presenter>());
 	FlakyPresenter *flaky = flaky_owned.get();
 	OutputStage stage(frames, std::move(flaky_owned));
+	stage.setRenderer(renderer);
 	std::mutex texts_mutex;
 	std::vector<std::string> texts;
 	stage.setLog([&](const std::string &text) {
@@ -650,7 +654,7 @@ void CheckRecovery(IFrameSource &frames, HINSTANCE instance)
 
 } // namespace
 
-int RunSelfTest(const std::string &report_path)
+int RunSelfTest(const std::string &report_path, Renderer renderer)
 {
 	g_failures = 0;
 	if (fopen_s(&g_report, report_path.c_str(), "w") != 0 || !g_report) {
@@ -699,8 +703,10 @@ int RunSelfTest(const std::string &report_path)
 	const double monitor_hz = MonitorRefreshHz(hwnd);
 	std::snprintf(line, sizeof(line), "monitor refresh rate: %.0f Hz", monitor_hz);
 	Line(line);
+	Line(std::string("renderer: ") + RendererName(renderer));
 
 	OutputStage stage(engine.tap(), std::make_unique<D3D11Presenter>());
+	stage.setRenderer(renderer);
 	// Every call is a failure; the clean part of the check must cause none.
 	std::atomic<int> log_calls{0};
 	stage.setLog([&log_calls](const std::string &text) {
@@ -710,7 +716,9 @@ int RunSelfTest(const std::string &report_path)
 	const bool stage_ok = stage.start(hwnd, &error);
 	if (!stage_ok)
 		Line(("output error: " + error).c_str());
-	Check(stage_ok, "Direct3D 11 output starts");
+	Check(stage_ok, std::string(RendererName(renderer)) + " output starts");
+	Check(stage.rendererInUse() == renderer && std::string(stage.apiName()) == RendererName(renderer),
+	      std::string("the output runs on ") + RendererName(renderer) + " (no fallback)");
 
 	engine.setTestPattern(640, 360, 30);
 	uint32_t w = 0, h = 0;
@@ -783,10 +791,13 @@ int RunSelfTest(const std::string &report_path)
 
 	// The scaling filters (selftest_scaling.cpp). After the clean run: compiling a filter's shaders the first time
 	// can take long enough for the output to log a slow present.
-	CheckScaling(stage);
+	CheckScaling(stage, renderer == Renderer::D3D11);
 
 	// The program's own frame generator on still frames, on a device of its own (selftest_framegen.cpp).
-	CheckGeneratorBench();
+	if (renderer == Renderer::D3D11)
+		CheckGeneratorBench();
+	else
+		Line("the generator's bench on a device of its own is left out of this run");
 
 	// Repeat detection (selftest_framegen.cpp): still pictures, then the output stage on the 30 fps pattern.
 	CheckRepeatBench(stage);
@@ -1017,7 +1028,7 @@ int RunSelfTest(const std::string &report_path)
 	// The recovery checks, on their own window and output stage, with the 30 fps pattern.
 	engine.setTestPattern(640, 360, 30);
 	PumpFor(300);
-	CheckRecovery(engine.frames(), wc.hInstance);
+	CheckRecovery(engine.frames(), wc.hInstance, renderer);
 
 	engine.clearCapture();
 	engine.stop();

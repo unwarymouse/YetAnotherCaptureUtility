@@ -46,6 +46,12 @@ add_test(NAME selftest
 # 240 s: plan 10's sync section added about 14 s, so the self-test takes about 148 to 159 s (it prints its time); plan 9's x3 and x4
 # scenarios had made it about 140 s and plan 8's 100 to 115 s.
 set_tests_properties(selftest PROPERTIES TIMEOUT 240)
+# Plan 16: the self-test again with every output stage on Direct3D 12 (the benches on devices of their own are left out, and the
+# renderer fallback section runs). About as long as the self-test less its two benches.
+add_test(NAME selftest-d3d12
+  COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-d3d12-report.txt" --renderer d3d12
+  WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+set_tests_properties(selftest-d3d12 PROPERTIES TIMEOUT 240)
 add_test(NAME ui
   COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt" "${CMAKE_BINARY_DIR}/test-plugins"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")

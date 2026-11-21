@@ -4,6 +4,7 @@
 #include <d3d11_1.h>
 #include <wrl/client.h>
 #include <array>
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <utility>
@@ -36,7 +37,9 @@ public:
 	bool pollDisplayed(DisplayedPresent *shown) override;
 	uint32_t lastPresentCount() const override { return last_present_count_; }
 	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }
-	const char *apiName() const override { return "Direct3D 11"; }
+	const char *apiName() const override { return RendererName(in_use_.load()); }
+	void setRenderer(Renderer wanted) override { wanted_ = wanted; }
+	Renderer rendererInUse() const override { return in_use_.load(); }
 	ScalingFilter scalingFilterUsed() const override { return scaling_used_; }
 	bool scalingFellBack() const override { return scaling_fell_back_; }
 	bool takeScalingTime(ScalingFilter *filter, double *ms) override { return chain_.takeGpuTime(filter, ms); }
@@ -160,6 +163,8 @@ private:
 
 	// The device and the swap chain (plan 16); the three interfaces below are the presenter's own references to its device.
 	std::unique_ptr<IOutputDevice> out_;
+	Renderer wanted_ = Renderer::D3D11;              // the renderer the next init builds (setRenderer)
+	std::atomic<Renderer> in_use_{Renderer::D3D11}; // the last successful init's; read from any thread (plan decision 7)
 	Microsoft::WRL::ComPtr<ID3D11Device> device_;
 	Microsoft::WRL::ComPtr<ID3D11Device1> device1_;
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

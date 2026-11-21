@@ -19,6 +19,7 @@
 #include "core/framegen.h"
 #include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
+#include "core/renderer.h"
 #include "core/scaling.h"
 #include "output/presenter.h"
 
@@ -64,6 +65,14 @@ public:
 	// figures (StatsSnapshot::repeat_*). From any thread; turning it on starts the counts again. Adaptive compares anyway.
 	void setRepeatFigures(bool on);
 	void rebuild(); // tears the presenter down and builds it again on the same window
+	// Video > Renderer (plan 16), from any thread. Before start() the choice is used by start()'s build; after it the output is
+	// built again at once (rebuild()). Called again with the same renderer it builds again too, and the presenter forgets that
+	// the capture's frames could not be opened on Direct3D 12 (plan decision 4).
+	void setRenderer(Renderer renderer);
+	// The renderer of the output now built (Direct3D 11 after a fallback), from any thread.
+	Renderer rendererInUse() const { return renderer_in_use_.load(); }
+	// Successful builds of the output (start() and every rebuild) since the stage was made, from any thread.
+	uint64_t buildCount() const { return build_count_.load(); }
 
 	// Frame generation, asked for from any thread and applied by the output thread. AmdX2: AMD's x2 as before plan 8, each
 	// new source frame presented twice, the in-between frame, then the frame (the presenter's frame-latency wait before each
@@ -268,6 +277,14 @@ private:
 	bool adaptivePresent(uint64_t woke_ns, bool display_timing, bool poll);
 	void takeScalingResults(const PresentParams &params, bool ok); // a present's scaling failures, filter and time
 	void takeRowProbes();
+	// Plan 16: the renderer choice (any thread) and its serial; the serial last handed to the presenter (the thread that inits:
+	// start()'s caller, then the output thread); the renderer in use and the builds.
+	void applyRendererChoice();
+	std::atomic<Renderer> renderer_wanted_{Renderer::D3D11};
+	std::atomic<uint32_t> renderer_serial_{0};
+	uint32_t renderer_serial_applied_ = 0;
+	std::atomic<Renderer> renderer_in_use_{Renderer::D3D11};
+	std::atomic<uint64_t> build_count_{0};
 
 	IFrameSource &source_;
 	std::unique_ptr<IPresenter> presenter_;
