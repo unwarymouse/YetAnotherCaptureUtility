@@ -79,12 +79,6 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	bool filters_kept = false;
 	const yavcu::FilterFileStatus filters_status =
 		engine.loadFilters(FilterSetupFor(settings_folder.path(), settings), &filters_kept);
-	// Task 5 of plan 15 shows these in boxes; until then they go to the log.
-	if (filter_crashed)
-		engine.log("filters: notice: " +
-			   yavcu::FilterCrashNoticeText(filter_marker, engine.filterTypeName(filter_marker.type_id)));
-	if (filters_status == yavcu::FilterFileStatus::Unreadable)
-		engine.log("filters: notice: " + yavcu::FilterFileNoticeText(filters_kept));
 
 	int result = 0;
 	{
@@ -105,9 +99,18 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		yavcu::ApplyTheme(settings.dark_mode);
 		MainWindow window(engine, settings, no_saving ? QString() : settings_path, options.data_folder, false,
 				  options.no_activate);
+		// filters.json is written with the settings (plan 15); an unreadable one that could not be kept as filters.bad.json is
+		// not overwritten this session.
+		window.setFiltersFile(filters_status == yavcu::FilterFileStatus::Unreadable && !filters_kept
+					      ? QString()
+					      : FilterFilePath(settings_folder.path()));
 		window.show();
 		if (!crashed_plugin.isEmpty())
 			window.notePluginCrash(crashed_plugin);
+		if (filter_crashed)
+			window.noteFilterCrash(filter_marker, QString::fromStdString(engine.filterTypeName(filter_marker.type_id)));
+		if (filters_status == yavcu::FilterFileStatus::Unreadable)
+			window.noteFilterFileUnreadable(filters_kept);
 		window.warmShaders();
 		if (window_report) {
 			window_report->settings_existed = existed;

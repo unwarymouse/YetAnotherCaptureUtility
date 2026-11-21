@@ -168,6 +168,7 @@ add_executable(yavcu
   ui/frame_rate_limit_dialog.h ui/frame_rate_limit_dialog.cpp
   ui/plugins_dialog.h ui/plugins_dialog.cpp
   ui/filter_panel.h ui/filter_panel.cpp
+  ui/filters_window.h ui/filters_window.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
 # filter_panel.cpp includes OBS's panel (properties-view.hpp) and libobs; no other file of yavcu gets their include paths.

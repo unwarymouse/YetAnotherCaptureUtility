@@ -546,7 +546,7 @@ void MainWindow::poll()
 	if (!screenshot_failures_.isEmpty())
 		queueScreenshotFailures();
 	if (framegen_notice_pending_ || save_failure_pending_ || adaptive_notice_pending_ || limit_off_gen_notice_pending_ ||
-	    gen_off_limit_notice_pending_ || !plugin_crash_pending_.isEmpty())
+	    gen_off_limit_notice_pending_ || !plugin_crash_pending_.isEmpty() || !filter_notices_pending_.isEmpty())
 		queueOlderNotices();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;
@@ -904,6 +904,12 @@ void MainWindow::scheduleSave()
 
 void MainWindow::saveNow()
 {
+	// filters.json (plan 15) first: it is saved also in a check's window and in test-pattern mode, to the file it was given.
+	if (filters_dirty_ && !filters_path_.isEmpty()) {
+		filters_dirty_ = false;
+		if (!engine_.saveFilters(filters_path_.toStdString()))
+			showSaveFailureNoticeOnce();
+	}
 	if (test_pattern_ || settings_path_.isEmpty())
 		return;
 	// In fullscreen, the geometry the window had when fullscreen was entered.
@@ -986,6 +992,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	// The preview stops before this window's output stage does; Settings::preview.open stays as it was, so it reopens at the
 	// next start, and its geometry is in the settings saved below.
 	shutDownPreview();
+	closeFilterWindows(); // their geometry goes into the settings saved below (plan 15)
 	poll_timer_.stop();
 	save_timer_.stop();
 	advanced_timer_.stop();

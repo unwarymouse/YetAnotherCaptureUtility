@@ -18,6 +18,7 @@ using namespace yavcu;
 QMenu *MainWindow::buildAudioMenu()
 {
 	QMenu *audio = menuBar()->addMenu(tr("&Audio"));
+	audio->setObjectName(QStringLiteral("audioMenu"));
 	QMenu *devices = audio->addMenu(tr("&Output Device"));
 	devices->setObjectName(QStringLiteral("outputDevice"));
 	connect(devices, &QMenu::aboutToShow, this, [this, devices] { rebuildOutputDevices(devices); });
@@ -61,6 +62,12 @@ QMenu *MainWindow::buildAudioMenu()
 	sync_timer_.setSingleShot(true);
 	sync_timer_.setInterval(2500);
 	connect(&sync_timer_, &QTimer::timeout, this, &MainWindow::finishSyncTest);
+	// Plan 15: the capture's audio filters.
+	audio->addSeparator();
+	QAction *audio_filters = audio->addAction(tr("&Filters..."));
+	audio_filters->setObjectName(QStringLiteral("audioFilters"));
+	audio_filters->setStatusTip(tr("Add, change and order the audio filters of the capture."));
+	connect(audio_filters, &QAction::triggered, this, [this] { openFiltersWindow(FilterKind::Audio); });
 	return audio;
 }
 

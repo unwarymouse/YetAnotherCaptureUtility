@@ -120,11 +120,34 @@ void MainWindow::notePluginCrash(const QString &name)
 	queueOlderNotices();
 }
 
+void MainWindow::noteFilterCrash(const FilterMarker &marker, const QString &type_name)
+{
+	const QString text = QString::fromStdString(FilterCrashNoticeText(marker, type_name.toStdString()));
+	if (checks_only_) {
+		notices_for_check_ << text;
+		return;
+	}
+	// Posted like the other notices: RunViewer calls this before the event loop runs.
+	filter_notices_pending_.append({QString::fromStdString(FilterCrashNoticeTitle(marker.step)), text});
+	queueOlderNotices();
+}
+
+void MainWindow::noteFilterFileUnreadable(bool kept)
+{
+	const QString text = QString::fromStdString(FilterFileNoticeText(kept));
+	if (checks_only_) {
+		notices_for_check_ << text;
+		return;
+	}
+	filter_notices_pending_.append({QString::fromStdString(FilterFileNoticeTitle()), text});
+	queueOlderNotices();
+}
+
 void MainWindow::queueOlderNotices()
 {
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
 				     !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
-				     plugin_crash_pending_.isEmpty()))
+				     plugin_crash_pending_.isEmpty() && filter_notices_pending_.isEmpty()))
 		return;
 	older_notice_queued_ = true;
 	QTimer::singleShot(0, this, [this] {
@@ -173,6 +196,9 @@ void MainWindow::showOlderNotice()
 		const QString name = plugin_crash_pending_;
 		plugin_crash_pending_.clear();
 		QMessageBox::information(this, tr("Plugin not loaded"), pluginCrashNoticeText(name));
+	} else if (!filter_notices_pending_.isEmpty()) {
+		const QPair<QString, QString> notice = filter_notices_pending_.takeFirst();
+		QMessageBox::information(this, notice.first, notice.second);
 	}
 	queueOlderNotices(); // the other one, if it waits, in a box of its own
 }

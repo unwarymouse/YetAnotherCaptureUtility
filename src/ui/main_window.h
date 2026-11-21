@@ -2,7 +2,10 @@
 #pragma once
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QList>
 #include <QMainWindow>
+#include <QPair>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -10,6 +13,7 @@
 #include <memory>
 #include <vector>
 #include "core/crop.h"
+#include "core/filter_rules.h"
 #include "core/frame_stats.h"
 #include "core/framegen.h"
 #include "core/pace_trace.h"
@@ -23,6 +27,7 @@
 #include "ui/video_menu.h"
 #include "ui/window_shared.h"
 
+class FiltersWindow;
 class QAction;
 class QFrame;
 class QLabel;
@@ -44,6 +49,9 @@ class MainWindow : public QMainWindow {
 	// The preview window (plan 13) reads and writes its part of the settings, says things on this window's status bar, saves
 	// through this window and shares its one-time notices.
 	friend class PreviewWindow;
+	// The filter windows (plan 15) read and write their part of the settings, record a check's messages, and save through this
+	// window.
+	friend class FiltersWindow;
 
 public:
 	// An empty settings_path turns saving off. show_without_activating (checks only) keeps the window
@@ -184,6 +192,18 @@ public:
 	// activate false (the reopening at start-up): the preview is shown without taking the keyboard focus.
 	void setPreviewOpen(bool open, bool activate = true);
 	PreviewWindow *previewWindow() const { return preview_.get(); }
+	// Video > Filters... and Audio > Filters... (plan 15): opens the window of that kind, or raises it when it is open.
+	void openFiltersWindow(yavcu::FilterKind kind);
+	FiltersWindow *filtersWindow(yavcu::FilterKind kind) const;
+	// filters.json: written with the settings' save (also in a check's window); empty: the filters are not saved (an unreadable
+	// file that could not be kept as filters.bad.json). RunViewer and the ui check set it.
+	void setFiltersFile(const QString &path) { filters_path_ = path; }
+	// The filter that closed the program at the last start (app/filter_start.h), and a filters.json that could not be read: posted
+	// like the other notices, recorded in a check's window. RunViewer calls them once at such a start.
+	void noteFilterCrash(const yavcu::FilterMarker &marker, const QString &type_name);
+	void noteFilterFileUnreadable(bool kept);
+	// Checks: [filters] as a start would have it (the crashed items of a check's held-back filter).
+	void setFilterSettingsForCheck(const yavcu::FilterSettings &filters) { settings_.filters = filters; }
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -201,6 +221,12 @@ private:
 	// The main window closes: the preview stops and is deleted, Settings::preview.open kept as it is. The session's end does not
 	// call this: see session_ending_.
 	void shutDownPreview();
+	// A filter window changed a filter: filters.json is written with the next save.
+	void filtersChanged();
+	// Try Again worked, or a held-back row was removed: its item leaves [filters] crashed.
+	void forgetCrashedFilter(yavcu::FilterKind kind, const QString &name);
+	// The main window closes: both filter windows close (each stores its geometry first).
+	void closeFilterWindows();
 	// The one-time notices that a Frame Generation choice may bring, in either window: the limit turned off, frame generation
 	// uses VSync, Adaptive's caveat (also for x3 and x4).
 	void showFrameGenModeNotices(yavcu::FrameGenMode mode, bool limit_turned_off);
@@ -466,4 +492,10 @@ private:
 	// The preview window while it is open (plan 13), and one that was just closed, deleted once its own event has returned.
 	std::unique_ptr<PreviewWindow> preview_;
 	std::unique_ptr<PreviewWindow> closed_preview_;
+	// The filter windows while they are open (plan 15); each is deleted when it closes (Qt::WA_DeleteOnClose).
+	QPointer<FiltersWindow> video_filters_;
+	QPointer<FiltersWindow> audio_filters_;
+	QString filters_path_;      // filters.json; empty: not saved
+	bool filters_dirty_ = false; // a filter changed since the last save
+	QList<QPair<QString, QString>> filter_notices_pending_; // the title and text of each filter notice that waits
 };

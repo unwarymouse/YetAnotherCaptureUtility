@@ -275,6 +275,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	ApplyTheme(settings.dark_mode);
 	// Never take the keyboard focus from the owner.
 	MainWindow window(engine, settings, temp.filePath("yavcu.ini"), temp.path(), !options.live, true);
+	window.setFiltersFile(temp.filePath(QStringLiteral("filters.json"))); // plan 15: the check's own file
 	window.show();
 	// The preview opens before the warm-up, so the measuring period runs with both windows (plan 13).
 	if (options.live && options.preview)
@@ -699,6 +700,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckPreviewWindow(window);
 		uicheck::CheckPlugins(engine, window, options.test_plugins);
 		uicheck::CheckFilterPanel(engine, options.test_plugins);
+		uicheck::CheckFilters(engine, window, options.test_plugins, temp.path());
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckScaling(window);
 		uicheck::CheckScreenshots(engine, window);

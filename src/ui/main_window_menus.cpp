@@ -14,6 +14,7 @@
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
+#include "ui/filters_window.h"
 #include "ui/plugins_dialog.h"
 #include "ui/preview_window.h"
 #include "ui/settings_dialog.h"
@@ -194,6 +195,13 @@ void MainWindow::buildMenus()
 	AddScalingMenu(video, settings_, actions, &sharpness_action_);
 	updateSharpnessAction();
 
+	// Plan 15: the capture's video filters. The preview's menus do not get the entry: there is one filter chain, on the capture.
+	video->addSeparator();
+	QAction *video_filters = video->addAction(tr("&Filters..."));
+	video_filters->setObjectName(QStringLiteral("videoFilters"));
+	video_filters->setStatusTip(tr("Add, change and order the video filters of the capture."));
+	connect(video_filters, &QAction::triggered, this, [this] { openFiltersWindow(FilterKind::Video); });
+
 	QMenu *audio = buildAudioMenu();
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
@@ -239,4 +247,49 @@ void MainWindow::applyPluginSettings(const yavcu::PluginSettings &plugins)
 	settings_.plugins = plugins;
 	scheduleSave();
 	feedback(tr("Plugin changes apply when the program starts again."));
+}
+
+void MainWindow::openFiltersWindow(FilterKind kind)
+{
+	QPointer<FiltersWindow> &window = kind == FilterKind::Video ? video_filters_ : audio_filters_;
+	if (!window) {
+		window = new FiltersWindow(*this, engine_, kind, checks_only_);
+		window->setAttribute(Qt::WA_DeleteOnClose);
+		window->show(); // without being activated in a check's window (its constructor's attribute)
+		return;
+	}
+	window->show();
+	window->raise();
+	if (!checks_only_)
+		window->activateWindow();
+}
+
+FiltersWindow *MainWindow::filtersWindow(FilterKind kind) const
+{
+	return kind == FilterKind::Video ? video_filters_.data() : audio_filters_.data();
+}
+
+void MainWindow::filtersChanged()
+{
+	filters_dirty_ = true;
+	scheduleSave();
+}
+
+void MainWindow::forgetCrashedFilter(FilterKind kind, const QString &name)
+{
+	std::vector<std::string> crashed;
+	for (const QString &item : settings_.filters.crashed)
+		crashed.push_back(item.toStdString());
+	settings_.filters.crashed.clear();
+	for (const std::string &item : WithoutCrashedFilter(crashed, kind, name.toStdString()))
+		settings_.filters.crashed.append(QString::fromStdString(item));
+	scheduleSave();
+}
+
+void MainWindow::closeFilterWindows()
+{
+	if (video_filters_)
+		video_filters_->close();
+	if (audio_filters_)
+		audio_filters_->close();
 }

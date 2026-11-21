@@ -91,9 +91,13 @@ void CheckScaling(MainWindow &window)
 	// The submenu: its place, its entries, their access keys and ticks.
 	QMenu *video = window.findChild<QMenu *>(QStringLiteral("videoMenu"));
 	QMenu *scaling = window.findChild<QMenu *>(QStringLiteral("scaling"));
-	Check(video && scaling && video->actions().contains(scaling->menuAction()) &&
-		      video->actions().indexOf(scaling->menuAction()) == video->actions().size() - 1,
-	      "Video > Scaling is the last entry of Video, after Crop...");
+	// Plan 15 put a separator and Filters... after it: Scaling is the last entry before them.
+	const QList<QAction *> video_actions = video ? video->actions() : QList<QAction *>();
+	const qsizetype scaling_at = scaling ? video_actions.indexOf(scaling->menuAction()) : -1;
+	Check(video && scaling && scaling_at >= 0 && scaling_at == video_actions.size() - 3 &&
+		      video_actions[scaling_at + 1]->isSeparator() &&
+		      video_actions[scaling_at + 2]->objectName() == QStringLiteral("videoFilters"),
+	      "Video > Scaling is the last entry of Video before the separator and Filters..., after Crop...");
 	if (!scaling)
 		return;
 	Check(scaling->menuAction()->text() == QStringLiteral("&Scaling"), "the submenu's title is \"&Scaling\" (access key S)");
