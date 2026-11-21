@@ -1,13 +1,14 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 15 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 and 15 are merged too, and their branches are gone; plan 7
+State: `master` holds plans 1 to 16 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64, plan 13 on 2026-11-19 at 785d56a
 plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" below) on 2026-11-20 at 053086d and plan 15 (the
-Video and Audio filter windows; see the paragraph "Plan 15 (filter windows)" below) on 2026-11-20 at 3e744de, all by the owner's
-choice, as fast-forwards). The build figures of plans 14 and 15 further down are their branches'; `master` at each merge is the
-same commit.
+Video and Audio filter windows; see the paragraph "Plan 15 (filter windows)" below) on 2026-11-20 at 3e744de, and plan 16 (the
+Direct3D 12 renderer; see the paragraph "Plan 16 (Direct3D 12 renderer)" below) on 2026-11-21 at 41a2d7c, all by the owner's
+choice, as fast-forwards). The build figures of plans 14, 15 and 16 further down are their branches'; `master` at each merge is the
+same commit. Plan 16's live runs and the owner's step 57 are not done yet.
 
 Branch `plan-15-filter-windows`, 2026-11-20, the final fix pass (full `.\build.bat`, log `build\p15-final-build.log`, not kept
 in git; 432.3 s, the seven entries 428.7 s in all): no compiler warning; `unit` (0.3 s), `selftest` (179.7 s, 729 checks passed),
@@ -122,7 +123,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 16 (Direct3D 12 renderer) is built on the branch `plan-16-direct3d-12` and is not merged yet. Design
+Plan 16 (Direct3D 12 renderer) was built on the branch `plan-16-direct3d-12` and merged into `master` on 2026-11-21 at 41a2d7c. Design
 `docs/superpowers/specs/2026-11-21-direct3d-12-renderer-design.md`, plan
 `docs/superpowers/plans/2026-11-21-yavcu-plan-16-direct3d-12-renderer.md`; the decisions the plan added to the spec are in
 `.superpowers\sdd\p16-decisions.md` (the constraints in `p16-constraints.md`, one report per task in `p16-task-N-report.md`). The
@@ -2741,7 +2742,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    branch `plan-15-filter-windows`, merged into `master` on 2026-11-20 (see its paragraph at the top; owner step 55). Next is the next roadmap item, the source
    saved in OBS's own format. The plugins that need the OBS main window are not kept out: they load, and the frontend API gives
    them empty answers; one that crashes on that is caught by plan 14's guard.
-2. Plan 16, the Direct3D 12 renderer, is built on the branch `plan-16-direct3d-12` (not merged yet; see its paragraph at the top and
+2. Plan 16, the Direct3D 12 renderer, is merged into `master` (2026-11-21, 41a2d7c; see its paragraph at the top and
    owner step 57). The owner decided on 2026-11-20 that Direct3D 12 comes first, before Direct3D 10 and the fullscreen mode. The
    order that follows: plan 17, AMD's Direct3D 12 engine, only if the probe had found AMD's x2 failing on the 11-on-12 device (it
    passed on the owner's card, so plan 17 is dropped unless a live run or the owner's step 57 shows otherwise); plan 18,
