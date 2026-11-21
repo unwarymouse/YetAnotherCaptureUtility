@@ -71,7 +71,7 @@ take the keyboard focus except setup 4/5's exclusive, which needs it (the owner 
   screen, owned by the main window (and one by the preview window for its own fullscreen). Entering fullscreen shows it and moves the
   output onto its handle (`OutputStage::setWindow(void *hwnd)`, which rebuilds on the new window through the existing rebuild);
   leaving moves the output back to the picture and hides it. It holds the owner window's actions (`addActions`), so every shortcut
-  (F11, Escape, the screenshot keys, F7/F8/F9, volume) works as in today's fullscreen; double-click leaves fullscreen; its
+  (Alt+Enter, Escape, the screenshot keys including F11, F7/F8/F9, volume) works as in today's fullscreen; double-click leaves fullscreen; its
   accessible name is "Picture". It is shown without activation in a check's window, as today's fullscreen.
 - If neither setup 2 nor setup 3 is straight to the screen, plan 18 stops after task 1 and the design is looked at again (Driver mode
   alone could still be built; the owner decides).
@@ -114,7 +114,7 @@ warning text lists it); `[preview] framegen_mode` takes `driver`. Copy Settings 
   held. The controller compares "To screen" and the pickup-to-screen delay with windowed runs the same day (printed, not judged), on
   both renderers, with Off and Adaptive; and runs Driver in fullscreen with AFMF on (the frames the program presents are judged as
   for Off; AFMF's own frames are not visible to it).
-- **Owner step 58:** AFMF on for yavcu.exe in AMD Software; Video > Frame Generation > Driver; fullscreen (F11): the game should look
+- **Owner step 58:** AFMF on for yavcu.exe in AMD Software; Video > Frame Generation > Driver; fullscreen (Alt+Enter, or a double-click): the game should look
   smoother, as with AFMF in games; Borderless against Exclusive; Alt+Tab out and back with Exclusive; the delay feel against
   windowed.
 
