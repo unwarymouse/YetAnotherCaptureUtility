@@ -19,6 +19,9 @@ endif()
 list(PREPEND CMAKE_PREFIX_PATH "${OBS_DEV}" ${_obs_deps} ${_obs_qt})
 
 find_package(libobs REQUIRED CONFIG)
+# The OBS frontend API: OBS's properties panel (plan 15) asks it whether OBS's theme is dark. The shipped obs-frontend-api.dll has
+# no frontend behind it and answers false.
+find_package(obs-frontend-api REQUIRED CONFIG)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 function(yavcu_common target)

@@ -66,6 +66,11 @@ void CheckPreviewWindow(MainWindow &window);
 // OK through the menu entry, and the crash notice recorded once. Leaves [plugins] as it found it.
 void CheckPlugins(yavcu::Engine &engine, MainWindow &window, bool test_plugins);
 
+// The filter panel (plan 15) on a Color Correction filter added through the engine: every control named, the panel itself no tab
+// stop, the wheel changing no value, a value reaching the filter, a reset shown again, OBS's "No properties available"
+// (test_plugins: the test plugin's filter has no settings), the note without a filter. Leaves no filter.
+void CheckFilterPanel(yavcu::Engine &engine, bool test_plugins);
+
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
 // "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.

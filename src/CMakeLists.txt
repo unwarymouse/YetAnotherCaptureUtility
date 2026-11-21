@@ -83,6 +83,51 @@ configure_file(app/scaling_shaders.rc.in "${CMAKE_CURRENT_BINARY_DIR}/scaling_sh
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" PROPERTIES
   OBJECT_DEPENDS "${YAVCU_SCALING_SHADER_FILES}")
 
+# OBS's properties panel (plan 15): obs-studio/shared/properties-view and the helper widgets of obs-studio/shared/qt it uses,
+# compiled where they are (nothing is copied or changed; GPL-2.0-or-later, like the program). In OBS's tree they are INTERFACE
+# libraries whose files join each user; here they form one static library, built with OBS's own options
+# (obs-studio/cmake/windows/compilerconfig.cmake and cmake/common/compiler_common.cmake: C++17, /W3). The program's /W4 is for
+# its own code.
+set(OBS_SHARED "${OBS_ROOT}/shared")
+add_library(obs_properties_view STATIC
+  "${OBS_SHARED}/properties-view/properties-view.cpp"
+  "${OBS_SHARED}/properties-view/properties-view.hpp"
+  "${OBS_SHARED}/properties-view/properties-view.moc.hpp"
+  "${OBS_SHARED}/properties-view/double-slider.cpp"
+  "${OBS_SHARED}/properties-view/double-slider.hpp"
+  "${OBS_SHARED}/properties-view/spinbox-ignorewheel.cpp"
+  "${OBS_SHARED}/properties-view/spinbox-ignorewheel.hpp"
+  "${OBS_SHARED}/qt/wrappers/qt-wrappers.cpp"
+  "${OBS_SHARED}/qt/wrappers/qt-wrappers.hpp"
+  "${OBS_SHARED}/qt/plain-text-edit/plain-text-edit.cpp"
+  "${OBS_SHARED}/qt/plain-text-edit/plain-text-edit.hpp"
+  "${OBS_SHARED}/qt/vertical-scroll-area/vertical-scroll-area.cpp"
+  "${OBS_SHARED}/qt/vertical-scroll-area/vertical-scroll-area.hpp"
+  "${OBS_SHARED}/qt/slider-ignorewheel/slider-ignorewheel.cpp"
+  "${OBS_SHARED}/qt/slider-ignorewheel/slider-ignorewheel.hpp"
+  "${OBS_SHARED}/qt/icon-label/IconLabel.cpp"
+  "${OBS_SHARED}/qt/icon-label/IconLabel.hpp"
+  "${OBS_SHARED}/qt/obs-spinbox/AutoSelectLineEdit.cpp"
+  "${OBS_SHARED}/qt/obs-spinbox/AutoSelectLineEdit.hpp"
+  "${OBS_SHARED}/qt/obs-spinbox/DoubleSpinBox.cpp"
+  "${OBS_SHARED}/qt/obs-spinbox/DoubleSpinBox.hpp"
+  "${OBS_SHARED}/qt/obs-spinbox/SpinBox.cpp"
+  "${OBS_SHARED}/qt/obs-spinbox/SpinBox.hpp")
+target_include_directories(obs_properties_view PUBLIC
+  "${OBS_SHARED}/properties-view"
+  "${OBS_SHARED}/qt/wrappers"
+  "${OBS_SHARED}/qt/plain-text-edit"
+  "${OBS_SHARED}/qt/vertical-scroll-area"
+  "${OBS_SHARED}/qt/slider-ignorewheel"
+  "${OBS_SHARED}/qt/icon-label"
+  "${OBS_SHARED}/qt/obs-spinbox")
+target_link_libraries(obs_properties_view PUBLIC OBS::libobs OBS::obs-frontend-api Qt6::Widgets)
+target_compile_options(obs_properties_view PRIVATE /W3 /utf-8 /permissive- /Zc:__cplusplus /Zc:preprocessor)
+target_compile_definitions(obs_properties_view PRIVATE NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+# AUTOMOC handles the files' own includes of moc_<name>.cpp; properties-view.moc.hpp, which no file includes that way, is moc'd
+# into the library's mocs_compilation.cpp because it is listed above.
+set_target_properties(obs_properties_view PROPERTIES AUTOMOC ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+
 add_executable(yavcu
   app/main.cpp
   app/capture_choice.h app/capture_choice.cpp
@@ -103,7 +148,7 @@ add_executable(yavcu
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp
-  app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp
+  app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/flow_layout.h ui/flow_layout.cpp
@@ -119,9 +164,10 @@ add_executable(yavcu
   ui/target_frame_rate_dialog.h ui/target_frame_rate_dialog.cpp
   ui/frame_rate_limit_dialog.h ui/frame_rate_limit_dialog.cpp
   ui/plugins_dialog.h ui/plugins_dialog.cpp
+  ui/filter_panel.h ui/filter_panel.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
-target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
+target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output obs_properties_view Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
 # A GUI program whose entry point is the ordinary main().
 target_link_options(yavcu PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)

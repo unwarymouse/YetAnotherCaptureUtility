@@ -698,6 +698,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckFrameRateLimit(window);
 		uicheck::CheckPreviewWindow(window);
 		uicheck::CheckPlugins(engine, window, options.test_plugins);
+		uicheck::CheckFilterPanel(engine, options.test_plugins);
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckScaling(window);
 		uicheck::CheckScreenshots(engine, window);
