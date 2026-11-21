@@ -58,6 +58,7 @@ void D3D11Presenter::releaseAll()
 	context_.Reset();
 	device1_.Reset();
 	device_.Reset();
+	tearing_allowed_ = false;
 	if (out_) {
 		out_->release();
 		out_.reset();
@@ -122,6 +123,7 @@ bool D3D11Presenter::takeRebuildNeeded()
 bool D3D11Presenter::adoptDevice(std::unique_ptr<IOutputDevice> device, std::string *error)
 {
 	out_ = std::move(device);
+	tearing_allowed_ = out_->tearing();
 	in_use_ = out_->renderer();
 	device_ = out_->device();
 	device1_ = out_->device1();

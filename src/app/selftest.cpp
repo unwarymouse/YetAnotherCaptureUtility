@@ -17,6 +17,7 @@
 #include "app/selftest_scaling.h"
 #include "app/selftest_shader_cache.h"
 #include "app/selftest_renderer.h"
+#include "app/selftest_driver.h"
 #include "app/selftest_limit.h"
 #include "app/selftest_filters.h"
 #include "app/selftest_preview.h"
@@ -510,6 +511,7 @@ public:
 		return inner_->readRawFrame(bgra, width, height);
 	}
 	bool waitForPace(uint32_t timeout_ms) override { return inner_->waitForPace(timeout_ms); }
+	bool tearingAllowed() const override { return inner_->tearingAllowed(); }
 	bool pollDisplayed(DisplayedPresent *shown) override { return inner_->pollDisplayed(shown); }
 	uint32_t lastPresentCount() const override { return inner_->lastPresentCount(); }
 	ScalingFilter scalingFilterUsed() const override { return inner_->scalingFilterUsed(); }
@@ -785,6 +787,7 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 	CheckPresentedPicture(stage);
 	CheckCropAndVsync(stage);
 	CheckFrameRateLimit(stage, engine.tap());
+	CheckDriverPresents(stage);
 	CheckPreviewStage(engine, stage); // a second output stage on the preview source (selftest_preview.cpp)
 	CheckFilterChain(engine, stage); // the user's filters on the pattern (selftest_filters.cpp, plan 15)
 

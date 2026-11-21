@@ -67,6 +67,7 @@ public:
 	void setRowProbe(int row) override;
 	bool takeRowProbe(RowProbe *probe) override;
 	void *paceHandle() const override { return out_ ? out_->waitable() : nullptr; }
+	bool tearingAllowed() const override { return tearing_allowed_.load(); }
 	uint64_t scalingTexturesMade() const override { return chain_.texturesMade(); }
 
 private:
@@ -170,6 +171,7 @@ private:
 
 	// The device and the swap chain (plan 16); the three interfaces below are the presenter's own references to its device.
 	std::unique_ptr<IOutputDevice> out_;
+	std::atomic<bool> tearing_allowed_{false}; // out_->tearing() of the device adopted, for tearingAllowed()
 	Renderer wanted_ = Renderer::D3D11;              // the renderer the next init builds (setRenderer)
 	// The renderer of the device last adopted (adoptDevice), set before the scaling chain is built on it, so after an init that
 	// failed there it names the renderer that was tried; read from any thread (plan decision 7).

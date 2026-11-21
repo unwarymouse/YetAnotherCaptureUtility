@@ -46,6 +46,14 @@ public:
 	// With frame generation active VSync is on whatever the choice.
 	void setCrop(const Crop &crop);
 	void setVsync(bool on);
+	// Driver frame generation (plan 18), any thread: while on, every present uses VSync off, whatever the VSync choice; the
+	// presenter adds DXGI_PRESENT_ALLOW_TEARING when the device allows tearing. The window turns it on while Driver is chosen and
+	// the window is fullscreen. The frame-latency wait stays (at most one frame queued).
+	void setDriverPresent(bool on);
+	// Checks: driver presents on; the VSync of the last present; whether the presenter's device allows tearing.
+	bool driverPresentForCheck() const { return driver_present_.load(); }
+	bool lastPresentVsyncForCheck() const { return last_present_vsync_.load(); }
+	bool tearingAllowedForCheck() const { return presenter_->tearingAllowed(); }
 	// Video > Frame Rate Limit (plan 12): 0 off, else at most fps new pictures a second (core/frame_limit.h). Any thread; the
 	// output thread applies it at its next frame. It acts only while the applied frame generation is Off.
 	void setFrameRateLimit(int fps);
@@ -307,6 +315,8 @@ private:
 	std::atomic<bool> rebuild_requested_{false};
 	std::atomic<bool> keep_aspect_{true};
 	std::atomic<bool> vsync_{true};
+	std::atomic<bool> driver_present_{false};
+	std::atomic<bool> last_present_vsync_{true};
 	std::mutex crop_mutex_;
 	Crop crop_; // under crop_mutex_
 	std::mutex scaling_mutex_;

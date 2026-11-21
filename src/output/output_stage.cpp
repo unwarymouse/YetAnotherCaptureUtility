@@ -152,6 +152,12 @@ void OutputStage::setVsync(bool on)
 	requestRedraw();
 }
 
+void OutputStage::setDriverPresent(bool on)
+{
+	driver_present_ = on;
+	requestRedraw();
+}
+
 void OutputStage::setFrameRateLimit(int fps)
 {
 	frame_limit_ = ValidFrameRateLimit(fps) ? fps : 0;
@@ -965,7 +971,7 @@ void OutputStage::run()
 			// of a generated pair would be queued back to back. With VSync off the wait costs nothing, as it
 			// returns at once whenever the previous frame has been taken. (A signal Adaptive took in the pass it
 			// stopped in, with no present after it, is this wait: waiting again would run into the time limit.)
-			const bool vsync = vsync_ || shown > 1;
+			const bool vsync = (vsync_ && !driver_present_) || shown > 1;
 			const bool paced = pace_signal_taken_ || presenter_->waitForPace(100);
 			pace_signal_taken_ = false;
 			const uint64_t wait_end_ns = NowNs();
@@ -1001,6 +1007,7 @@ void OutputStage::run()
 			PresentParams params;
 			params.keep_aspect = keep_aspect_;
 			params.vsync = vsync;
+			last_present_vsync_ = vsync;
 			{
 				std::lock_guard<std::mutex> lock(crop_mutex_);
 				params.crop = crop_;
@@ -1329,6 +1336,7 @@ bool OutputStage::adaptivePresent(uint64_t woke_ns, bool display_timing, bool po
 	PresentParams params;
 	params.keep_aspect = keep_aspect_;
 	params.vsync = true; // frame generation always presents with VSync
+	last_present_vsync_ = true;
 	{
 		std::lock_guard<std::mutex> lock(crop_mutex_);
 		params.crop = crop_;

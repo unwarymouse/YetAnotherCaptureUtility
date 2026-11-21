@@ -193,6 +193,8 @@ public:
 	}
 	// The waitable object the swap chain signals when it can take a frame (waitForPace waits on it); null without one.
 	virtual void *paceHandle() const { return nullptr; }
+	// DXGI_PRESENT_ALLOW_TEARING may be used (plan 18); any thread after a build.
+	virtual bool tearingAllowed() const { return false; }
 	// Checks: how many textures the scaling chain has created since the presenter was made. From any thread.
 	virtual uint64_t scalingTexturesMade() const { return 0; }
 	// Video > Renderer (plan 16). setRenderer: the renderer the next init builds, called by the output stage before an init (on
