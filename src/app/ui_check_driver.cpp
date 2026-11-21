@@ -96,14 +96,19 @@ void CheckDriverMode(MainWindow &window)
 	Check(NoticesWith(window, 0, driver_notice) == 0 && !window.settings().framegen_driver_notice_shown,
 	      "the Driver notice has not been shown before the section");
 	// The frame generation and VSync notice's flag is cleared for the choice, so that only the Driver exception can keep that
-	// notice away (the flag is put back after the choice).
+	// notice away (the flag is put back after the choice). The Adaptive notice's flag is cleared likewise: it is set by the sections
+	// before this one, and with it set "no Adaptive notice" could not fail.
 	const bool vsync_flag_at_start = window.settings().framegen_vsync_notice_shown;
+	const bool adaptive_flag_at_start = window.settings().framegen_adaptive_notice_shown;
 	window.setFrameGenVsyncNoticeShownForCheck(false);
+	window.setAdaptiveNoticeShownForCheck(false);
 	window.clearMessagesForCheck();
 	driver->trigger();
 	RunFor(300);
 	const bool vsync_flag_after_choice = window.settings().framegen_vsync_notice_shown;
+	const bool adaptive_flag_after_choice = window.settings().framegen_adaptive_notice_shown;
 	window.setFrameGenVsyncNoticeShownForCheck(vsync_flag_at_start);
+	window.setAdaptiveNoticeShownForCheck(adaptive_flag_at_start);
 	const int driver_notices = NoticesWith(window, 0, QStringLiteral("Driver frame generation shows real frames"));
 	Line(QStringLiteral("Driver chosen: messages \"%1\", mode %2, Driver notices %3 (flag %4), VSync notices %5 before and %6 after, "
 			    "Adaptive notices %7 before and %8 after")
@@ -121,8 +126,8 @@ void CheckDriverMode(MainWindow &window)
 	Check(driver_notices == 1 && window.settings().framegen_driver_notice_shown,
 	      "the Driver notice (\"Driver frame generation shows real frames ...\") was recorded once and its flag is set");
 	Check(NoticesWith(window, 0, vsync_notice) == vsync_before && !vsync_flag_after_choice &&
-		      NoticesWith(window, 0, adaptive_notice) == adaptive_before,
-	      "choosing Driver records no frame generation and VSync notice and no Adaptive notice");
+		      NoticesWith(window, 0, adaptive_notice) == adaptive_before && !adaptive_flag_after_choice,
+	      "choosing Driver records no frame generation and VSync notice and no Adaptive notice (both flags were cleared before)");
 
 	// 3. In a window: the field asks for fullscreen, and the stage does not present for the driver.
 	Line(QStringLiteral("Driver in the window: field \"%1\", driver presents %2, fullscreen %3")
@@ -188,8 +193,9 @@ void CheckDriverMode(MainWindow &window)
 		     .arg((int)window.settings().framegen_mode)
 		     .arg(YesNo(off->isChecked()), YesNo(stage->driverPresentForCheck())));
 	Check(window.settings().framegen_mode == FrameGenMode::Off && off->isChecked() && window.settings().frame_rate_limit == 10 &&
-		      limit_message == QStringLiteral("Frame rate limit 10 fps; frame generation off"),
-	      "choosing a limit turns Driver off, with the message \"Frame rate limit 10 fps; frame generation off\"");
+		      limit_message == QStringLiteral("Frame rate limit 10 fps; frame generation off") && !stage->driverPresentForCheck(),
+	      "choosing a limit turns Driver off, with the message \"Frame rate limit 10 fps; frame generation off\", and the stage has no "
+	      "driver presents");
 	window.clearMessagesForCheck();
 	driver->trigger();
 	RunFor(300);
@@ -201,6 +207,28 @@ void CheckDriverMode(MainWindow &window)
 	Check(window.settings().framegen_mode == FrameGenMode::Driver && window.settings().frame_rate_limit == 0 &&
 		      driver_message == QStringLiteral("Frame generation driver; frame rate limit off"),
 	      "choosing Driver turns the limit off, with the message \"Frame generation driver; frame rate limit off\"");
+
+	// 6b. The same exclusion in fullscreen: a limit turns Driver off, the driver presents stop and VSync is back on.
+	fullscreen->trigger();
+	RunFor(800);
+	const bool fs_driver_before = window.isFullScreen() && stage->driverPresentForCheck();
+	window.applyFrameRateLimitForCheck(10);
+	RunFor(500);
+	Line(QStringLiteral("Limit 10 fps with Driver chosen in fullscreen: driver presents on before %1, mode %2, Off ticked %3, driver "
+			    "presents %4, last present with VSync %5")
+		     .arg(YesNo(fs_driver_before))
+		     .arg((int)window.settings().framegen_mode)
+		     .arg(YesNo(off->isChecked()), YesNo(stage->driverPresentForCheck()), YesNo(stage->lastPresentVsyncForCheck())));
+	Check(fs_driver_before, "in fullscreen with Driver chosen the output stage has driver presents before the limit");
+	Check(window.settings().framegen_mode == FrameGenMode::Off && off->isChecked() && window.settings().frame_rate_limit == 10 &&
+		      !stage->driverPresentForCheck() && stage->lastPresentVsyncForCheck(),
+	      "in fullscreen a limit turns Driver off: the mode is Off, the stage has no driver presents and the last present used VSync");
+	fullscreen->trigger();
+	RunFor(800);
+	window.applyFrameRateLimitForCheck(0);
+	RunFor(300);
+	Check(!window.isFullScreen() && window.settings().frame_rate_limit == 0 && window.settings().framegen_mode == FrameGenMode::Off,
+	      "after the fullscreen case the window is not fullscreen, the limit is back to 0 and frame generation is Off");
 
 	// 7. Choosing it again records no second notice; then Off, no limit.
 	off->trigger();

@@ -154,8 +154,9 @@ void OutputStage::setVsync(bool on)
 
 void OutputStage::setDriverPresent(bool on)
 {
-	driver_present_ = on;
-	requestRedraw();
+	// Both windows call this from every poll, so only a change asks for a redraw.
+	if (driver_present_.exchange(on) != on)
+		requestRedraw();
 }
 
 void OutputStage::setFrameRateLimit(int fps)

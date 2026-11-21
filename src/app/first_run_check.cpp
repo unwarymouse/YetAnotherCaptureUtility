@@ -164,6 +164,13 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 	      "run 1: before closing, the window was moved and resized away from the default");
 	CheckFrameCount(QStringLiteral("run 1"), first);
 	PrintLoss(QStringLiteral("run 1"), first);
+	// Plan 18: choosing Driver before the close recorded its notice, once (a check's window records the text instead of a box).
+	int run1_driver_notices = 0;
+	for (const QString &notice : first.notices)
+		if (notice.contains(QStringLiteral("Driver frame generation shows real frames")))
+			++run1_driver_notices;
+	Line(QStringLiteral("run 1: Driver notices recorded: %1 (of %2 notices)").arg(run1_driver_notices).arg(first.notices.size()));
+	Check(run1_driver_notices == 1, "run 1: exactly one Driver notice was recorded");
 
 	Settings saved;
 	const LoadResult saved_load = LoadSettings(settings_path, &saved);
@@ -179,6 +186,8 @@ int RunFirstRunCheck(QApplication &app, const QString &report_path, const QStrin
 		      saved.frame_interval == first.settings_at_close.frame_interval,
 	      "run 1: yavcu.ini loads as Loaded with the chosen device, resolution and rate");
 	Check(saved.volume_percent == 90, "run 1: the volume saved after two Volume Down steps from 100 is 90");
+	Line(QStringLiteral("run 1: Driver notice flag saved: %1").arg(YesNo(saved.framegen_driver_notice_shown)));
+	Check(saved.framegen_driver_notice_shown, "run 1: yavcu.ini has the Driver notice's flag set (it is shown once)");
 	const QByteArray first_log = ReadAll(log_path);
 	Line(QStringLiteral("run 1: yavcu.log exists: %1, %2 bytes").arg(YesNo(QFileInfo::exists(log_path))).arg(first_log.size()));
 	Check(!first_log.isEmpty(), "run 1: yavcu.log exists and is not empty");

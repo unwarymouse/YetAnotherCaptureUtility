@@ -22,8 +22,9 @@ bool UsesOwnGenerator(FrameGenMode mode);
 
 // Whether frames are generated now.
 // Off: never. Driver: never (the output stage's driver presents, plan 18). Always, Adaptive, x3 and x4: always, also while
-// the rates are not known yet (Adaptive decides itself, from the game's rate, whether it makes frames; core/adaptive.h). Auto: when the capture rate is at most half the monitor's
-// refresh rate (with 3 % of slack, so 30 fps on a 59.94 Hz monitor qualifies); false while either rate is not known (0).
+// the rates are not known yet (Adaptive decides itself, from the game's rate, whether it makes frames; core/adaptive.h).
+// Auto: when the capture rate is at most half the monitor's refresh rate (with 3 % of slack, so 30 fps on a 59.94 Hz monitor
+// qualifies); false while either rate is not known (0).
 bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz);
 
 // What the output stage is asked to run (MainWindow::updateFrameGeneration's decision, plan 13 makes it shared).

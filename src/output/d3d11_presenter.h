@@ -35,7 +35,7 @@ public:
 	uint32_t displayFrames() const override { return display_frames_; }
 	bool waitForPace(uint32_t timeout_ms) override;
 	bool pollDisplayed(DisplayedPresent *shown) override;
-	uint32_t lastPresentCount() const override { return last_present_count_; }
+	uint32_t lastPresentCount() const override { return last_present_count_.load(); }
 	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }
 	const char *apiName() const override { return RendererName(in_use_.load()); }
 	void setRenderer(Renderer wanted) override
@@ -188,7 +188,8 @@ private:
 	Microsoft::WRL::ComPtr<ID3D11Device1> device1_;
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
 	UINT last_displayed_count_ = 0; // PresentCount of the last reported display time
-	UINT last_present_count_ = 0;   // the swap chain's count of the last successful present(); 0: unknown
+	// The swap chain's count of the last successful present(); 0: unknown. Atomic: a check reads it from another thread.
+	std::atomic<UINT> last_present_count_{0};
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, kRingSlots> ring_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;

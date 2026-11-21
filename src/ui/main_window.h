@@ -96,6 +96,8 @@ public:
 	yavcu::OutputStage *stageForCheck() const { return stage_.get(); }
 	// Checks: sets the flag of the frame generation and VSync notice, so that a check can see whether a choice records it again.
 	void setFrameGenVsyncNoticeShownForCheck(bool shown) { settings_.framegen_vsync_notice_shown = shown; }
+	// Checks: the same for the Adaptive notice's flag.
+	void setAdaptiveNoticeShownForCheck(bool shown) { settings_.framegen_adaptive_notice_shown = shown; }
 	// Checks: the status bar's volume control; the keyboard focus to the page (message or picture) and whether it or a child of it
 	// has the focus.
 	VolumeControl *volumeControlForCheck() const { return volume_control_; }

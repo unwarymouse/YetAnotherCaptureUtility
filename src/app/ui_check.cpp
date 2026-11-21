@@ -31,6 +31,7 @@
 #include "engine/frame_tap.h"
 #include "output/frame_generator.h"
 #include "output/monitor.h"
+#include "output/output_stage.h"
 #include "output/shader_cache.h"
 #include "ui/main_window.h"
 #include "ui/preview_window.h"
@@ -328,6 +329,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
 	const bool fullscreen_at_end = window.isFullScreen();
+	// Driver presents at the end of the period (plan 18): on, and the last present without VSync.
+	const bool driver_at_end = window.stageForCheck() && window.stageForCheck()->driverPresentForCheck();
+	const bool vsync_at_end = window.stageForCheck() && window.stageForCheck()->lastPresentVsyncForCheck();
 	const bool preview_open_at_end = preview_check && window.previewWindow();
 	const StatsSnapshot preview_after = preview_open_at_end ? window.previewWindow()->stats() : StatsSnapshot();
 	const IFrameSource::SourceLoss preview_loss_after = preview_check ? engine.previewFrames().loss() : IFrameSource::SourceLoss();
@@ -418,8 +422,15 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(after.fps, 0, 'f', 2)
 			     .arg(options.frame_rate_limit > 0 ? QStringLiteral(", limit %1 fps").arg(options.frame_rate_limit)
 							       : QString()));
-		if (options.fullscreen)
+		if (options.fullscreen) {
 			Line(QStringLiteral("fullscreen: %1").arg(check::YesNo(fullscreen_at_end)));
+			Check(fullscreen_at_end, "the window was fullscreen during the measuring period");
+			if (options.framegen == yavcu::FrameGenMode::Driver) {
+				Line(QStringLiteral("driver presents at the end of the period: %1, last present with VSync %2")
+					     .arg(check::YesNo(driver_at_end), check::YesNo(vsync_at_end)));
+				Check(driver_at_end && !vsync_at_end, "Driver presents ran during the period with VSync off");
+			}
+		}
 		Line(QStringLiteral("scaling: chosen %1, in use %2 (fallback to Lanczos: %3), %4 ms per present on the graphics card "
 				    "(%5 presents measured), filters that could not be built: %6")
 			     .arg(QString::fromLatin1(yavcu::FilterInfo(options.scaling).name),

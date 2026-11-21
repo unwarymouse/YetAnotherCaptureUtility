@@ -47,13 +47,17 @@ public:
 	void setCrop(const Crop &crop);
 	void setVsync(bool on);
 	// Driver frame generation (plan 18), any thread: while on, every present uses VSync off, whatever the VSync choice; the
-	// presenter adds DXGI_PRESENT_ALLOW_TEARING when the device allows tearing. The window turns it on while Driver is chosen and
-	// the window is fullscreen. The frame-latency wait stays (at most one frame queued).
+	// presenter adds DXGI_PRESENT_ALLOW_TEARING when the device allows tearing. It applies while frame generation is Off (generated
+	// pairs and Adaptive keep VSync), as Driver mode guarantees. The window turns it on while Driver is chosen and the window is
+	// fullscreen. The frame-latency wait stays (at most one frame queued). Only a change asks for a redraw, so the windows may
+	// call it from every poll.
 	void setDriverPresent(bool on);
-	// Checks: driver presents on; the VSync of the last present; whether the presenter's device allows tearing.
+	// Checks: driver presents on; the VSync of the last present; whether the presenter's device allows tearing; the swap chain's
+	// count of presents so far, redraws included (0: the presenter does not know it).
 	bool driverPresentForCheck() const { return driver_present_.load(); }
 	bool lastPresentVsyncForCheck() const { return last_present_vsync_.load(); }
 	bool tearingAllowedForCheck() const { return presenter_->tearingAllowed(); }
+	uint32_t presentCountForCheck() const { return presenter_->lastPresentCount(); }
 	// Video > Frame Rate Limit (plan 12): 0 off, else at most fps new pictures a second (core/frame_limit.h). Any thread; the
 	// output thread applies it at its next frame. It acts only while the applied frame generation is Off.
 	void setFrameRateLimit(int fps);

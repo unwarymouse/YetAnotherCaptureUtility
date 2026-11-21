@@ -21,6 +21,8 @@
 #       --sync-test.
 #   ... -Mode live ... [-Fullscreen]: the window is fullscreen (View > Fullscreen) during the warm-up and the measuring period and
 #       leaves it before the checks that read the status bar; the report prints "fullscreen: yes" (plan 18). For -FrameGen driver.
+#       With -Fullscreen the sync tests (-SyncTest) and the saved picture are taken after leaving fullscreen, in the window.
+#       -Fullscreen -Preview puts the fullscreen main window over the preview window.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this

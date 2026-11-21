@@ -172,7 +172,23 @@ warm-up and the measuring period and leaves it before the checks that read the s
 (the order on the command line: positional, `--renderer`, `--fullscreen`, `--limit`, `--preview`, `--sync-test`). The live and
 first-run checks were not run by the implementers; the controller's runs are asked for in "Live runs of plan 18" and owner step 58
 is below. The program cannot see AFMF's frames (the driver adds them after the present), so what is judged is the frames the
-program presents, as for Off. The final `.\build.bat` of the branch (2026-11-21, task 6, log `build\task6-build.log`, not kept in git; 665.7 s with the build, the eight entries 662.3 s in all): no compiler warning; `unit` (0.4 s), `selftest` (194.9 s, 735 checks passed), `selftest-d3d12` (188.3 s, 315 checks passed), `ui` (237.1 s, 700 checks passed), `plugins` (1.2 s), `filters` (2.1 s) and `frc` (0.3 s) passed; `engine` (37.9 s) failed on its two sound lines and, in that one run, on "no upstream gap is estimated for the 30 fps test pattern in the phases without a canvas or source change"; a rerun of the entry (37.8 s) failed the two sound lines only (the loopback recorder line, and `audio_monitor_init_wasapi` 8889000A). The self-test's new section printed: driver presents on: 60 presented in 2 s, last present VSync off, tearing allowed by the device yes; the `ui` section's fullscreen line: fullscreen yes, driver presents yes, last present with VSync no, field "Driver: on", 25 frames presented in 1 second (the window's own fullscreen, composed by Windows on this PC). The refusals of `run-check.ps1 -Fullscreen` outside the live mode (`-Mode ui` and `-Mode selftest`) exit with 4. Next plans are under "Next plans, in order".
+program presents, as for Off. The final `.\build.bat` of the branch (2026-11-21, task 6, log `build\task6-build.log`, not kept in git;
+665.7 s with the build, the eight entries 662.3 s in all): no compiler warning; `unit` (0.4 s), `selftest` (194.9 s, 735 checks
+passed), `selftest-d3d12` (188.3 s, 315 checks passed), `ui` (237.1 s, 700 checks passed), `plugins` (1.2 s), `filters` (2.1 s) and
+`frc` (0.3 s) passed; `engine` (37.9 s) failed on its two sound lines and, in that one run, on "no upstream gap is estimated for the
+30 fps test pattern in the phases without a canvas or source change"; a rerun of the entry (37.8 s) failed the two sound lines only
+(the loopback recorder line, and `audio_monitor_init_wasapi` 8889000A). The self-test's new section printed: driver presents on: 60
+presented in 2 s, last present VSync off, tearing allowed by the device yes; the `ui` section's fullscreen line: fullscreen yes,
+driver presents yes, last present with VSync no, field "Driver: on", 25 frames presented in 1 second (the window's own fullscreen,
+composed by Windows on this PC). The refusals of `run-check.ps1 -Fullscreen` outside the live mode (`-Mode ui` and `-Mode selftest`)
+exit with 4. The whole-branch review's fixes (the final fix pass, after that build; its figures are in the commit that made it):
+`setDriverPresent` asks for a redraw only when the setting changes (both windows call it from every poll; a self-test line counts the
+swap chain's presents, redraws included, over 1 s with ten calls and wants 27 to 33), the poll queues the Driver and the renderer
+fallback notices again, the `ui` section has the limit's exclusion in fullscreen and clears the Adaptive notice's flag around the
+Driver choice, the live check judges `--fullscreen` (and the Driver presents with VSync off at the end of the period), and the
+first-run check judges the Driver notice (once in run 1, its flag saved). With `--fullscreen` the live check's sync tests and its
+saved picture are taken after leaving fullscreen, in the window; `--fullscreen --preview` puts the fullscreen main window over the
+preview. Next plans are under "Next plans, in order".
 
 Plan 16 (Direct3D 12 renderer) was built on the branch `plan-16-direct3d-12` and merged into `master` on 2026-11-21 at 41a2d7c. Design
 `docs/superpowers/specs/2026-11-21-direct3d-12-renderer-design.md`, plan
@@ -1253,7 +1269,9 @@ fail with it. Find the cause before the next plan relies on these checks.
     `yavcu.ini` value and an Adaptive target frame rate, 0 or 30 to 240, in that order; then `--renderer d3d11|d3d12` (plan 16: the
     window's renderer, printed as `renderer: asked ..., in use ...`, and a fallback fails the run), `--fullscreen` (plan 18: a flag
     without a type; the window is fullscreen for the warm-up and the measuring period and leaves it before the checks that read the
-    status bar; `fullscreen: yes` is printed; with `-FrameGen driver`, the mode that needs fullscreen), `--limit`, `--preview`,
+    status bar; `fullscreen: yes` is printed and judged, and with `-FrameGen driver` the Driver presents (VSync off) at the end of the
+    period are judged too; the sync tests and the saved picture are taken after leaving fullscreen, in the window, and
+    `--fullscreen --preview` puts the fullscreen main window over the preview), `--limit`, `--preview`,
     `--sync-test`). It prints a `scaling:` line (the filter chosen,
     the one in use, whether it was Lanczos standing in for a filter that only enlarges, its graphics-card time per present
     and the number of presents measured, the filters that could not be built); the line is printed, not judged. It prints
@@ -2782,9 +2800,14 @@ Software for the Driver runs (the program cannot see whether it runs; the check 
   and the same with `-Renderer d3d12` (`live-driver-d3d12.txt`). Judged as Off: no loss before or at the output, the delay lines'
   existing limits; the report prints `fullscreen: yes`. Look at the saved picture beside the report and at AMD's overlay for AFMF.
 - `-FrameGen off` windowed (`live-off-window.txt`) against `-FrameGen off -Fullscreen` (`live-off-fullscreen.txt`), both on
-  `-Renderer d3d11`, for the record of "To screen" and the pickup-to-screen delay (printed, not judged; the probe says Windows
-  composes fullscreen on these displays, so no saving of about one refresh is expected; if one shows, the probe's finding is wrong
-  for the program's own swap chain and the fullscreen type work is worth taking up again).
+  `-Renderer d3d11`, and the same pair on `-Renderer d3d12` (`live-off-window-d3d12.txt`, `live-off-fullscreen-d3d12.txt`), for the
+  record of "To screen" and the pickup-to-screen delay (printed, not judged; the probe says Windows composes fullscreen on these
+  displays, so no saving of about one refresh is expected; if one shows, the probe's finding is wrong for the program's own swap
+  chain and the fullscreen type work is worth taking up again).
+- `-FrameGen adaptive -Fullscreen` (`-Renderer d3d11`, `live-adaptive-fullscreen.txt`): Adaptive in today's fullscreen, judged as
+  Adaptive is in a window (its own lines); the delay and the screen intervals are printed for the record.
+- With `-Fullscreen` the sync tests and the saved picture are taken after leaving fullscreen (in the window), and `-Fullscreen
+  -Preview` puts the fullscreen main window over the preview.
 - `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan18\first-run.txt` (run 1 chooses Direct3D 12 and Driver;
   run 2 must restore both: the line "run 2: frame generation setting driver, Driver ticked yes").
 
