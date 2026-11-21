@@ -701,6 +701,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckPlugins(engine, window, options.test_plugins);
 		uicheck::CheckFilterPanel(engine, options.test_plugins);
 		uicheck::CheckFilters(engine, window, options.test_plugins, temp.path());
+		uicheck::CheckFilterToggles(engine, window);
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckScaling(window);
 		uicheck::CheckScreenshots(engine, window);

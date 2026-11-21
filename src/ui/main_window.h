@@ -227,6 +227,18 @@ private:
 	void forgetCrashedFilter(yavcu::FilterKind kind, const QString &name);
 	// The main window closes: both filter windows close (each stores its geometry first).
 	void closeFilterWindows();
+	// Video > Filters Enabled (F7) or Audio > Filters Enabled (F8) ticked or unticked: every filter of the kind on or off in the
+	// engine, the status bar says so, the kind's filter window shows or hides its line. For the session only: not saved.
+	void applyFiltersOn(yavcu::FilterKind kind, bool on);
+	// Adds the kind's Filters Enabled entry to the menu (after its Filters...); returns it.
+	QAction *addFiltersOnAction(QMenu *menu, yavcu::FilterKind kind);
+	// The Video or Audio > Filters Enabled entry; the filter windows add both, so their keys work there too.
+	QAction *filtersOnAction(yavcu::FilterKind kind) const
+	{
+		return kind == yavcu::FilterKind::Video ? video_filters_on_action_ : audio_filters_on_action_;
+	}
+	// The key of that entry from the settings (portable text; empty: no key), for the filter window's line.
+	QString filtersOnKey(yavcu::FilterKind kind) const;
 	// The one-time notices that a Frame Generation choice may bring, in either window: the limit turned off, frame generation
 	// uses VSync, Adaptive's caveat (also for x3 and x4).
 	void showFrameGenModeNotices(yavcu::FrameGenMode mode, bool limit_turned_off);
@@ -408,6 +420,9 @@ private:
 	QAction *sharpness_action_ = nullptr;
 	QAction *mute_action_ = nullptr;
 	QAction *sync_action_ = nullptr;
+	// Video > Filters Enabled and Audio > Filters Enabled (F7, F8; 2026-11-20).
+	QAction *video_filters_on_action_ = nullptr;
+	QAction *audio_filters_on_action_ = nullptr;
 	QTimer sync_timer_;
 	bool sync_running_ = false;
 	std::unique_ptr<yavcu::LoopbackRecorder> sync_recorder_;

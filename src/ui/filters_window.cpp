@@ -14,6 +14,7 @@
 #include <algorithm>
 #include "engine/engine.h"
 #include "ui/filter_panel.h"
+#include "ui/key_capture_dialog.h"
 #include "ui/main_window.h"
 #include "ui/window_shared.h"
 
@@ -38,6 +39,14 @@ FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind,
 	if (checks_only)
 		setAttribute(Qt::WA_ShowWithoutActivating); // a check's window never takes the keyboard focus
 
+	// While the kind is off (F7, F8): a tab stop before the list, so the reason the filters do nothing is found by Tab (and read
+	// by a screen reader there), as the panel's note.
+	off_note_ = new QLabel(this);
+	off_note_->setObjectName(QStringLiteral("filtersOffNote"));
+	off_note_->setWordWrap(true);
+	off_note_->setTextInteractionFlags(Qt::TextSelectableByKeyboard);
+	off_note_->setFocusPolicy(Qt::TabFocus);
+	off_note_->hide();
 	QLabel *list_label = new QLabel(tr("&Filters:"), this);
 	list_ = new QListWidget(this);
 	list_->setObjectName(QStringLiteral("filterList"));
@@ -86,6 +95,7 @@ FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind,
 		list_buttons->addWidget(button);
 	list_buttons->addStretch(1);
 	QVBoxLayout *left = new QVBoxLayout;
+	left->addWidget(off_note_);
 	left->addWidget(list_label);
 	left->addWidget(list_, 1);
 	left->addLayout(list_buttons);
@@ -116,6 +126,10 @@ FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind,
 	connect(close_, &QPushButton::clicked, this, &QWidget::close);
 	connect(panel_, &FilterPanel::rebuilt, this, &FiltersWindow::fixTabOrder);
 	connect(panel_, &FilterPanel::settingsChanged, this, [this] { owner_.filtersChanged(); });
+	// F7 and F8 work here too: the main window's entries, not copies, so the tick and the engine stay one.
+	for (const FilterKind each : {FilterKind::Video, FilterKind::Audio})
+		if (QAction *toggle = owner_.filtersOnAction(each))
+			addAction(toggle);
 
 	setMinimumSize(640, 400);
 	QRect saved_frame;
@@ -123,8 +137,25 @@ FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind,
 		video ? owner_.settings_.filters.video_window_geometry : owner_.settings_.filters.audio_window_geometry;
 	if (!RestoreGeometryOnScreen(*this, geometry, &saved_frame))
 		resize(900, 540);
+	updateOffNote();
 	refresh();
 	list_->setFocus();
+}
+
+void FiltersWindow::updateOffNote()
+{
+	const bool off = !engine_.filtersOn(kind_);
+	if (off) {
+		const QString key = owner_.filtersOnKey(kind_);
+		const QString by_key = key.isEmpty() ? QString() : tr("%1 or ").arg(KeyCaptureDialog::ReadableKey(key));
+		off_note_->setText(kind_ == FilterKind::Video
+					   ? tr("All video filters are off (%1Video > Filters Enabled turns them on).").arg(by_key)
+					   : tr("All audio filters are off (%1Audio > Filters Enabled turns them on).").arg(by_key));
+	}
+	// Qt would move the focus on to the next tab stop without a word; the list takes it, as for a button that goes.
+	if (!off && focusWidget() == off_note_)
+		list_->setFocus();
+	off_note_->setVisible(off);
 }
 
 const FilterRow *FiltersWindow::currentRow() const
@@ -212,7 +243,7 @@ void FiltersWindow::updateButtons()
 // (FilterPanel::rebuilt). A hidden widget in the order is skipped by Tab.
 void FiltersWindow::fixTabOrder()
 {
-	QList<QWidget *> order = {list_, add_, remove_, up_, down_, retry_, panel_->note()};
+	QList<QWidget *> order = {off_note_, list_, add_, remove_, up_, down_, retry_, panel_->note()};
 	order += panel_->controls();
 	order << defaults_ << close_;
 	for (int i = 0; i + 1 < order.size(); ++i)

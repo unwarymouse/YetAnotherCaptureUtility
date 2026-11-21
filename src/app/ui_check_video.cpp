@@ -163,8 +163,9 @@ void CheckVideoMenu(MainWindow &window)
 	Line(QStringLiteral("Video menu entries: %1").arg(entries.join(QStringLiteral(" | "))));
 	Check(entries == QStringList({QStringLiteral("Frame Generation"), QStringLiteral("Frame Rate Limit"),
 				      QStringLiteral("Keep Aspect Ratio"), QStringLiteral("VSync"), QStringLiteral("Crop..."),
-				      QStringLiteral("Scaling"), QStringLiteral("Filters...")}),
-	      "Video holds Frame Generation, Frame Rate Limit, Keep Aspect Ratio, VSync, Crop..., Scaling and Filters..., in this order");
+				      QStringLiteral("Scaling"), QStringLiteral("Filters..."), QStringLiteral("Filters Enabled")}),
+	      "Video holds Frame Generation, Frame Rate Limit, Keep Aspect Ratio, VSync, Crop..., Scaling, Filters... and Filters "
+	      "Enabled, in this order");
 
 	// Access keys: the Video entries, and the menu bar's titles.
 	QStringList keys;

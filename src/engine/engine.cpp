@@ -559,6 +559,17 @@ obs_source *Engine::filterSource(uint64_t id) const
 	return d->running ? d->filters.source(id) : nullptr;
 }
 
+// Also while not running: the chain only keeps the choice then (it has no source), and applies it when filters are attached.
+void Engine::setFiltersOn(FilterKind kind, bool on)
+{
+	d->filters.setKindOn(kind, on);
+}
+
+bool Engine::filtersOn(FilterKind kind) const
+{
+	return d->filters.kindOn(kind);
+}
+
 void Engine::setFilterTiming(bool on)
 {
 	if (d->running)

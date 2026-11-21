@@ -36,8 +36,9 @@ static QByteArray ToIni(const Settings &s)
 				     "scale_mode: fit or custom. scale_percent: 25 to 800. limit_framegen_off_notice_shown, "
 				     "framegen_limit_off_notice_shown: true or false.\n"
 				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n"
-				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test: the key of each screenshot action and of "
-				     "Audio > Sync Test, in Qt's text such as F11 or Ctrl+Shift+F5; empty = no key.\n"
+				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test, video_filters, audio_filters: the key of "
+				     "each screenshot action, of Audio > Sync Test and of Video > Filters Enabled and Audio > Filters Enabled, in Qt's "
+				     "text such as F11 or Ctrl+Shift+F5; empty = no key.\n"
 				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n"
 				     "; [plugins] off, crashed: comma-separated plugin names that are turned off (Help > Plugins...) and that closed the program while loading; neither is loaded.\n"
 				     "; [filters] video_window_geometry, audio_window_geometry: the places of Video > Filters... and Audio > Filters.... crashed: comma-separated video:<name> and audio:<name> of filters that closed the program while they were set up; they are not used until Try Again in their window.\n");
@@ -98,6 +99,8 @@ static QByteArray ToIni(const Settings &s)
 	put("screenshot_processed", s.key_screenshot_processed);
 	put("screenshot_both", s.key_screenshot_both);
 	put("sync_test", s.key_sync_test);
+	put("video_filters", s.key_video_filters);
+	put("audio_filters", s.key_audio_filters);
 	const PreviewSettings &p = s.preview;
 	section("preview");
 	put("open", yes(p.open));
@@ -412,6 +415,14 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.key_screenshot_processed = r.text(QStringLiteral("keys.screenshot_processed"), s.key_screenshot_processed);
 	s.key_screenshot_both = r.text(QStringLiteral("keys.screenshot_both"), s.key_screenshot_both);
 	s.key_sync_test = r.text(QStringLiteral("keys.sync_test"), s.key_sync_test);
+	s.key_video_filters = r.text(QStringLiteral("keys.video_filters"), s.key_video_filters);
+	s.key_audio_filters = r.text(QStringLiteral("keys.audio_filters"), s.key_audio_filters);
+	// Sync Test's default was F8 until the filter toggles took F7 and F8 (2026-11-20). A file written before that has no
+	// audio_filters line, and its sync_test=F8 (the old default, or chosen) reads as F9, so F8 is Audio > Filters Enabled's. A
+	// file that has the line was written since and keeps what sync_test holds.
+	if (!values.contains(QStringLiteral("keys.audio_filters")) &&
+	    s.key_sync_test.compare(QLatin1String("F8"), Qt::CaseInsensitive) == 0)
+		s.key_sync_test = QString::fromLatin1(kDefaultKeySyncTest);
 	// The frame rate limit and frame generation are exclusive (plan 12): a file that sets both (edited by hand) keeps the limit.
 	if (s.frame_rate_limit > 0 && s.framegen_mode != FrameGenMode::Off) {
 		warnings->append(QStringLiteral("video.frame_rate_limit=%1 and framegen.mode=%2: they are exclusive; frame generation is off")

@@ -434,7 +434,8 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	Check(engine.filters(FilterKind::Video).empty() && engine.filters(FilterKind::Audio).empty() &&
 		      (has_sound || own == Names({"YAVCU frame tap"})),
 	      "at the start no filter of the user's is set and only the program's own are on the source");
-	// 1. The entries: last in Video and in Audio, with an access key no other entry of the menu has.
+	// 1. The entries: last in Video and in Audio but for Filters Enabled (2026-11-20, CheckFilterToggles) after each, with an
+	// access key no other entry of the menu has.
 	QMenu *video = window.findChild<QMenu *>(QStringLiteral("videoMenu"));
 	QMenu *audio = window.findChild<QMenu *>(QStringLiteral("audioMenu"));
 	QAction *video_entry = window.findChild<QAction *>(QStringLiteral("videoFilters"));
@@ -442,15 +443,19 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	// Each condition is worked out before its line's text, which shows the keys it found (the order in which a call's arguments
 	// are evaluated is not fixed).
 	QStringList video_keys, audio_keys;
-	const bool video_last = video && video_entry && !EntryTexts(*video).isEmpty() &&
-				EntryTexts(*video).last() == QStringLiteral("&Filters...") && video->actions().contains(video_entry) &&
+	auto last_but_toggle = [](const QStringList &texts) {
+		return texts.size() >= 2 && texts[texts.size() - 2] == QStringLiteral("&Filters...") &&
+		       texts.last() == QStringLiteral("Filters &Enabled");
+	};
+	const bool video_last = video && video_entry && last_but_toggle(EntryTexts(*video)) && video->actions().contains(video_entry) &&
 				UniqueKeys(EntryTexts(*video), &video_keys);
-	Check(video_last, QStringLiteral("Video > Filters... (videoFilters) is the Video menu's last entry, with its own access key (%1)")
+	Check(video_last, QStringLiteral("Video > Filters... (videoFilters) is the Video menu's last entry but Filters Enabled after it, "
+					 "with its own access key (%1)")
 				  .arg(video_keys.join(QStringLiteral(", "))));
-	const bool audio_last = audio && audio_entry && !EntryTexts(*audio).isEmpty() &&
-				EntryTexts(*audio).last() == QStringLiteral("&Filters...") && audio->actions().contains(audio_entry) &&
+	const bool audio_last = audio && audio_entry && last_but_toggle(EntryTexts(*audio)) && audio->actions().contains(audio_entry) &&
 				UniqueKeys(EntryTexts(*audio), &audio_keys);
-	Check(audio_last, QStringLiteral("Audio > Filters... (audioFilters) is the Audio menu's last entry, with its own access key (%1)")
+	Check(audio_last, QStringLiteral("Audio > Filters... (audioFilters) is the Audio menu's last entry but Filters Enabled after it, "
+					 "with its own access key (%1)")
 				  .arg(audio_keys.join(QStringLiteral(", "))));
 	if (!video_entry || !audio_entry)
 		return;
@@ -834,6 +839,126 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 		      engine.sourceFilterNamesForCheck() == own && !window.filtersWindow(FilterKind::Video) &&
 		      !window.filtersWindow(FilterKind::Audio),
 	      "the section leaves no filter and no filter window");
+}
+
+void CheckFilterToggles(Engine &engine, MainWindow &window)
+{
+	Line(QStringLiteral("filter toggles (F7, F8):"));
+	const std::vector<std::string> own = engine.sourceFilterNamesForCheck();
+	struct Kind {
+		FilterKind kind;
+		const char *menu;
+		const char *window_entry;
+		const char *toggle;
+		Qt::Key key;
+		const char *name;  // "video" or "audio"
+		const char *title; // "Video" or "Audio"
+	};
+	const Kind kinds[2] = {{FilterKind::Video, "videoMenu", "videoFilters", "videoFiltersEnabled", Qt::Key_F7, "video", "Video"},
+			       {FilterKind::Audio, "audioMenu", "audioFilters", "audioFiltersEnabled", Qt::Key_F8, "audio", "Audio"}};
+	QAction *toggles[2] = {window.findChild<QAction *>(QLatin1String(kinds[0].toggle)),
+			       window.findChild<QAction *>(QLatin1String(kinds[1].toggle))};
+	for (const Kind &k : kinds) {
+		QMenu *menu = window.findChild<QMenu *>(QLatin1String(k.menu));
+		QAction *entry = window.findChild<QAction *>(QLatin1String(k.window_entry));
+		QAction *toggle = window.findChild<QAction *>(QLatin1String(k.toggle));
+		const QList<QAction *> actions = menu ? menu->actions() : QList<QAction *>();
+		const qsizetype at = entry ? actions.indexOf(entry) : -1;
+		QStringList keys;
+		const bool unique = menu && UniqueKeys(EntryTexts(*menu), &keys);
+		const bool right = toggle && at >= 0 && at + 1 < actions.size() && actions[at + 1] == toggle &&
+				   toggle->text() == QStringLiteral("Filters &Enabled") && AccessKey(toggle->text()) == QStringLiteral("e") &&
+				   toggle->isCheckable() && toggle->isChecked() && toggle->shortcut() == QKeySequence(k.key) &&
+				   !toggle->autoRepeat() && window.actions().contains(toggle) && engine.filtersOn(k.kind) && unique;
+		Check(right, QStringLiteral("%1 > Filters Enabled (%2) comes right after Filters..., a ticked tick entry with the access key E "
+					    "and the key %3, added to the window too (%4)")
+				     .arg(QLatin1String(k.title), QLatin1String(k.toggle), QKeySequence(k.key).toString(),
+					  keys.join(QStringLiteral(", "))));
+	}
+	if (!toggles[0] || !toggles[1])
+		return;
+
+	for (int i = 0; i < 2; ++i) {
+		const Kind &k = kinds[i];
+		QAction *toggle = toggles[i];
+		QAction *entry = window.findChild<QAction *>(QLatin1String(k.window_entry));
+		if (!entry)
+			return;
+		entry->trigger();
+		RunFor(400);
+		FiltersWindow *fw = window.filtersWindow(k.kind);
+		if (!fw)
+			return;
+		QLabel *note = fw->offNote();
+		QListWidget *list = fw->list();
+		Check(note && note->objectName() == QStringLiteral("filtersOffNote") && !note->isVisibleTo(fw) &&
+			      fw->actions().contains(toggles[0]) && fw->actions().contains(toggles[1]),
+		      QStringLiteral("the %1 filter window has no line while its filters are on, and both Filters Enabled entries (so F7 and F8 "
+				     "work there too)")
+			      .arg(QLatin1String(k.name)));
+		if (!note)
+			return;
+		// A filter of the kind, so the source shows the toggle.
+		const uint64_t id = k.kind == FilterKind::Video ? engine.addFilter(k.kind, "color_filter_v2")
+								: engine.addFilter(k.kind, "noise_suppress_filter_v2");
+		fw->refresh(id);
+		RunFor(200);
+		const std::vector<std::string> with_filter = engine.sourceFilterNamesForCheck();
+
+		// Off.
+		window.clearMessagesForCheck();
+		toggle->trigger();
+		RunFor(200);
+		const QString off_message = QStringLiteral("%1 filters off").arg(QLatin1String(k.title));
+		const QString note_text = QStringLiteral("All %1 filters are off (%2 or %3 > Filters Enabled turns them on).")
+						  .arg(QLatin1String(k.name), QKeySequence(k.key).toString(), QLatin1String(k.title));
+		Line(QStringLiteral("  %1 off: messages %2; the line \"%3\"; on the source %4")
+			     .arg(QLatin1String(k.name), window.messagesForCheck().join(QStringLiteral(" | ")), note->text(), SourceText(engine)));
+		Check(!toggle->isChecked() && !engine.filtersOn(k.kind) && window.messagesForCheck() == QStringList({off_message}) &&
+			      engine.sourceFilterNamesForCheck() == own,
+		      QStringLiteral("unticking %1 > Filters Enabled says \"%2\" and takes the %3 filter off the source")
+			      .arg(QLatin1String(k.title), off_message, QLatin1String(k.name)));
+		const std::vector<FilterRow> rows_off = engine.filters(k.kind);
+		Check(note->isVisibleTo(fw) && note->text() == note_text && (note->textInteractionFlags() & Qt::TextSelectableByKeyboard) &&
+			      IsTabStop(note, fw) && NextTabStop(note) == list && rows_off.size() == 1 && rows_off[0].enabled &&
+			      list->count() == 1 && list->item(0)->checkState() == Qt::Checked,
+		      QStringLiteral("the window shows \"%1\", a tab stop selectable by keyboard just before the list; the row keeps its tick")
+			      .arg(note_text));
+		// Without a key the line leaves out "F7 or " (the line follows a key change at once).
+		ScreenshotKeys keys = window.screenshotKeys();
+		const ScreenshotKeys keys_before = keys;
+		(k.kind == FilterKind::Video ? keys.video_filters : keys.audio_filters).clear();
+		window.applyScreenshotKeysForCheck(keys);
+		const QString keyless = note->text();
+		window.applyScreenshotKeysForCheck(keys_before);
+		Check(keyless == QStringLiteral("All %1 filters are off (%2 > Filters Enabled turns them on).")
+					 .arg(QLatin1String(k.name), QLatin1String(k.title)) &&
+			      note->text() == note_text,
+		      QStringLiteral("with no key the line reads \"%1\"; with the key back it names it again").arg(keyless));
+
+		// On again, with the keyboard focus on the line: the list takes it.
+		note->setFocus();
+		const bool note_focused = fw->focusWidget() == note;
+		window.clearMessagesForCheck();
+		toggle->trigger();
+		RunFor(200);
+		const QString on_message = QStringLiteral("%1 filters on").arg(QLatin1String(k.title));
+		Line(QStringLiteral("  %1 on: messages %2; on the source %3")
+			     .arg(QLatin1String(k.name), window.messagesForCheck().join(QStringLiteral(" | ")), SourceText(engine)));
+		Check(toggle->isChecked() && engine.filtersOn(k.kind) && window.messagesForCheck() == QStringList({on_message}) &&
+			      engine.sourceFilterNamesForCheck() == with_filter,
+		      QStringLiteral("ticking it again says \"%1\" and puts the filter back on the source as it was").arg(on_message));
+		Check(!note->isVisibleTo(fw) && note_focused && fw->focusWidget() == list,
+		      "the line goes, and the keyboard focus it had is in the list");
+		// The window (and its panel, which shows the filter) closes before the filter goes.
+		Press(list, Qt::Key_Escape);
+		RunFor(300);
+		engine.removeFilter(id);
+	}
+	Check(engine.filtersOn(FilterKind::Video) && engine.filtersOn(FilterKind::Audio) && toggles[0]->isChecked() &&
+		      toggles[1]->isChecked() && engine.sourceFilterNamesForCheck() == own && !window.filtersWindow(FilterKind::Video) &&
+		      !window.filtersWindow(FilterKind::Audio),
+	      "the section leaves both kinds on, no filter and no filter window");
 }
 
 } // namespace uicheck

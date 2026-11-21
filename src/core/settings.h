@@ -107,6 +107,9 @@ struct Settings {
 	QString key_screenshot_both = QString::fromLatin1(kDefaultKeyBoth);
 	// The key of Audio > Sync Test (plan 10), in the same text; empty = no key.
 	QString key_sync_test = QString::fromLatin1(kDefaultKeySyncTest);
+	// The keys of Video > Filters Enabled and Audio > Filters Enabled (all filters of the kind off and on), in the same text.
+	QString key_video_filters = QString::fromLatin1(kDefaultKeyVideoFilters);
+	QString key_audio_filters = QString::fromLatin1(kDefaultKeyAudioFilters);
 	PreviewSettings preview;
 	PluginSettings plugins;
 	FilterSettings filters;

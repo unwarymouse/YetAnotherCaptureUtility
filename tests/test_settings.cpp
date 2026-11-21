@@ -656,23 +656,24 @@ TEST(settings_screenshot_keys_round_trip_and_an_empty_key_means_no_key)
 	CHECK(warnings.isEmpty());
 }
 
-TEST(settings_sync_test_key_defaults_to_f8_and_round_trips)
+TEST(settings_sync_test_key_defaults_to_f9_and_round_trips)
 {
+	// F9 since the filter toggle keys (2026-11-20): F8 is Audio > Filters Enabled's default now.
 	const Settings s;
-	CHECK(s.key_sync_test == "F8");
+	CHECK(s.key_sync_test == "F9");
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
 	const QString path = dir.filePath("yavcu.ini");
 	CHECK(SaveSettings(path, s));
-	CHECK(ReadBytes(path).contains("[keys]\nscreenshot_raw=F11\nscreenshot_processed=F12\nscreenshot_both=F10\nsync_test=F8\n"));
+	CHECK(ReadBytes(path).contains("[keys]\nscreenshot_raw=F11\nscreenshot_processed=F12\nscreenshot_both=F10\nsync_test=F9\n"));
 	// A file without the key gives the default.
 	CHECK(WriteBytes(path, "[keys]\nscreenshot_raw=F5\n"));
 	Settings none;
 	none.key_sync_test = "Ctrl+9";
 	CHECK(LoadSettings(path, &none) == LoadResult::Loaded);
-	CHECK(none.key_sync_test == "F8");
-	// Saved and read back; an empty key (no key) too.
-	for (const QString &key : {QStringLiteral("Ctrl+F8"), QString()}) {
+	CHECK(none.key_sync_test == "F9");
+	// Saved and read back; an empty key (no key) too; F8 too, since the file has audio_filters then.
+	for (const QString &key : {QStringLiteral("Ctrl+F8"), QString(), QStringLiteral("F8")}) {
 		Settings a;
 		a.key_sync_test = key;
 		CHECK(SaveSettings(path, a));
@@ -684,6 +685,99 @@ TEST(settings_sync_test_key_defaults_to_f8_and_round_trips)
 		CHECK(a == b);
 		CHECK(warnings.isEmpty());
 	}
+}
+
+TEST(settings_filter_toggle_keys_default_to_f7_and_f8_and_round_trip)
+{
+	const Settings s;
+	CHECK(s.key_video_filters == "F7");
+	CHECK(s.key_audio_filters == "F8");
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("[keys]\nscreenshot_raw=F11\nscreenshot_processed=F12\nscreenshot_both=F10\nsync_test=F9\n"
+				       "video_filters=F7\naudio_filters=F8\n"));
+	// A file without them gives the defaults.
+	CHECK(WriteBytes(path, "[keys]\nscreenshot_raw=F5\n"));
+	Settings none;
+	none.key_video_filters = "Ctrl+1";
+	none.key_audio_filters = "Ctrl+2";
+	CHECK(LoadSettings(path, &none) == LoadResult::Loaded);
+	CHECK(none.key_video_filters == "F7" && none.key_audio_filters == "F8");
+	// Saved and read back; an empty key (no key) too.
+	const QString keys[3][2] = {{"Ctrl+F7", "Alt+Shift+F8"}, {QString(), QString()}, {"F3", QString()}};
+	for (const auto &pair : keys) {
+		Settings a;
+		a.key_video_filters = pair[0];
+		a.key_audio_filters = pair[1];
+		CHECK(SaveSettings(path, a));
+		CHECK(ReadBytes(path).contains(QByteArray("video_filters=") + pair[0].toUtf8() + "\naudio_filters=" + pair[1].toUtf8() +
+					       "\n"));
+		Settings b;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+		CHECK(b.key_video_filters == pair[0] && b.key_audio_filters == pair[1]);
+		CHECK(a == b);
+		CHECK(warnings.isEmpty());
+	}
+}
+
+TEST(settings_filter_toggle_keys_that_are_not_keys_are_kept_as_written_for_the_window)
+{
+	// As the other keys: the text is kept as written; the window judges it (it reads as the default, with a log warning).
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[keys]\nvideo_filters=Ctrl+Banana\naudio_filters= Right \n"));
+	Settings s;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+	CHECK(s.key_video_filters == "Ctrl+Banana");
+	CHECK(s.key_audio_filters == "Right");
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_sync_test_f8_of_a_file_from_before_the_filter_keys_reads_as_f9)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	// Written before the change (no audio_filters line): its F8 was the old default and is F9 now.
+	CHECK(WriteBytes(path, "[keys]\nscreenshot_raw=F11\nscreenshot_processed=F12\nscreenshot_both=F10\nsync_test=F8\n"));
+	Settings old;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &old, &warnings) == LoadResult::Loaded);
+	CHECK(old.key_sync_test == "F9");
+	CHECK(old.key_audio_filters == "F8" && old.key_video_filters == "F7");
+	CHECK(warnings.isEmpty());
+	// Another key in such a file is kept.
+	CHECK(WriteBytes(path, "[keys]\nsync_test=Ctrl+F8\n"));
+	Settings other;
+	CHECK(LoadSettings(path, &other) == LoadResult::Loaded);
+	CHECK(other.key_sync_test == "Ctrl+F8");
+	// A file that has audio_filters (written after the change) keeps whatever sync_test holds, F8 included, also with an empty
+	// audio_filters (no key).
+	for (const QByteArray &audio : {QByteArray("F6"), QByteArray()}) {
+		CHECK(WriteBytes(path, "[keys]\nsync_test=F8\naudio_filters=" + audio + "\n"));
+		Settings now;
+		CHECK(LoadSettings(path, &now) == LoadResult::Loaded);
+		CHECK(now.key_sync_test == "F8");
+		CHECK(now.key_audio_filters == QString::fromLatin1(audio));
+	}
+}
+
+TEST(settings_header_comment_names_the_filter_toggle_keys)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, Settings{}));
+	const QByteArray text = ReadBytes(path);
+	const qsizetype keys_line = text.indexOf("; [keys] ");
+	CHECK(keys_line >= 0);
+	const QByteArray line = text.mid(keys_line, text.indexOf('\n', keys_line) - keys_line);
+	CHECK(line.contains("video_filters") && line.contains("audio_filters") && line.contains("sync_test"));
 }
 
 TEST(settings_screenshot_keys_are_read_without_case_in_the_name_and_with_spaces)

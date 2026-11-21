@@ -239,6 +239,43 @@ windows). Files: `src/core/filter_rules.{h,cpp}`, `src/core/settings.{h,cpp}` (`
 `src/app/filter_start.{h,cpp}`, `src/app/filter_check.{h,cpp}`, `src/app/selftest_filters.{h,cpp}`,
 `src/app/ui_check_filters.cpp`, `tests/test_plugins/`. Owner step 55 is below.
 
+Filter toggles (branch `filter-toggle-keys`, from `master` 52fe5e4). The owner's request, 2026-11-20: "Add F7 as a toggle for
+video filters, and add F8 as a toggle for audio filters."; the owner chose that each key turns all filters of its kind off and on
+at once (a quick before and after), and that Sync Test's default key moves from F8 to F9. What the owner gets: Video > Filters
+&Enabled (object name `videoFiltersEnabled`, right after Video > Filters..., key F7) and Audio > Filters &Enabled
+(`audioFiltersEnabled`, right after Audio > Filters..., key F8), tick entries ticked at every start; they are added to the main
+window (so the keys work in fullscreen) and to both filter windows (so the keys work there too), and do not repeat while held.
+Unticking takes every user filter of that kind off the picture or the sound at once; ticking puts them back exactly as they were
+(each filter's own tick, the order, the settings and held-back rows unchanged). The status bar says "Video filters off", "Video
+filters on", "Audio filters off" or "Audio filters on". The choice is for the session only: it is not saved and never changes
+`filters.json` (a save while a kind is off writes each filter's own enabled flag). Adding, removing, moving, renaming, ticking or
+changing a filter while its kind is off works as usual and shows when the kind is on again (a new filter stays off the picture
+until then); a source change keeps a kind off. A filter window whose kind is off shows a line above the list (object name
+`filtersOffNote`, a tab stop before the list, its text selectable by keyboard, like the panel's note): "All video filters are off
+(F7 or Video > Filters Enabled turns them on)." or "All audio filters are off (F8 or Audio > Filters Enabled turns them on).", with
+the key the settings hold (without one, the "F7 or " part is left out); when the line goes while it has the keyboard focus, the
+list takes the focus. The preview shows the same (one filter chain). How it works (`FilterChain::setKindOn`): off detaches the
+kind's filters from the capture source with `obs_source_filter_remove`, the same unguarded call as a source change (it runs a
+filter's `filter_remove` hook, which only Video Delay of OBS's own has, to free its frames); on attaches them again with the
+chain's own attach, each `obs_source_filter_add` (which runs a filter's `filter_add` hook) a guarded "set up" step as at every
+attach, in the list's order behind the program's own filters (`ChainIndex` places each). While a kind is off, Add creates the
+filter without attaching it, and Try Again, a load and a new source attach none of its filters. The filter's own enabled flag is
+never touched. Checks: unit (`test_settings`: the two keys' defaults and round trip, Sync Test's F9 default, the migration both
+ways, values that are not keys kept as written for the window to judge, the header comment); `engine` (Color Correction ticked
+with gamma 1.0, Sharpen unticked and Noise Suppression: video off leaves only the program's own filters and the audio filter on
+the source and the unfiltered pixel, the lists, ticks and settings unchanged, a save while off writes the real enabled flags, on
+again gives the same order and the graded picture; audio off alone; an Add, a move and a tick while off attach nothing, also
+across a source change, and show on again in the new order); `ui` (the section "filter toggles (F7, F8):": the entries' place,
+text, access key E, object names, tick, key and that the window has them; untick and tick through the actions with the four
+messages, the filter leaving and coming back on the source, the line with and without a key, as a tab stop before the list, and
+the focus going to the list; the Video menu's line, the Filters... lines and the Settings dialog's lines updated for the new
+entries, rows and keys; the key refusals with F7, F8 and F9 in all rows; the filter keys read from a start's settings as the
+other keys are). Files: `src/core/screenshot.h`, `src/core/settings.{h,cpp}`, `src/engine/filter_chain.{h,cpp}`,
+`src/engine/engine.{h,cpp}`, `src/ui/settings_dialog.{h,cpp}`, `src/ui/filters_window.{h,cpp}`, `src/ui/main_window.{h,cpp}`,
+`src/ui/main_window_menus.cpp`, `src/ui/main_window_audio.cpp`, `src/ui/main_window_screenshots.cpp`,
+`src/app/ui_check_filters.cpp`, `src/app/ui_check_screenshots.cpp`, `src/app/ui_check_video.cpp`, `src/app/ui_check_volume.cpp`,
+`tests/test_settings.cpp`, `tests/engine_check.cpp`. Owner step 56 is below.
+
 Plan 14 (plugins) was built on the branch `plan-14-plugins` and merged into `master` on 2026-11-20 at 053086d (the paragraphs for the older plans follow,
 newest first). Design `docs/superpowers/specs/2026-11-19-filters-and-plugins-design.md` (section "Plan 14"), plan
 `docs/superpowers/plans/2026-11-19-yavcu-plan-14-plugins.md`. What the owner gets: third-party OBS plugins load at start, from two
@@ -417,7 +454,8 @@ merged into `master` on 2026-11-17 at 133c97e. Design `docs/superpowers/specs/20
 frame is shown and a short beep is mixed in at its time, and the status bar says "Sound N ms early", "Sound N ms late" or "Sound and
 picture in step" about 2.5 seconds later (or why no test was made: "Sync test: unmute the sound first", "... no picture", "... the
 source has no sound", "... no beep heard (muted, volume 0, or another sound device)", "... the frame was not shown"); the advanced
-status bar's last figure "Sync" keeps the number; File > Settings... has the key (`[keys] sync_test`, default F8). The status bar has
+status bar's last figure "Sync" keeps the number; File > Settings... has the key (`[keys] sync_test`, default F8; F9 since the
+filter toggles of 2026-11-20, see the plan 15 paragraph). The status bar has
 a mute button and a volume slider just before the permanent fields; the control gives its room to a 3-second message, and no message
 is shown while it has the keyboard focus. How it works: the beep's time B is the first sound packet's time after F8 plus 150 ms, the
 first video frame at or after B is made gray (48, 48, 48) and the gap has T minus B (T the gray frame's time) taken out; the
@@ -706,7 +744,14 @@ fail with it. Find the cause before the next plan relies on these checks.
     three ("Screenshot keys: Raw F11, Processed F12, Both F10"; "None" for no key). Cancel changes nothing. The keys are in
     `yavcu.ini` under `[keys]` (`screenshot_raw`, `screenshot_processed`, `screenshot_both`; Qt's key text such as `F11` or
     `Ctrl+Shift+F5`; empty means no key; a value that is not one usable key reads as the default and the log says so; the
-    file's own header comment names the section and its keys).
+    file's own header comment names the section and its keys). Since then the group is "Keys" and has six rows: plan 10 added
+    "&Sync Test:" (`[keys] sync_test`), and the filter toggles (2026-11-20) "&Video filters on/off:" and "&Audio filters
+    on/off:" (`keyVideoFilters`/`changeKeyVideoFilters`, `keyAudioFilters`/`changeKeyAudioFilters`; `[keys] video_filters`,
+    default F7, and `[keys] audio_filters`, default F8, validated like the others; the refusal of a taken key covers all six
+    rows). Sync Test's default moved from F8 to F9 then (`kDefaultKeySyncTest`); a `yavcu.ini` with `sync_test=F8` and no
+    `audio_filters` line (written before the change) reads Sync Test as F9, a file with an `audio_filters` line keeps whatever
+    `sync_test` holds. When OK changes several keys, the one message names the three screenshot keys and each changed one of
+    the other three ("..., Both F10, Video filters on/off Ctrl+F7").
   - Keys that are never accepted (the rule is `ShortcutAccepted` in `src/core/screenshot.cpp`, with unit tests; the box and
     a value from `yavcu.ini` both use it; design `docs/superpowers/specs/2026-11-15-screenshots-design.md`). Added in the
     final-review fix pass of plan 7: without Ctrl or Alt (Shift alone does not count) no letter, digit, arrow key, Home,
@@ -2132,6 +2177,7 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     picture mode shows the picture later than measured. The heard time is when Windows mixes the sound for the device, so the
     device's own playback delay (often 10 to 30 ms; the log's device period and stream latency show its size) is not in it,
     while the screen time is the start of the scan-out: the figure leans toward "sound early" by about that much. File > Settings... has its key (Sync Test, F8).
+    Since 2026-11-20 Sync Test's key is F9 (F8 is Audio > Filters Enabled; owner step 56).
 50. The volume control on the status bar (just before "Out 60 fps"): Tab from the picture reaches the mute button ("Mute, toggle
     button") and then the slider ("Volume, slider, 100"); the arrow keys move it by 1, Page Up and Down by 5, Home and End to 0
     and 100, and the sound follows; Escape returns to the picture. Ctrl+Up while the slider has the focus moves it with no status
@@ -2183,6 +2229,15 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     both windows list the filters as they were, and the picture and sound have them. Report what the screen reader said in the
     list and in the panel (the reading of a row and of a control is not checked by any program check), and whether Tab leaves
     nothing out: the list, the buttons, the panel top to bottom, Defaults, Close.
+
+56. F7 and F8 on the console (2026-11-20): with Color Correction in Video > Filters... (a Gamma you can see) and Noise Suppression
+    in Audio > Filters..., press F7 in the main window: the picture is as without filters and the status bar says "Video filters
+    off" (Alt+D: Filters Enabled is unticked); F7 again: "Video filters on" and the picture is graded again. The same with F8 for
+    the sound ("Audio filters off", "Audio filters on"). Open Video > Filters... while video filters are off: Tab from the last
+    control reaches the line "All video filters are off (F7 or Video > Filters Enabled turns them on)." before the list; F7 there
+    turns them on and the line goes. Close the program while a kind is off and start it again: the filters are on, with their own
+    ticks. Then Audio > Sync Test with F9 (no longer F8): the gray frame and the beep, and the status bar's figure as in step 49.
+    Report what the screen reader said for the entries, the messages and the line.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window

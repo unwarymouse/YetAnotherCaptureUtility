@@ -108,8 +108,8 @@ void CheckVolumeControl(MainWindow &window)
 	      "Audio > Mute switches mute back and the button follows");
 	// Audio > Sync Test (plan 10): the entry, its key, the refusals the test pattern allows to check.
 	QAction *sync = window.findChild<QAction *>(QStringLiteral("syncTest"));
-	Check(sync && sync->text() == QStringLiteral("Sync &Test") && sync->shortcut() == QKeySequence(Qt::Key_F8),
-	      "Audio > Sync Test exists with the access key T and the key F8");
+	Check(sync && sync->text() == QStringLiteral("Sync &Test") && sync->shortcut() == QKeySequence(Qt::Key_F9),
+	      "Audio > Sync Test exists with the access key T and the key F9 (F8 until the filter toggles, 2026-11-20)");
 	if (sync) {
 		const bool muted_now = window.settings().muted;
 		if (!muted_now)

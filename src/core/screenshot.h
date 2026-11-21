@@ -14,7 +14,11 @@ enum class ScreenshotKind { Raw, Processed };
 inline constexpr const char *kDefaultKeyRaw = "F11";
 inline constexpr const char *kDefaultKeyProcessed = "F12";
 inline constexpr const char *kDefaultKeyBoth = "F10";
-inline constexpr const char *kDefaultKeySyncTest = "F8"; // Audio > Sync Test (plan 10)
+// Audio > Sync Test (plan 10); F8 until 2026-11-20, when F7 and F8 became the filter toggles (a file from before that reads
+// its sync_test=F8 as F9: core/settings.cpp).
+inline constexpr const char *kDefaultKeySyncTest = "F9";
+inline constexpr const char *kDefaultKeyVideoFilters = "F7"; // Video > Filters Enabled
+inline constexpr const char *kDefaultKeyAudioFilters = "F8"; // Audio > Filters Enabled
 
 // "2026-11-15_14-30-05_raw.jpg" or "..._processed.jpg" for serial 1, "..._raw_2.jpg", "..._raw_3.jpg" for serial 2, 3
 // (the serial goes before ".jpg"; a serial below 1 counts as 1). The caller raises the serial until the name is free.

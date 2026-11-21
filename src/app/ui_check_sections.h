@@ -79,6 +79,13 @@ void CheckFilterPanel(yavcu::Engine &engine, bool test_plugins);
 // going to the list when Move Down, Move Up or Remove goes grey under it. Leaves no filter and no filter window.
 void CheckFilters(yavcu::Engine &engine, MainWindow &window, bool test_plugins, const QString &folder);
 
+// Video > Filters Enabled (F7) and Audio > Filters Enabled (F8), 2026-11-20: their place after Filters..., text, access key E,
+// object names, tick and key, added to the window; unticking and ticking through the actions with the four status messages,
+// the filter leaving and coming back on the source, its row keeping its tick, the filter window's line (its text with and
+// without a key, a tab stop before the list) appearing and going, the focus it had going to the list. Leaves both kinds on, no
+// filter and no filter window.
+void CheckFilterToggles(yavcu::Engine &engine, MainWindow &window);
+
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
 // "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.

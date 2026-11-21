@@ -23,12 +23,16 @@ struct Row {
 	const char *button_object;
 	const char *default_key;
 };
-const Row kRows[4] = {
+const Row kRows[SettingsDialog::kRowCount] = {
 	{"Take Screenshot (Raw)", "Take Screenshot (Ra&w):", "keyRaw", "changeKeyRaw", yavcu::kDefaultKeyRaw},
 	{"Take Screenshot (Processed)", "Take Screenshot (&Processed):", "keyProcessed", "changeKeyProcessed",
 	 yavcu::kDefaultKeyProcessed},
 	{"Take Screenshot (Both)", "Take Screenshot (&Both):", "keyBoth", "changeKeyBoth", yavcu::kDefaultKeyBoth},
 	{"Sync Test", "&Sync Test:", "keySyncTest", "changeKeySyncTest", yavcu::kDefaultKeySyncTest},
+	{"Video filters on/off", "&Video filters on/off:", "keyVideoFilters", "changeKeyVideoFilters",
+	 yavcu::kDefaultKeyVideoFilters},
+	{"Audio filters on/off", "&Audio filters on/off:", "keyAudioFilters", "changeKeyAudioFilters",
+	 yavcu::kDefaultKeyAudioFilters},
 };
 
 } // namespace
@@ -46,13 +50,15 @@ SettingsDialog::SettingsDialog(const ScreenshotKeys &keys, const std::vector<yav
 	keys_[1] = keys.processed;
 	keys_[2] = keys.both;
 	keys_[3] = keys.sync_test;
+	keys_[4] = keys.video_filters;
+	keys_[5] = keys.audio_filters;
 	runner_ = [](KeyCaptureDialog &box) { return box.exec() == QDialog::Accepted; };
 
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	QGroupBox *group = new QGroupBox(tr("Keys"), this);
 	group->setObjectName(QStringLiteral("screenshotKeys"));
 	QGridLayout *grid = new QGridLayout(group);
-	for (int row = 0; row < 4; ++row) {
+	for (int row = 0; row < kRowCount; ++row) {
 		QLabel *label = new QLabel(tr(kRows[row].label), group);
 		fields_[row] = new QLineEdit(group);
 		fields_[row]->setObjectName(QString::fromLatin1(kRows[row].field_object));
@@ -76,7 +82,7 @@ SettingsDialog::SettingsDialog(const ScreenshotKeys &keys, const std::vector<yav
 	QPushButton *reset = new QPushButton(tr("&Reset to Defaults"), this);
 	reset->setObjectName(QStringLiteral("resetKeys"));
 	connect(reset, &QPushButton::clicked, this, [this] {
-		for (int row = 0; row < 4; ++row) {
+		for (int row = 0; row < kRowCount; ++row) {
 			keys_[row] = QString::fromLatin1(kRows[row].default_key);
 			showKey(row);
 		}
@@ -93,12 +99,12 @@ SettingsDialog::SettingsDialog(const ScreenshotKeys &keys, const std::vector<yav
 	QPushButton *ok = buttons->button(QDialogButtonBox::Ok);
 	QPushButton *cancel = buttons->button(QDialogButtonBox::Cancel);
 	ok->setDefault(true);
-	for (int row = 0; row < 4; ++row) {
+	for (int row = 0; row < kRowCount; ++row) {
 		setTabOrder(fields_[row], change_[row]);
-		if (row < 3)
+		if (row + 1 < kRowCount)
 			setTabOrder(change_[row], fields_[row + 1]);
 	}
-	setTabOrder(change_[3], reset);
+	setTabOrder(change_[kRowCount - 1], reset);
 	setTabOrder(reset, ok);
 	setTabOrder(ok, cancel);
 	fields_[0]->setFocus();
@@ -106,7 +112,7 @@ SettingsDialog::SettingsDialog(const ScreenshotKeys &keys, const std::vector<yav
 
 ScreenshotKeys SettingsDialog::keys() const
 {
-	return {keys_[0], keys_[1], keys_[2], keys_[3]};
+	return {keys_[0], keys_[1], keys_[2], keys_[3], keys_[4], keys_[5]};
 }
 
 void SettingsDialog::showKey(int row)
@@ -117,7 +123,7 @@ void SettingsDialog::showKey(int row)
 QString SettingsDialog::entryUsing(int row, const QString &portable_key) const
 {
 	std::vector<yavcu::KeyUse> uses = window_uses_;
-	for (int other = 0; other < 4; ++other)
+	for (int other = 0; other < kRowCount; ++other)
 		if (other != row)
 			uses.push_back({keys_[other].toStdString(), ActionName(other).toStdString()});
 	return QString::fromStdString(yavcu::KeyConflict(portable_key.toStdString(), uses));

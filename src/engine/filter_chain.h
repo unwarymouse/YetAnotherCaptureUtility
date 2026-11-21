@@ -53,6 +53,14 @@ public:
 	bool retry(uint64_t id);                           // Try Again on a HeldBack row (step "set up"): true when it is Ready
 	obs_source *source(uint64_t id) const;             // Ready rows; null otherwise
 
+	// F7 and F8 (2026-11-20): every user filter of a kind off the source and on it again at once, for a before and after. Off
+	// detaches the kind's filters (each filter's own enabled flag, its place in the list and its settings stay, so a save writes
+	// them as they are); on attaches them again in their list's order, behind the program's own filters, each attach a "set
+	// up" step as at a source change. While a kind is off, an Add, a Try Again, a load and a new source attach none of its
+	// filters. For the session only: a new chain starts with both kinds on.
+	void setKindOn(FilterKind kind, bool on);
+	bool kindOn(FilterKind kind) const;
+
 	// The self-test's figure: the graphics-card time of the drawing of the capture with its filters (the timer filter wraps it).
 	void setTiming(bool on);
 	void timingTotals(uint64_t *frames, uint64_t *total_ns) const;

@@ -68,6 +68,7 @@ QMenu *MainWindow::buildAudioMenu()
 	audio_filters->setObjectName(QStringLiteral("audioFilters"));
 	audio_filters->setStatusTip(tr("Add, change and order the audio filters of the capture."));
 	connect(audio_filters, &QAction::triggered, this, [this] { openFiltersWindow(FilterKind::Audio); });
+	audio_filters_on_action_ = addFiltersOnAction(audio, FilterKind::Audio);
 	return audio;
 }
 

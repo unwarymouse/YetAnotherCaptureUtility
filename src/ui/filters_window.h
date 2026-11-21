@@ -8,6 +8,7 @@
 
 class FilterPanel;
 class MainWindow;
+class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class QMenu;
@@ -22,7 +23,9 @@ class Engine;
 // the current filter's settings in OBS's properties panel (FilterPanel) with Defaults; Close. A top-level window owned by the
 // main window, modeless; Escape closes it and its geometry is kept per kind. Space toggles the current row's tick (the list's
 // own handling of a checkable row), F2 renames it, Delete removes it after a Yes/No box, Ctrl+Up and Ctrl+Down move it. Every
-// change applies at once (the engine's guarded steps) and the main window saves filters.json afterwards.
+// change applies at once (the engine's guarded steps) and the main window saves filters.json afterwards. The main window's
+// Video and Audio > Filters Enabled entries are added to the window too, so their keys (F7, F8) work here; while the window's
+// kind is off a line above the list says so (a tab stop before the list).
 class FiltersWindow : public QWidget {
 	Q_OBJECT
 public:
@@ -33,7 +36,11 @@ public:
 	void refresh(uint64_t select = 0);
 	// Puts the window's geometry into the settings (at close, and at logoff while the window stays open).
 	void storeGeometry();
+	// The line above the list while the window's kind is off (F7 or F8, the Filters Enabled entries): shown or hidden as the
+	// engine has it, with the key the settings hold. The main window calls it when the kind or the key changes.
+	void updateOffNote();
 	// Checks: the window's parts.
+	QLabel *offNote() const { return off_note_; }
 	QListWidget *list() const { return list_; }
 	FilterPanel *panel() const { return panel_; }
 	QMenu *addMenu() const { return add_menu_; }
@@ -65,6 +72,7 @@ private:
 	yavcu::FilterKind kind_;
 	bool checks_only_ = false;
 	std::vector<yavcu::FilterRow> rows_; // the list's rows, in order
+	QLabel *off_note_ = nullptr;
 	QListWidget *list_ = nullptr;
 	QPushButton *add_ = nullptr;
 	QMenu *add_menu_ = nullptr;

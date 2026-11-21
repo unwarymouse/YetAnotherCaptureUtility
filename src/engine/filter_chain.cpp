@@ -156,6 +156,8 @@ struct FilterChain::Impl {
 	obs_source_t *timer = nullptr;
 	bool timing = false;
 	bool timer_attached = false;
+	bool video_off = false; // FilterChain::setKindOn
+	bool audio_off = false;
 	bool installed = false;
 	std::string marker_path;
 	uint64_t next_id = 1;
@@ -163,6 +165,7 @@ struct FilterChain::Impl {
 
 	std::vector<Entry> &list(FilterKind kind) { return kind == FilterKind::Video ? video : audio; }
 	const std::vector<Entry> &list(FilterKind kind) const { return kind == FilterKind::Video ? video : audio; }
+	bool kindOff(FilterKind kind) const { return kind == FilterKind::Video ? video_off : audio_off; }
 
 	Entry *find(uint64_t id, size_t *position = nullptr)
 	{
@@ -247,9 +250,10 @@ struct FilterChain::Impl {
 			obs_source_filter_set_index(parent, e.source, (size_t)index);
 	}
 
+	// Not while the filter's kind is off (setKindOn): it is attached when the kind is turned on.
 	void attach(Entry &e, size_t position)
 	{
-		if (!parent || e.state != FilterState::Ready || e.attached)
+		if (!parent || e.state != FilterState::Ready || e.attached || kindOff(e.kind))
 			return;
 		guarded(FilterStep::SetUp, e, false, [&] { obs_source_filter_add(parent, e.source); });
 		// libobs refuses a filter the source cannot take (an audio filter on a source without sound) without saying so.
@@ -530,10 +534,12 @@ uint64_t FilterChain::add(FilterKind kind, const std::string &type_id)
 	Impl::Entry &added = l.back();
 	const size_t position = l.size() - 1;
 	obs_source_t *created = nullptr;
-	// Created and attached in one step: filters.json gets the filter only after this returned (the window saves afterwards).
+	// Created and attached in one step: filters.json gets the filter only after this returned (the window saves afterwards). While
+	// its kind is off it is only created; setKindOn attaches it with the others.
+	const bool attach_now = d->parent && !d->kindOff(kind);
 	d->guarded(FilterStep::Add, added, HasVideo(type_id), [&] {
 		created = obs_source_create(type_id.c_str(), added.name.c_str(), nullptr, nullptr);
-		if (created && d->parent)
+		if (created && attach_now)
 			obs_source_filter_add(d->parent, created);
 	});
 	if (!created) {
@@ -648,6 +654,33 @@ obs_source *FilterChain::source(uint64_t id) const
 {
 	const Impl::Entry *e = d->find(id);
 	return e && e->state == FilterState::Ready ? e->source : nullptr;
+}
+
+// Off: obs_source_filter_remove of each attached filter of the kind, the same call as at a source change (detach), unguarded
+// as there: libobs runs the filter's filter_remove hook if it has one (of OBS's own, only Video Delay, which frees the frames it
+// holds), a hook that lets go of the parent and sets nothing up, which every source change runs as well. On: Impl::attach for
+// each, in the list's order, so each obs_source_filter_add (which runs the filter's filter_add hook) is a guarded "set up" step
+// like every attach; ChainIndex puts each at its place among the filters attached so far, so the order is the one attachTo
+// gives. The filter's own enabled flag is never touched.
+void FilterChain::setKindOn(FilterKind kind, bool on)
+{
+	bool &off = kind == FilterKind::Video ? d->video_off : d->audio_off;
+	if (off == !on)
+		return;
+	off = !on;
+	std::vector<Impl::Entry> &l = d->list(kind);
+	for (size_t i = 0; i < l.size(); ++i) {
+		if (on)
+			d->attach(l[i], i);
+		else
+			d->detachEntry(l[i]);
+	}
+	blog(LOG_INFO, "filters: the %s filters are %s", FilterKindName(kind), on ? "on" : "off");
+}
+
+bool FilterChain::kindOn(FilterKind kind) const
+{
+	return !d->kindOff(kind);
 }
 
 void FilterChain::setTiming(bool on)

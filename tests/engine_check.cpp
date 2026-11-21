@@ -886,6 +886,117 @@ int main()
 		for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
 			for (const yavcu::FilterRow &row : engine.filters(kind))
 				engine.removeFilter(row.id);
+
+		// F7 and F8 (2026-11-20): all filters of a kind off and on at once, each filter's own tick, order and settings kept.
+		{
+			const std::vector<std::string> own = {"YAVCU frame tap", "YAVCU sync beep"};
+			auto with_own = [&own](std::initializer_list<const char *> users) {
+				std::vector<std::string> out = own;
+				out.insert(out.end(), users.begin(), users.end());
+				return out;
+			};
+			// A row's name, its tick and its state, for comparing lists.
+			auto rows_text = [&](FilterKind kind) {
+				std::string text;
+				for (const yavcu::FilterRow &row : engine.filters(kind))
+					text += (text.empty() ? "" : " | ") + row.name + (row.enabled ? " (on)" : " (off)");
+				return text;
+			};
+			auto compact = [](const std::string &json) {
+				std::string out;
+				for (const char c : json)
+					if (c != ' ' && c != '\n' && c != '\r' && c != '\t')
+						out += c;
+				return out;
+			};
+			const uint64_t graded_id = engine.addFilter(FilterKind::Video, "color_filter_v2");
+			engine.changeFilterSettings(graded_id, "{\"gamma\":1.0}");
+			const uint64_t unticked_id = engine.addFilter(FilterKind::Video, "sharpness_filter_v2");
+			engine.setFilterEnabled(unticked_id, false);
+			const uint64_t audio_id = engine.addFilter(FilterKind::Audio, "noise_suppress_filter_v2");
+			const std::vector<std::string> all_on = with_own({"Color Correction", "Sharpen", "Noise Suppression"});
+			const std::string video_rows_before = rows_text(FilterKind::Video);
+			const std::string graded_settings = engine.filterSettingsJsonForCheck(graded_id);
+			uint8_t toggled_on[4] = {}, toggled_off[4] = {}, toggled_back[4] = {};
+			const bool read_on = pixel(toggled_on);
+			Check(graded_id && unticked_id && audio_id && engine.sourceFilterNamesForCheck() == all_on &&
+				      engine.filtersOn(FilterKind::Video) && engine.filtersOn(FilterKind::Audio) && read_on &&
+				      differs(plain, toggled_on, 8),
+			      "filter toggles: both kinds start on; Color Correction (ticked, gamma 1.0), Sharpen (unticked) and Noise "
+			      "Suppression are attached and the picture is graded");
+
+			engine.setFiltersOn(FilterKind::Video, false);
+			names = engine.sourceFilterNamesForCheck();
+			const bool read_off = pixel(toggled_off);
+			std::printf("video filters off: on the source %s; rows %s; (8,8) B=%d G=%d R=%d (B=%d G=%d R=%d without filters)\n",
+				    names_text(names).c_str(), rows_text(FilterKind::Video).c_str(), toggled_off[0], toggled_off[1],
+				    toggled_off[2], plain[0], plain[1], plain[2]);
+			Check(!engine.filtersOn(FilterKind::Video) && engine.filtersOn(FilterKind::Audio) &&
+				      names == with_own({"Noise Suppression"}),
+			      "video filters off: the video filters leave the source, the program's own and the audio filter stay");
+			Check(read_off && !differs(plain, toggled_off, 3), "video filters off: the picture is the unfiltered one");
+			Check(rows_text(FilterKind::Video) == video_rows_before && engine.filterSettingsJsonForCheck(graded_id) == graded_settings,
+			      "video filters off: the list, its order, each filter's own tick and settings are unchanged");
+
+			// A save while off writes each filter's own enabled flag.
+			const std::string toggle_path = std::string(temp) + "yavcu-engine-check-toggle.json";
+			const bool toggle_saved = engine.saveFilters(toggle_path);
+			std::vector<yavcu::SavedFilter> toggle_written;
+			yavcu::ReadFilterFile(toggle_path, &toggle_written);
+			Check(toggle_saved && toggle_written.size() == 3 && toggle_written[0].name == "Color Correction" &&
+				      compact(toggle_written[0].json).find("\"enabled\":true") != std::string::npos &&
+				      toggle_written[1].name == "Sharpen" &&
+				      compact(toggle_written[1].json).find("\"enabled\":false") != std::string::npos &&
+				      toggle_written[2].name == "Noise Suppression" &&
+				      compact(toggle_written[2].json).find("\"enabled\":true") != std::string::npos,
+			      "a save while video filters are off writes each filter's own enabled flag (on, off, on), not \"off\"");
+			DeleteFileA(toggle_path.c_str());
+
+			engine.setFiltersOn(FilterKind::Video, true);
+			names = engine.sourceFilterNamesForCheck();
+			const bool read_back = pixel(toggled_back);
+			Check(engine.filtersOn(FilterKind::Video) && names == all_on && rows_text(FilterKind::Video) == video_rows_before &&
+				      read_back && differs(plain, toggled_back, 8),
+			      "video filters on again: the same filters in the same order on the source, the same ticks, the graded picture");
+
+			engine.setFiltersOn(FilterKind::Audio, false);
+			const bool audio_off = engine.sourceFilterNamesForCheck() == with_own({"Color Correction", "Sharpen"});
+			engine.setFiltersOn(FilterKind::Video, false);
+			const bool both_off = engine.sourceFilterNamesForCheck() == own;
+			Check(audio_off && both_off && !engine.filtersOn(FilterKind::Audio),
+			      "audio filters off takes Noise Suppression off alone; with both kinds off only the program's own filters are attached");
+
+			// Changes while off: kept, shown when the kind is on again. A source change keeps the kinds off.
+			const uint64_t added_off = engine.addFilter(FilterKind::Video, "color_filter_v2");
+			const bool moved_off = engine.moveFilter(unticked_id, -1);
+			engine.setFilterEnabled(unticked_id, true);
+			const bool added_off_detached = engine.sourceFilterNamesForCheck() == own;
+			engine.setTestPattern(640, 360, 30, true);
+			WaitFor([&] {
+				uint32_t fw = 0, fh = 0;
+				return engine.sourceSize(&fw, &fh);
+			}, 3000);
+			names = engine.sourceFilterNamesForCheck();
+			std::printf("both kinds off, after an Add, a move, a tick and a source change: on the source %s; rows %s\n",
+				    names_text(names).c_str(), rows_text(FilterKind::Video).c_str());
+			Check(added_off && moved_off && added_off_detached && names == own &&
+				      rows_text(FilterKind::Video) == "Sharpen (on) | Color Correction (on) | Color Correction 2 (on)",
+			      "while off, an Add, a move and a tick change the list but attach nothing, also after a source change");
+			engine.setFiltersOn(FilterKind::Video, true);
+			const bool video_back = engine.sourceFilterNamesForCheck() ==
+						with_own({"Sharpen", "Color Correction", "Color Correction 2"});
+			engine.setFiltersOn(FilterKind::Audio, true);
+			names = engine.sourceFilterNamesForCheck();
+			std::printf("both kinds on again: %s\n", names_text(names).c_str());
+			Check(video_back && names == with_own({"Sharpen", "Color Correction", "Color Correction 2", "Noise Suppression"}),
+			      "turned on again, the filters are attached in the list's new order, the new one included, then the audio filter");
+			engine.setFiltersOn(FilterKind::Video, true); // on while on: nothing changes
+			Check(engine.sourceFilterNamesForCheck() == names, "turning a kind on that is on changes nothing");
+			for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
+				for (const yavcu::FilterRow &row : engine.filters(kind))
+					engine.removeFilter(row.id);
+		}
+
 		DeleteFileA(path.c_str());
 		Check(engine.sourceFilterNamesForCheck() == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep"}) &&
 			      engine.filters(FilterKind::Video).empty(),

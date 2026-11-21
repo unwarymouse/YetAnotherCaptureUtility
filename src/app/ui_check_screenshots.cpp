@@ -277,16 +277,21 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 	// ---- the Settings dialog: built as the window builds it and inspected without exec() or activation ---------------
 	{
 		SettingsDialog dialog(window.screenshotKeys(), window.shortcutUses(), &window);
-		// Plan 10 added the Sync Test row: the dialog has four rows now (three before).
-		const char *field_names[4] = {"keyRaw", "keyProcessed", "keyBoth", "keySyncTest"};
-		const char *button_names[4] = {"changeKeyRaw", "changeKeyProcessed", "changeKeyBoth", "changeKeySyncTest"};
-		const QString actions[4] = {QStringLiteral("Take Screenshot (Raw)"), QStringLiteral("Take Screenshot (Processed)"),
-					    QStringLiteral("Take Screenshot (Both)"), QStringLiteral("Sync Test")};
-		const QString defaults[4] = {QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")};
-		QLineEdit *fields[4] = {};
-		QPushButton *buttons[4] = {};
+		// Plan 10 added the Sync Test row, the filter toggles (2026-11-20) the two filter rows: the dialog has six rows now.
+		constexpr int key_rows = 6;
+		const char *field_names[key_rows] = {"keyRaw", "keyProcessed", "keyBoth", "keySyncTest", "keyVideoFilters", "keyAudioFilters"};
+		const char *button_names[key_rows] = {"changeKeyRaw",      "changeKeyProcessed",    "changeKeyBoth",
+					       "changeKeySyncTest", "changeKeyVideoFilters", "changeKeyAudioFilters"};
+		const QString actions[key_rows] = {QStringLiteral("Take Screenshot (Raw)"), QStringLiteral("Take Screenshot (Processed)"),
+					    QStringLiteral("Take Screenshot (Both)"), QStringLiteral("Sync Test"),
+					    QStringLiteral("Video filters on/off"),   QStringLiteral("Audio filters on/off")};
+		const QString defaults[key_rows] = {QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"),
+					     QStringLiteral("F9"),  QStringLiteral("F7"),  QStringLiteral("F8")};
+		const ScreenshotKeys default_keys = {defaults[0], defaults[1], defaults[2], defaults[3], defaults[4], defaults[5]};
+		QLineEdit *fields[key_rows] = {};
+		QPushButton *buttons[key_rows] = {};
 		bool found = true;
-		for (int i = 0; i < 4; ++i) {
+		for (int i = 0; i < key_rows; ++i) {
 			fields[i] = dialog.findChild<QLineEdit *>(QString::fromLatin1(field_names[i]));
 			buttons[i] = dialog.findChild<QPushButton *>(QString::fromLatin1(button_names[i]));
 			found = found && fields[i] && buttons[i];
@@ -298,14 +303,14 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		QGroupBox *group = dialog.findChild<QGroupBox *>(QStringLiteral("screenshotKeys"));
 		Check(found && reset && ok && cancel && group && dialog.windowTitle() == QStringLiteral("Settings") &&
 			      group->title() == QStringLiteral("Keys"),
-		      "the Settings dialog has its title, the group \"Keys\" (plan 10 retitled it and added the Sync Test row), four key "
-		      "fields with Change... buttons, Reset to Defaults, OK and Cancel");
+		      "the Settings dialog has its title, the group \"Keys\" (plan 10 retitled it and added the Sync Test row), six key "
+		      "fields with Change... buttons (the filter toggles' two rows included), Reset to Defaults, OK and Cancel");
 		if (!found || !reset || !ok || !cancel || !group)
 			return;
 		bool names_ok = true, read_only = true, shows_keys = true;
 		QStringList label_texts;
 		bool buddies_ok = true;
-		for (int i = 0; i < 4; ++i) {
+		for (int i = 0; i < key_rows; ++i) {
 			names_ok = names_ok && fields[i]->accessibleName() == QStringLiteral("Key for %1").arg(actions[i]) &&
 				   buttons[i]->accessibleName() == QStringLiteral("Change the key for %1").arg(actions[i]) &&
 				   buttons[i]->text() == QStringLiteral("Change...");
@@ -322,8 +327,15 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		}
 		Check(names_ok, "each field has the accessible name \"Key for <action>\" and each button \"Change the key for <action>\"; "
 				"the buttons read \"Change...\"");
-		Check(read_only && shows_keys, "the four key fields are read-only and show F11, F12, F10 and F8 (plan 10 added the Sync Test row)");
+		Check(read_only && shows_keys,
+		      "the six key fields are read-only and show F11, F12, F10, F9 (Sync Test, F8 until 2026-11-20), F7 and F8 (the filter "
+		      "toggles)");
 		Check(buddies_ok, "each field has a label with an access key, naming the action, as its buddy");
+		Line(QStringLiteral("Settings dialog labels: %1").arg(label_texts.join(QStringLiteral(" | "))));
+		Check(label_texts.size() == key_rows && label_texts[4] == QStringLiteral("&Video filters on/off:") &&
+			      label_texts[5] == QStringLiteral("&Audio filters on/off:"),
+		      "the filter toggles' rows are \"&Video filters on/off:\" and \"&Audio filters on/off:\" (keyVideoFilters, "
+		      "keyAudioFilters), after Sync Test");
 		QStringList dialog_keys;
 		label_texts << reset->text();
 		Check(reset->text() == QStringLiteral("&Reset to Defaults") && UniqueKeys(label_texts, &dialog_keys),
@@ -331,13 +343,12 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		Check(reset->accessibleName().isEmpty() || reset->accessibleName().contains(QStringLiteral("Reset to Defaults")),
 		      "Reset to Defaults's accessible name contains its visible label");
 		Line(QStringLiteral("Settings dialog access keys: %1").arg(dialog_keys.join(QStringLiteral(", "))));
-		Check(TabOrderIs(fields[0], {fields[0], buttons[0], fields[1], buttons[1], fields[2], buttons[2], fields[3], buttons[3], reset,
-				       ok, cancel}),
+		Check(TabOrderIs(fields[0], {fields[0], buttons[0], fields[1], buttons[1], fields[2], buttons[2], fields[3], buttons[3], fields[4],
+				       buttons[4], fields[5], buttons[5], reset, ok, cancel}),
 		      "the Settings dialog's tab order is each row's field and Change... button, Reset to Defaults, OK, Cancel");
 		Check(ok->isDefault() && dialog.focusWidget() == fields[0],
 		      "OK is the Settings dialog's default button and the first row's field has the focus");
-		Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")}),
-		      "the dialog starts with the window's keys");
+		Check(dialog.keys() == default_keys, "the dialog starts with the window's keys");
 
 		// A key not accepted is ignored; the box goes on waiting until a key is.
 		{
@@ -433,8 +444,11 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 				{Qt::Key_F10, Qt::NoModifier, "F10 is already used by Take Screenshot (Both)."},
 				{Qt::Key_5, Qt::ControlModifier | Qt::ShiftModifier,
 				 "Ctrl+Shift+5 is already used by Take Screenshot (Processed)."},
-				// Plan 10: the Sync Test row's key is refused in the screenshot rows.
-				{Qt::Key_F8, Qt::NoModifier, "F8 is already used by Sync Test."}};
+				// Plan 10: the Sync Test row's key is refused in the screenshot rows (F9 since 2026-11-20, F8 before).
+				{Qt::Key_F9, Qt::NoModifier, "F9 is already used by Sync Test."},
+				// The filter toggles' rows (2026-11-20).
+				{Qt::Key_F7, Qt::NoModifier, "F7 is already used by Video filters on/off."},
+				{Qt::Key_F8, Qt::NoModifier, "F8 is already used by Audio filters on/off."}};
 			bool refused = true;
 			QStringList seen;
 			for (const Case &c : cases) {
@@ -456,24 +470,66 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			Check(refused, "a key another entry has (a shortcut, a menu's Alt+letter, another row) is refused with \"<key> is already "
 				       "used by <entry>.\" and the box stays open until Esc");
 			Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F6"), QStringLiteral("Ctrl+Shift+5"), QStringLiteral("F10"),
-							      QStringLiteral("F8")}),
+							      QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8")}),
 			      "a refused key changes none of the rows");
+		}
+		// The rule covers all six rows: in the filter toggles' rows and Sync Test's, another row's key and another entry's
+		// shortcut are refused as well.
+		{
+			struct Case {
+				const char *button;
+				Qt::Key key;
+				const char *expected;
+			};
+			const Case cases[] = {{"changeKeySyncTest", Qt::Key_F7, "F7 is already used by Video filters on/off."},
+					      {"changeKeyVideoFilters", Qt::Key_F8, "F8 is already used by Audio filters on/off."},
+					      {"changeKeyVideoFilters", Qt::Key_F10, "F10 is already used by Take Screenshot (Both)."},
+					      {"changeKeyAudioFilters", Qt::Key_F7, "F7 is already used by Video filters on/off."},
+					      {"changeKeyAudioFilters", Qt::Key_F9, "F9 is already used by Sync Test."}};
+			bool refused = true;
+			QStringList seen;
+			for (const Case &c : cases) {
+				const BoxRun run = ChangeKey(dialog, c.button, {{c.key, Qt::NoModifier}, {Qt::Key_Escape, Qt::NoModifier}});
+				const QString shown = run.shown_after.isEmpty() ? QString() : run.shown_after.first();
+				seen << shown.left(shown.indexOf(QStringLiteral(". ")) + 1);
+				refused = refused && !run.accepted && run.key.isEmpty() && shown.startsWith(QString::fromLatin1(c.expected));
+			}
+			const BoxRun alt = ChangeKey(dialog, "changeKeyAudioFilters",
+						     {{Qt::Key_D, Qt::ControlModifier}, {Qt::Key_Escape, Qt::NoModifier}});
+			const QString alt_shown = alt.shown_after.isEmpty() ? QString() : alt.shown_after.first();
+			seen << alt_shown.left(alt_shown.indexOf(QStringLiteral(". ")) + 1);
+			refused = refused && !alt.accepted && alt_shown.startsWith(QStringLiteral("Ctrl+D is already used by Capture Device."));
+			Line(QStringLiteral("refusals in the Sync Test and filter rows: %1").arg(seen.join(QStringLiteral(" | "))));
+			Check(refused && dialog.keys() == ScreenshotKeys({QStringLiteral("F6"), QStringLiteral("Ctrl+Shift+5"), QStringLiteral("F10"),
+									  QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8")}),
+			      "in the Sync Test and filter toggle rows another row's key (F7, F8, F9, F10) and a shortcut (Ctrl+D) are refused, "
+			      "and no row changes");
 		}
 		// A row's own key can be pressed again.
 		{
 			const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F6, Qt::NoModifier}});
 			Check(run.accepted && dialog.keys().raw == QStringLiteral("F6"), "a row's own key is not refused when pressed again");
 			// Plan 10: the same for the Sync Test row (the window's own list must not hold the action's key).
-			const BoxRun sync_run = ChangeKey(dialog, "changeKeySyncTest", {{Qt::Key_F8, Qt::NoModifier}});
-			Check(sync_run.accepted && dialog.keys().sync_test == QStringLiteral("F8"),
-			      "the Sync Test row's own key F8 is not refused when pressed again");
+			const BoxRun sync_run = ChangeKey(dialog, "changeKeySyncTest", {{Qt::Key_F9, Qt::NoModifier}});
+			Check(sync_run.accepted && dialog.keys().sync_test == QStringLiteral("F9"),
+			      "the Sync Test row's own key F9 is not refused when pressed again");
+			// And for the filter toggles' rows.
+			const BoxRun video_run = ChangeKey(dialog, "changeKeyVideoFilters", {{Qt::Key_F7, Qt::NoModifier}});
+			const BoxRun audio_run = ChangeKey(dialog, "changeKeyAudioFilters", {{Qt::Key_F8, Qt::NoModifier}});
+			Check(video_run.accepted && audio_run.accepted && dialog.keys().video_filters == QStringLiteral("F7") &&
+				      dialog.keys().audio_filters == QStringLiteral("F8"),
+			      "the filter rows' own keys F7 and F8 are not refused when pressed again");
 		}
-		// Reset to Defaults.
+		// Reset to Defaults: a changed filter row first, so the reset is seen to set it.
+		ChangeKey(dialog, "changeKeyVideoFilters", {{Qt::Key_F5, Qt::ShiftModifier}});
+		const bool video_changed = dialog.keys().video_filters == QStringLiteral("Shift+F5");
 		reset->click();
-		Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")}) &&
-			      fields[0]->text() == QStringLiteral("F11") && fields[1]->text() == QStringLiteral("F12") &&
-			      fields[2]->text() == QStringLiteral("F10") && fields[3]->text() == QStringLiteral("F8"),
-		      "Reset to Defaults sets the four keys and their fields to F11, F12, F10 and F8 (plan 10 added the Sync Test row)");
+		bool fields_default = true;
+		for (int i = 0; i < key_rows; ++i)
+			fields_default = fields_default && fields[i]->text() == defaults[i];
+		Check(video_changed && dialog.keys() == default_keys && fields_default,
+		      "Reset to Defaults sets the six keys and their fields to F11, F12, F10, F9, F7 and F8 (plan 10 added the Sync Test row, "
+		      "the filter toggles their two)");
 
 		// OK applies: the actions' shortcuts, the settings and a message for each changed key; and a save restores them.
 		const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F5, Qt::NoModifier}});
@@ -497,12 +553,17 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			const bool saved = dir.isValid() && SaveSettings(path, window.settings());
 			const bool read = saved && LoadSettings(path, &loaded) == LoadResult::Loaded;
 			Check(read && loaded.key_screenshot_raw == QStringLiteral("F5") && loaded.key_screenshot_processed == QStringLiteral("F12") &&
-				      loaded.key_screenshot_both == QStringLiteral("F10") && loaded.key_sync_test == QStringLiteral("F8") &&
+				      loaded.key_screenshot_both == QStringLiteral("F10") && loaded.key_sync_test == QStringLiteral("F9") &&
+				      loaded.key_video_filters == QStringLiteral("F7") && loaded.key_audio_filters == QStringLiteral("F8") &&
 				      loaded == window.settings(),
 			      "the changed key is written by a save and read back by a load, with the others");
 		}
+		// The keys with the filter toggles' defaults (F7, F8), for the lines below that change the other four.
+		auto keys = [](const QString &raw_key, const QString &processed_key, const QString &both_key, const QString &sync_key) {
+			return ScreenshotKeys{raw_key, processed_key, both_key, sync_key, QStringLiteral("F7"), QStringLiteral("F8")};
+		};
 		// A key taken away and an empty key: no key.
-		window.applyScreenshotKeysForCheck({QString(), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")});
+		window.applyScreenshotKeysForCheck(keys(QString(), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F9")));
 		Check(raw->shortcut().isEmpty() && window.settings().key_screenshot_raw.isEmpty() &&
 			      window.screenshotKeys().raw.isEmpty(),
 		      "an empty key means the action has no key");
@@ -511,40 +572,69 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		Check(none && none->text() == QStringLiteral("None"), "a row without a key shows \"None\"");
 		// Several keys changed at once (OK, or Reset to Defaults) give one message that names all three.
 		window.clearMessagesForCheck();
-		window.applyScreenshotKeysForCheck({QStringLiteral("F5"), QStringLiteral("F6"), QStringLiteral("F8"), QStringLiteral("F8")});
+		window.applyScreenshotKeysForCheck(keys(QStringLiteral("F5"), QStringLiteral("F6"), QStringLiteral("F3"), QStringLiteral("F9")));
 		const QStringList several = window.messagesForCheck();
 		// Back to the defaults for what follows.
 		window.clearMessagesForCheck();
-		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")});
+		window.applyScreenshotKeysForCheck(keys(QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F9")));
 		Line(QStringLiteral("messages after three keys changed: %1 | %2")
 			     .arg(several.join(QStringLiteral(" || ")), window.messagesForCheck().join(QStringLiteral(" || "))));
-		Check(several == QStringList({QStringLiteral("Screenshot keys: Raw F5, Processed F6, Both F8")}) &&
+		Check(several == QStringList({QStringLiteral("Screenshot keys: Raw F5, Processed F6, Both F3")}) &&
 			      window.messagesForCheck() == QStringList({QStringLiteral("Screenshot keys: Raw F11, Processed F12, Both F10")}),
 		      "when OK or Reset to Defaults changes several screenshot keys, one message names all three");
 		Check(raw->shortcut() == QKeySequence(Qt::Key_F11) && window.settings().key_screenshot_raw == QStringLiteral("F11"),
 		      "the keys are back at F11, F12 and F10");
-		// Plan 10: the Sync Test key changes like the others, can be no key, and is back at F8 after.
+		// Plan 10: the Sync Test key changes like the others, can be no key, and is back at F9 (F8 until 2026-11-20) after.
 		QAction *sync = window.findChild<QAction *>(QStringLiteral("syncTest"));
 		window.clearMessagesForCheck();
 		window.applyScreenshotKeysForCheck(
-			{QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("Ctrl+F8")});
+			keys(QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("Ctrl+F9")));
 		const QStringList sync_changed = window.messagesForCheck();
-		const bool sync_set = sync && sync->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F8) &&
-				      window.settings().key_sync_test == QStringLiteral("Ctrl+F8") &&
-				      ObjectNamesWithShortcut(window, QKeySequence(Qt::Key_F8)).isEmpty();
+		const bool sync_set = sync && sync->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F9) &&
+				      window.settings().key_sync_test == QStringLiteral("Ctrl+F9") &&
+				      ObjectNamesWithShortcut(window, QKeySequence(Qt::Key_F9)).isEmpty();
 		window.clearMessagesForCheck();
-		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QString()});
+		window.applyScreenshotKeysForCheck(keys(QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QString()));
 		const QStringList sync_none = window.messagesForCheck();
 		const bool sync_empty = sync && sync->shortcut().isEmpty() && window.settings().key_sync_test.isEmpty();
 		window.clearMessagesForCheck();
-		window.applyScreenshotKeysForCheck({QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F8")});
+		window.applyScreenshotKeysForCheck(keys(QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F9")));
 		Line(QStringLiteral("messages after the Sync Test key changed: %1 | %2")
 			     .arg(sync_changed.join(QStringLiteral(" || ")), sync_none.join(QStringLiteral(" || "))));
-		Check(sync_set && sync_changed == QStringList({QStringLiteral("Key for Sync Test: Ctrl+F8")}) && sync_empty &&
+		Check(sync_set && sync_changed == QStringList({QStringLiteral("Key for Sync Test: Ctrl+F9")}) && sync_empty &&
 			      sync_none == QStringList({QStringLiteral("Key for Sync Test: None")}) &&
-			      sync->shortcut() == QKeySequence(Qt::Key_F8) && window.settings().key_sync_test == QStringLiteral("F8"),
-		      "OK changes Audio > Sync Test's key in the action and the settings (\"Key for Sync Test: Ctrl+F8\"), an empty key "
-		      "means no key (\"Key for Sync Test: None\"), and F8 comes back");
+			      sync->shortcut() == QKeySequence(Qt::Key_F9) && window.settings().key_sync_test == QStringLiteral("F9"),
+		      "OK changes Audio > Sync Test's key in the action and the settings (\"Key for Sync Test: Ctrl+F9\"), an empty key "
+		      "means no key (\"Key for Sync Test: None\"), and F9 comes back");
+		// The filter toggles' keys (2026-11-20) change the same way; with a screenshot key changed too, one message names both.
+		QAction *video_toggle = window.findChild<QAction *>(QStringLiteral("videoFiltersEnabled"));
+		QAction *audio_toggle = window.findChild<QAction *>(QStringLiteral("audioFiltersEnabled"));
+		const ScreenshotKeys defaults_now = keys(QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F9"));
+		ScreenshotKeys toggles = defaults_now;
+		toggles.video_filters = QStringLiteral("Ctrl+F7");
+		window.clearMessagesForCheck();
+		window.applyScreenshotKeysForCheck(toggles);
+		const QStringList video_changed_messages = window.messagesForCheck();
+		const bool video_set = video_toggle && video_toggle->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F7) &&
+				       window.settings().key_video_filters == QStringLiteral("Ctrl+F7") &&
+				       ObjectNamesWithShortcut(window, QKeySequence(Qt::Key_F7)).isEmpty();
+		toggles.audio_filters = QString();
+		toggles.raw = QStringLiteral("F5");
+		window.clearMessagesForCheck();
+		window.applyScreenshotKeysForCheck(toggles);
+		const QStringList two_changed = window.messagesForCheck();
+		const bool audio_empty = audio_toggle && audio_toggle->shortcut().isEmpty() && window.settings().key_audio_filters.isEmpty();
+		window.clearMessagesForCheck();
+		window.applyScreenshotKeysForCheck(defaults_now);
+		Line(QStringLiteral("messages after the filter toggles' keys changed: %1 | %2")
+			     .arg(video_changed_messages.join(QStringLiteral(" || ")), two_changed.join(QStringLiteral(" || "))));
+		Check(video_set && video_changed_messages == QStringList({QStringLiteral("Key for Video filters on/off: Ctrl+F7")}) &&
+			      audio_empty &&
+			      two_changed == QStringList({QStringLiteral("Screenshot keys: Raw F5, Processed F12, Both F10, Audio filters on/off None")}) &&
+			      video_toggle->shortcut() == QKeySequence(Qt::Key_F7) && audio_toggle->shortcut() == QKeySequence(Qt::Key_F8) &&
+			      window.screenshotKeys() == defaults_now,
+		      "OK changes the filter toggles' keys in the actions and the settings (\"Key for Video filters on/off: Ctrl+F7\"; with a "
+		      "screenshot key, one message that names the changed toggle, \"None\" for no key), and F7 and F8 come back");
 	}
 
 	// ---- the screenshots: into a temporary folder -------------------------------------------------------------------------
@@ -901,26 +991,27 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	Settings clash = settings;
 	clash.window_geometry.clear();
 	clash.key_screenshot_raw = QStringLiteral("Ctrl+D");       // Capture Device's
-	clash.key_screenshot_processed = QStringLiteral("F7");
-	clash.key_screenshot_both = QStringLiteral("F7");          // the same as Processed's
+	// F6 (F7 until 2026-11-20, when F7 became Video > Filters Enabled's default).
+	clash.key_screenshot_processed = QStringLiteral("F6");
+	clash.key_screenshot_both = QStringLiteral("F6");          // the same as Processed's
 	MainWindow second(engine, clash, QString(), folder, true, true);
 	second.show();
 	RunFor(300);
 	QAction *raw2 = second.findChild<QAction *>(QStringLiteral("screenshotRaw"));
 	QAction *processed2 = second.findChild<QAction *>(QStringLiteral("screenshotProcessed"));
 	QAction *both2 = second.findChild<QAction *>(QStringLiteral("screenshotBoth"));
-	Line(QStringLiteral("a window started with Ctrl+D, F7 and F7 has: %1, %2, %3; log: %4")
+	Line(QStringLiteral("a window started with Ctrl+D, F6 and F6 has: %1, %2, %3; log: %4")
 		     .arg(second.settings().key_screenshot_raw, second.settings().key_screenshot_processed,
 			  second.settings().key_screenshot_both, second.logForCheck().join(QStringLiteral(" | "))));
 	Check(raw2 && processed2 && both2 && second.settings().key_screenshot_raw == QStringLiteral("F11") &&
-		      second.settings().key_screenshot_processed == QStringLiteral("F7") && second.settings().key_screenshot_both == QStringLiteral("F10") &&
-		      raw2->shortcut() == QKeySequence(Qt::Key_F11) && processed2->shortcut() == QKeySequence(Qt::Key_F7) &&
+		      second.settings().key_screenshot_processed == QStringLiteral("F6") && second.settings().key_screenshot_both == QStringLiteral("F10") &&
+		      raw2->shortcut() == QKeySequence(Qt::Key_F11) && processed2->shortcut() == QKeySequence(Qt::Key_F6) &&
 		      both2->shortcut() == QKeySequence(Qt::Key_F10),
-	      "a screenshot key equal to another shortcut of the window (Ctrl+D) or to an earlier screenshot key (F7 twice) reads as its default");
+	      "a screenshot key equal to another shortcut of the window (Ctrl+D) or to an earlier screenshot key (F6 twice) reads as its default");
 	Check(second.logForCheck().size() == 2 &&
 		      second.logForCheck()[0].contains(QStringLiteral("\"Ctrl+D\" for screenshot_raw")) &&
 		      second.logForCheck()[0].contains(QStringLiteral("already used by Capture Device")) &&
-		      second.logForCheck()[1].contains(QStringLiteral("\"F7\" for screenshot_both")) &&
+		      second.logForCheck()[1].contains(QStringLiteral("\"F6\" for screenshot_both")) &&
 		      second.logForCheck()[1].contains(QStringLiteral("already used by Take Screenshot (Processed)")),
 	      "each such key gets a log warning that names the key and the entry that has it");
 	second.close();
@@ -943,8 +1034,9 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	      "when the default key is taken too, the action has no key, and the log says so");
 	third.close();
 
-	// Plan 10: the Sync Test key is judged like the screenshot keys, and last: F11 is Take Screenshot (Raw)'s, so Sync Test
-	// reads as its default F8 and the log says so; an unreadable key reads as the default too; an empty key is no key.
+	// Plan 10: the Sync Test key is judged like the screenshot keys, after them: F11 is Take Screenshot (Raw)'s, so Sync Test
+	// reads as its default F9 (F8 until 2026-11-20) and the log says so; an unreadable key reads as the default too; an empty key
+	// is no key.
 	Settings sync_clash = settings;
 	sync_clash.window_geometry.clear();
 	sync_clash.key_sync_test = QStringLiteral("F11");
@@ -954,11 +1046,11 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	QAction *sync4 = fourth.findChild<QAction *>(QStringLiteral("syncTest"));
 	Line(QStringLiteral("a window started with the Sync Test key F11 has: %1; log: %2")
 		     .arg(fourth.settings().key_sync_test, fourth.logForCheck().join(QStringLiteral(" | "))));
-	Check(sync4 && fourth.settings().key_sync_test == QStringLiteral("F8") && sync4->shortcut() == QKeySequence(Qt::Key_F8) &&
+	Check(sync4 && fourth.settings().key_sync_test == QStringLiteral("F9") && sync4->shortcut() == QKeySequence(Qt::Key_F9) &&
 		      fourth.settings().key_screenshot_raw == QStringLiteral("F11") && fourth.logForCheck().size() == 1 &&
 		      fourth.logForCheck()[0].contains(QStringLiteral("\"F11\" for sync_test")) &&
 		      fourth.logForCheck()[0].contains(QStringLiteral("already used by Take Screenshot (Raw)")),
-	      "a Sync Test key that a screenshot action has reads as F8, with a log warning that names the key and the action");
+	      "a Sync Test key that a screenshot action has reads as F9, with a log warning that names the key and the action");
 	fourth.close();
 
 	Settings sync_odd = settings;
@@ -968,9 +1060,9 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	fifth.show();
 	RunFor(300);
 	QAction *sync5 = fifth.findChild<QAction *>(QStringLiteral("syncTest"));
-	Check(sync5 && fifth.settings().key_sync_test == QStringLiteral("F8") && sync5->shortcut() == QKeySequence(Qt::Key_F8) &&
+	Check(sync5 && fifth.settings().key_sync_test == QStringLiteral("F9") && sync5->shortcut() == QKeySequence(Qt::Key_F9) &&
 		      fifth.logForCheck().size() == 1 && fifth.logForCheck()[0].contains(QStringLiteral("\"Ctrl+Banana\" for sync_test")),
-	      "a Sync Test key that is not a key reads as F8, with a log warning that names the key and the setting");
+	      "a Sync Test key that is not a key reads as F9, with a log warning that names the key and the setting");
 	fifth.close();
 
 	Settings sync_none = settings;
@@ -983,6 +1075,47 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	Check(sync6 && sixth.settings().key_sync_test.isEmpty() && sync6->shortcut().isEmpty() && sixth.logForCheck().isEmpty(),
 	      "an empty Sync Test key is no key, and the log says nothing");
 	sixth.close();
+
+	// The filter toggles' keys (2026-11-20) are judged the same way, after Sync Test: a key that is not one, or never accepted,
+	// reads as the default; one another entry has reads as the default; an empty key is no key.
+	Settings toggles_odd = settings;
+	toggles_odd.window_geometry.clear();
+	toggles_odd.key_video_filters = QStringLiteral("Ctrl+Banana");
+	toggles_odd.key_audio_filters = QStringLiteral("Right");
+	MainWindow seventh(engine, toggles_odd, QString(), folder, true, true);
+	seventh.show();
+	RunFor(300);
+	QAction *video7 = seventh.findChild<QAction *>(QStringLiteral("videoFiltersEnabled"));
+	QAction *audio7 = seventh.findChild<QAction *>(QStringLiteral("audioFiltersEnabled"));
+	Line(QStringLiteral("a window started with the filter keys \"Ctrl+Banana\" and \"Right\" has: %1, %2; log: %3")
+		     .arg(seventh.settings().key_video_filters, seventh.settings().key_audio_filters,
+			  seventh.logForCheck().join(QStringLiteral(" | "))));
+	Check(video7 && audio7 && seventh.settings().key_video_filters == QStringLiteral("F7") &&
+		      seventh.settings().key_audio_filters == QStringLiteral("F8") && video7->shortcut() == QKeySequence(Qt::Key_F7) &&
+		      audio7->shortcut() == QKeySequence(Qt::Key_F8) && seventh.logForCheck().size() == 2 &&
+		      seventh.logForCheck()[0].contains(QStringLiteral("\"Ctrl+Banana\" for video_filters")) &&
+		      seventh.logForCheck()[1].contains(QStringLiteral("\"Right\" for audio_filters")),
+	      "filter toggle keys that are not keys (Ctrl+Banana) or never accepted (Right) read as F7 and F8, each with a log warning");
+	seventh.close();
+
+	Settings toggles_clash = settings;
+	toggles_clash.window_geometry.clear();
+	toggles_clash.key_video_filters = QStringLiteral("F9");  // Sync Test's
+	toggles_clash.key_audio_filters = QString();             // no key
+	MainWindow eighth(engine, toggles_clash, QString(), folder, true, true);
+	eighth.show();
+	RunFor(300);
+	QAction *video8 = eighth.findChild<QAction *>(QStringLiteral("videoFiltersEnabled"));
+	QAction *audio8 = eighth.findChild<QAction *>(QStringLiteral("audioFiltersEnabled"));
+	Line(QStringLiteral("a window started with the filter keys F9 and none has: %1, \"%2\"; log: %3")
+		     .arg(eighth.settings().key_video_filters, eighth.settings().key_audio_filters,
+			  eighth.logForCheck().join(QStringLiteral(" | "))));
+	Check(video8 && audio8 && eighth.settings().key_video_filters == QStringLiteral("F7") && video8->shortcut() == QKeySequence(Qt::Key_F7) &&
+		      eighth.settings().key_audio_filters.isEmpty() && audio8->shortcut().isEmpty() && eighth.logForCheck().size() == 1 &&
+		      eighth.logForCheck()[0].contains(QStringLiteral("\"F9\" for video_filters")) &&
+		      eighth.logForCheck()[0].contains(QStringLiteral("already used by Sync Test")),
+	      "a filter toggle key that Sync Test has reads as F7 with a log warning naming Sync Test; an empty one is no key, without a word");
+	eighth.close();
 }
 
 } // namespace uicheck

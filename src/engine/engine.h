@@ -163,6 +163,10 @@ public:
 	// For the properties panel; null unless the filter is set up. The pointer is borrowed (the chain owns the reference) and is
 	// valid until removeFilter of that filter, loadFilters or stop; do not keep it longer or release it.
 	obs_source *filterSource(uint64_t id) const;
+	// Video > Filters Enabled (F7) and Audio > Filters Enabled (F8): every filter of the kind off the source and on it again
+	// (FilterChain::setKindOn). Kept for the Engine's lifetime, across loadFilters and source changes; both start on.
+	void setFiltersOn(FilterKind kind, bool on);
+	bool filtersOn(FilterKind kind) const;
 	// The self-test: the graphics-card time of drawing the capture with its filters (FilterChain::setTiming).
 	void setFilterTiming(bool on);
 	void filterTimingTotals(uint64_t *frames, uint64_t *total_ns) const;

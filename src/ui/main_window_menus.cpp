@@ -201,6 +201,7 @@ void MainWindow::buildMenus()
 	video_filters->setObjectName(QStringLiteral("videoFilters"));
 	video_filters->setStatusTip(tr("Add, change and order the video filters of the capture."));
 	connect(video_filters, &QAction::triggered, this, [this] { openFiltersWindow(FilterKind::Video); });
+	video_filters_on_action_ = addFiltersOnAction(video, FilterKind::Video);
 
 	QMenu *audio = buildAudioMenu();
 
@@ -286,6 +287,40 @@ void MainWindow::forgetCrashedFilter(FilterKind kind, const QString &name)
 	for (const std::string &item : WithoutCrashedFilter(crashed, kind, name.toStdString()))
 		settings_.filters.crashed.append(QString::fromStdString(item));
 	scheduleSave();
+}
+
+// The owner's request (2026-11-20): F7 and F8 turn all video or all audio filters off and on at once, for a before and after.
+// A tick entry right after the kind's Filters..., ticked at every start (the choice is not saved).
+QAction *MainWindow::addFiltersOnAction(QMenu *menu, FilterKind kind)
+{
+	const bool video = kind == FilterKind::Video;
+	QAction *action = menu->addAction(tr("Filters &Enabled"));
+	action->setObjectName(video ? QStringLiteral("videoFiltersEnabled") : QStringLiteral("audioFiltersEnabled"));
+	action->setCheckable(true);
+	action->setChecked(engine_.filtersOn(kind));
+	const QString key = video ? settings_.key_video_filters : settings_.key_audio_filters;
+	if (!key.isEmpty())
+		action->setShortcut(QKeySequence::fromString(key, QKeySequence::PortableText));
+	action->setAutoRepeat(false); // holding the key must not flip it back and forth
+	action->setStatusTip(video ? tr("Turn all video filters off and on, for a before and after.")
+				   : tr("Turn all audio filters off and on, for a before and after."));
+	connect(action, &QAction::toggled, this, [this, kind](bool on) { applyFiltersOn(kind, on); });
+	return action;
+}
+
+void MainWindow::applyFiltersOn(FilterKind kind, bool on)
+{
+	engine_.setFiltersOn(kind, on);
+	const bool video = kind == FilterKind::Video;
+	feedback(video ? (on ? tr("Video filters on") : tr("Video filters off"))
+		       : (on ? tr("Audio filters on") : tr("Audio filters off")));
+	if (FiltersWindow *window = filtersWindow(kind))
+		window->updateOffNote();
+}
+
+QString MainWindow::filtersOnKey(FilterKind kind) const
+{
+	return kind == FilterKind::Video ? settings_.key_video_filters : settings_.key_audio_filters;
 }
 
 void MainWindow::closeFilterWindows()
