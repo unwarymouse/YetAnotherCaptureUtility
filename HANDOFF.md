@@ -126,19 +126,21 @@ accessible name "Video filters" or "Audio filters") where each row has a tick (t
 `&Defaults` and `Close`. Keys: Space ticks or unticks the current row, F2 renames it, Delete removes it after a box "Remove the
 filter <name>?" with Yes and No (No is the default; the Remove button asks the same box), Ctrl+Up and Ctrl+Down move it, Escape
 closes the window. The Tab order is the list, Add, Remove, Move Up, Move Down, Try Again (when shown), the panel's controls top to
-bottom, Defaults, Close; when a button that has the keyboard focus goes grey or is hidden, the focus goes to the list. A new filter
-is named after its type ("Color Correction"), and when that is taken "Color Correction 2", "Color Correction 3" and so on. A name is
+bottom (or the panel's note, when it shows instead), Defaults, Close; when a button that has the keyboard focus goes grey or is
+hidden, the focus goes to the list. After Add the new row is current and the focus is in the list. A new filter is named after its type ("Color Correction"), and when that is taken "Color Correction 2", "Color Correction 3" and so on. A name is
 trimmed, an empty name is refused without a message, and a name another filter has is refused with "A filter named <name> is
 already in the list." (box title "Rename Filter"). The types listed in the Add menu are those libobs lists as filter types with
 video output (the Video window) or audio output (the Audio window), without the disabled and the deprecated ones and never the
 program's own (`yavcu_frame_tap`, `yavcu_sync_beep`, `yavcu_filter_timer`); a type with both flags is listed in both windows. A row
 whose type is not registered (its plugin is turned off or missing) reads "<name> (not available)", and one that closed the program
 while it was set up reads "<name> (closed the program while starting)"; such rows can be selected, moved and removed, not ticked
-or renamed, and the panel says why under the list ("This filter's plugin is not loaded, so its settings cannot be shown here.
-They are kept, and the filter works again once its plugin loads.", or "This filter closed the program while it was being set up,
-so it is not used. Its settings are kept. Try Again sets it up again."; with no row, "No filter is selected."). Try Again sets the
-filter up again under the crash guard; if it fails without crashing, the status bar says "The filter <name> could not be set up.",
-and when Add fails without a crash it says "The filter type <type> could not be added.". Defaults has no confirmation box (OBS asks;
+or renamed, and the panel, beside the list, says why in a note that Tab reaches (a tab stop after the list's buttons, its text
+selectable by keyboard: "This filter's plugin is not loaded, so its settings cannot be shown here. They are kept, and the filter
+works again once its plugin loads.", or "This filter closed the program while it was being set up, so it is not used. Its settings
+are kept. Try Again sets it up again."; with no row, "No filter is selected."). Try Again sets the filter up again under the crash
+guard; if it fails without crashing, a box in the filter window (title "Filters") says "The filter <name> could not be set up.",
+and when Add fails without a crash it says "The filter type <type> could not be added." (both also on the main window's status
+bar). Defaults has no confirmation box (OBS asks;
 the spec does not): every value goes back to the filter's default at once. The two windows keep their size and place in
 `yavcu.ini` `[filters]` (`video_window_geometry`, `audio_window_geometry`, base64 like the preview's), also at logoff when they are
 open. The panel is OBS's own properties view (`obs-studio/shared/properties-view` and the six helpers it needs from
@@ -152,7 +154,8 @@ shipped), the mouse wheel never changes a value (a filter on every spin box, sli
 instead, because OBS's own ignore-wheel widgets still take it while they have the focus), reloads keep the scroll position and
 the focus, the 20 texts the panel asks Qt for (`Basic.PropertiesWindow...` and others) are answered with the English texts of OBS's
 `en-US.ini` by a translator the program installs, the editable list's buttons say Add, Remove, Edit, Move Up and Move Down (OBS
-draws icons the program has not), OBS's "Tried to call obs_frontend_..." log lines are dropped, OBS's licence is copied to
+draws icons the program has not), the frontend API's line "Tried to call obs_frontend_is_theme_dark with no callbacks!" is
+dropped from the log (the same line for any other `obs_frontend_` call, which comes from a third-party plugin, stays), OBS's licence is copied to
 `third-party-licences\obs-studio.txt`, and Help > About names OBS's properties panel. The chain in the engine
 (`src/engine/filter_chain.{h,cpp}`): the filters are attached to every capture source after the program's own frame tap and sync
 beep, the video list first, then the audio list, each in its list's order, and they stay when the source changes (they are
@@ -162,17 +165,21 @@ next source with sound. `filters.json` (in the settings folder, where `yavcu.ini
 each entry what `obs_save_source` writes, the video list first, then the audio list; the kind of an entry is in its
 `private_settings` as `yavcu_kind` ("video" or "audio"); an entry whose type is not registered, or is registered but is not a
 filter type, is kept as read and written back unchanged, and never created (libobs would make an input source of it and attach
-a capture device); the file is written by the settings' save timer (500 ms after the last change) and when the main window closes,
-and a failed `yavcu.ini` does not stop it. A file that cannot be read (not JSON, no `"filters"` list, an entry without a name and
-a type) is renamed to `filters.bad.json` (replacing an older one) and the program starts without filters, with one box (title
+a capture device); an entry's own `"filters"` list (which `obs_load_source` would create, of any type, as filters of the filter;
+OBS writes it for sources only) is dropped before the filter is set up; names are trimmed as they are read, and the trimmed name
+goes into the entry (so the crash guard's marker and `[filters] crashed`, which are trimmed, match it); the file is written by the settings' save timer (500 ms after the last change) and when the main window closes,
+and a failed `yavcu.ini` does not stop it. A file that cannot be read (not JSON, no `"filters"` list, an entry without a name,
+or with one that is empty after trimming, or without a type) is renamed to `filters.bad.json` (replacing an older one) and the program starts without filters, with one box (title
 "Filters not loaded"): "The file filters.json could not be read, so the program starts without filters. It is kept as
 filters.bad.json." (or, when the rename failed, "... so the program starts without filters, and filter changes are not saved in
 this session."). The crash guard is plan 14's, for filters: before every step that runs a filter's own code the program writes
 `filter_loading.txt` in the settings folder, four lines (the step, the kind, the name with `%`, `,`, CR and LF written as `%25`,
 `%2C`, `%0D` and `%0A`, the type id), and deletes it when the step is over. The steps are "set up" (every load at start and every
-attach of a filter to a source), "add" (Add) and "change" (a change from the panel, Defaults, a rename or a tick). A video filter's
-step ends only after the graphics thread has ticked twice (at most 250 ms), because libobs runs a video filter's `update` at its
-next tick (most filters call it from `create`); an audio filter's step ends when the call returns. The marker is written with
+attach of a filter to a source), "add" (Add) and "change" (a change from the panel, Defaults, a rename or a tick). For a video
+filter, the steps that create or update it, the set-up at load and at Try Again, Add, a settings change and Defaults, end only
+after the graphics thread has ticked twice (at most 250 ms), because libobs runs a video filter's `update` at its next tick (most
+filters call it from `create`); the attach, a rename and a tick, and every step of an audio filter, end when the call returns. The
+marker is written with
 `WriteFile` (the program's crash cannot lose it), and "set up" and "add" also call `FlushFileBuffers`; "change" does not, because
 a slider sends a change many times a second. At the next start (`src/app/filter_start.{h,cpp}`) a marker with the step "set up"
 puts `video:<name>` or `audio:<name>` into `yavcu.ini` `[filters] crashed` (comma-separated, items trimmed, empty ones dropped;
@@ -186,26 +193,33 @@ back row also removes its `[filters] crashed` item; Try Again that works clears 
 draws or processes sound after its set-up (except within the two ticks a video step waits), and a crash in a filter's `destroy`
 or `filter_remove` (Remove, a change of source). The checks. Unit: `filter_rules` (names, listed types, moves, the chain index,
 crashed items, the marker, the decision at start, the texts), the `[filters]` keys in `test_settings`, and `filter_file`
-(`tests/test_filter_file.cpp`, linked with `yavcu_engine` for libobs's `obs_data`, no engine start). The `engine` check's lines
-(Color Correction changes a pixel of the newest frame the tap published, off restores it, the order of the filters on the source,
-moves, a saved file loaded again with the same settings and order, an unknown type and the program's own type kept and not created,
-an audio Noise Suppression in its own list). The ctest entry `filters` (`yavcu.exe --filter-check <report> <test plugin folder>`, report
-`build\app\filter-check-report.txt`; the program as a child, mode `--filter-child`, seven runs with a temporary settings folder,
-about 1 to 2 s in all, using the test plugin's `yavcu_test_crash_filter`, which ends the process with `TerminateProcess` in its
-`create` and in its `update` while its `crash` setting is true): run 1 dies in the crash filter's set-up and leaves the marker;
-run 2 takes it, holds the crash filter back, sets up the other two and shows the set-up notice once, `filters.json` unchanged; run 3
-(Try Again with `crash` still true) dies again; run 4 holds it back again; run 5 (`crash` false) sets it up with Try Again and
-clears the item; run 6 changes the crash filter's settings while `crash` is true in the running child and dies in its update,
-leaving the marker "change"; run 7 takes it, holds nothing back, shows the change notice once and sets the filter up with the
-settings from before the change. The self-test's section (`src/app/selftest_filters.cpp`, run after the preview section): Color
-Correction (gamma 0.4), Sharpen and Crop/Pad on the 30 fps pattern for 3 s: about 90 frames are handed off, presented + dropped +
-held back equal them within 2, the tap skips none, and the graphics-card time of drawing the capture with the filters is printed
-(a hidden filter, `yavcu_filter_timer`, is attached outermost while timing is on and wraps what is below it in `gs_timer`
-queries read back eight frames later), then the same without the filters (printed, not judged); libobs gives no per-filter time,
-so the figures include the capture's own drawing. The `ui` check's sections "filter panel:" (OBS's panel with the program's fixes:
-accessible names, the wheel, reloads) and "filter windows:" (both windows by keyboard: open from the menus, Add, including
-`yavcu_test_filter` from the test plugin, the tick, rename and a refused clash, Move Up and Down, Remove with its box, Defaults, the
-panel's names, the Tab order, Escape, the file written, the preview showing the filtered picture), and the Video menu's line, which
+(`tests/test_filter_file.cpp`, linked with `yavcu_engine` for libobs's `obs_data`, no engine start; names read trimmed, a name of
+spaces only unreadable). The `engine` check's lines (Color Correction changes a pixel of the newest frame the tap published, off
+restores it, the order of the filters on the source, moves, a saved file loaded again with the same settings and order, an unknown
+type and the program's own type kept and not created, Try Again on a held-back entry of the program's own type refused, an entry's
+own `"filters"` dropped, an audio Noise Suppression in its own list). The ctest entry `filters` (`yavcu.exe --filter-check <report>
+<test plugin folder>`, report `build\app\filter-check-report.txt`; the program as a child, mode `--filter-child`, seven runs with a
+temporary settings folder, about 1 to 2 s in all, using the test plugin's `yavcu_test_crash_filter`, which ends the process with
+`TerminateProcess` in its `create` and in its `update` while its `crash` setting is true). Each child loads `filters.json`, attaches
+the filters to a test pattern and saves `filters.json` again, as the window's save timer would; it prints the notice texts a normal
+start would show (it does not run the main window's notices, which the `ui` check covers). Run 1 dies in the crash filter's set-up
+and leaves the marker; run 2 takes it, holds the crash filter back, sets up the other two, prints the set-up notice text once, and
+its save writes the held-back entry back unchanged (the entry is compared with the one first written; Color Correction's entry is
+then what libobs saves); run 3 (Try Again with `crash` still true) dies again; run 4 holds it back again and its save again writes
+the entry back unchanged; run 5 (`crash` false) sets it up with Try Again and replays the window's clearing of the `[filters]
+crashed` item (the child's own copy of that logic); run 6 first makes a change that returns (`crash` false, `x` 1) and saves it,
+then changes `crash` to true and dies in the update, leaving the marker "change", and `filters.json` still holds `crash` false and
+`x` 1; run 7 takes the marker, holds nothing back, prints the change notice text once and the crash filter is set up (its state is
+checked, not its settings). The self-test's section (`src/app/selftest_filters.cpp`, run after the preview section): Color
+Correction (gamma 0.4, checked as taken), Sharpen and Crop/Pad on the 30 fps pattern for 3 s: about 90 frames are handed off,
+presented + dropped + held back equal them within 2, the tap skips none, and the graphics-card time of drawing the capture with
+the filters is printed (a hidden filter, `yavcu_filter_timer`, is attached outermost while timing is on and wraps what is below it
+in `gs_timer` queries read back eight frames later; at least 180 draws must be timed), then the same without the filters
+(printed, not judged); libobs gives no per-filter time, so the figures include the capture's own drawing. The `ui` check's
+sections "filter panel:" (OBS's panel with the program's fixes: accessible names, the wheel, reloads) and "filter windows:" (both
+windows by keyboard: open from the menus, Add, including `yavcu_test_filter` from the test plugin, the focus in the list after
+Add, the tick, rename and a refused clash, Move Up and Down, Remove with its box, Defaults, the panel's names, the Tab order, the
+panel's note as a tab stop on a greyed row, Escape, the file written, the preview showing the filtered picture), and the Video menu's line, which
 now ends with Filters.... The live and first-run checks of plan 15 are not run. Known limits: see "Known limits" (the filter
 windows). Files: `src/core/filter_rules.{h,cpp}`, `src/core/settings.{h,cpp}` (`FilterSettings`), `src/engine/filter_chain.{h,cpp}`,
 `src/engine/filter_file.{h,cpp}`, `src/engine/win_file.{h,cpp}`, `src/engine/engine.{h,cpp}`, `src/engine/frame_tap.{h,cpp}`
@@ -1832,8 +1846,14 @@ How frames are returned:
   under load, as before: the `ui` line "the frame tap skipped no frame during the check" fails on this PC while WSL runs a load
   (it failed in the final build of plan 15 as in plan 14); the self-test's "shaders compiled ahead within 10 s" line and the
   Adaptive `ui` line "Audio figure ... within 3 ms" fail occasionally under load; rerun the entry once. Decision 18 of the plan (an
-  audio filter on a source without sound is not attached, and is attached to the next source with sound) is not covered by a check:
-  the checks' test pattern has no sound.
+  audio filter on a source without sound is not attached, and is attached to the next source with sound) is covered only for its
+  attach: the checks' source has sound (`ui` and `engine`), so Noise Suppression is attached there; the refusal on a source without
+  sound is never run (`src/app/ui_check_filters.cpp` has the branch for it, which no run takes). No check crashes in `filter_add`
+  (the attach) or during Add: both run under the guard (the steps "set up" and "add"), which is checked by reading the code only.
+  A multi-line text field in the panel (OBS's `OBSPlainTextEdit`; no built-in filter has one, shader plugins do) keeps Tab for
+  itself: Ctrl+Tab leaves it. A `[filters] crashed` item whose filter is no longer in `filters.json` (a hand-edited or replaced
+  file, or a held-back row removed in a session where `yavcu.ini` could not be saved) stays, and a later filter of that name and
+  kind (Add, a rename) is held back at the next start, as "closed the program while starting", until Try Again.
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
@@ -2147,7 +2167,7 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     at once in the main window (and in the preview if it is open); the mouse wheel over a control must not change it. Space on the
     row turns the filter off and on; F2 renames it; Ctrl+Down and Ctrl+Up move it; Delete asks "Remove the filter <name>?" (No is
     the default). Then Audio > Filters... (Alt+A, F), Add > Noise Suppression: the sound changes. If a VST 2.x or VST 3 plug-in is
-    installed, Add > VST 2.x Plug-in or VST 3 Plug-in and choose the plug-in in the panel. Close the program and start it again:
+    installed, Add > VST 2.x Plug-in or VST3 Plugin (the names the Add menu shows) and choose the plug-in in the panel. Close the program and start it again:
     both windows list the filters as they were, and the picture and sound have them. Report what the screen reader said in the
     list and in the panel (the reading of a row and of a control is not checked by any program check), and whether Tab leaves
     nothing out: the list, the buttons, the panel top to bottom, Defaults, Close.

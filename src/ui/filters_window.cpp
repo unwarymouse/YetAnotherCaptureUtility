@@ -207,11 +207,12 @@ void FiltersWindow::updateButtons()
 	set_enabled(defaults_, row && row->state == FilterState::Ready);
 }
 
-// The list, the buttons under it, the panel top to bottom, Defaults, Close. The panel's controls are made again whenever OBS's
-// panel refreshes, after the window's other widgets, so the order is set again each time (FilterPanel::rebuilt).
+// The list, the buttons under it, the panel top to bottom (its note while that shows instead), Defaults, Close. The panel's
+// controls are made again whenever OBS's panel refreshes, after the window's other widgets, so the order is set again each time
+// (FilterPanel::rebuilt). A hidden widget in the order is skipped by Tab.
 void FiltersWindow::fixTabOrder()
 {
-	QList<QWidget *> order = {list_, add_, remove_, up_, down_, retry_};
+	QList<QWidget *> order = {list_, add_, remove_, up_, down_, retry_, panel_->note()};
 	order += panel_->controls();
 	order << defaults_ << close_;
 	for (int i = 0; i + 1 < order.size(); ++i)
@@ -223,11 +224,24 @@ void FiltersWindow::addFilter(const std::string &type_id)
 	const uint64_t id = engine_.addFilter(kind_, type_id);
 	if (!id) {
 		// Not a crash (that has its own notice at the next start): nothing was added, and the user is told so.
-		owner_.feedback(tr("The filter type %1 could not be added.").arg(Q(engine_.filterTypeName(type_id))));
+		tellFailure(tr("The filter type %1 could not be added.").arg(Q(engine_.filterTypeName(type_id))));
 		return;
 	}
 	owner_.filtersChanged();
 	refresh(id);
+	// The new row is current; with the focus in the list a screen reader reads its name.
+	list_->setFocus();
+}
+
+void FiltersWindow::tellFailure(const QString &text)
+{
+	owner_.feedback(text); // also on the main window's status bar
+	if (checks_only_) {
+		owner_.notices_for_check_ << text;
+		return;
+	}
+	// Posted: this runs inside a button's or a menu entry's slot.
+	QTimer::singleShot(0, this, [this, text] { QMessageBox::warning(this, tr("Filters"), text); });
 }
 
 void FiltersWindow::removeCurrent()
@@ -283,7 +297,7 @@ void FiltersWindow::retryCurrent()
 	if (ok)
 		list_->setFocus(); // Try Again is hidden now
 	else
-		owner_.feedback(tr("The filter %1 could not be set up.").arg(Q(chosen.name)));
+		tellFailure(tr("The filter %1 could not be set up.").arg(Q(chosen.name)));
 }
 
 void FiltersWindow::resetCurrent()

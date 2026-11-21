@@ -55,6 +55,9 @@ private:
 	void resetCurrent();
 	void itemChanged(QListWidgetItem *item);
 	void refuseName(const QString &name);
+	// A failed Add or Try Again (not a crash): a box in this window (title "Filters"; recorded instead in a check's window) and
+	// the main window's status bar.
+	void tellFailure(const QString &text);
 	static QString noteFor(const yavcu::FilterRow *row);
 
 	MainWindow &owner_;

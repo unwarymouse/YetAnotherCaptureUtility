@@ -35,7 +35,7 @@ void CheckFilterChain(Engine &engine, OutputStage &stage)
 	const uint64_t crop = engine.addFilter(FilterKind::Video, "crop_filter");
 	Check(color && sharpen && crop, "Color Correction, Sharpen and Crop/Pad are added to the 30 fps pattern");
 	if (color && sharpen && crop) {
-		engine.changeFilterSettings(color, "{\"gamma\":0.4}");
+		Check(engine.changeFilterSettings(color, "{\"gamma\":0.4}"), "Color Correction takes gamma 0.4");
 		engine.setFilterTiming(true);
 		PumpFor(500);
 		const uint64_t handoffs_before = tap.handoffs();
@@ -65,7 +65,9 @@ void CheckFilterChain(Engine &engine, OutputStage &stage)
 		Check(sum + 2 >= handoffs && sum <= handoffs + 2,
 		      "with three video filters, presented + dropped + held back equal the frames handed off (within 2)");
 		Check(skipped == 0, "the frame tap skips no frame with three video filters");
-		Check(timed >= 60, "the graphics-card time of the filters is measured on at least 60 frames");
+		// The timer counts the graphics thread's draws of the capture (about 120 a second, 360 in the 3 s), not the pattern's
+		// 30 frames a second; half of them is the floor.
+		Check(timed >= 180, "the graphics-card time of the filters is measured on at least 180 draws");
 
 		// The same drawing without the filters, for comparison (printed, not judged).
 		engine.removeFilter(color);

@@ -184,7 +184,13 @@ FilterFileStatus ReadFilterFile(const std::string &path, std::vector<SavedFilter
 		for (size_t i = 0; i < count && status == FilterFileStatus::Loaded; ++i) {
 			obs_data_t *item = obs_data_array_item(filters, i);
 			SavedFilter saved;
-			saved.name = obs_data_get_string(item, "name");
+			// Names are trimmed as the crash guard's marker and [filters] crashed items are, and the trimmed name goes into
+			// the entry, so libobs, the list and the saved file agree on it (a name with spaces at either end could
+			// otherwise never be held back). A name that is empty after trimming makes the file unreadable.
+			const char *read_name = obs_data_get_string(item, "name");
+			saved.name = TrimmedFilterName(read_name);
+			if (!saved.name.empty() && saved.name != read_name)
+				obs_data_set_string(item, "name", saved.name.c_str());
 			const char *versioned = obs_data_get_string(item, "versioned_id");
 			saved.type_id = *versioned ? versioned : obs_data_get_string(item, "id");
 			obs_data_t *priv = obs_data_get_obj(item, "private_settings");

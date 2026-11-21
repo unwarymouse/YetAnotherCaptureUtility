@@ -13,7 +13,7 @@ class MainWindow;
 class ForegroundWatch;
 class QWidget;
 
-// The report harness the window checks share (the UI check, the live check, the first-run check):
+// The report harness the checks share (the UI check, the live check, the first-run check, the plugin and filter checks):
 // one report file, one line per step, PASS/FAIL checks, the RESULT line, and the counter of
 // announcement events, which keeps them from the platform.
 namespace check {
@@ -50,6 +50,20 @@ void CheckForeground(const ForegroundWatch &watch);
 void CheckPresentedPicture(MainWindow &window, const QString &png_path, const QString &label);
 // Captures the next presented frame and checks only that it has the picture widget's size in pixels.
 void CheckPictureSize(MainWindow &window, const QString &label);
+
+// A child run of this program (the plugin and filter checks): whether it started and ended, its exit code and the lines
+// of the file it wrote.
+struct ChildRun {
+	bool started = false; // the child process started at all
+	bool finished = false;
+	int code = -1;
+	QStringList lines; // the out file's lines
+};
+// Runs this program with `arguments` (the child mode and its arguments, out_path among them), waits up to 30 s for it to
+// start and 60 s for it to end (killed after that), and reads the lines of out_path, which is removed first.
+ChildRun RunChild(const QStringList &arguments, const QString &out_path);
+// "<label>: ended, exit code N" (or "did not start", "timed out"), then the child's lines, indented.
+void PrintChild(const ChildRun &run, const QString &label);
 
 // Writes a rule's lines (core/check_rules.h): plain lines as lines, verdicts as checks.
 void Report(const std::vector<yavcu::RuleLine> &lines);

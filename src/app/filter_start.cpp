@@ -44,9 +44,11 @@ bool TakeFilterCrashMarker(const QString &settings_folder, yavcu::Settings *sett
 	const QString outcome = item.isEmpty() ? QStringLiteral("nothing is held back")
 				: saved	       ? QStringLiteral("it is held back; [filters] crashed is saved")
 					       : QStringLiteral("it is held back; the settings cannot be saved this session");
-	*log = QStringLiteral("filters: the %1 filter %2 (%3) closed the program at the step \"%4\" at the last start; %5")
+	// "set up" runs mostly at the start; "add" and "change" only while the program runs.
+	const QString when = found.step == yavcu::FilterStep::SetUp ? QStringLiteral("at the last start") : QStringLiteral("during the last run");
+	*log = QStringLiteral("filters: the %1 filter %2 (%3) closed the program at the step \"%4\" %5; %6")
 		       .arg(QString::fromLatin1(yavcu::FilterKindName(found.kind)), QString::fromStdString(found.name),
-			    QString::fromStdString(found.type_id), QString::fromLatin1(yavcu::FilterStepName(found.step)), outcome);
+			    QString::fromStdString(found.type_id), QString::fromLatin1(yavcu::FilterStepName(found.step)), when, outcome);
 	*marker = found;
 	return true;
 }

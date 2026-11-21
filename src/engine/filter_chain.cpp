@@ -268,6 +268,14 @@ struct FilterChain::Impl {
 	// made no filter of it.
 	void setUp(Entry &e, size_t position, obs_data_t *data)
 	{
+		// obs_load_source also creates every item of an entry's "filters" array, of any type, as a filter of this filter
+		// (obs.c, obs_load_source_type), past the checks of load and retry: a hand-edited entry could open a capture device
+		// so. A filter's entry never has one (OBS writes it for sources only), so it is dropped.
+		if (obs_data_has_user_value(data, "filters")) {
+			obs_data_erase(data, "filters");
+			blog(LOG_WARNING, "filters: the entry of %s (%s) has filters of its own; they are dropped", e.name.c_str(),
+			     e.type_id.c_str());
+		}
 		obs_source_t *created = nullptr;
 		guarded(FilterStep::SetUp, e, HasVideo(e.type_id), [&] { created = obs_load_source(data); });
 		if (created && obs_source_get_type(created) != OBS_SOURCE_TYPE_FILTER) {
@@ -625,7 +633,8 @@ bool FilterChain::retry(uint64_t id)
 		return false;
 	obs_data_t *data = e->saved;
 	e->saved = nullptr;
-	if (!IsFilterType(e->type_id)) {
+	// As load: a type that is not a filter type, or one of the program's own, is never created.
+	if (!IsFilterType(e->type_id) || IsOwnType(e->type_id)) {
 		e->saved = data;
 		e->state = FilterState::NotAvailable;
 		return false;

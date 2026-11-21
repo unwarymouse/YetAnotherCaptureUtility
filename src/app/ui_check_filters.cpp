@@ -146,7 +146,7 @@ QWidget *NextTabStop(QWidget *from)
 }
 
 // The stops Tab should go through, from the list to Close: the list, the enabled buttons, Try Again when it shows, the panel's
-// enabled controls top to bottom, Defaults when enabled, Close.
+// note when it shows (instead of the settings), the panel's enabled controls top to bottom, Defaults when enabled, Close.
 QList<QWidget *> ExpectedTabStops(FiltersWindow &window)
 {
 	QList<QWidget *> stops;
@@ -157,6 +157,7 @@ QList<QWidget *> ExpectedTabStops(FiltersWindow &window)
 	add(window.list());
 	for (const char *name : {"addFilter", "removeFilter", "moveFilterUp", "moveFilterDown", "retryFilter"})
 		add(window.findChild<QPushButton *>(QLatin1String(name)));
+	add(window.panel()->note());
 	for (QWidget *control : window.panel()->controls())
 		add(control);
 	add(window.findChild<QPushButton *>(QStringLiteral("filterDefaults")));
@@ -514,12 +515,15 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	if (!add_color)
 		return;
 
-	// 5. Add: a new filter is named after its type, " 2" when that is taken, and selected.
+	// 5. Add: a new filter is named after its type, " 2" when that is taken, and selected, with the focus in the list.
+	add->setFocus();
+	const bool add_focused = fw->focusWidget() == add;
 	add_color->trigger();
 	RunFor(400);
 	Check(ItemTexts(*list) == QStringList({QStringLiteral("Color Correction")}) && list->currentRow() == 0 &&
 		      list->item(0)->checkState() == Qt::Checked,
 	      "Add > Color Correction adds a ticked row \"Color Correction\" and selects it");
+	Check(add_focused && fw->focusWidget() == list, "after Add the keyboard focus is in the list, on the new row");
 	add_color->trigger();
 	RunFor(400);
 	Check(ItemTexts(*list) == QStringList({QStringLiteral("Color Correction"), QStringLiteral("Color Correction 2")}) &&
@@ -759,6 +763,15 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	RunFor(300);
 	Check(fw->panel()->note()->isVisibleTo(fw) && fw->panel()->controls().isEmpty() && !defaults->isEnabled() && retry->isHidden(),
 	      "the row not available has no settings panel, Defaults is off, Try Again is hidden");
+	QLabel *note = fw->panel()->note();
+	QString note_where;
+	const bool note_order = TabOrderIs(ExpectedTabStops(*fw), &note_where);
+	Check(note_order && NextTabStop(fw->findChild<QPushButton *>(QStringLiteral("moveFilterDown"))) == note &&
+		      note->objectName() == QStringLiteral("filterPanelNote") && note->text().startsWith(QStringLiteral("This filter's plugin is not loaded")) &&
+		      (note->textInteractionFlags() & Qt::TextSelectableByKeyboard),
+	      QStringLiteral("on the row not available Tab goes from Move Down to the panel's note (\"This filter's plugin is not loaded ...\"), "
+			     "selectable by keyboard, and on to Close%1")
+		      .arg(note_where.isEmpty() ? QString() : QStringLiteral(": ") + note_where));
 	Press(list, Qt::Key_F2);
 	RunFor(100);
 	Check(!list->findChild<QLineEdit *>(), "F2 does not rename a greyed row");
@@ -769,6 +782,8 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	RunFor(300);
 	Check(!retry->isHidden() && NextTabStop(fw->findChild<QPushButton *>(QStringLiteral("moveFilterDown"))) == retry,
 	      "on the held-back row Try Again shows, after Move Down in the tab order");
+	Check(NextTabStop(retry) == note && note->text().startsWith(QStringLiteral("This filter closed the program while it was being set up")),
+	      "and after Try Again Tab goes to the panel's note (\"This filter closed the program while it was being set up ...\")");
 	retry->click();
 	RunFor(500);
 	Check(list->item(0)->text() == QStringLiteral("Held Sharpen") && list->item(0)->checkState() == Qt::Checked &&

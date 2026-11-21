@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/filter_check.h"
-#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <string>
@@ -20,7 +18,9 @@
 #include "engine/engine.h"
 
 using check::Check;
+using check::ChildRun;
 using check::Line;
+using check::PrintChild;
 
 namespace {
 
@@ -102,6 +102,10 @@ int RunFilterChild(const QString &settings_folder, const QString &plugin_folder,
 	engine.setTestPattern(320, 180, 30);
 	PutRows(out, engine, QStringLiteral("row"));
 	Put(out, QStringLiteral("crashed: %1").arg(settings.filters.crashed.join(QLatin1Char(','))));
+	// filters.json is saved as the window's save timer and the main window's close save it: an entry held back or not
+	// available is written back as it was read.
+	const std::string file_path = FilterFilePath(settings_folder).toStdString();
+	Put(out, QStringLiteral("saved filters.json: %1").arg(engine.saveFilters(file_path) ? QStringLiteral("yes") : QStringLiteral("no")));
 	if (action == QLatin1String("retry")) {
 		const uint64_t id = IdOf(engine, kCrashName);
 		Put(out, QStringLiteral("retrying %1").arg(QLatin1String(kCrashName)));
@@ -116,11 +120,17 @@ int RunFilterChild(const QString &settings_folder, const QString &plugin_folder,
 			for (const std::string &item : yavcu::WithoutCrashedFilter(crashed, yavcu::FilterKind::Video, kCrashName))
 				settings.filters.crashed.append(QString::fromStdString(item));
 			yavcu::SaveSettings(ini, settings);
-			engine.saveFilters(FilterFilePath(settings_folder).toStdString());
+			engine.saveFilters(file_path);
 		}
 		PutRows(out, engine, QStringLiteral("after"));
 	} else if (action == QLatin1String("change-crash")) {
 		const uint64_t id = IdOf(engine, kCrashName);
+		// First a change that returns, saved as the window saves it: after the crashing change below, filters.json must
+		// still hold these settings, the last ones the filter took.
+		const bool changed = id && engine.changeFilterSettings(id, "{\"crash\":false,\"x\":1}");
+		const bool saved = changed && engine.saveFilters(file_path);
+		Put(out, QStringLiteral("harmless change (crash false, x 1): %1")
+				 .arg(saved ? QStringLiteral("applied and saved") : QStringLiteral("failed")));
 		Put(out, QStringLiteral("changing %1").arg(QLatin1String(kCrashName)));
 		if (id)
 			engine.changeFilterSettings(id, "{\"crash\":true}");
@@ -134,42 +144,10 @@ int RunFilterChild(const QString &settings_folder, const QString &plugin_folder,
 
 namespace {
 
-struct ChildRun {
-	bool started = false;
-	bool finished = false;
-	int code = -1;
-	QStringList lines; // the out file's lines
-};
-
 ChildRun RunChild(const QString &settings_folder, const QString &plugin_folder, const QString &action)
 {
 	const QString out = QDir(settings_folder).filePath(QStringLiteral("child.txt"));
-	QFile::remove(out);
-	QProcess child;
-	child.start(QCoreApplication::applicationFilePath(),
-		    {QStringLiteral("--filter-child"), settings_folder, plugin_folder, out, action});
-	ChildRun run;
-	run.started = child.waitForStarted(30000);
-	run.finished = run.started && child.waitForFinished(60000);
-	if (run.started && !run.finished) {
-		child.kill();
-		child.waitForFinished(5000);
-	}
-	run.code = child.exitCode();
-	QFile file(out);
-	if (file.open(QIODevice::ReadOnly))
-		run.lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-	return run;
-}
-
-void Print(const ChildRun &run, const QString &label)
-{
-	const QString how = !run.started ? QStringLiteral("did not start")
-			    : run.finished ? QStringLiteral("ended")
-					   : QStringLiteral("timed out");
-	Line(QStringLiteral("%1: %2, exit code %3").arg(label, how).arg(run.code));
-	for (const QString &line : run.lines)
-		Line(QStringLiteral("  %1").arg(line));
+	return check::RunChild({QStringLiteral("--filter-child"), settings_folder, plugin_folder, out, action}, out);
 }
 
 // The state a "row" (or "after") line gives the video filter of that name; "(not listed)" without one.
@@ -226,18 +204,22 @@ QByteArray InitialFilters()
 )");
 }
 
-// The crash filter's setting "crash" in filters.json: read (found false when there is no such entry) or written.
-bool CrashSetting(const QString &path, bool *crash)
+// The entry of that name in a filters.json text; empty when there is none.
+QJsonObject EntryIn(const QByteArray &text, const char *name)
 {
-	const QJsonArray filters = QJsonDocument::fromJson(ReadAll(path)).object().value(QStringLiteral("filters")).toArray();
+	const QJsonArray filters = QJsonDocument::fromJson(text).object().value(QStringLiteral("filters")).toArray();
 	for (const QJsonValue &value : filters) {
 		const QJsonObject entry = value.toObject();
-		if (entry.value(QStringLiteral("name")).toString() == QLatin1String(kCrashName)) {
-			*crash = entry.value(QStringLiteral("settings")).toObject().value(QStringLiteral("crash")).toBool(false);
-			return true;
-		}
+		if (entry.value(QStringLiteral("name")).toString() == QLatin1String(name))
+			return entry;
 	}
-	return false;
+	return QJsonObject();
+}
+
+// Whether the entry is one libobs's obs_save_source wrote (the check's own text has neither key).
+bool SavedByLibobs(const QJsonObject &entry)
+{
+	return entry.contains(QStringLiteral("prev_ver")) && entry.contains(QStringLiteral("uuid"));
 }
 
 bool SetCrashSetting(const QString &path, bool crash)
@@ -278,7 +260,7 @@ int RunFilterCheck(const QString &report_path, const QString &plugin_folder)
 	const QString held = QStringLiteral("video:Crash Test");
 	const QString crash_name = QLatin1String(kCrashName);
 	Check(WriteAll(file, InitialFilters()), "filters.json holds Color Correction, the crash filter (crash true) and Sharpen");
-	const QByteArray initial = ReadAll(file);
+	const QJsonObject initial_crash = EntryIn(ReadAll(file), kCrashName);
 	const QString set_up_notice = QString::fromStdString(yavcu::FilterCrashNoticeText(
 		{yavcu::FilterStep::SetUp, yavcu::FilterKind::Video, kCrashName, "yavcu_test_crash_filter"}, std::string()));
 	const QString change_notice = QString::fromStdString(yavcu::FilterCrashNoticeText(
@@ -287,7 +269,7 @@ int RunFilterCheck(const QString &report_path, const QString &plugin_folder)
 
 	// Run 1: Color Correction is set up, then the crash filter's create ends the process.
 	const ChildRun first = RunChild(folder, plugin_folder, QStringLiteral("start"));
-	Print(first, QStringLiteral("run 1"));
+	PrintChild(first, QStringLiteral("run 1"));
 	Check(first.finished && first.code == 3, "run 1 ended inside the crash filter's set-up (exit code 3)");
 	Check(ReadMarker(folder, &marker) && marker.step == yavcu::FilterStep::SetUp && marker.kind == yavcu::FilterKind::Video &&
 		      marker.name == kCrashName && marker.type_id == "yavcu_test_crash_filter",
@@ -295,7 +277,7 @@ int RunFilterCheck(const QString &report_path, const QString &plugin_folder)
 
 	// Run 2: the marker is taken, the crash filter is held back, the other two are set up.
 	const ChildRun second = RunChild(folder, plugin_folder, QStringLiteral("start"));
-	Print(second, QStringLiteral("run 2"));
+	PrintChild(second, QStringLiteral("run 2"));
 	Check(second.finished && second.code == 0, "run 2 started and ended normally");
 	Check(second.lines.contains(QStringLiteral("marker taken: set up|video|Crash Test|yavcu_test_crash_filter")),
 	      "run 2 took the marker");
@@ -305,14 +287,19 @@ int RunFilterCheck(const QString &report_path, const QString &plugin_folder)
 	      "run 2 holds the crash filter back and sets up Color Correction and Sharpen");
 	Check(NoticesIn(second) == QStringList({set_up_notice}), "run 2 has the set-up notice, once");
 	Check(!QFileInfo::exists(FilterMarkerPath(folder)), "run 2 left no filter_loading.txt");
-	Check(ReadAll(file) == initial, "run 2 left filters.json unchanged");
+	const QByteArray after_second = ReadAll(file);
+	Check(second.lines.contains(QStringLiteral("saved filters.json: yes")) &&
+		      SavedByLibobs(EntryIn(after_second, "Color Correction")),
+	      "run 2 saved filters.json (Color Correction's entry is now what libobs saves)");
+	Check(!initial_crash.isEmpty() && EntryIn(after_second, kCrashName) == initial_crash,
+	      "run 2 wrote the held-back crash filter's entry back unchanged");
 	yavcu::Settings saved;
 	yavcu::LoadSettings(ini, &saved);
 	Check(saved.filters.crashed == QStringList({held}), "yavcu.ini holds [filters] crashed=video:Crash Test");
 
 	// Run 3: Try Again with crash still true: set up again under the guard, and the process ends again.
 	const ChildRun third = RunChild(folder, plugin_folder, QStringLiteral("retry"));
-	Print(third, QStringLiteral("run 3"));
+	PrintChild(third, QStringLiteral("run 3"));
 	Check(third.finished && third.code == 3 && third.lines.contains(QStringLiteral("retrying Crash Test")) &&
 		      !third.lines.contains(QStringLiteral("retry: yes")),
 	      "run 3: Try Again set the crash filter up again and the program ended inside it");
@@ -321,16 +308,19 @@ int RunFilterCheck(const QString &report_path, const QString &plugin_folder)
 
 	// Run 4: held back again.
 	const ChildRun fourth = RunChild(folder, plugin_folder, QStringLiteral("start"));
-	Print(fourth, QStringLiteral("run 4"));
+	PrintChild(fourth, QStringLiteral("run 4"));
 	yavcu::LoadSettings(ini, &saved);
 	Check(fourth.finished && fourth.code == 0 && StateIn(fourth, crash_name) == QStringLiteral("held back") &&
-		      saved.filters.crashed == QStringList({held}) && ReadAll(file) == initial,
-	      "run 4 holds it back again, with one crashed item, and filters.json unchanged");
+		      saved.filters.crashed == QStringList({held}),
+	      "run 4 holds it back again, with one crashed item");
+	Check(fourth.lines.contains(QStringLiteral("saved filters.json: yes")) && !initial_crash.isEmpty() &&
+		      EntryIn(ReadAll(file), kCrashName) == initial_crash,
+	      "run 4 saved filters.json with the held-back crash filter's entry unchanged");
 
 	// Run 5: with crash false in the file, Try Again sets it up and clears [filters] crashed.
 	Check(SetCrashSetting(file, false), "the crash filter's setting crash is set false in filters.json");
 	const ChildRun fifth = RunChild(folder, plugin_folder, QStringLiteral("retry"));
-	Print(fifth, QStringLiteral("run 5"));
+	PrintChild(fifth, QStringLiteral("run 5"));
 	yavcu::LoadSettings(ini, &saved);
 	Check(fifth.finished && fifth.code == 0 && fifth.lines.contains(QStringLiteral("retry: yes")) &&
 		      StateIn(fifth, crash_name, QStringLiteral("after")) == QStringLiteral("ready"),
@@ -338,20 +328,24 @@ int RunFilterCheck(const QString &report_path, const QString &plugin_folder)
 	Check(saved.filters.crashed.isEmpty(), "and [filters] crashed is empty again");
 	Check(!QFileInfo::exists(FilterMarkerPath(folder)), "run 5 left no filter_loading.txt");
 
-	// Run 6: a change that crashes (crash set true in the running child): filters.json keeps the settings from before it.
+	// Run 6: a change that returns (crash false, x 1) and is saved, then a change that crashes (crash true): filters.json
+	// keeps the settings of the first, the last ones the filter took.
 	const ChildRun sixth = RunChild(folder, plugin_folder, QStringLiteral("change-crash"));
-	Print(sixth, QStringLiteral("run 6"));
+	PrintChild(sixth, QStringLiteral("run 6"));
+	Check(sixth.lines.contains(QStringLiteral("harmless change (crash false, x 1): applied and saved")),
+	      "run 6 applied and saved a change that returns (crash false, x 1)");
 	Check(sixth.finished && sixth.code == 3 && sixth.lines.contains(QStringLiteral("changing Crash Test")) &&
 		      !sixth.lines.contains(QStringLiteral("change returned")),
-	      "run 6 ended inside the crash filter's update");
+	      "run 6 then ended inside the crash filter's update");
 	Check(ReadMarker(folder, &marker) && marker.step == yavcu::FilterStep::Change && marker.name == kCrashName,
 	      "run 6 left the marker of the step change");
-	bool crash = true;
-	Check(CrashSetting(file, &crash) && !crash, "filters.json still holds crash false");
+	const QJsonObject crash_settings = EntryIn(ReadAll(file), kCrashName).value(QStringLiteral("settings")).toObject();
+	Check(crash_settings.value(QStringLiteral("crash")) == QJsonValue(false) && crash_settings.value(QStringLiteral("x")) == QJsonValue(1),
+	      "filters.json still holds crash false and x 1, the settings saved before the crashing change");
 
-	// Run 7: nothing is held back; the filter is set up with the settings from before the change.
+	// Run 7: nothing is held back; the filter is set up again from filters.json (crash false).
 	const ChildRun seventh = RunChild(folder, plugin_folder, QStringLiteral("start"));
-	Print(seventh, QStringLiteral("run 7"));
+	PrintChild(seventh, QStringLiteral("run 7"));
 	yavcu::LoadSettings(ini, &saved);
 	Check(seventh.finished && seventh.code == 0 &&
 		      seventh.lines.contains(QStringLiteral("marker taken: change|video|Crash Test|yavcu_test_crash_filter")) &&

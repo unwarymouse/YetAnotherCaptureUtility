@@ -20,10 +20,11 @@ static void LogHandler(int level, const char *format, va_list args, void *)
 	char line[4096];
 	vsnprintf(line, sizeof(line), format, args);
 	// OBS's properties panel (plan 15) asks the shipped obs-frontend-api.dll whether OBS's theme is dark for each help icon. There is
-	// no OBS frontend behind it, so the DLL answers false, but logs "Tried to call obs_frontend_... with no callbacks!" as an error
-	// on every call (once per property with a long description on every panel build). It is expected here and not an error, so it
-	// stays out of the log.
-	if (strncmp(line, "Tried to call obs_frontend_", 27) == 0)
+	// no OBS frontend behind it, so the DLL answers false, but logs "Tried to call obs_frontend_is_theme_dark with no callbacks!" as
+	// an error on every call (once per property with a long description on every panel build). It is expected here and not an error,
+	// so it stays out of the log. Only that line: the same line for another obs_frontend_ call comes from a third-party plugin that
+	// needs OBS's main window (plan 14), and stays.
+	if (strcmp(line, "Tried to call obs_frontend_is_theme_dark with no callbacks!") == 0)
 		return;
 	const char *tag = level <= LOG_ERROR ? "error" : level <= LOG_WARNING ? "warning" : "info";
 	SYSTEMTIME t;

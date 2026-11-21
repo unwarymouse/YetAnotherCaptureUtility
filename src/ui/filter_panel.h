@@ -32,6 +32,7 @@ public:
 	// The panel's controls (the widgets a Tab stops at) in their order on the screen, top to bottom and left to right; empty
 	// while the note shows or before OBS's panel has built them (it does so in a queued call; rebuilt() follows).
 	QList<QWidget *> controls() const;
+	// The note (why there are no settings), shown instead of OBS's panel: a tab stop, its text selectable by keyboard.
 	QLabel *note() const { return note_; }
 	QWidget *view() const; // OBS's panel while a filter's settings show; null otherwise
 	// For the panel's update callback (file-local in filter_panel.cpp): whether this panel shows the filter source, and the

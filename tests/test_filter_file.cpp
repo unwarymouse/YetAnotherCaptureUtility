@@ -85,6 +85,23 @@ TEST(filter_file_round_trip)
 	CHECK(FilterFileText({}).find("\"filters\"") != std::string::npos);
 }
 
+TEST(filter_file_trims_names)
+{
+	// A name with spaces at either end is read trimmed, also in the entry's JSON (what libobs is given and what is saved),
+	// as the crash guard's marker and [filters] crashed items have it.
+	QTemporaryDir dir;
+	const std::string path = PathIn(dir, "filters.json");
+	CHECK(Write(path, R"({"filters": [{"name": "Foo ", "id": "color_filter", "settings": {"gamma": 0.5}},)"
+			  R"({"name": "\t Bar\r\n", "id": "yavcu_no_such_filter"}]})"));
+	std::vector<SavedFilter> saved;
+	CHECK(ReadFilterFile(path, &saved) == FilterFileStatus::Loaded && saved.size() == 2);
+	if (saved.size() != 2)
+		return;
+	CHECK(saved[0].name == "Foo" && saved[0].json.find("\"name\":\"Foo\"") != std::string::npos &&
+	      saved[0].json.find("Foo ") == std::string::npos && saved[0].json.find("\"gamma\":0.5") != std::string::npos);
+	CHECK(saved[1].name == "Bar" && saved[1].json.find("\"name\":\"Bar\"") != std::string::npos);
+}
+
 TEST(filter_file_unreadable)
 {
 	QTemporaryDir dir;
@@ -98,6 +115,9 @@ TEST(filter_file_unreadable)
 		CHECK(Write(path, bad));
 		CHECK(ReadFilterFile(path, &saved) == FilterFileStatus::Unreadable && saved.empty());
 	}
+	// A name made only of spaces, tabs and line breaks is no name.
+	CHECK(Write(path, R"({"filters": [{"name": " \t\r\n ", "id": "color_filter"}]})"));
+	CHECK(ReadFilterFile(path, &saved) == FilterFileStatus::Unreadable && saved.empty());
 	// Brackets, commas and quotes inside strings and other keys do not confuse the count of the items.
 	CHECK(Write(path, R"({"x": [1, [2]], "filters": [{"name": "a]\",[", "id": "color_filter", "settings": {"l": [1, 2]}}]})"));
 	CHECK(ReadFilterFile(path, &saved) == FilterFileStatus::Loaded && saved.size() == 1);

@@ -846,6 +846,43 @@ int main()
 			      written[2].json == unknown_before && written[3].name == "Own Tap" && written[3].json == own_before,
 		      "and both are written back unchanged");
 
+		// The same entry of the program's own type held back ([filters] crashed): Try Again does not create it either.
+		setup.crashed = {"video:Own Tap"};
+		engine.loadFilters(setup, &kept);
+		setup.crashed.clear();
+		uint64_t own_id = 0;
+		bool own_held = false;
+		for (const yavcu::FilterRow &row : engine.filters(FilterKind::Video)) {
+			if (row.name == "Own Tap") {
+				own_id = row.id;
+				own_held = row.state == FilterState::HeldBack;
+			}
+		}
+		const bool own_retried = own_id && engine.retryFilter(own_id);
+		bool own_not_available = false;
+		for (const yavcu::FilterRow &row : engine.filters(FilterKind::Video))
+			if (row.id == own_id)
+				own_not_available = row.state == FilterState::NotAvailable;
+		Check(own_held && !own_retried && own_not_available && engine.sourceFilterNamesForCheck() == names,
+		      "Try Again on a held-back entry of the program's own type does not create it: it becomes not available");
+
+		// An entry with filters of its own: obs_load_source would create each, of any type, as a filter of the filter. The
+		// filter is set up without them.
+		yavcu::WriteFilterFile(path, {R"({"id":"sharpness_filter","versioned_id":"sharpness_filter_v2","name":"Nested Host",)"
+					      R"("enabled":true,"settings":{},"private_settings":{"yavcu_kind":"video"},)"
+					      R"("filters":[{"id":"color_filter","versioned_id":"color_filter_v2","name":"Nested Color",)"
+					      R"("enabled":true,"settings":{"gamma":1.0}}]})"});
+		const bool nested_loaded = engine.loadFilters(setup, &kept) == yavcu::FilterFileStatus::Loaded;
+		const std::vector<yavcu::FilterRow> nested_rows = engine.filters(FilterKind::Video);
+		engine.saveFilters(path);
+		std::vector<yavcu::SavedFilter> nested_written;
+		yavcu::ReadFilterFile(path, &nested_written);
+		Check(nested_loaded && nested_rows.size() == 1 && nested_rows[0].name == "Nested Host" &&
+			      nested_rows[0].state == FilterState::Ready && nested_written.size() == 1 &&
+			      nested_written[0].json.find("Nested Color") == std::string::npos &&
+			      nested_written[0].json.find("\"filters\"") == std::string::npos,
+		      "an entry's own \"filters\" are dropped: the filter is set up and saved without them");
+
 		for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
 			for (const yavcu::FilterRow &row : engine.filters(kind))
 				engine.removeFilter(row.id);

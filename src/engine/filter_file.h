@@ -17,7 +17,9 @@ struct SavedFilter {
 	std::string json;        // the entry (obs_data_get_json)
 };
 
-// Missing: no file. Unreadable: not JSON, no "filters" array, or an entry without a name or a type (*out stays empty).
+// Missing: no file. Unreadable: not JSON, no "filters" array, or an entry without a name or a type (*out stays empty). Names
+// are trimmed (spaces, tabs, line breaks), in SavedFilter::name and in the entry's JSON; a name that is empty after trimming
+// counts as none.
 FilterFileStatus ReadFilterFile(const std::string &path, std::vector<SavedFilter> *out);
 // The file's text for these entries (each a JSON object), indented as OBS writes its scene collections.
 std::string FilterFileText(const std::vector<std::string> &entries);

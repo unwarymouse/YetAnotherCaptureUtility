@@ -2,11 +2,13 @@
 #include "app/check_harness.h"
 #include <windows.h>
 #include <QAccessible>
+#include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
+#include <QProcess>
 #include <QScreen>
 #include <QTimer>
 #include <cstdio>
@@ -237,6 +239,35 @@ void CheckPresentedPicture(MainWindow &window, const QString &png_path, const QS
 
 	// The back buffer must have the picture widget's own size; a smaller one is stretched to it, blurred.
 	CheckSizes(label, PictureWidgetPixels(window), width, height);
+}
+
+ChildRun RunChild(const QStringList &arguments, const QString &out_path)
+{
+	QFile::remove(out_path);
+	QProcess child;
+	child.start(QCoreApplication::applicationFilePath(), arguments);
+	ChildRun run;
+	run.started = child.waitForStarted(30000);
+	run.finished = run.started && child.waitForFinished(60000);
+	if (run.started && !run.finished) {
+		child.kill();
+		child.waitForFinished(5000);
+	}
+	run.code = child.exitCode();
+	QFile file(out_path);
+	if (file.open(QIODevice::ReadOnly))
+		run.lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+	return run;
+}
+
+void PrintChild(const ChildRun &run, const QString &label)
+{
+	const QString how = !run.started ? QStringLiteral("did not start")
+			    : run.finished ? QStringLiteral("ended")
+					   : QStringLiteral("timed out");
+	Line(QStringLiteral("%1: %2, exit code %3").arg(label, how).arg(run.code));
+	for (const QString &line : run.lines)
+		Line(QStringLiteral("  %1").arg(line));
 }
 
 void Report(const std::vector<yavcu::RuleLine> &lines)

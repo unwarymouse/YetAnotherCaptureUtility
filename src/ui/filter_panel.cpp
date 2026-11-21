@@ -262,6 +262,9 @@ FilterPanel::FilterPanel(yavcu::Engine &engine, QWidget *parent) : QWidget(paren
 	note_->setObjectName(QStringLiteral("filterPanelNote"));
 	note_->setWordWrap(true);
 	note_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+	// A tab stop where the panel is, so the reason a row has no settings is found by Tab (and read by a screen reader there).
+	note_->setTextInteractionFlags(Qt::TextSelectableByKeyboard);
+	note_->setFocusPolicy(Qt::TabFocus);
 	layout_->addWidget(note_, 1);
 }
 

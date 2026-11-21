@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app/plugin_check.h"
-#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QProcess>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <string>
@@ -15,7 +13,9 @@
 #include "engine/engine.h"
 
 using check::Check;
+using check::ChildRun;
 using check::Line;
+using check::PrintChild;
 
 int RunPluginChild(const QString &settings_folder, const QString &plugin_folder, const QString &rows_path)
 {
@@ -54,32 +54,10 @@ int RunPluginChild(const QString &settings_folder, const QString &plugin_folder,
 
 namespace {
 
-struct ChildRun {
-	bool started = false; // the child process started at all
-	bool finished = false;
-	int code = -1;
-	QStringList lines; // the rows file's lines
-};
-
 ChildRun RunChild(const QString &settings_folder, const QString &plugin_folder)
 {
 	const QString rows = QDir(settings_folder).filePath(QStringLiteral("rows.txt"));
-	QFile::remove(rows);
-	QProcess child;
-	child.start(QCoreApplication::applicationFilePath(),
-		    {QStringLiteral("--plugin-child"), settings_folder, plugin_folder, rows});
-	ChildRun run;
-	run.started = child.waitForStarted(30000);
-	run.finished = run.started && child.waitForFinished(60000);
-	if (run.started && !run.finished) {
-		child.kill();
-		child.waitForFinished(5000);
-	}
-	run.code = child.exitCode();
-	QFile file(rows);
-	if (file.open(QIODevice::ReadOnly))
-		run.lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-	return run;
+	return check::RunChild({QStringLiteral("--plugin-child"), settings_folder, plugin_folder, rows}, rows);
 }
 
 // The state the child listed for a plugin; "(not listed)" when it did not.
@@ -98,15 +76,6 @@ QString MarkerName(const QString &settings_folder)
 	if (!file.open(QIODevice::ReadOnly))
 		return QString();
 	return QString::fromStdString(yavcu::PluginMarkerName(file.readAll().toStdString()));
-}
-
-void Print(const ChildRun &run, const QString &label)
-{
-	const QString how = !run.started ? QStringLiteral("did not start")
-					 : run.finished ? QStringLiteral("ended") : QStringLiteral("timed out");
-	Line(QStringLiteral("%1: %2, exit code %3").arg(label, how).arg(run.code));
-	for (const QString &line : run.lines)
-		Line(QStringLiteral("  %1").arg(line));
 }
 
 } // namespace
@@ -132,13 +101,13 @@ int RunPluginCheck(const QString &report_path, const QString &plugin_folder)
 
 	// Run 1: yavcu-test-crash is loaded first (the names are sorted) and ends the process.
 	const ChildRun first = RunChild(folder, plugin_folder);
-	Print(first, QStringLiteral("run 1"));
+	PrintChild(first, QStringLiteral("run 1"));
 	Check(first.finished && first.code == 3, "run 1 ended inside yavcu-test-crash (exit code 3)");
 	Check(MarkerName(folder) == QStringLiteral("yavcu-test-crash"), "run 1 left plugin_loading.txt naming yavcu-test-crash");
 
 	// Run 2: the marker is taken, the plugin is held back, the others load.
 	const ChildRun second = RunChild(folder, plugin_folder);
-	Print(second, QStringLiteral("run 2"));
+	PrintChild(second, QStringLiteral("run 2"));
 	Check(second.finished && second.code == 0, "run 2 started and ended normally");
 	Check(second.lines.contains(QStringLiteral("marker taken: yavcu-test-crash")), "run 2 took the marker of yavcu-test-crash");
 	Check(StateIn(second, QStringLiteral("yavcu-test-crash")) == closed, "run 2 lists yavcu-test-crash as closed the program while loading");
@@ -155,7 +124,7 @@ int RunPluginCheck(const QString &report_path, const QString &plugin_folder)
 	saved.plugins.off = QStringList({QStringLiteral("yavcu-test-ok")});
 	Check(yavcu::SaveSettings(ini, saved), "[plugins] off=yavcu-test-ok written");
 	const ChildRun third = RunChild(folder, plugin_folder);
-	Print(third, QStringLiteral("run 3"));
+	PrintChild(third, QStringLiteral("run 3"));
 	Check(third.finished && third.code == 0, "run 3 started and ended normally");
 	Check(third.lines.contains(QStringLiteral("marker taken: (none)")), "run 3 found no marker");
 	Check(StateIn(third, QStringLiteral("yavcu-test-ok")) == QStringLiteral("turned off"), "run 3 lists yavcu-test-ok as turned off");
@@ -180,11 +149,11 @@ int RunPluginCheck(const QString &report_path, const QString &plugin_folder)
 	Check(saved.plugins.off.isEmpty() && saved.plugins.crashed.isEmpty() && yavcu::SaveSettings(ini, saved),
 	      "ticking yavcu-test-crash and yavcu-test-ok clears both [plugins] lists");
 	const ChildRun fourth = RunChild(folder, plugin_folder);
-	Print(fourth, QStringLiteral("run 4"));
+	PrintChild(fourth, QStringLiteral("run 4"));
 	Check(fourth.finished && fourth.code == 3, "run 4 tried yavcu-test-crash again and ended inside it");
 	Check(MarkerName(folder) == QStringLiteral("yavcu-test-crash"), "run 4 left plugin_loading.txt naming yavcu-test-crash");
 	const ChildRun fifth = RunChild(folder, plugin_folder);
-	Print(fifth, QStringLiteral("run 5"));
+	PrintChild(fifth, QStringLiteral("run 5"));
 	Check(fifth.finished && fifth.code == 0 && StateIn(fifth, QStringLiteral("yavcu-test-crash")) == closed,
 	      "run 5 holds yavcu-test-crash back again");
 	Check(StateIn(fifth, QStringLiteral("yavcu-test-ok")) == QStringLiteral("loaded"),
