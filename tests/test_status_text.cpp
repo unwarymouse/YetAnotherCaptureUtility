@@ -240,6 +240,18 @@ TEST(status_text_multiplied_generator_figure)
 	CHECK(yavcu::MultipliedGeneratorText(30.0, 4, nan, true, nan, 3) == "Gen 30 x4, held to -- fps --");
 }
 
+TEST(status_text_driver)
+{
+	CHECK(yavcu::DriverFieldText(true) == "Driver: on");
+	CHECK(yavcu::DriverFieldText(false) == "Driver: fullscreen needed");
+	CHECK(yavcu::FrameGenModeMessage(yavcu::FrameGenMode::Driver, 0, 60.0) == "Frame generation driver");
+	CHECK(std::string(yavcu::DriverNoticeTitle()) == "Driver frame generation");
+	CHECK(yavcu::DriverNoticeText() ==
+	      "Driver frame generation shows real frames in fullscreen with VSync off, so that AMD Fluid Motion Frames can add frames. "
+	      "Turn Fluid Motion Frames on for yavcu.exe (or for all games) in AMD Software: Adrenalin Edition. The program cannot tell "
+	      "whether the driver is adding frames.\n\nThis message is shown once.");
+}
+
 TEST(status_text_frame_gen_mode_message)
 {
 	using yavcu::FrameGenMode;

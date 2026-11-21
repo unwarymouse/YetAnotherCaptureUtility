@@ -246,10 +246,29 @@ std::string FrameGenModeMessage(FrameGenMode mode, int target_fps, double monito
 	case FrameGenMode::X3:
 	case FrameGenMode::X4:
 		return MultiplierMessage(FrameGenMultiplier(mode));
+	case FrameGenMode::Driver:
+		return "Frame generation driver";
 	case FrameGenMode::Adaptive:
 		break;
 	}
 	return AdaptiveMessage(target_fps, monitor_hz);
+}
+
+std::string DriverFieldText(bool fullscreen)
+{
+	return fullscreen ? "Driver: on" : "Driver: fullscreen needed";
+}
+
+std::string DriverNoticeText()
+{
+	return "Driver frame generation shows real frames in fullscreen with VSync off, so that AMD Fluid Motion Frames can add "
+	       "frames. Turn Fluid Motion Frames on for yavcu.exe (or for all games) in AMD Software: Adrenalin Edition. The "
+	       "program cannot tell whether the driver is adding frames.\n\nThis message is shown once.";
+}
+
+const char *DriverNoticeTitle()
+{
+	return "Driver frame generation";
 }
 
 std::string TargetFrameRateUnusedMessage()

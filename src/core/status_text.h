@@ -72,6 +72,12 @@ std::string MultiplierMessage(int multiplier);
 // The message of a Frame Generation entry, as the main window shows it: "Frame generation off", "Frame generation automatic",
 // "Frame generation always x2", MultiplierMessage(3 or 4), or AdaptiveMessage(target_fps, monitor_hz).
 std::string FrameGenModeMessage(FrameGenMode mode, int target_fps, double monitor_hz);
+// Driver frame generation (plan 18): real frames in fullscreen with VSync off, for AMD Fluid Motion Frames. The field text
+// of the status bar, "Driver: on" in fullscreen and "Driver: fullscreen needed" otherwise.
+std::string DriverFieldText(bool fullscreen);
+// The one-time notice of Driver, complete: it already ends with "This message is shown once." and has its own title.
+std::string DriverNoticeText();
+const char *DriverNoticeTitle(); // "Driver frame generation"
 // The message when Target Frame Rate... is used while x3 or x4 runs (the value is kept for Adaptive).
 std::string TargetFrameRateUnusedMessage();
 // The Gen figure while x3 or x4 runs: "Gen 20 x3 to 60 fps 2.1 ms", or "Gen 30 x3, held to 60 fps 2.1 ms" while 3 times the

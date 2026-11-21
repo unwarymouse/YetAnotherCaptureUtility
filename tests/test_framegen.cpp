@@ -137,6 +137,19 @@ TEST(framegen_x3_and_x4_are_active_whatever_the_rates)
 	CHECK(FrameGenActive(FrameGenMode::X3, 0.0, 0.0)); // the target follows the game's rate once it is known
 }
 
+TEST(framegen_driver_mode)
+{
+	FrameGenMode m = FrameGenMode::Off;
+	CHECK(ParseFrameGenMode("driver", &m) && m == FrameGenMode::Driver);
+	m = FrameGenMode::Off;
+	CHECK(ParseFrameGenMode("DRIVER", &m) && m == FrameGenMode::Driver);
+	CHECK(std::string(FrameGenModeName(FrameGenMode::Driver)) == "driver");
+	CHECK(yavcu::FrameGenMultiplier(FrameGenMode::Driver) == 0);
+	CHECK(!yavcu::UsesOwnGenerator(FrameGenMode::Driver));
+	CHECK(!yavcu::FrameGenActive(FrameGenMode::Driver, 30.0, 60.0)); // no generator of the program's runs
+	CHECK(yavcu::DecideGeneration(FrameGenMode::Driver, 0, 30.0, 60.0, false) == yavcu::GenerationRequest{});
+}
+
 TEST(framegen_decide_generation)
 {
 	using yavcu::DecideGeneration;

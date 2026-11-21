@@ -102,6 +102,8 @@ TEST(settings_round_trip)
 	a.preferred_display = 2;
 	a.window_geometry = QByteArray::fromHex("01d9d0cb0003000000");
 	a.renderer = yavcu::Renderer::D3D12;
+	a.framegen_mode = yavcu::FrameGenMode::Driver;
+	a.framegen_driver_notice_shown = true;
 	CHECK(SaveSettings(path, a));
 	Settings b;
 	QStringList warnings;
@@ -797,6 +799,7 @@ TEST(settings_framegen_adaptive_defaults)
 	const Settings s;
 	CHECK_EQ(s.framegen_target_fps, 0);
 	CHECK_EQ(s.framegen_adaptive_notice_shown, false);
+	CHECK_EQ(s.framegen_driver_notice_shown, false);
 }
 
 TEST(settings_framegen_adaptive_round_trips)
@@ -810,10 +813,13 @@ TEST(settings_framegen_adaptive_round_trips)
 	a.framegen_adaptive_notice_shown = true;
 	CHECK(SaveSettings(path, a));
 	const QByteArray text = ReadBytes(path);
-	CHECK(text.contains("[framegen]\nmode=adaptive\nvsync_notice_shown=false\ntarget_fps=72\nadaptive_notice_shown=true\n"));
+	CHECK(text.contains("[framegen]\nmode=adaptive\nvsync_notice_shown=false\ntarget_fps=72\nadaptive_notice_shown=true\n"
+			    "driver_notice_shown=false\n"));
 	CHECK(text.contains("; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, "
-			    "at most the monitor's refresh rate) or adaptive (to the target frame rate). target_fps (adaptive only): 0 "
-			    "(the monitor's refresh rate) or 30 to 240."));
+			    "at most the monitor's refresh rate), adaptive (to the target frame rate) or driver (real frames in "
+			    "fullscreen with VSync off, for AMD Fluid Motion Frames). target_fps (adaptive only): 0 "
+			    "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown, "
+			    "driver_notice_shown: true or false."));
 	Settings b;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
@@ -853,7 +859,7 @@ TEST(settings_bad_framegen_target_fps_reads_as_0_with_a_warning)
 	}
 }
 
-TEST(settings_bad_framegen_mode_warning_names_the_six_modes)
+TEST(settings_bad_framegen_mode_warning_names_the_seven_modes)
 {
 	QTemporaryDir dir;
 	CHECK(dir.isValid());
@@ -864,7 +870,7 @@ TEST(settings_bad_framegen_mode_warning_names_the_six_modes)
 	CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
 	CHECK(s.framegen_mode == yavcu::FrameGenMode::Off);
 	CHECK_EQ(warnings.size(), 1);
-	CHECK(!warnings.isEmpty() && warnings.first().contains("expected off, auto, always, adaptive, x3 or x4"));
+	CHECK(!warnings.isEmpty() && warnings.first().contains("expected off, auto, always, adaptive, x3, x4 or driver"));
 }
 
 TEST(settings_framegen_x3_and_x4_round_trip)

@@ -30,8 +30,10 @@ static QByteArray ToIni(const Settings &s)
 				     "; Edit only while the program is closed: it rewrites this file.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
 				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
-				     "most the monitor's refresh rate) or adaptive (to the target frame rate). target_fps (adaptive only): 0 "
-				     "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown: true or false.\n"
+				     "most the monitor's refresh rate), adaptive (to the target frame rate) or driver (real frames in "
+				     "fullscreen with VSync off, for AMD Fluid Motion Frames). target_fps (adaptive only): 0 "
+				     "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown, "
+				     "driver_notice_shown: true or false.\n"
 				     "; [video] vsync: true or false. renderer: d3d11 or d3d12 (Video > Renderer). frame_rate_limit: 0 (off) or 1 to 240 frames a second; frame generation is off while it is set. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
 				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
 				     "scale_mode: fit or custom. scale_percent: 25 to 800. limit_framegen_off_notice_shown, "
@@ -77,6 +79,7 @@ static QByteArray ToIni(const Settings &s)
 	put("vsync_notice_shown", yes(s.framegen_vsync_notice_shown));
 	put("target_fps", QString::number(s.framegen_target_fps));
 	put("adaptive_notice_shown", yes(s.framegen_adaptive_notice_shown));
+	put("driver_notice_shown", yes(s.framegen_driver_notice_shown));
 	section("video");
 	put("vsync", yes(s.vsync));
 	put("renderer", QString::fromLatin1(RendererIniValue(s.renderer)));
@@ -373,7 +376,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 
 	const QString mode_text = r.text(QStringLiteral("framegen.mode"), QString::fromLatin1(FrameGenModeName(s.framegen_mode)));
 	if (!ParseFrameGenMode(mode_text.toStdString(), &s.framegen_mode))
-		warnings->append(QStringLiteral("framegen.mode=%1: expected off, auto, always, adaptive, x3 or x4; the default is used").arg(mode_text));
+		warnings->append(QStringLiteral("framegen.mode=%1: expected off, auto, always, adaptive, x3, x4 or driver; the default is used").arg(mode_text));
 
 	s.framegen_vsync_notice_shown = r.flag(QStringLiteral("framegen.vsync_notice_shown"), s.framegen_vsync_notice_shown);
 	// 0 (the monitor's refresh rate) or 30 to 240; anything else reads as 0, and the warning names what is accepted.
@@ -388,6 +391,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 					 .arg(target_text));
 	s.framegen_adaptive_notice_shown =
 		r.flag(QStringLiteral("framegen.adaptive_notice_shown"), s.framegen_adaptive_notice_shown);
+	s.framegen_driver_notice_shown = r.flag(QStringLiteral("framegen.driver_notice_shown"), s.framegen_driver_notice_shown);
 	s.vsync = r.flag(QStringLiteral("video.vsync"), s.vsync);
 	const QString renderer_text =
 		r.text(QStringLiteral("video.renderer"), QString::fromLatin1(RendererIniValue(s.renderer)));
@@ -446,7 +450,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	const QString preview_mode_text =
 		r.text(QStringLiteral("preview.framegen_mode"), QString::fromLatin1(FrameGenModeName(p.framegen_mode)));
 	if (!ParseFrameGenMode(preview_mode_text.toStdString(), &p.framegen_mode))
-		warnings->append(QStringLiteral("preview.framegen_mode=%1: expected off, auto, always, adaptive, x3 or x4; the default is used")
+		warnings->append(QStringLiteral("preview.framegen_mode=%1: expected off, auto, always, adaptive, x3, x4 or driver; the default is used")
 					 .arg(preview_mode_text));
 	const QString preview_target_text = r.text(QStringLiteral("preview.target_fps"), QString::number(p.framegen_target_fps));
 	bool preview_target_ok = false;

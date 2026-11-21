@@ -21,6 +21,8 @@ const char *FrameGenModeName(FrameGenMode mode)
 		return "x3";
 	case FrameGenMode::X4:
 		return "x4";
+	case FrameGenMode::Driver:
+		return "driver";
 	}
 	return "off";
 }
@@ -30,7 +32,7 @@ bool ParseFrameGenMode(const std::string &text, FrameGenMode *mode)
 	std::string lower = text;
 	std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
 	for (FrameGenMode candidate : {FrameGenMode::Off, FrameGenMode::Auto, FrameGenMode::Always, FrameGenMode::Adaptive,
-				    FrameGenMode::X3, FrameGenMode::X4}) {
+				    FrameGenMode::X3, FrameGenMode::X4, FrameGenMode::Driver}) {
 		if (lower == FrameGenModeName(candidate)) {
 			*mode = candidate;
 			return true;
@@ -44,6 +46,8 @@ bool FrameGenActive(FrameGenMode mode, double capture_fps, double monitor_hz)
 	switch (mode) {
 	case FrameGenMode::Off:
 		return false;
+	case FrameGenMode::Driver:
+		return false; // no generator of the program's runs; the stage's driver presents do it (plan 18)
 	case FrameGenMode::Always:
 	case FrameGenMode::Adaptive:
 	case FrameGenMode::X3:

@@ -79,6 +79,7 @@ struct Settings {
 	// and the one-time notice that Adaptive adds delay.
 	int framegen_target_fps = 0;
 	bool framegen_adaptive_notice_shown = false;
+	bool framegen_driver_notice_shown = false; // the one-time notice of Driver (plan 18)
 	int audio_sync_offset_ms = 0;
 	// Video: presenting with VSync (off: at once, may tear), and the pixels trimmed from each edge of the
 	// captured picture (core/crop.h), 0 to 8192 each.

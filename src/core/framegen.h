@@ -4,14 +4,14 @@
 
 namespace yavcu {
 
-enum class FrameGenMode { Off = 0, Auto = 1, Always = 2, Adaptive = 3, X3 = 4, X4 = 5 };
+enum class FrameGenMode { Off = 0, Auto = 1, Always = 2, Adaptive = 3, X3 = 4, X4 = 5, Driver = 6 };
 
 // What frame generation the output stage runs (output/output_stage.h): none, AMD's x2 (Auto and Always x2), or the
 // program's own generator (Adaptive, x3 and x4: Adaptive's machinery, to a target frame rate or to 3 or 4 times the
 // game's rate).
 enum class GenerationKind { Off = 0, AmdX2 = 1, Adaptive = 2 };
 
-// "off", "auto", "always", "adaptive", "x3", "x4".
+// "off", "auto", "always", "adaptive", "x3", "x4", "driver".
 const char *FrameGenModeName(FrameGenMode mode);
 // Case-insensitive. False, with *mode unchanged, for any other text.
 bool ParseFrameGenMode(const std::string &text, FrameGenMode *mode);
