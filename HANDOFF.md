@@ -11,6 +11,11 @@ choice, as fast-forwards). The build figures of plans 14, 15 and 16 further down
 same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 18 (Driver frame generation) is built on the branch
 `plan-18-fullscreen` and not merged; its live runs and the owner's step 58 are not done.
 
+Branch `plan-18-fullscreen`, 2026-11-21, the final fix pass (full `.\build.bat` twice, logs `build\p18-final-build.log` and
+`build\p18-final-build2.log`, not kept in git): no compiler warning; `unit`, `selftest` (193.4 s and 185.2 s, 736 checks),
+`selftest-d3d12` (180.9 s and 179.8 s, 316), `ui` (239.8 s and 240.0 s, 703), `plugins`, `filters` and `frc` passed both times;
+`engine` failed only on its two known sound lines. The live and first-run checks of plan 18 are not run.
+
 Branch `plan-15-filter-windows`, 2026-11-20, the final fix pass (full `.\build.bat`, log `build\p15-final-build.log`, not kept
 in git; 432.3 s, the seven entries 428.7 s in all): no compiler warning; `unit` (0.3 s), `selftest` (179.7 s, 729 checks passed),
 `plugins` (0.9 s), `filters` (1.8 s) and `frc` (0.3 s) passed; `engine` (36.9 s) failed on its two sound lines only (the loopback
