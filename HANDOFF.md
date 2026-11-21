@@ -1,15 +1,15 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 16 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16 are merged too, and their branches are gone; plan 7
+State: `master` holds plans 1 to 16 and 18 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 18 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64, plan 13 on 2026-11-19 at 785d56a
 plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" below) on 2026-11-20 at 053086d and plan 15 (the
 Video and Audio filter windows; see the paragraph "Plan 15 (filter windows)" below) on 2026-11-20 at 3e744de, and plan 16 (the
 Direct3D 12 renderer; see the paragraph "Plan 16 (Direct3D 12 renderer)" below) on 2026-11-21 at 41a2d7c, all by the owner's
 choice, as fast-forwards). The build figures of plans 14, 15 and 16 further down are their branches'; `master` at each merge is the
-same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 18 (Driver frame generation) is built on the branch
-`plan-18-fullscreen` and not merged; its live runs and the owner's step 58 are not done.
+same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 18 (Driver frame generation) was merged on
+2026-11-21 at 287d8eb (fast-forward; plan 17 was dropped); its live runs and the owner's step 58 are not done.
 
 Branch `plan-18-fullscreen`, 2026-11-21, the final fix pass (full `.\build.bat` twice, logs `build\p18-final-build.log` and
 `build\p18-final-build2.log`, not kept in git): no compiler warning; `unit`, `selftest` (193.4 s and 185.2 s, 736 checks),
@@ -129,7 +129,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 18 (Driver frame generation) is built on the branch `plan-18-fullscreen` (from `master`, 2026-11-21; not merged yet). Design
+Plan 18 (Driver frame generation) was built on the branch `plan-18-fullscreen` and merged into `master` on 2026-11-21 at 287d8eb. Design
 `docs/superpowers/specs/2026-11-21-fullscreen-and-driver-frame-generation-design.md`, plan
 `docs/superpowers/plans/2026-11-21-yavcu-plan-18-fullscreen-and-driver-frame-generation.md`; the decisions the plan added to the spec,
 with the owner's scope change, are in `.superpowers\sdd\p18-decisions.md` (the constraints in `p18-constraints.md`, one report per task
