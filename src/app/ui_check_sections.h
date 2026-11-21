@@ -75,8 +75,8 @@ void CheckFilterPanel(yavcu::Engine &engine, bool test_plugins);
 // the window's texts and keys, the Add menu (test_plugins: with the test plugin's filter), Add and its names, the panel's names
 // and the tab order, the picture in both windows, Space, F2 and a refused clash, Ctrl+Up and Move Down on the source, Defaults,
 // Remove with its box, filters.json in `folder`, Escape and the kept geometry, the audio window (its filter attached or not as the
-// source has sound or not), greyed rows and Try Again (loaded
-// from a file made in `folder`), the notices. Leaves no filter and no filter window.
+// source has sound or not), greyed rows and Try Again (loaded from a file made in `folder`), the notices. Also the keyboard focus
+// going to the list when Move Down, Move Up or Remove goes grey under it. Leaves no filter and no filter window.
 void CheckFilters(yavcu::Engine &engine, MainWindow &window, bool test_plugins, const QString &folder);
 
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first

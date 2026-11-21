@@ -192,9 +192,26 @@ struct BoxSeen {
 	bool no_default = false;
 };
 
-// Delete on the list; the Remove box that opens is answered with `answer`. A box still open after 5 s gets No, so the check
-// cannot hang; neither timer acts once this has returned.
-BoxSeen AnswerRemoveBox(QListWidget *list, QMessageBox::StandardButton answer)
+// The row at `index` of a kind's list; a row with id 0 when there is none, so that a failed Add gives a FAIL line and not a crash.
+FilterRow RowAt(const Engine &engine, FilterKind kind, size_t index)
+{
+	const std::vector<FilterRow> rows = engine.filters(kind);
+	if (index < rows.size())
+		return rows[index];
+	FilterRow none;
+	none.enabled = false;
+	return none;
+}
+
+// Space on a button, as a keyboard user presses it: the button's click comes with the key's release.
+void PressSpace(QWidget *target)
+{
+	Press(target, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+}
+
+// Delete on the list (or Space on `button`, when one is given); the Remove box that opens is answered with `answer`. A box still
+// open after 5 s gets No, so the check cannot hang; neither timer acts once this has returned.
+BoxSeen AnswerRemoveBox(QListWidget *list, QMessageBox::StandardButton answer, QWidget *button = nullptr)
 {
 	const std::shared_ptr<BoxSeen> seen = std::make_shared<BoxSeen>();
 	const std::shared_ptr<bool> done = std::make_shared<bool>(false);
@@ -215,7 +232,10 @@ BoxSeen AnswerRemoveBox(QListWidget *list, QMessageBox::StandardButton answer)
 			if (QAbstractButton *no = box->button(QMessageBox::No))
 				no->click();
 	});
-	Press(list, Qt::Key_Delete);
+	if (button)
+		PressSpace(button);
+	else
+		Press(list, Qt::Key_Delete);
 	*done = true;
 	return *seen;
 }
@@ -524,7 +544,8 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 		all_named = all_named && !control->accessibleName().isEmpty();
 	Check(gamma && all_named, "the selected filter's panel shows its controls, each with an accessible name");
 	QString where;
-	Check(TabOrderIs(ExpectedTabStops(*fw), &where),
+	const bool tab_order_right = TabOrderIs(ExpectedTabStops(*fw), &where); // worked out first: the text below shows `where`
+	Check(tab_order_right,
 	      QStringLiteral("Tab goes from the list through the buttons, the panel top to bottom, Defaults and Close%1")
 		      .arg(where.isEmpty() ? QString() : QStringLiteral(": ") + where));
 	if (!gamma)
@@ -554,16 +575,20 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	Press(list, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
 	RunFor(400);
 	const bool read_untick = MainPixel(window, untick);
-	Check(list->item(1)->checkState() == Qt::Unchecked && !engine.filters(FilterKind::Video)[1].enabled && read_untick &&
+	const FilterRow unticked = RowAt(engine, FilterKind::Video, 1);
+	Check(list->count() > 1 && list->item(1)->checkState() == Qt::Unchecked && unticked.id != 0 && !unticked.enabled && read_untick &&
 		      !Differs(plain, untick, 3),
 	      "Space unticks the row: the filter is off and the picture is as without it");
 	Press(list, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
 	RunFor(200);
-	Check(list->item(1)->checkState() == Qt::Checked && engine.filters(FilterKind::Video)[1].enabled, "Space ticks it again");
+	const FilterRow reticked = RowAt(engine, FilterKind::Video, 1);
+	Check(list->count() > 1 && list->item(1)->checkState() == Qt::Checked && reticked.id != 0 && reticked.enabled,
+	      "Space ticks it again");
 
 	// 9. F2 renames; a name in use is refused with a message.
-	Check(RenameByKeyboard(list, QStringLiteral("Gamma Up")) && list->item(1)->text() == QStringLiteral("Gamma Up") &&
-		      engine.filters(FilterKind::Video)[1].name == "Gamma Up",
+	const bool renamed = RenameByKeyboard(list, QStringLiteral("Gamma Up"));
+	Check(renamed && list->count() > 1 && list->item(1)->text() == QStringLiteral("Gamma Up") &&
+		      RowAt(engine, FilterKind::Video, 1).name == "Gamma Up",
 	      "F2, a new name and Return rename the filter");
 	const int notices_from = (int)window.noticesForCheck().size();
 	Check(RenameByKeyboard(list, QStringLiteral("Color Correction")) && list->item(1)->text() == QStringLiteral("Gamma Up") &&
@@ -598,9 +623,40 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	defaults->click();
 	RunFor(500);
 	gamma = GammaSpin(*fw);
-	Check(gamma && gamma->value() == 0.0 &&
-		      Compact(engine.filterSettingsJsonForCheck(engine.filters(FilterKind::Video)[1].id)).find("gamma") == std::string::npos,
+	const FilterRow defaulted = RowAt(engine, FilterKind::Video, 1);
+	Check(gamma && gamma->value() == 0.0 && defaulted.id != 0 &&
+		      Compact(engine.filterSettingsJsonForCheck(defaulted.id)).find("gamma") == std::string::npos,
 	      "Defaults puts Gamma back to 0");
+
+	// 11a. A button that goes grey while it has the keyboard focus hands the focus to the list (Qt would move it on to the next tab
+	// stop, once into the panel). The window is a check's, never active, so the focus is put on the button with setFocus(), which the
+	// window keeps as its focus widget (focusWidget()); Space is a real key event on the button (its release clicks it).
+	// Move Down: the row Gamma Up goes down to the last place, where Move Down goes grey.
+	list->setCurrentRow(1);
+	RunFor(200);
+	down->setFocus();
+	const bool down_focused = fw->focusWidget() == down;
+	for (int i = 0; i < 5 && list->currentRow() + 1 < list->count(); ++i) {
+		PressSpace(down);
+		RunFor(150);
+	}
+	Check(down_focused && list->currentRow() == list->count() - 1 && !down->isEnabled() && fw->focusWidget() == list,
+	      "Space on Move Down until the last row: Move Down goes grey and the focus is in the list, not in the panel");
+	// Move Up: the same row up to the first place, where Move Up goes grey.
+	up->setFocus();
+	const bool up_focused = fw->focusWidget() == up;
+	for (int i = 0; i < 5 && list->currentRow() > 0; ++i) {
+		PressSpace(up);
+		RunFor(150);
+	}
+	Check(up_focused && list->currentRow() == 0 && !up->isEnabled() && fw->focusWidget() == list,
+	      "Space on Move Up until the first row: Move Up goes grey and the focus is in the list, not on Move Down");
+	// The list is as it was (Gamma Up second) for the rest of the section.
+	Press(list, Qt::Key_Down, Qt::ControlModifier);
+	RunFor(200);
+	Check(ItemTexts(*list) == QStringList({QStringLiteral("Color Correction"), QStringLiteral("Gamma Up"), third_name}) &&
+		      list->currentRow() == 1 && on_source({"Color Correction", "Gamma Up"}),
+	      "after those moves the filters are in the order they had, on the list and on the source");
 
 	// 12. Remove with its box: No keeps the filter; Yes removes it and selects the row above.
 	const int last = list->count() - 1; // the third filter
@@ -722,6 +778,18 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	RunFor(200);
 	AnswerRemoveBox(list, QMessageBox::Yes);
 	Check(ItemTexts(*list) == QStringList({QStringLiteral("Held Sharpen")}), "a greyed row can be removed");
+	// Remove of the only row by Space on the button: Remove goes grey, and the focus is in the list (Qt would have put it on Close).
+	QPushButton *remove_button = fw->findChild<QPushButton *>(QStringLiteral("removeFilter"));
+	if (remove_button) {
+		list->setCurrentRow(0);
+		RunFor(200);
+		remove_button->setFocus();
+		const bool remove_focused = fw->focusWidget() == remove_button;
+		const BoxSeen by_button = AnswerRemoveBox(list, QMessageBox::Yes, remove_button);
+		RunFor(200);
+		Check(remove_focused && by_button.seen && list->count() == 0 && !remove_button->isEnabled() && fw->focusWidget() == list,
+		      "Space on Remove with the only row, the box answered Yes: the list is empty, Remove is grey and the focus is in the list");
+	}
 	fw->findChild<QPushButton *>(QStringLiteral("closeFilters"))->click();
 	RunFor(300);
 

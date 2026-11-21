@@ -36,6 +36,7 @@
 #include "output/frame_generator.h"
 #include "output/output_stage.h"
 #include "ui/device_dialog.h"
+#include "ui/filters_window.h"
 #include "ui/key_capture_dialog.h"
 #include "ui/preview_window.h"
 #include "ui/theme.h"
@@ -280,6 +281,9 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 		session_ending_ = true;
 		if (preview_)
 			preview_->storeWindowForSession();
+		for (FiltersWindow *filters : {video_filters_.data(), audio_filters_.data()})
+			if (filters)
+				filters->storeGeometry(); // an open filter window keeps its place too
 		saveNow();
 		QTimer::singleShot(10000, this, [this] { session_ending_ = false; });
 	});
@@ -906,8 +910,10 @@ void MainWindow::saveNow()
 {
 	// filters.json (plan 15) first: it is saved also in a check's window and in test-pattern mode, to the file it was given.
 	if (filters_dirty_ && !filters_path_.isEmpty()) {
-		filters_dirty_ = false;
-		if (!engine_.saveFilters(filters_path_.toStdString()))
+		// The flag stays set when the write failed, so the next save (the close-time one) tries again.
+		if (engine_.saveFilters(filters_path_.toStdString()))
+			filters_dirty_ = false;
+		else
 			showSaveFailureNoticeOnce();
 	}
 	if (test_pattern_ || settings_path_.isEmpty())

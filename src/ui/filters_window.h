@@ -31,6 +31,8 @@ public:
 	// Builds the list again from the engine; the row of `select` becomes current (0: the current row's filter stays current,
 	// else the first row).
 	void refresh(uint64_t select = 0);
+	// Puts the window's geometry into the settings (at close, and at logoff while the window stays open).
+	void storeGeometry();
 	// Checks: the window's parts.
 	QListWidget *list() const { return list_; }
 	FilterPanel *panel() const { return panel_; }

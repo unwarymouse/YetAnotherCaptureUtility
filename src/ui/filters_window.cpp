@@ -190,11 +190,21 @@ void FiltersWindow::updateButtons()
 {
 	const FilterRow *row = currentRow();
 	const int index = list_->currentRow();
-	remove_->setEnabled(row != nullptr);
-	up_->setEnabled(row && index > 0);
-	down_->setEnabled(row && index + 1 < (int)rows_.size());
-	retry_->setVisible(row && row->state == FilterState::HeldBack);
-	defaults_->setEnabled(row && row->state == FilterState::Ready);
+	// Qt moves the keyboard focus on to the next tab stop when the widget that has it is disabled or hidden (into the panel, for
+	// one), without a word. So a button that is about to go gives the focus to the list first, as Try Again does.
+	auto set_enabled = [this](QPushButton *button, bool enabled) {
+		if (!enabled && focusWidget() == button)
+			list_->setFocus();
+		button->setEnabled(enabled);
+	};
+	set_enabled(remove_, row != nullptr);
+	set_enabled(up_, row && index > 0);
+	set_enabled(down_, row && index + 1 < (int)rows_.size());
+	const bool show_retry = row && row->state == FilterState::HeldBack;
+	if (!show_retry && focusWidget() == retry_)
+		list_->setFocus();
+	retry_->setVisible(show_retry);
+	set_enabled(defaults_, row && row->state == FilterState::Ready);
 }
 
 // The list, the buttons under it, the panel top to bottom, Defaults, Close. The panel's controls are made again whenever OBS's
@@ -211,8 +221,11 @@ void FiltersWindow::fixTabOrder()
 void FiltersWindow::addFilter(const std::string &type_id)
 {
 	const uint64_t id = engine_.addFilter(kind_, type_id);
-	if (!id)
+	if (!id) {
+		// Not a crash (that has its own notice at the next start): nothing was added, and the user is told so.
+		owner_.feedback(tr("The filter type %1 could not be added.").arg(Q(engine_.filterTypeName(type_id))));
 		return;
+	}
 	owner_.filtersChanged();
 	refresh(id);
 }
@@ -269,6 +282,8 @@ void FiltersWindow::retryCurrent()
 	refresh(chosen.id);
 	if (ok)
 		list_->setFocus(); // Try Again is hidden now
+	else
+		owner_.feedback(tr("The filter %1 could not be set up.").arg(Q(chosen.name)));
 }
 
 void FiltersWindow::resetCurrent()
@@ -363,11 +378,16 @@ void FiltersWindow::keyPressEvent(QKeyEvent *event)
 	QWidget::keyPressEvent(event);
 }
 
-void FiltersWindow::closeEvent(QCloseEvent *event)
+void FiltersWindow::storeGeometry()
 {
 	QByteArray &geometry =
 		kind_ == FilterKind::Video ? owner_.settings_.filters.video_window_geometry : owner_.settings_.filters.audio_window_geometry;
 	geometry = saveGeometry();
+}
+
+void FiltersWindow::closeEvent(QCloseEvent *event)
+{
+	storeGeometry();
 	owner_.scheduleSave();
 	event->accept();
 }

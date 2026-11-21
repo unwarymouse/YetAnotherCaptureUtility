@@ -258,6 +258,8 @@ void MainWindow::openFiltersWindow(FilterKind kind)
 		window->show(); // without being activated in a check's window (its constructor's attribute)
 		return;
 	}
+	if (window->isMinimized())
+		window->setWindowState(window->windowState() & ~Qt::WindowMinimized); // show() alone leaves it minimized
 	window->show();
 	window->raise();
 	if (!checks_only_)
