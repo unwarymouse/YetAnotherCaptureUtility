@@ -243,7 +243,7 @@ void PreviewWindow::applyVsync(bool on)
 	stage_->setVsync(on);
 	say(on ? tr("VSync on") : tr("VSync off"));
 	store();
-	if (!on && view_.framegen_mode != FrameGenMode::Off)
+	if (!on && view_.framegen_mode != FrameGenMode::Off && view_.framegen_mode != FrameGenMode::Driver)
 		owner_.showFrameGenVsyncNoticeOnce();
 }
 
@@ -364,6 +364,14 @@ void PreviewWindow::updateFrameGeneration()
 		UpdateGeneration(*stage_, view_.framegen_mode, view_.framegen_target_fps, monitorHz(), &requested_, &gen_wanted_, &gen_failed_);
 	if (!error.isEmpty())
 		say(tr("Frame generation could not run: %1").arg(error));
+	updateDriverPresent();
+}
+
+// Driver (plan 18): the preview's output stage presents with VSync off while Driver is chosen and the window is fullscreen.
+void PreviewWindow::updateDriverPresent()
+{
+	if (stage_)
+		stage_->setDriverPresent(view_.framegen_mode == FrameGenMode::Driver && isFullScreen());
 }
 
 void PreviewWindow::poll()
@@ -428,6 +436,7 @@ void PreviewWindow::toggleFullscreen()
 		say(tr("Fullscreen on. Escape leaves fullscreen."));
 	}
 	fullscreen_action_->setChecked(isFullScreen());
+	updateDriverPresent();
 	owner_.settings_.preview.fullscreen = isFullScreen();
 	owner_.scheduleSave();
 }

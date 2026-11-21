@@ -4,6 +4,7 @@
 #include "ui/video_menu.h"
 #include <QActionGroup>
 #include <QCoreApplication>
+#include <iterator>
 #include "core/frame_limit.h"
 #include "ui/frame_rate_limit_dialog.h"
 #include "ui/scale_factor_dialog.h"
@@ -57,6 +58,14 @@ QMenu *AddFrameGenMenu(QMenu *video, const Settings &s, const VideoMenuActions &
 	adaptive->setChecked(s.framegen_mode == FrameGenMode::Adaptive);
 	adaptive->setStatusTip(tr("The program's own frame generator shows the game at the target frame rate, a game frame later."));
 	QObject::connect(adaptive, &QAction::triggered, video, [a] { a.frame_gen(FrameGenMode::Adaptive); });
+	// Driver (plan 18): real frames in fullscreen with VSync off, for AMD Fluid Motion Frames.
+	QAction *driver = framegen_menu->addAction(tr("D&river (Fluid Motion Frames)"));
+	driver->setObjectName(QStringLiteral("frameGen6"));
+	driver->setCheckable(true);
+	framegen_group->addAction(driver);
+	driver->setChecked(s.framegen_mode == FrameGenMode::Driver);
+	driver->setStatusTip(tr("Show real frames in fullscreen with VSync off, for AMD Fluid Motion Frames turned on in AMD Software."));
+	QObject::connect(driver, &QAction::triggered, video, [a] { a.frame_gen(FrameGenMode::Driver); });
 	framegen_menu->addSeparator();
 	QAction *target = framegen_menu->addAction(tr("&Target Frame Rate..."));
 	target->setObjectName(QStringLiteral("targetFrameRate"));
@@ -148,8 +157,10 @@ void TickFrameLimit(QObject *root, int fps)
 
 void TickFrameGen(QObject *root, FrameGenMode mode)
 {
-	static const char *const names[6] = {"frameGen0", "frameGen1", "frameGen2", "frameGen3", "frameGen4", "frameGen5"};
-	// The object names follow FrameGenMode's values: Off 0, Auto 1, Always 2, Adaptive 3, X3 4, X4 5.
+	static const char *const names[7] = {"frameGen0", "frameGen1", "frameGen2", "frameGen3", "frameGen4", "frameGen5", "frameGen6"};
+	// The object names follow FrameGenMode's values: Off 0, Auto 1, Always 2, Adaptive 3, X3 4, X4 5, Driver 6.
+	if ((unsigned)mode >= std::size(names))
+		return;
 	if (QAction *action = root->findChild<QAction *>(QString::fromLatin1(names[(int)mode])))
 		action->setChecked(true);
 }

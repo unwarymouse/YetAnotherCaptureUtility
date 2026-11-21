@@ -58,6 +58,26 @@ void MainWindow::showAdaptiveNoticeOnce()
 	queueOlderNotices();
 }
 
+QString MainWindow::driverNoticeText()
+{
+	return QString::fromStdString(DriverNoticeText()); // ends with "This message is shown once."
+}
+
+void MainWindow::showDriverNoticeOnce()
+{
+	if (settings_.framegen_driver_notice_shown || driver_notice_pending_)
+		return;
+	if (checks_only_) {
+		settings_.framegen_driver_notice_shown = true;
+		scheduleSave();
+		notices_for_check_ << driverNoticeText();
+		return;
+	}
+	// Posted like the Adaptive notice: a menu action's slot must not start the box's event loop.
+	driver_notice_pending_ = true;
+	queueOlderNotices();
+}
+
 QString MainWindow::limitTurnedFrameGenOffNoticeText()
 {
 	return tr("Frame generation was turned off, because the frame rate limit and frame generation cannot be used together. "
@@ -162,7 +182,7 @@ void MainWindow::noteRendererFallback(const QString &reason)
 void MainWindow::queueOlderNotices()
 {
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
-				     !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
+				     !driver_notice_pending_ && !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
 				     plugin_crash_pending_.isEmpty() && renderer_fallback_pending_.isEmpty() &&
 				     filter_notices_pending_.isEmpty()))
 		return;
@@ -199,6 +219,11 @@ void MainWindow::showOlderNotice()
 		settings_.framegen_adaptive_notice_shown = true;
 		scheduleSave();
 		QMessageBox::information(this, tr("Adaptive frame generation"), adaptiveNoticeText());
+	} else if (driver_notice_pending_) {
+		driver_notice_pending_ = false;
+		settings_.framegen_driver_notice_shown = true;
+		scheduleSave();
+		QMessageBox::information(this, QString::fromLatin1(DriverNoticeTitle()), driverNoticeText());
 	} else if (limit_off_gen_notice_pending_) {
 		limit_off_gen_notice_pending_ = false;
 		settings_.limit_framegen_off_notice_shown = true;

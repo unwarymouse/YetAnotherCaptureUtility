@@ -812,6 +812,9 @@ void MainWindow::toggleFullscreen()
 		feedback(tr("Fullscreen on. Escape leaves fullscreen."));
 	}
 	fullscreen_action_->setChecked(isFullScreen());
+	// Driver presents with VSync off in fullscreen only; the field says whether it is on (plan 18).
+	updateDriverPresent();
+	framegen_label_->setText(frameGenerationText());
 }
 
 void MainWindow::setAlwaysOnTop(bool on)

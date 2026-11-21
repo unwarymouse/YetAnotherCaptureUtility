@@ -143,6 +143,13 @@ void CheckAdaptiveRestored(yavcu::Engine &engine, const yavcu::Settings &setting
 // round trip. Runs after CheckAdaptive (whose notice flag it expects set). Leaves frame generation off, the monitor's rate as
 // the target and the advanced bar off.
 void CheckMultipliers(MainWindow &window);
+// Video > Frame Generation > Driver (plan 18) on the test pattern: its place after Adaptive, text, group and status tip, unique
+// access keys; its message, setting and notice recorded once (no VSync and no Adaptive notice from the choice); the field
+// "Driver: fullscreen needed" and no driver presents in a window; fullscreen on (driver presents on, VSync off, frames flow, the
+// field "Driver: on"); fullscreen off again; the VSync entry recording no notice with Driver; the exclusion with the frame rate
+// limit both ways; a second choice records no second notice. Runs after CheckMultipliers. Leaves frame generation Off, no
+// limit and the window not fullscreen; the Driver notice's flag stays set.
+void CheckDriverMode(MainWindow &window);
 // Test-pattern mode, after the check's window closed: windows started with x3 and with x4 tick their entry and show no
 // notice; in a window whose notice flag is clear, the first of Always x4, Always x3 and Adaptive records the notice and the
 // others do not.

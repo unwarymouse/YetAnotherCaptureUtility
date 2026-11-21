@@ -80,6 +80,8 @@ QString MainWindow::frameGenerationText() const
 {
 	if (frame_gen_failed_)
 		return QStringLiteral("Frame gen: failed");
+	if (settings_.framegen_mode == FrameGenMode::Driver && settings_.frame_rate_limit == 0)
+		return QString::fromStdString(DriverFieldText(isFullScreen()));
 	if (frame_gen_wanted_) {
 		if (!stage_ || !stage_->frameGenerationActive())
 			return QStringLiteral("Frame gen: starting");
@@ -123,6 +125,13 @@ void MainWindow::updateFrameGeneration()
 		feedback(tr("Frame generation could not run: %1").arg(error));
 	framegen_label_->setText(frameGenerationText());
 	applyAudioDelay(false);
+	updateDriverPresent();
+}
+
+void MainWindow::updateDriverPresent()
+{
+	if (stage_)
+		stage_->setDriverPresent(settings_.framegen_mode == FrameGenMode::Driver && isFullScreen());
 }
 
 void MainWindow::applyFrameGenMode(FrameGenMode mode)
@@ -147,8 +156,10 @@ void MainWindow::showFrameGenModeNotices(FrameGenMode mode, bool limit_turned_of
 {
 	if (limit_turned_off)
 		showFrameGenTurnedLimitOffNoticeOnce();
-	if (mode != FrameGenMode::Off)
+	if (mode != FrameGenMode::Off && mode != FrameGenMode::Driver)
 		showFrameGenVsyncNoticeOnce();
+	if (mode == FrameGenMode::Driver)
+		showDriverNoticeOnce();
 	// x3 and x4 have Adaptive's caveat (about one game frame of delay): its notice, once across the three.
 	if (UsesOwnGenerator(mode))
 		showAdaptiveNoticeOnce();
@@ -302,7 +313,7 @@ VideoMenuActions MainWindow::mainVideoActions()
 		stage_->setVsync(on);
 		feedback(on ? tr("VSync on") : tr("VSync off"));
 		scheduleSave();
-		if (!on && settings_.framegen_mode != FrameGenMode::Off)
+		if (!on && settings_.framegen_mode != FrameGenMode::Off && settings_.framegen_mode != FrameGenMode::Driver)
 			showFrameGenVsyncNoticeOnce();
 	};
 	actions.scaling = [this](ScalingFilter filter) { applyScalingFilter(filter); };

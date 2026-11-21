@@ -86,6 +86,7 @@ private:
 	// Every entry's tick from the settings (after Copy Settings from Main Window).
 	void updateTicks();
 	void updateFrameGeneration();
+	void updateDriverPresent(); // plan 18: driver presents while Driver is chosen and the window is fullscreen
 	double monitorHz() const; // the monitor the picture is on, read again at most once a second
 	// A message on the main window's status bar, prefixed "Preview: ".
 	void say(const QString &text, int timeout_ms = 3000);

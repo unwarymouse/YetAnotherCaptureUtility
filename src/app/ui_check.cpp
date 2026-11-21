@@ -714,6 +714,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckScreenshots(engine, window);
 		uicheck::CheckAdaptive(window);
 		uicheck::CheckMultipliers(window);
+		uicheck::CheckDriverMode(window);
 		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckVolumeControl(window);

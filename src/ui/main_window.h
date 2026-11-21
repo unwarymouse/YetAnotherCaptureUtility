@@ -91,6 +91,11 @@ public:
 	// The warnings the window itself wrote to the log (a screenshot key it could not use); kept only in a check's window.
 	QStringList logForCheck() const { return log_for_check_; }
 	void clearMessagesForCheck() { messages_for_check_.clear(); }
+	// Checks: the frame generation field's text (the status bar is hidden in fullscreen); the output stage.
+	QString frameGenerationTextForCheck() const { return frameGenerationText(); }
+	yavcu::OutputStage *stageForCheck() const { return stage_.get(); }
+	// Checks: sets the flag of the frame generation and VSync notice, so that a check can see whether a choice records it again.
+	void setFrameGenVsyncNoticeShownForCheck(bool shown) { settings_.framegen_vsync_notice_shown = shown; }
 	// Checks: the status bar's volume control; the keyboard focus to the page (message or picture) and whether it or a child of it
 	// has the focus.
 	VolumeControl *volumeControlForCheck() const { return volume_control_; }
@@ -277,6 +282,8 @@ private:
 	void updateFrameGeneration(); // decides, from the mode and the two rates, what frame generation runs; label and audio delay
 	void applyAudioDelay(bool force);
 	QString frameGenerationText() const;
+	// Driver (plan 18): the output stage presents with VSync off while Driver is chosen and the window is fullscreen.
+	void updateDriverPresent();
 	// A Frame Generation entry chosen: the setting, the output stage, the message, save, the notices.
 	void applyFrameGenMode(yavcu::FrameGenMode mode);
 	// Target Frame Rate...'s OK: 0 (the monitor's refresh rate) or 30 to 240.
@@ -367,6 +374,10 @@ private:
 	// only; posted and waiting like the frame generation and VSync notice. In a check's window the text is recorded.
 	void showAdaptiveNoticeOnce();
 	static QString adaptiveNoticeText();
+	// Tells the owner once what Driver does and what it needs (Settings::framegen_driver_notice_shown, plan 18). Posted and
+	// waiting like the Adaptive notice; recorded in a check's window.
+	void showDriverNoticeOnce();
+	static QString driverNoticeText();
 	// Tells the owner once that choosing a frame rate limit turned frame generation off
 	// (Settings::limit_framegen_off_notice_shown), and once that choosing frame generation turned the limit off
 	// (Settings::framegen_limit_off_notice_shown). Posted and waiting like the notices above; recorded in a check's window.
@@ -455,6 +466,7 @@ private:
 	bool framegen_notice_pending_ = false; // the frame generation and VSync box waits for a moment when it may open
 	bool save_failure_pending_ = false;    // the settings-not-saved box waits for such a moment
 	bool adaptive_notice_pending_ = false; // the Adaptive notice waits for a moment when it may open
+	bool driver_notice_pending_ = false;   // the Driver notice waits likewise
 	bool limit_off_gen_notice_pending_ = false; // the "limit turned frame generation off" notice waits likewise
 	bool gen_off_limit_notice_pending_ = false; // the "frame generation turned the limit off" notice waits likewise
 	QString plugin_crash_pending_; // the plugin of the crash notice that waits for a moment when it may open
