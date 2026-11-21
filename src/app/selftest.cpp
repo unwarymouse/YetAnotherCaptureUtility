@@ -17,6 +17,7 @@
 #include "app/selftest_scaling.h"
 #include "app/selftest_shader_cache.h"
 #include "app/selftest_limit.h"
+#include "app/selftest_filters.h"
 #include "app/selftest_preview.h"
 #include "app/selftest_sync.h"
 #include "core/clock.h"
@@ -773,6 +774,7 @@ int RunSelfTest(const std::string &report_path)
 	CheckCropAndVsync(stage);
 	CheckFrameRateLimit(stage, engine.tap());
 	CheckPreviewStage(engine, stage); // a second output stage on the preview source (selftest_preview.cpp)
+	CheckFilterChain(engine, stage); // the user's filters on the pattern (selftest_filters.cpp, plan 15)
 
 	std::snprintf(line, sizeof(line), "output log calls during the clean run: %d", log_calls.load());
 	Line(line);
