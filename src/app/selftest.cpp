@@ -16,6 +16,7 @@
 #include "app/selftest_adaptive.h"
 #include "app/selftest_scaling.h"
 #include "app/selftest_shader_cache.h"
+#include "app/selftest_renderer.h"
 #include "app/selftest_limit.h"
 #include "app/selftest_filters.h"
 #include "app/selftest_preview.h"
@@ -522,6 +523,9 @@ public:
 	const char *apiName() const override { return inner_->apiName(); }
 	void setRenderer(Renderer wanted) override { inner_->setRenderer(wanted); }
 	Renderer rendererInUse() const override { return inner_->rendererInUse(); }
+	bool takeRendererFallback(std::string *reason) override { return inner_->takeRendererFallback(reason); }
+	bool takeRebuildNeeded() override { return inner_->takeRebuildNeeded(); }
+	void failRendererForCheck(RendererFailPoint point) override { inner_->failRendererForCheck(point); }
 
 private:
 	std::unique_ptr<IPresenter> inner_;
@@ -1028,6 +1032,8 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 	// The recovery checks, on their own window and output stage, with the 30 fps pattern.
 	engine.setTestPattern(640, 360, 30);
 	PumpFor(300);
+	if (renderer == Renderer::D3D12)
+		CheckRendererFallback(engine.frames(), wc.hInstance); // the fallback (plan 16), on the 30 fps pattern
 	CheckRecovery(engine.frames(), wc.hInstance, renderer);
 
 	engine.clearCapture();

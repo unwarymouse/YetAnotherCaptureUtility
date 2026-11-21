@@ -73,6 +73,12 @@ public:
 	Renderer rendererInUse() const { return renderer_in_use_.load(); }
 	// Successful builds of the output (start() and every rebuild) since the stage was made, from any thread.
 	uint64_t buildCount() const { return build_count_.load(); }
+	// A fallback from Direct3D 12 to Direct3D 11 (plan 16), oldest first, each once; the window's thread takes them. The stage
+	// also logs each (plan decision 5).
+	bool takeRendererFallback(std::string *reason);
+	// Checks: Direct3D 12 fails at that point every time the output is built or opens the frames, until None. It applies from the
+	// next build on (it builds nothing by itself).
+	void failRendererForCheck(RendererFailPoint point) { renderer_fail_point_ = point; }
 
 	// Frame generation, asked for from any thread and applied by the output thread. AmdX2: AMD's x2 as before plan 8, each
 	// new source frame presented twice, the in-between frame, then the frame (the presenter's frame-latency wait before each
@@ -285,6 +291,11 @@ private:
 	uint32_t renderer_serial_applied_ = 0;
 	std::atomic<Renderer> renderer_in_use_{Renderer::D3D11};
 	std::atomic<uint64_t> build_count_{0};
+	void relayRendererFallback(); // the thread that inits, after init and after openRing
+	std::atomic<RendererFailPoint> renderer_fail_point_{RendererFailPoint::None};
+	std::mutex fallback_mutex_;
+	std::deque<std::string> fallbacks_; // at most 8 not taken
+	std::string last_fallback_logged_;   // the thread that inits
 
 	IFrameSource &source_;
 	std::unique_ptr<IPresenter> presenter_;

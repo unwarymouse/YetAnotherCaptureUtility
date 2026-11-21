@@ -200,6 +200,17 @@ public:
 	// thread. The defaults: Direct3D 11 only.
 	virtual void setRenderer(Renderer wanted) { (void)wanted; }
 	virtual Renderer rendererInUse() const { return Renderer::D3D11; }
+	// A fallback from Direct3D 12 to Direct3D 11 since the last call: true once per fallback, with its reason (plan 16).
+	virtual bool takeRendererFallback(std::string *reason)
+	{
+		(void)reason;
+		return false;
+	}
+	// True once after openRing failed in a way only a new init mends (the capture's frames would not open on Direct3D 12): the
+	// stage builds the output again at once (plan decision 3).
+	virtual bool takeRebuildNeeded() { return false; }
+	// Checks: Direct3D 12 fails at that point at every init or ring opening until called with None.
+	virtual void failRendererForCheck(RendererFailPoint point) { (void)point; }
 	virtual const char *apiName() const = 0;
 };
 

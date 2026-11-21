@@ -68,16 +68,50 @@ void D3D11Presenter::releaseAll()
 bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 {
 	releaseAll();
+	const HWND hwnd = static_cast<HWND>(hwnd_ptr);
 	std::unique_ptr<IOutputDevice> device;
-	if (wanted_ == Renderer::D3D12)
-		device = std::make_unique<D3D12OutputDevice>();
-	else
+	if (wanted_ == Renderer::D3D12 && !frames_failed_on_d3d12_) {
+		auto d3d12 = std::make_unique<D3D12OutputDevice>();
+		std::string reason;
+		const bool made = fail_point_ == RendererFailPoint::Device
+					  ? Fail(&reason, "Direct3D 12 was made to fail by a check", E_FAIL)
+					  : d3d12->create(hwnd, &reason);
+		if (made)
+			device = std::move(d3d12);
+		else
+			noteRendererFallback(reason); // Direct3D 11 below
+	}
+	if (!device) {
 		device = std::make_unique<D3D11OutputDevice>();
-	if (!device->create(static_cast<HWND>(hwnd_ptr), error)) {
-		releaseAll();
-		return false;
+		if (!device->create(hwnd, error)) {
+			releaseAll();
+			return false;
+		}
 	}
 	return adoptDevice(std::move(device), error);
+}
+
+void D3D11Presenter::noteRendererFallback(const std::string &reason)
+{
+	fallback_reason_ = reason;
+	fallback_pending_ = true;
+}
+
+bool D3D11Presenter::takeRendererFallback(std::string *reason)
+{
+	if (!fallback_pending_)
+		return false;
+	fallback_pending_ = false;
+	if (reason)
+		*reason = fallback_reason_;
+	return true;
+}
+
+bool D3D11Presenter::takeRebuildNeeded()
+{
+	const bool due = rebuild_needed_;
+	rebuild_needed_ = false;
+	return due;
 }
 
 bool D3D11Presenter::adoptDevice(std::unique_ptr<IOutputDevice> device, std::string *error)
@@ -110,8 +144,24 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 	for (uint32_t i = 0; i < kRingSlots; ++i) {
 		if (!ring.handles[i])
 			return Fail(error, "The frame ring has no shared texture", E_INVALIDARG);
-		if (!out_->openShared(static_cast<HANDLE>(ring.handles[i]), &opened[i], error))
+		std::string text;
+		const bool on_d3d12 = in_use_.load() == Renderer::D3D12;
+		const bool opened_ok =
+			on_d3d12 && fail_point_ == RendererFailPoint::Frames
+				? Fail(&text, "The capture's frames could not be opened on Direct3D 12: a check made it fail", E_FAIL)
+				: out_->openShared(static_cast<HANDLE>(ring.handles[i]), &opened[i], &text);
+		if (!opened_ok) {
+			if (on_d3d12) {
+				// A new Direct3D 12 device cannot open them either: the output is built again on Direct3D 11 (plan decisions
+				// 2 and 3).
+				frames_failed_on_d3d12_ = true;
+				rebuild_needed_ = true;
+				noteRendererFallback(text);
+			}
+			if (error)
+				*error = text;
 			return false;
+		}
 	}
 	ComPtr<ID3D11Texture2D> frame;
 	ComPtr<ID3D11ShaderResourceView> frame_view;

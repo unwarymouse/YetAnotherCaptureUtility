@@ -71,6 +71,7 @@ bool OutputStage::start(void *hwnd, std::string *error)
 	std::string init_error;
 	applyRendererChoice();
 	const bool ok = presenter_->init(hwnd, &init_error);
+	relayRendererFallback();
 	{
 		std::lock_guard<std::mutex> lock(error_mutex_);
 		last_error_ = ok ? std::string() : init_error;
@@ -208,11 +209,39 @@ void OutputStage::setRenderer(Renderer renderer)
 
 void OutputStage::applyRendererChoice()
 {
+	presenter_->failRendererForCheck(renderer_fail_point_.load());
 	const uint32_t serial = renderer_serial_.load();
 	if (serial == renderer_serial_applied_)
 		return;
 	renderer_serial_applied_ = serial;
 	presenter_->setRenderer(renderer_wanted_.load());
+}
+
+void OutputStage::relayRendererFallback()
+{
+	std::string reason;
+	if (!presenter_->takeRendererFallback(&reason))
+		return;
+	{
+		std::lock_guard<std::mutex> lock(fallback_mutex_);
+		fallbacks_.push_back(reason);
+		while (fallbacks_.size() > 8)
+			fallbacks_.pop_front();
+	}
+	if (reason != last_fallback_logged_ && log_)
+		log_("Direct3D 12 could not be used; the output uses Direct3D 11. Reason: " + reason);
+	last_fallback_logged_ = reason;
+}
+
+bool OutputStage::takeRendererFallback(std::string *reason)
+{
+	std::lock_guard<std::mutex> lock(fallback_mutex_);
+	if (fallbacks_.empty())
+		return false;
+	if (reason)
+		*reason = fallbacks_.front();
+	fallbacks_.pop_front();
+	return true;
 }
 
 void OutputStage::setGeneration(GenerationKind kind, int target_fps, int multiplier)
@@ -671,6 +700,10 @@ void OutputStage::openCurrentRing()
 	// Reported outside withRing, so the log function never runs under the producer's lock.
 	if (tried)
 		noteResult(ok, error.empty() ? std::string("Could not open the shared frame textures.") : error);
+	// Plan 16: frames that would not open on Direct3D 12 are a fallback, and the output is built again at once, on Direct3D 11.
+	relayRendererFallback();
+	if (tried && !ok && presenter_->takeRebuildNeeded())
+		rebuild();
 }
 
 void OutputStage::run()
@@ -751,6 +784,7 @@ void OutputStage::run()
 				std::string error;
 				applyRendererChoice();
 				const bool ok = presenter_->init(hwnd_, &error);
+				relayRendererFallback();
 				const uint64_t rebuild_took_ns = NowNs() - now;
 				if (rebuild_took_ns >= kSlowCallNs && log_)
 					log_("The output's rebuild took " + std::to_string(rebuild_took_ns / 1'000'000ull) + " ms.");
