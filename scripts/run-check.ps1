@@ -3,10 +3,10 @@
 #   scripts\run-check.ps1 -Mode selftest  [-Report path]
 #   scripts\run-check.ps1 -Mode ui        [-Report path]
 #   scripts\run-check.ps1 -Mode live      [-Seconds n] [-Device text] [-Fps n] [-Report path]
-#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always|adaptive|x3|x4 [-Display 0|1|2]]] [-Report path]
+#   ... -Mode live [-Seconds n] [-Device text] [-Fps n [-FrameGen off|auto|always|adaptive|x3|x4|driver [-Display 0|1|2]]] [-Report path]
 #       -Display: the screen of the check's window: 0 Windows chooses (it differs from run to run),
 #       1 the primary, 2 the next one. Timing figures depend on the screen's refresh rate.
-#   ... -Mode live ... -FrameGen off|auto|always|adaptive|x3|x4 -Display 0|1|2 [-Filter <filter>] [-Target <fps>]
+#   ... -Mode live ... -FrameGen off|auto|always|adaptive|x3|x4|driver -Display 0|1|2 [-Filter <filter>] [-Target <fps>]
 #       -Filter: the window's scaling filter by its yavcu.ini value (bilinear, nearest, integer, sharp_bilinear,
 #       lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k, xbr); needs -Display (the program takes them in order).
 #       -Target: Adaptive's target frame rate, 0 (the monitor's refresh rate) or 30 to 240; needs -FrameGen adaptive and
@@ -17,7 +17,10 @@
 #   ... -Mode selftest|live ... [-Renderer d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 is also the
 #       ctest entry selftest-d3d12. On the program's command line it comes after the positional arguments, before --limit.
 #   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
-#       beside the main window's (plan 13). The order on the program's command line: --limit, --preview, --sync-test.
+#       beside the main window's (plan 13). The order on the program's command line: --renderer, --fullscreen, --limit, --preview,
+#       --sync-test.
+#   ... -Mode live ... [-Fullscreen]: the window is fullscreen (View > Fullscreen) during the warm-up and the measuring period and
+#       leaves it before the checks that read the status bar; the report prints "fullscreen: yes" (plan 18). For -FrameGen driver.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -30,7 +33,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview or -SyncTest outside the live mode), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -46,6 +49,7 @@ param(
     [int]$Limit = 0,
     [string]$Renderer = '',
     [switch]$Preview,
+    [switch]$Fullscreen,
     [switch]$SyncTest,
     [string]$Report = ''
 )
@@ -67,8 +71,8 @@ if ($frameGenGiven -and $Mode -ne 'live') {
     Write-Host "-FrameGen applies to the live mode only. The check was not started."
     exit 4
 }
-if ($frameGenGiven -and (@('off', 'auto', 'always', 'adaptive', 'x3', 'x4') -notcontains $FrameGen.ToLower())) {
-    Write-Host "-FrameGen must be off, auto, always, adaptive, x3 or x4. The check was not started."
+if ($frameGenGiven -and (@('off', 'auto', 'always', 'adaptive', 'x3', 'x4', 'driver') -notcontains $FrameGen.ToLower())) {
+    Write-Host "-FrameGen must be off, auto, always, adaptive, x3, x4 or driver. The check was not started."
     exit 4
 }
 $displayGiven = $PSBoundParameters.ContainsKey('Display')
@@ -118,6 +122,11 @@ if ($rendererGiven -and (($Mode -ne 'live' -and $Mode -ne 'selftest') -or @('d3d
 
 if ($Preview -and $Mode -ne 'live') {
     Write-Host "-Preview applies to the live mode only. The check was not started."
+    exit 4
+}
+
+if ($Fullscreen -and $Mode -ne 'live') {
+    Write-Host "-Fullscreen applies to the live mode only. The check was not started."
     exit 4
 }
 
@@ -191,6 +200,7 @@ switch ($Mode) {
         if ($targetGiven) { $arguments += [string]$Target }
         $duration = $Seconds + 90
         if ($rendererGiven) { $arguments += '--renderer'; $arguments += $Renderer.ToLower() }
+        if ($Fullscreen) { $arguments += '--fullscreen' }
         if ($limitGiven) { $arguments += '--limit'; $arguments += [string]$Limit }
         if ($Preview) { $arguments += '--preview' }
         if ($SyncTest) { $arguments += '--sync-test'; $duration += 35 }

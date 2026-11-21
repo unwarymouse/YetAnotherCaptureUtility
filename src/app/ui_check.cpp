@@ -285,6 +285,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	// needs an empty cache).
 	if (options.live)
 		window.warmShaders();
+	// The window's own fullscreen (plan 18): entered before the warm-up, left after the period's figures are read.
+	QAction *fullscreen_action = options.live && options.fullscreen ? window.findChild<QAction *>(QStringLiteral("fullscreen")) : nullptr;
+	if (options.live && options.fullscreen) {
+		Check(fullscreen_action != nullptr, "View > Fullscreen exists (--fullscreen)");
+		if (fullscreen_action)
+			fullscreen_action->trigger();
+	}
 	RunFor(2000); // warm up
 	// Adaptive, x3 and x4 start about 7 seconds after they are asked for (their shaders compile on a worker thread; real frames are shown
 	// meanwhile): the measuring period starts when the generator runs (at most 30 seconds are waited), then 2 seconds more for D
@@ -320,6 +327,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	RunFor(options.seconds * 1000);
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
+	const bool fullscreen_at_end = window.isFullScreen();
 	const bool preview_open_at_end = preview_check && window.previewWindow();
 	const StatsSnapshot preview_after = preview_open_at_end ? window.previewWindow()->stats() : StatsSnapshot();
 	const IFrameSource::SourceLoss preview_loss_after = preview_check ? engine.previewFrames().loss() : IFrameSource::SourceLoss();
@@ -359,6 +367,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	period_loss.skipped = tap_skipped;
 	period_loss.late = tap_late;
 	period_loss.upstream_gaps = upstream_gaps;
+	// Back to a window before the checks that read the status bar (fullscreen hides it).
+	if (fullscreen_action && window.isFullScreen()) {
+		fullscreen_action->trigger();
+		RunFor(500);
+	}
 
 	const QStringList status = window.statusTexts();
 	Line(QStringLiteral("title: %1").arg(window.windowTitle()));
@@ -405,6 +418,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(after.fps, 0, 'f', 2)
 			     .arg(options.frame_rate_limit > 0 ? QStringLiteral(", limit %1 fps").arg(options.frame_rate_limit)
 							       : QString()));
+		if (options.fullscreen)
+			Line(QStringLiteral("fullscreen: %1").arg(check::YesNo(fullscreen_at_end)));
 		Line(QStringLiteral("scaling: chosen %1, in use %2 (fallback to Lanczos: %3), %4 ms per present on the graphics card "
 				    "(%5 presents measured), filters that could not be built: %6")
 			     .arg(QString::fromLatin1(yavcu::FilterInfo(options.scaling).name),

@@ -8,7 +8,8 @@ plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" b
 Video and Audio filter windows; see the paragraph "Plan 15 (filter windows)" below) on 2026-11-20 at 3e744de, and plan 16 (the
 Direct3D 12 renderer; see the paragraph "Plan 16 (Direct3D 12 renderer)" below) on 2026-11-21 at 41a2d7c, all by the owner's
 choice, as fast-forwards). The build figures of plans 14, 15 and 16 further down are their branches'; `master` at each merge is the
-same commit. Plan 16's live runs and the owner's step 57 are not done yet.
+same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 18 (Driver frame generation) is built on the branch
+`plan-18-fullscreen` and not merged; its live runs and the owner's step 58 are not done.
 
 Branch `plan-15-filter-windows`, 2026-11-20, the final fix pass (full `.\build.bat`, log `build\p15-final-build.log`, not kept
 in git; 432.3 s, the seven entries 428.7 s in all): no compiler warning; `unit` (0.3 s), `selftest` (179.7 s, 729 checks passed),
@@ -122,6 +123,56 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 18 (Driver frame generation) is built on the branch `plan-18-fullscreen` (from `master`, 2026-11-21; not merged yet). Design
+`docs/superpowers/specs/2026-11-21-fullscreen-and-driver-frame-generation-design.md`, plan
+`docs/superpowers/plans/2026-11-21-yavcu-plan-18-fullscreen-and-driver-frame-generation.md`; the decisions the plan added to the spec,
+with the owner's scope change, are in `.superpowers\sdd\p18-decisions.md` (the constraints in `p18-constraints.md`, one report per task
+in `p18-task-N-report.md`). The scope change (owner, 2026-11-21, after Task 1): the plan was to present fullscreen straight to the
+screen (the fullscreen type Borderless or Exclusive, a separate fullscreen output window, Video > Fullscreen Type) and to add a Driver
+frame generation entry for AMD Fluid Motion Frames (AFMF). The fullscreen probe (`tools/fullscreen_probe`, results in
+`docs/notes/fullscreen-probe-results.md`, RX 7900 XTX, display 1 1600x1200 at 60 Hz, display 2 1680x1260 at 42 Hz, both outputs of
+adapter 0) found no setup that goes straight to the screen on either display: every setup that could be measured is composed (median
+Present to screen the same as the window's, 2 refreshes on display 1; the media statistics say composition mode 0 in every setup),
+today's fullscreen (a child window), a top-level borderless window, and both of them activated and in the foreground, and with
+`DXGI_SCALING_NONE`; the rest are "not measurable" (fewer than 60 presents seen). Exclusive fullscreen fails with the program's swap
+chain (the frame-latency object): `SetFullscreenState` returns 0x887a0001 on the top-level and the child window; without the latency
+object it was made on display 2 (1680x1260 at 42 Hz) and measured 2 refreshes, not faster than the window, and on display 1 it was
+lost during the measurement or not measurable. Display 2 is unsteady in fullscreen: the swap chains covering it got 24 to 35 presents in
+3 s instead of 180 and the activated lines differ between the runs. The cause of all this is unknown (it is not the taskbar's overlap:
+activating the window changed nothing). So the fullscreen type, exclusive fullscreen, the `FullscreenOutput` window, Video > Fullscreen
+Type and `core/fullscreen` were dropped (Tasks 2 and 5 were cut to the Driver parts, Task 5 dropped), and plan 18 builds Driver mode
+only; the delay saving of a fullscreen flip is not available on this PC. What the owner gets: Video > Frame Generation > D&river
+(Fluid Motion Frames) after Adaptive (object name `frameGen6`, access key R, status tip "Show real frames in fullscreen with VSync
+off, for AMD Fluid Motion Frames turned on in AMD Software."), saved as `[framegen] mode=driver` (the preview's
+`[preview] framegen_mode=driver`; the mode warnings list `off, auto, always, adaptive, x3, x4 or driver`), in the main and the preview
+window; the status bar's frame generation field reads "Driver: on" in fullscreen and "Driver: fullscreen needed" in a window (the
+message "Frame generation driver"); in a window Driver behaves as Off; in fullscreen the picture is presented with VSync off (and the
+tearing flag when the device allows it), a real frame at a time, as the game sends them, so that AFMF can add frames; choosing Driver
+turns a frame rate limit off and choosing a limit turns Driver off (it is a frame generation mode for the exclusion); the first time
+it is chosen a box "Driver frame generation" says once: "Driver frame generation shows real frames in fullscreen with VSync off, so
+that AMD Fluid Motion Frames can add frames. Turn Fluid Motion Frames on for yavcu.exe (or for all games) in AMD Software: Adrenalin
+Edition. The program cannot tell whether the driver is adding frames." (flag `[framegen] driver_notice_shown`; the frame generation
+and VSync notice is not shown for Driver; a check's window records the notice instead of showing it); the preview window has the same
+entry and rules. How it works: `FrameGenMode::Driver = 6` (multiplier 0, no own generator, the generation request is Off, so no
+generated frame occurs in Driver mode); `OutputStage::setDriverPresent(bool)` makes the output thread present with `vsync = (vsync_
+&& !driver_present_) || shown > 1` (the presenter already adds `DXGI_PRESENT_ALLOW_TEARING` when VSync is off and the device allows
+tearing), and the window's rule turns it on while Driver is chosen and the window is fullscreen, off otherwise
+(`MainWindow::updateDriverPresent()`, called at the end of `updateFrameGeneration()` and of `toggleFullscreen()`; the preview's
+the same); check hooks `driverPresentForCheck()`, `lastPresentVsyncForCheck()` and `tearingAllowedForCheck()` on the stage.
+The checks: unit tests for the mode, the texts and the settings; the self-test section "driver presents (plan 18)" in both entries
+(`selftest` and `selftest-d3d12`: driver presents on, 60 frames of the 30 fps pattern presented in 2 s, the last present with VSync
+off and tearing allowed by the device, then back to the VSync setting); the `ui` section `CheckDriverMode` (`src/app/ui_check_driver.cpp`:
+the entry, its place, text, access key and status tip, the notice once, the field in a window and in fullscreen, frames flowing in
+fullscreen with the last present's VSync off, leaving fullscreen, VSync off and on with Driver chosen recording no notice, the limit's
+exclusion in both directions) and the Frame Generation entry lists of the Adaptive section gain Driver; the first-run check's run 1
+chooses Driver and its run 2 checks the saved mode and the tick; and the live check takes `--fullscreen` (a flag without a type; `run-check.ps1
+-Fullscreen`, a switch for the live mode only, refused with exit 4 elsewhere): the window enters today's fullscreen for the
+warm-up and the measuring period and leaves it before the checks that read the status bar, and the report prints `fullscreen: yes`
+(the order on the command line: positional, `--renderer`, `--fullscreen`, `--limit`, `--preview`, `--sync-test`). The live and
+first-run checks were not run by the implementers; the controller's runs are asked for in "Live runs of plan 18" and owner step 58
+is below. The program cannot see AFMF's frames (the driver adds them after the present), so what is judged is the frames the
+program presents, as for Off. The final `.\build.bat` of the branch (2026-11-21, task 6, log `build\task6-build.log`, not kept in git; 665.7 s with the build, the eight entries 662.3 s in all): no compiler warning; `unit` (0.4 s), `selftest` (194.9 s, 735 checks passed), `selftest-d3d12` (188.3 s, 315 checks passed), `ui` (237.1 s, 700 checks passed), `plugins` (1.2 s), `filters` (2.1 s) and `frc` (0.3 s) passed; `engine` (37.9 s) failed on its two sound lines and, in that one run, on "no upstream gap is estimated for the 30 fps test pattern in the phases without a canvas or source change"; a rerun of the entry (37.8 s) failed the two sound lines only (the loopback recorder line, and `audio_monitor_init_wasapi` 8889000A). The self-test's new section printed: driver presents on: 60 presented in 2 s, last present VSync off, tearing allowed by the device yes; the `ui` section's fullscreen line: fullscreen yes, driver presents yes, last present with VSync no, field "Driver: on", 25 frames presented in 1 second (the window's own fullscreen, composed by Windows on this PC). The refusals of `run-check.ps1 -Fullscreen` outside the live mode (`-Mode ui` and `-Mode selftest`) exit with 4. Next plans are under "Next plans, in order".
 
 Plan 16 (Direct3D 12 renderer) was built on the branch `plan-16-direct3d-12` and merged into `master` on 2026-11-21 at 41a2d7c. Design
 `docs/superpowers/specs/2026-11-21-direct3d-12-renderer-design.md`, plan
@@ -1198,9 +1249,11 @@ fail with it. Find the cause before the next plan relies on these checks.
     dialog, audio, frame generation, the Video menu, Video > Scaling, screenshots, Adaptive, theme, high contrast,
     focus).
   - `--live-check`: the window on a real capture card (seconds to measure, part of the device
-    name, optionally an fps, a frame generation mode (off, auto, always or adaptive), a display, a scaling filter by its
+    name, optionally an fps, a frame generation mode (off, auto, always, adaptive, x3, x4 or driver), a display, a scaling filter by its
     `yavcu.ini` value and an Adaptive target frame rate, 0 or 30 to 240, in that order; then `--renderer d3d11|d3d12` (plan 16: the
-    window's renderer, printed as `renderer: asked ..., in use ...`, and a fallback fails the run), `--limit`, `--preview`,
+    window's renderer, printed as `renderer: asked ..., in use ...`, and a fallback fails the run), `--fullscreen` (plan 18: a flag
+    without a type; the window is fullscreen for the warm-up and the measuring period and leaves it before the checks that read the
+    status bar; `fullscreen: yes` is printed; with `-FrameGen driver`, the mode that needs fullscreen), `--limit`, `--preview`,
     `--sync-test`). It prints a `scaling:` line (the filter chosen,
     the one in use, whether it was Lanczos standing in for a filter that only enlarges, its graphics-card time per present
     and the number of presents measured, the filters that could not be built); the line is printed, not judged. It prints
@@ -1572,6 +1625,18 @@ How frames are returned:
   2.82 ms submit twice.
 
 ## Known limits
+- Fullscreen and Driver (plan 18). The fullscreen probe (`docs/notes/fullscreen-probe-results.md`, 2026-11-21, one run on display 1
+  and two on display 2) found no setup that presents straight to the screen on this PC: today's fullscreen (a child window), a
+  top-level borderless window, both activated, and with `DXGI_SCALING_NONE` are all composed (the same median Present to screen as a
+  window, 2 refreshes on display 1; composition mode 0), or not measurable. Exclusive fullscreen fails with the program's swap chain
+  (`SetFullscreenState` 0x887a0001, also on a top-level window; it succeeds without the frame-latency object, which the program
+  needs), and without the object it was no faster than the window (display 2: 2 refreshes of 42 Hz) or was lost during the
+  measurement (display 1). Display 2 (1680x1260 at 42 Hz) is unsteady in fullscreen: the full-display swap chains got 24 to 35
+  presents in 3 s (a 640x400 window on it gets 180) and the activated lines changed between runs. The cause is not known, so
+  the fullscreen delay saving (about one refresh) is not available and Driver may not engage AFMF on these displays (Windows composes the picture, and AFMF
+  works in borderless or exclusive fullscreen only); the program cannot see AFMF's frames, so neither the checks nor the status bar
+  can say whether the driver adds any. Driver in a window is Off. The preview window's Driver follows the same rule but has no
+  check line of its own. The Driver notice is shown once (`[framegen] driver_notice_shown`).
 - Direct3D 12 (plan 16), lines that depend on the machine's load, none fixed and no check changed. In both self-test entries,
   `selftest` and `selftest-d3d12`: the x3 and x4 lines "...: the rate shown is N fps (within 1)" and "at least 30 frames are presented
   in the 1.5 seconds after a rebuild". Seen to fail once, each passing on a rerun: in `selftest-d3d12`, "x3, a 15 fps game in the 60
@@ -2332,6 +2397,17 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     Preview Window: it follows to Direct3D 12. Choose Direct3D 11 again and compare. Close the program with Direct3D 12 chosen
     and start it: it starts on Direct3D 12. No box should appear; if "Direct3D 12 not used" appears, note its reason.
 
+58. Driver frame generation with AMD Fluid Motion Frames on the console (plan 18): in AMD Software: Adrenalin Edition turn
+    Fluid Motion Frames (AFMF) on for yavcu.exe (or for all games). In the program choose Video > Frame Generation > Driver: a
+    box "Driver frame generation" appears once; the status bar says "Frame generation driver" and the frame generation field reads
+    "Driver: fullscreen needed". Go fullscreen with Alt+Enter (or a double-click on the picture): the field reads "Driver: on"
+    (the status bar is hidden in fullscreen, so look when you leave) and the program presents with VSync off. See whether the
+    picture looks smoother than with Off, as AFMF does in games, and note any tearing. On these displays Windows composes
+    fullscreen (the probe found no setup that goes straight to the screen), so AFMF may not engage here: if the picture looks the
+    same, say so; AMD's own overlay (Alt+R, the performance monitor) may show whether AFMF runs. Escape leaves fullscreen (the field
+    reads "Driver: fullscreen needed" again). Close the program with Driver chosen and start it: it starts on Driver and no box
+    appears again. Report what you saw, which display it was, and what the screen reader said for the entry and the field.
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -2698,6 +2774,20 @@ branch `plan-16-direct3d-12`; the implementers did not run the live or first-run
   if it appears (Known limits says why it may stay on Direct3D 11 and blame the capture's frames; a live check then fails its
   renderer line, which is this run's finding, not a new fault).
 
+## Live runs of plan 18 (for the controller)
+With the console on and a game in motion, the GC573 at 1080p 60, `-Display 1`, the saved pictures looked at. Plan 18 is built on the
+branch `plan-18-fullscreen`; the implementers did not run the live or first-run check. AFMF is turned on for yavcu.exe in AMD
+Software for the Driver runs (the program cannot see whether it runs; the check judges the frames the program presents, as for Off).
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen driver -Display 1 -Renderer d3d11 -Fullscreen -Report build\plan18\live-driver-d3d11.txt`
+  and the same with `-Renderer d3d12` (`live-driver-d3d12.txt`). Judged as Off: no loss before or at the output, the delay lines'
+  existing limits; the report prints `fullscreen: yes`. Look at the saved picture beside the report and at AMD's overlay for AFMF.
+- `-FrameGen off` windowed (`live-off-window.txt`) against `-FrameGen off -Fullscreen` (`live-off-fullscreen.txt`), both on
+  `-Renderer d3d11`, for the record of "To screen" and the pickup-to-screen delay (printed, not judged; the probe says Windows
+  composes fullscreen on these displays, so no saving of about one refresh is expected; if one shows, the probe's finding is wrong
+  for the program's own swap chain and the fullscreen type work is worth taking up again).
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan18\first-run.txt` (run 1 chooses Direct3D 12 and Driver;
+  run 2 must restore both: the line "run 2: frame generation setting driver, Driver ticked yes").
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -2746,10 +2836,16 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    owner step 57). The owner decided on 2026-11-20 that Direct3D 12 comes first, before Direct3D 10 and the fullscreen mode. The
    order that follows: plan 17, AMD's Direct3D 12 engine, only if the probe had found AMD's x2 failing on the 11-on-12 device (it
    passed on the owner's card, so plan 17 is dropped unless a live run or the owner's step 57 shows otherwise); plan 18,
-   driver-assisted fullscreen on Direct3D 11 and 12; plan 19, Direct3D 10 presenting what Direct3D 11 drew. Still open from the old
+   Driver frame generation, is built on the branch `plan-18-fullscreen` (Driver only, not merged; owner step 58; the fullscreen
+   type, exclusive fullscreen and a fullscreen output window were dropped after the probe found no setup that goes straight to the
+   screen on either display, cause unknown; see its paragraph at the top and `docs/notes/fullscreen-probe-results.md`); plan 19,
+   Direct3D 10 presenting what Direct3D 11 drew, is next. Still open from the old
    list: a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's on-time wait), FRC on a native
    Direct3D 12 device.
-3. Driver-assisted fullscreen mode (plan 18, above), Options dialog (fullscreen type; VSync is in the Video menu now), NVIDIA NvOFFRUC.
+3. The driver-assisted mode is built as plan 18's Driver entry. Left: a fullscreen that presents straight to the screen with a
+   fullscreen type (Borderless or Exclusive in Video > Fullscreen Type; dropped in plan 18, its design is in the plan 18 spec and
+   would need a cause for the probe's findings first), an Options dialog (VSync is in the Video menu now), NVIDIA NvOFFRUC and
+   detecting AFMF (AMD's ADLX SDK).
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

@@ -31,6 +31,9 @@ struct UiCheckOptions {
 	int frame_rate_limit = 0;
 	// Live only: the window's renderer (Settings::renderer, plan 16); Direct3D 11, the default, when not given.
 	yavcu::Renderer renderer = yavcu::Renderer::D3D11;
+	// Live only: the window is fullscreen (the View > Fullscreen action) during the warm-up and the measuring period and leaves
+	// it before the checks that read the status bar (plan 18).
+	bool fullscreen = false;
 	// Live only: the preview window is open during the warm-up and the measuring period (plan 13); its figures are printed and
 	// judged beside the main window's, which stay as they are.
 	bool preview = false;
