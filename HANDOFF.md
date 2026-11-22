@@ -1,7 +1,7 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 16, 18 and 19 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18 and 19 are merged too, and their branches are gone; plan 7
+State: `master` holds plans 1 to 16, 18, 19 and 21 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19 and 21 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64, plan 13 on 2026-11-19 at 785d56a
 plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" below) on 2026-11-20 at 053086d and plan 15 (the
@@ -12,7 +12,7 @@ same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 
 2026-11-21 at 287d8eb (fast-forward; plan 17 was dropped); its live runs and the owner's step 58 are not done. Plan 19 (the Direct3D
 10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) was merged on 2026-11-21 at cb8f1b7 (fast-forward); its
 live runs and the owner's step 59 are not done. Plan 21 (window and display capture; see the paragraph "Plan 21 (window and display
-capture)" below) is built on the branch `plan-21-window-capture` and not merged; its live runs and the owner's step 61 are not done.
+capture)" below) was merged on 2026-11-22 at af357fc (fast-forward); its live runs and the owner's step 61 are not done.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -148,7 +148,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 21 (window and display capture) was built on the branch `plan-21-window-capture` (not merged yet). Design
+Plan 21 (window and display capture) was built on the branch `plan-21-window-capture` and merged into `master` on 2026-11-22 at af357fc. Design
 `docs/superpowers/specs/2026-11-22-window-and-display-capture-design.md`, plan
 `docs/superpowers/plans/2026-11-22-yavcu-plan-21-window-and-display-capture.md`; the decisions the plan added to the spec are in
 `.superpowers\sdd\p21-decisions.md` (the constraints in `p21-constraints.md`, one report per task in `p21-task-N-report.md`; the
@@ -3022,7 +3022,7 @@ branch `plan-19-direct3d-10`; the implementers did not run the live or first-run
 
 ## Live runs of plan 21 (for the controller)
 A game or a video player in a window (windowed or borderless, not exclusive fullscreen) with its picture moving, a Video filter on, the
-sound on, the saved pictures looked at. Plan 21 is built on the branch `plan-21-window-capture`; the implementers did not run the live
+sound on, the saved pictures looked at. Plan 21 is merged (af357fc); the implementers did not run the live
 or first-run check. The window's text is part of its title.
 - `scripts\run-check.ps1 -Mode live -Seconds 30 -Window <title text> -Fps 60 -FrameGen off -Display 1 -Report build\plan21\live-window-off.txt`
   and the same with `-FrameGen adaptive` (`live-window-adaptive.txt`). `-Fps` is needed with `-FrameGen` and is not used by a window.
@@ -3098,8 +3098,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    fullscreen type (Borderless or Exclusive in Video > Fullscreen Type; dropped in plan 18, its design is in the plan 18 spec and
    would need a cause for the probe's findings first), an Options dialog (VSync is in the Video menu now), NVIDIA NvOFFRUC and
    detecting AFMF (AMD's ADLX SDK).
-4. Plan 21, window and display capture with Windows Graphics Capture and the window's application audio, is built on the branch
-   `plan-21-window-capture` (see its paragraph at the top; owner step 61; live runs asked for in "Live runs of plan 21"). Plan 22, game
+4. Plan 21, window and display capture with Windows Graphics Capture and the window's application audio, is merged into `master`
+   (2026-11-22, af357fc; see its paragraph at the top; owner step 61; live runs asked for in "Live runs of plan 21"). Plan 22, game
    capture (OBS's hook, for exclusive fullscreen games), is next and builds on plan 21's source choice; the program never loads
    `win-capture` (its hook folder in `C:\ProgramData` is the installed OBS Studio's), so plan 22 needs its own way. Plan 20 (the
    generator's quality settings) and the preferred GPU are on hold.
