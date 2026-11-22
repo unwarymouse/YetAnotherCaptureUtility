@@ -9,7 +9,9 @@ Video and Audio filter windows; see the paragraph "Plan 15 (filter windows)" bel
 Direct3D 12 renderer; see the paragraph "Plan 16 (Direct3D 12 renderer)" below) on 2026-11-21 at 41a2d7c, all by the owner's
 choice, as fast-forwards). The build figures of plans 14, 15 and 16 further down are their branches'; `master` at each merge is the
 same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 18 (Driver frame generation) was merged on
-2026-11-21 at 287d8eb (fast-forward; plan 17 was dropped); its live runs and the owner's step 58 are not done.
+2026-11-21 at 287d8eb (fast-forward; plan 17 was dropped); its live runs and the owner's step 58 are not done. Plan 19 (the Direct3D
+10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) is built on the branch `plan-19-direct3d-10` and not merged; its
+live runs and the owner's step 59 are not done.
 
 Branch `plan-18-fullscreen`, 2026-11-21, the final fix pass (full `.\build.bat` twice, logs `build\p18-final-build.log` and
 `build\p18-final-build2.log`, not kept in git): no compiler warning; `unit`, `selftest` (193.4 s and 185.2 s, 736 checks),
@@ -128,6 +130,44 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 19 (Direct3D 10 renderer) was built on the branch `plan-19-direct3d-10` (not merged). Design
+`docs/superpowers/specs/2026-11-21-direct3d-10-renderer-design.md`, plan
+`docs/superpowers/plans/2026-11-21-yavcu-plan-19-direct3d-10-renderer.md`; the decisions the plan added to the spec are in
+`.superpowers\sdd\p19-decisions.md` (the constraints in `p19-constraints.md`, one report per task in `p19-task-N-report.md`). What the
+owner gets: Video > Renderer gains `Direct3D 1&0` (object name `renderer10`) as its first entry, above Direct3D 11 and 12 (access keys
+0, 1, 2); `[video] renderer=d3d10` (the warning for a bad value lists `d3d10, d3d11 or d3d12`); the Renderer status field reads
+`Direct3D 10` and the switch message `Renderer: Direct3D 10`. Everything works on it (scaling filters, AMD x2, x3, x4, Adaptive,
+crop, VSync and tearing, the limit, screenshots); the processing stays on a Direct3D 11 device and a Direct3D 10.1 swap chain only
+presents the finished picture, at the cost of one copy per present. Driver does not work on Direct3D 10: no driver presents, the
+frame generation field reads `Driver: not on Direct3D 10` and the Driver entry's status tip reads `AMD Fluid Motion Frames does not
+work with Direct3D 10. Choose Direct3D 11 or 12 in Video > Renderer to use it.`. If Direct3D 10 cannot start, Direct3D 11 is used with
+the once-per-run box worded for the renderer that failed (title `Direct3D 10 not used` or `Direct3D 12 not used`; the text "Direct3D <N>
+could not be used, so the picture is drawn with Direct3D 11. ..."), and the log line `Direct3D <N> could not be used; the output uses
+Direct3D 11. Reason: <reason>`. How it works: `Renderer::D3D10` is added last (`{D3D11, D3D12, D3D10}`, the older values keep their
+numbers); `MakeD3D11Device` (`d3d11_output_device.{h,cpp}`) makes the Direct3D 11 device for both devices; `D3D10OutputDevice`
+(`src/output/d3d10_output_device.{h,cpp}`) renders into a Direct3D 11 texture shared with the Direct3D 10.1 device through a keyed mutex
+(Direct3D 11 takes key 0 in `beginFrame`, `present()` hands over with key 1, copies into the swap chain's buffer and presents; a wait
+of 1000 ms that runs out skips the frame); the stage's fallback queue carries the renderer asked for, and `takeRendererFallback`
+returns it; both windows' `updateDriverPresent()` turn driver presents off on Direct3D 10 and set the Driver entry's tip through
+`UpdateDriverTip` (the normal tip is kept in the action's property `normalTip`). The checks: unit tests (the renderer's value, name
+and parse, both box texts and titles, the settings warning, `DriverNotOnD3D10FieldText` and `DriverNotOnD3D10Tip`); the ctest entry
+`selftest-d3d10` (the whole self-test on Direct3D 10 less the two own-device benches, with the fallback section's device case and
+"chosen again" case); the `ui` Renderer section (three entries, order, access keys 0/1/2, ticks; Direct3D 10 chosen: message, tick,
+setting, field, preview, 20 frames in a second, no notice; a window started on Direct3D 10) and Driver section (on Direct3D 10: the
+field, the entry's status tip, no driver presents in fullscreen; back on Direct3D 11 the normal field and tip). Check modes:
+`yavcu --selftest <report> --renderer d3d10` (ctest `selftest-d3d10`) and `--live-check ... --renderer d3d10` (`run-check.ps1
+-Renderer d3d10`, which accepts `d3d10`, `d3d11` or `d3d12`). The live and first-run checks of plan 19 were not run by the implementers;
+the controller's runs are asked for in "Live runs of plan 19" and owner step 59 is below. The final `.\build.bat` of the branch
+(2026-11-21, task 3, log `build\p19-t3-build.log`, not kept in git; 926.7 s with the build, the nine entries 896.8 s in all): no compiler
+warning; `unit` (0.7 s), `selftest-d3d10` (201.6 s), `plugins` (1.1 s), `filters` (2.1 s) and `frc` (0.3 s) passed. `engine` (38.1 s)
+failed on its sound line only (`audio_monitor_init_wasapi: 8889000A`). `selftest` (195.7 s) failed on the generator's 10 s line only
+(441 passed, the bench's dependent lines not printed), and again in a rerun (202.9 s, the same line; the machine was loaded). `selftest-d3d12`
+(203.1 s) failed on "every gap between presents is within one 60 Hz refresh of 100 ms" in the frame rate limit scenario (the largest gap
+121.6 ms; 315 passed, 1 failed) and passed in a rerun (203.3 s). `ui` (253.8 s; the entry's limit is 360 s) failed on the frame tap's skipped
+line (known) and, in that first run, on a line of the new check itself (the Renderer entries' access keys, compared with the wrong format
+of `UniqueKeys`' list; fixed, not a program fault: 709 passed, 2 failed); after the fix it passed in a rerun (255.5 s). One more
+finding, in Known limits: on Direct3D 10 Adaptive missed a few more refreshes than on Direct3D 12 in the self-test's 30-in-60 scenario.
 
 Plan 18 (Driver frame generation) was built on the branch `plan-18-fullscreen` and merged into `master` on 2026-11-21 at 287d8eb. Design
 `docs/superpowers/specs/2026-11-21-fullscreen-and-driver-frame-generation-design.md`, plan
@@ -1660,6 +1700,18 @@ How frames are returned:
   works in borderless or exclusive fullscreen only); the program cannot see AFMF's frames, so neither the checks nor the status bar
   can say whether the driver adds any. Driver in a window is Off. The preview window's Driver follows the same rule but has no
   check line of its own. The Driver notice is shown once (`[framegen] driver_notice_shown`).
+- Direct3D 10 (plan 19), as seen by the implementers, not yet on the live card. (1) Adaptive paces a little worse than on Direct3D 12:
+  in the self-test's scenario "Adaptive, a 30 fps game in the 60 fps pattern: one frame is shown per monitor refresh" Direct3D 10 had 6,
+  2 and 1 intervals of two refreshes or more over three runs (53.9, 59.0 and 60.0 fps shown; the line failed once and passed twice),
+  Direct3D 12 had 0 and Direct3D 11 had 1 in its one Adaptive run of that session; the per-present hand-over (Flush, two keyed-mutex
+  acquires, one copy) is the likely cost, and the machine was loaded then (a python process and WSL's vmmem), so part of it may be the
+  load; to be watched in the live runs of plan 19. (2) Each present copies the finished picture once (the Direct3D 11 texture into the
+  swap chain's buffer on the Direct3D 10.1 device), so the delay and the graphics card's time rise slightly against Direct3D 11. (3) A
+  keyed-mutex wait that runs out is not mended in place: when the Direct3D 10 side cannot take key 1 within 1000 ms, `present()` returns
+  `S_FALSE` and the keyed mutex stays at key 1, so the next `beginFrame` cannot take key 0 and fails after 1000 ms; the stage then logs
+  "Could not present the picture ..." and rebuilds the output (a new shared texture), a stall of about a second and a log line, never
+  seen in the runs. An `S_FALSE` present counts as presented in the statistics. (4) Driver does not work on Direct3D 10 (no driver
+  presents; the field and the entry's status tip say so).
 - Direct3D 12 (plan 16), lines that depend on the machine's load, none fixed and no check changed. In both self-test entries,
   `selftest` and `selftest-d3d12`: the x3 and x4 lines "...: the rate shown is N fps (within 1)" and "at least 30 frames are presented
   in the 1.5 seconds after a rebuild". Seen to fail once, each passing on a rerun: in `selftest-d3d12`, "x3, a 15 fps game in the 60
@@ -2431,6 +2483,14 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     reads "Driver: fullscreen needed" again). Close the program with Driver chosen and start it: it starts on Driver and no box
     appears again. Report what you saw, which display it was, and what the screen reader said for the entry and the field.
 
+59. Direct3D 10 on the console (plan 19): choose Video > Renderer > Direct3D 10 (the first entry, access key 0). The picture
+    pauses about a second, then the status bar says "Renderer: Direct3D 10" and the Renderer field reads Direct3D 10. Watch the
+    picture, then try Video > Frame Generation > Adaptive and Always x3, and open View > Preview Window (it follows to Direct3D 10).
+    Choose Driver: the frame generation field reads "Driver: not on Direct3D 10" and the Driver entry's status tip says AMD Fluid
+    Motion Frames does not work with Direct3D 10. Then choose Direct3D 11 again and compare the picture and the delay. Close the
+    program with Direct3D 10 chosen and start it: it starts on Direct3D 10 and no box "Direct3D 10 not used" appears; if one does,
+    note its reason.
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -2816,6 +2876,21 @@ Software for the Driver runs (the program cannot see whether it runs; the check 
 - `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan18\first-run.txt` (run 1 chooses Direct3D 12 and Driver;
   run 2 must restore both: the line "run 2: frame generation setting driver, Driver ticked yes").
 
+## Live runs of plan 19 (for the controller)
+With the console on and a game in motion, the GC573 at 1080p 60, `-Display 1`, the saved pictures looked at. Plan 19 is built on the
+branch `plan-19-direct3d-10`; the implementers did not run the live or first-run check.
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -Renderer d3d10 -Report build\plan19\live-d3d10-off.txt`
+  and the same with `-FrameGen adaptive` (`live-d3d10-adaptive.txt`), and the same two runs with `-Renderer d3d11` the same day
+  (`live-d3d11-off.txt`, `live-d3d11-adaptive.txt`) for the comparison. Printed, not judged: "To screen", the pickup-to-screen
+  delay and the generator's time on both renderers (Direct3D 10 copies the finished picture once per present, so a small rise of
+  the delay and of "To screen" is expected; note its size). Judged: the existing limits (plan 8's decision 43 for Adaptive) and the
+  renderer line (`renderer: asked Direct3D 10, in use ...`: a fallback fails the run).
+- Watch Adaptive on Direct3D 10 above all: in the self-test's scenario "a 30 fps game in the 60 fps pattern" Direct3D 10 showed 6, 2
+  and 1 intervals of two refreshes or more over three runs (53.9, 59.0 and 60.0 fps shown), where Direct3D 12 had 0 (Known limits). If the
+  live Adaptive run on Direct3D 10 shows missed refreshes the Direct3D 11 run does not, that is the same effect on the real card.
+- Choose Video > Renderer > Direct3D 10 in the viewer with Driver chosen: the field must read `Driver: not on Direct3D 10`.
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan19\first-run.txt` (unchanged by plan 19; it restores Direct3D 12).
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -2867,7 +2942,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    Driver frame generation, is built on the branch `plan-18-fullscreen` (Driver only, not merged; owner step 58; the fullscreen
    type, exclusive fullscreen and a fullscreen output window were dropped after the probe found no setup that goes straight to the
    screen on either display, cause unknown; see its paragraph at the top and `docs/notes/fullscreen-probe-results.md`); plan 19,
-   Direct3D 10 presenting what Direct3D 11 drew, is next. Still open from the old
+   Direct3D 10 presenting what Direct3D 11 drew, is built on the branch `plan-19-direct3d-10` (not merged; owner step 59; see its
+   paragraph at the top), which completes the renderer order the owner chose on 2026-11-20. Still open from the old
    list: a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's on-time wait), FRC on a native
    Direct3D 12 device.
 3. The driver-assisted mode is built as plan 18's Driver entry. Left: a fullscreen that presents straight to the screen with a

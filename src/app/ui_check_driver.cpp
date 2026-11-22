@@ -2,11 +2,13 @@
 // The UI check's section of Video > Frame Generation > Driver (plan 18).
 #include <QAction>
 #include <QActionGroup>
+#include <QElapsedTimer>
 #include <QMenu>
 #include <QString>
 #include <QStringList>
 #include "app/check_harness.h"
 #include "app/ui_check_sections.h"
+#include "core/renderer.h"
 #include "core/settings.h"
 #include "core/status_text.h"
 #include "output/output_stage.h"
@@ -22,7 +24,7 @@ namespace uicheck {
 
 namespace {
 
-// Leaves frame generation Off, no limit and the window not fullscreen on every way out of the section.
+// Leaves frame generation Off, no limit, the window not fullscreen and Direct3D 11 in use on every way out of the section.
 struct DriverGuard {
 	MainWindow &window;
 	~DriverGuard()
@@ -35,12 +37,31 @@ struct DriverGuard {
 		QAction *gen_off = window.findChild<QAction *>(QStringLiteral("frameGen0"));
 		if (gen_off && window.settings().framegen_mode != FrameGenMode::Off)
 			gen_off->trigger();
+		QAction *d3d11 = window.findChild<QAction *>(QStringLiteral("renderer11"));
+		if (d3d11 && window.settings().renderer != Renderer::D3D11)
+			d3d11->trigger();
 	}
 };
 
 QString FrameGenField(const MainWindow &window)
 {
 	return window.statusTexts().value(2);
+}
+
+// Chooses a renderer's entry and waits (at most 6 s) for its message "Renderer: <name>".
+bool ChooseRenderer(MainWindow &window, const char *object, const QString &name)
+{
+	QAction *entry = window.findChild<QAction *>(QString::fromLatin1(object));
+	if (!entry)
+		return false;
+	window.clearMessagesForCheck();
+	entry->trigger();
+	QElapsedTimer clock;
+	clock.start();
+	while (clock.elapsed() < 6000 && !window.messagesForCheck().contains(QStringLiteral("Renderer: ") + name))
+		RunFor(100);
+	RunFor(300); // the next poll carries the tip and the field
+	return window.messagesForCheck().contains(QStringLiteral("Renderer: ") + name);
 }
 
 } // namespace
@@ -238,6 +259,39 @@ void CheckDriverMode(MainWindow &window)
 	const int notices_after_second = NoticesWith(window, 0, QStringLiteral("Driver frame generation shows real frames"));
 	Line(QStringLiteral("Driver chosen a second time: Driver notices %1").arg(notices_after_second));
 	Check(notices_after_second == 1, "choosing Driver again records no second notice");
+	off->trigger();
+	RunFor(300);
+
+	// 8. On Direct3D 10 (plan 19): Driver does not work there. The field says so, the entry's status tip says so, fullscreen gives
+	// no driver presents; back on Direct3D 11 the field and the tip are the normal ones.
+	const QString normal_tip = driver->statusTip();
+	const QString d3d10_tip = QString::fromStdString(DriverNotOnD3D10Tip());
+	const bool on_d3d10 = ChooseRenderer(window, "renderer10", QStringLiteral("Direct3D 10"));
+	driver->trigger();
+	RunFor(500);
+	Line(QStringLiteral("Driver on Direct3D 10: renderer chosen %1, field \"%2\", status tip \"%3\", driver presents %4")
+		     .arg(YesNo(on_d3d10), FrameGenField(window), driver->statusTip(), YesNo(stage->driverPresentForCheck())));
+	Check(on_d3d10 && window.settings().framegen_mode == FrameGenMode::Driver &&
+		      FrameGenField(window) == QStringLiteral("Driver: not on Direct3D 10") && driver->statusTip() == d3d10_tip &&
+		      d3d10_tip == QStringLiteral("AMD Fluid Motion Frames does not work with Direct3D 10. Choose Direct3D 11 or 12 in Video > "
+						  "Renderer to use it."),
+	      "with Direct3D 10 in use and Driver chosen the field reads \"Driver: not on Direct3D 10\" and the entry's status tip is the "
+	      "Direct3D 10 text");
+	fullscreen->trigger();
+	RunFor(800);
+	Line(QStringLiteral("Driver on Direct3D 10 in fullscreen: fullscreen %1, driver presents %2, field \"%3\"")
+		     .arg(YesNo(window.isFullScreen()), YesNo(stage->driverPresentForCheck()), window.frameGenerationTextForCheck()));
+	Check(window.isFullScreen() && !stage->driverPresentForCheck() &&
+		      window.frameGenerationTextForCheck() == QStringLiteral("Driver: not on Direct3D 10"),
+	      "on Direct3D 10 in fullscreen the output stage has no driver presents and the field still reads \"Driver: not on Direct3D 10\"");
+	fullscreen->trigger();
+	RunFor(800);
+	const bool back_on_d3d11 = ChooseRenderer(window, "renderer11", QStringLiteral("Direct3D 11"));
+	Line(QStringLiteral("Driver back on Direct3D 11: renderer chosen %1, fullscreen %2, field \"%3\", status tip \"%4\"")
+		     .arg(YesNo(back_on_d3d11), YesNo(window.isFullScreen()), FrameGenField(window), driver->statusTip()));
+	Check(back_on_d3d11 && !window.isFullScreen() && FrameGenField(window) == QStringLiteral("Driver: fullscreen needed") &&
+		      driver->statusTip() == normal_tip && !normal_tip.isEmpty() && normal_tip != d3d10_tip,
+	      "back on Direct3D 11 the field reads \"Driver: fullscreen needed\" and the entry has its normal status tip again");
 	off->trigger();
 	RunFor(300);
 	Line(QStringLiteral("Driver section end: mode %1, limit %2, fullscreen %3, driver presents %4")

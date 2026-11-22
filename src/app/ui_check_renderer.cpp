@@ -72,11 +72,12 @@ void CheckRenderer(MainWindow &window)
 {
 	QMenu *video = window.findChild<QMenu *>(QStringLiteral("videoMenu"));
 	QMenu *menu = window.findChild<QMenu *>(QStringLiteral("renderer"));
+	QAction *d3d10 = window.findChild<QAction *>(QStringLiteral("renderer10"));
 	QAction *d3d11 = window.findChild<QAction *>(QStringLiteral("renderer11"));
 	QAction *d3d12 = window.findChild<QAction *>(QStringLiteral("renderer12"));
 	QAction *vsync = window.findChild<QAction *>(QStringLiteral("vsync"));
-	if (!video || !menu || !d3d11 || !d3d12 || !vsync) {
-		Check(false, "Video > Renderer (renderer) and its entries renderer11 and renderer12 exist");
+	if (!video || !menu || !d3d10 || !d3d11 || !d3d12 || !vsync) {
+		Check(false, "Video > Renderer (renderer) and its entries renderer10, renderer11 and renderer12 exist");
 		return;
 	}
 	const QList<QAction *> entries = video->actions();
@@ -89,12 +90,14 @@ void CheckRenderer(MainWindow &window)
 	QStringList keys;
 	const bool unique = UniqueKeys(texts, &keys);
 	Line(QStringLiteral("Renderer entries: %1; access keys: %2").arg(texts.join(QStringLiteral(" | ")), keys.join(QStringLiteral(", "))));
-	Check(texts == QStringList({QStringLiteral("Direct3D 1&1"), QStringLiteral("Direct3D 1&2")}) && unique,
-	      "Renderer holds Direct3D 1&1 and Direct3D 1&2, with the access keys 1 and 2");
-	Check(d3d11->isCheckable() && d3d12->isCheckable() && d3d11->actionGroup() && d3d11->actionGroup() == d3d12->actionGroup() &&
+	Check(texts == QStringList({QStringLiteral("Direct3D 1&0"), QStringLiteral("Direct3D 1&1"), QStringLiteral("Direct3D 1&2")}) &&
+		      unique && keys == QStringList({QStringLiteral("Direct3D 10: 0"), QStringLiteral("Direct3D 11: 1"), QStringLiteral("Direct3D 12: 2")}),
+	      "Renderer holds Direct3D 1&0, Direct3D 1&1 and Direct3D 1&2 in this order, with the access keys 0, 1 and 2");
+	Check(d3d10->isCheckable() && d3d11->isCheckable() && d3d12->isCheckable() && d3d11->actionGroup() &&
+		      d3d10->actionGroup() == d3d11->actionGroup() && d3d11->actionGroup() == d3d12->actionGroup() &&
 		      d3d11->actionGroup()->isExclusive(),
-	      "the two entries are exclusive tick entries");
-	Check(d3d11->isChecked() && !d3d12->isChecked() && window.settings().renderer == Renderer::D3D11 &&
+	      "the three entries are exclusive tick entries");
+	Check(d3d11->isChecked() && !d3d10->isChecked() && !d3d12->isChecked() && window.settings().renderer == Renderer::D3D11 &&
 		      RendererField(window) == QStringLiteral("Direct3D 11"),
 	      "Direct3D 11 is ticked at the start, as the settings' default, and the Renderer field reads \"Direct3D 11\"");
 
@@ -128,6 +131,19 @@ void CheckRenderer(MainWindow &window)
 	Check(window.messagesForCheck().isEmpty() && RendererField(window) == QStringLiteral("Direct3D 12") &&
 		      window.stats().presented > presented_before,
 	      "Direct3D 12 chosen again while in use does nothing (no message, still Direct3D 12, frames flowing)");
+
+	// Direct3D 10 (plan 19): from Direct3D 12, the picture is processed on Direct3D 11 and a Direct3D 10.1 swap chain presents it.
+	messages = Choose(window, d3d10, QStringLiteral("Direct3D 10"));
+	const quint64 before10 = window.stats().presented;
+	RunFor(1000);
+	const quint64 grown10 = window.stats().presented - before10;
+	Check(messages.contains(QStringLiteral("Renderer: Direct3D 10")) && d3d10->isChecked() &&
+		      window.settings().renderer == Renderer::D3D10 && RendererField(window) == QStringLiteral("Direct3D 10"),
+	      "Direct3D 10: the message \"Renderer: Direct3D 10\", the tick, the setting and the Renderer field");
+	Check(PreviewRenderer(window) == QStringLiteral("Direct3D 10"), "the preview follows to Direct3D 10");
+	Check(grown10 >= 20, QStringLiteral("frames flow on Direct3D 10 (%1 presented in 1 second, at least 20)").arg(grown10));
+	Check(NoticesWith(window, 0, QStringLiteral("Direct3D 10 could not be used")) == 0 && FallbackNotices(window) == 0,
+	      "no fallback notice was recorded on Direct3D 10");
 
 	// A fallback: back to Direct3D 11, then Direct3D 12 made to fail at its device in both windows.
 	messages = Choose(window, d3d11, QStringLiteral("Direct3D 11 again"));
@@ -182,23 +198,31 @@ void CheckRenderer(MainWindow &window)
 
 void CheckRendererRestored(Engine &engine, const Settings &settings, const QString &folder)
 {
-	// A window started with Direct3D 12 (as a saved yavcu.ini gives it) ticks its entry, builds Direct3D 12 and shows no notice.
-	// A check's window saves nothing, so the file itself is checked by the first-run check's second run.
-	Settings with = settings;
-	with.window_geometry.clear();
-	with.renderer = Renderer::D3D12;
-	MainWindow restored(engine, with, QString(), folder, true, true);
-	restored.show();
-	RunFor(1500);
-	const QAction *d3d12 = restored.findChild<QAction *>(QStringLiteral("renderer12"));
-	const QAction *d3d11 = restored.findChild<QAction *>(QStringLiteral("renderer11"));
-	Line(QStringLiteral("window started with Direct3D 12: entry ticked %1, Direct3D 11 ticked %2, field %3, notices %4")
-		     .arg(check::YesNo(d3d12 && d3d12->isChecked()), check::YesNo(d3d11 && d3d11->isChecked()), RendererField(restored))
-		     .arg(restored.noticesForCheck().size()));
-	Check(d3d12 && d3d12->isChecked() && d3d11 && !d3d11->isChecked() && restored.settings().renderer == Renderer::D3D12 &&
-		      RendererField(restored) == QStringLiteral("Direct3D 12") && restored.noticesForCheck().isEmpty(),
-	      "a window started with Direct3D 12 ticks its entry, builds Direct3D 12 and shows no notice");
-	restored.close();
+	// A window started with Direct3D 12 or Direct3D 10 (as a saved yavcu.ini gives it) ticks its entry, builds that renderer and
+	// shows no notice. A check's window saves nothing, so the file itself is checked by the first-run check's second run.
+	const struct {
+		Renderer renderer;
+		const char *object;
+		const char *name;
+	} cases[] = {{Renderer::D3D12, "renderer12", "Direct3D 12"}, {Renderer::D3D10, "renderer10", "Direct3D 10"}};
+	for (const auto &c : cases) {
+		Settings with = settings;
+		with.window_geometry.clear();
+		with.renderer = c.renderer;
+		MainWindow restored(engine, with, QString(), folder, true, true);
+		restored.show();
+		RunFor(1500);
+		const QAction *entry = restored.findChild<QAction *>(QString::fromLatin1(c.object));
+		const QAction *d3d11 = restored.findChild<QAction *>(QStringLiteral("renderer11"));
+		const QString name = QString::fromLatin1(c.name);
+		Line(QStringLiteral("window started with %1: entry ticked %2, Direct3D 11 ticked %3, field %4, notices %5")
+			     .arg(name, check::YesNo(entry && entry->isChecked()), check::YesNo(d3d11 && d3d11->isChecked()), RendererField(restored))
+			     .arg(restored.noticesForCheck().size()));
+		Check(entry && entry->isChecked() && d3d11 && !d3d11->isChecked() && restored.settings().renderer == c.renderer &&
+			      RendererField(restored) == name && restored.noticesForCheck().isEmpty(),
+		      QStringLiteral("a window started with %1 ticks its entry, builds %1 and shows no notice").arg(name));
+		restored.close();
+	}
 }
 
 } // namespace uicheck

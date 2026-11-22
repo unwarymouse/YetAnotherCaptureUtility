@@ -75,6 +75,10 @@ std::string FrameGenModeMessage(FrameGenMode mode, int target_fps, double monito
 // Driver frame generation (plan 18): real frames in fullscreen with VSync off, for AMD Fluid Motion Frames. The field text
 // of the status bar, "Driver: on" in fullscreen and "Driver: fullscreen needed" otherwise.
 std::string DriverFieldText(bool fullscreen);
+// Driver on Direct3D 10 (plan 19): the driver's frame generation does not work there. The field text, and the status tip of
+// the Driver entry while Direct3D 10 is in use.
+std::string DriverNotOnD3D10FieldText();
+std::string DriverNotOnD3D10Tip();
 // The one-time notice of Driver, complete: it already ends with "This message is shown once." and has its own title.
 std::string DriverNoticeText();
 const char *DriverNoticeTitle(); // "Driver frame generation"

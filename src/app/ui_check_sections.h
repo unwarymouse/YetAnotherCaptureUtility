@@ -108,11 +108,12 @@ void CheckVideoMenu(MainWindow &window);
 
 // Video > Renderer (plan 16) on the 30 fps test pattern: its place after VSync, entries, access keys, ticks and status tip; the
 // preview without an entry, following the main window; Direct3D 12 (message, tick, setting, field, frames); the ticked entry
-// chosen again doing nothing; a fallback made by the check in both windows (the message, the tick kept, the field, one notice
+// chosen again doing nothing; Direct3D 10 (the same, from Direct3D 12); a fallback made by the check in both windows (the message, the tick kept, the field, one notice
 // with its reason); chosen again; a second fallback with no second notice. Leaves Direct3D 11, no failure and the preview closed.
 // (A check's window saves no yavcu.ini; the saved setting is checked by the first-run check.)
 void CheckRenderer(MainWindow &window);
-// A window started with Direct3D 12, as a saved yavcu.ini gives it: the entry ticked, Direct3D 12 in use, no notice.
+// A window started with Direct3D 12 and one with Direct3D 10, as a saved yavcu.ini gives it: the entry ticked, that renderer in
+// use, no notice.
 void CheckRendererRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
 
 // Video > Scaling on the test pattern: the submenu's place, order, ticks and unique access keys; each filter's
@@ -147,7 +148,9 @@ void CheckMultipliers(MainWindow &window);
 // access keys; its message, setting and notice recorded once (no VSync and no Adaptive notice from the choice); the field
 // "Driver: fullscreen needed" and no driver presents in a window; fullscreen on (driver presents on, VSync off, frames flow, the
 // field "Driver: on"); fullscreen off again; the VSync entry recording no notice with Driver; the exclusion with the frame rate
-// limit both ways; a second choice records no second notice. Runs after CheckMultipliers. Leaves frame generation Off, no
+// limit both ways; a second choice records no second notice; on Direct3D 10 (plan 19) the field "Driver: not on Direct3D 10", the
+// entry's Direct3D 10 status tip and no driver presents in fullscreen, then the normal ones back on Direct3D 11. Runs after
+// CheckMultipliers. Leaves frame generation Off, no
 // limit and the window not fullscreen; the Driver notice's flag stays set.
 void CheckDriverMode(MainWindow &window);
 // Test-pattern mode, after the check's window closed: windows started with x3 and with x4 tick their entry and show no

@@ -14,7 +14,7 @@
 #   ... -Mode live ... -Display 0|1|2 [-Filter <filter>] [-Target <fps>] [-SyncTest]
 #       -SyncTest: five sync tests after the measuring period: the PC beeps five times at half volume; printed, not judged.
 #   ... -Mode live ... [-Limit <fps>]: the window's frame rate limit, 1 to 240; frame generation off.
-#   ... -Mode selftest|live ... [-Renderer d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 is also the
+#   ... -Mode selftest|live ... [-Renderer d3d10|d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 is also the
 #       ctest entry selftest-d3d12. On the program's command line it comes after the positional arguments, before --limit.
 #   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
 #       beside the main window's (plan 13). The order on the program's command line: --renderer, --fullscreen, --limit, --preview,
@@ -117,8 +117,8 @@ if ($limitGiven -and ($Mode -ne 'live' -or $Limit -lt 1 -or $Limit -gt 240 -or (
 }
 
 $rendererGiven = $PSBoundParameters.ContainsKey('Renderer')
-if ($rendererGiven -and (($Mode -ne 'live' -and $Mode -ne 'selftest') -or @('d3d11', 'd3d12') -notcontains $Renderer.ToLower())) {
-    Write-Host "-Renderer applies to the selftest and live modes only and takes d3d11 or d3d12. The check was not started."
+if ($rendererGiven -and (($Mode -ne 'live' -and $Mode -ne 'selftest') -or @('d3d10', 'd3d11', 'd3d12') -notcontains $Renderer.ToLower())) {
+    Write-Host "-Renderer applies to the selftest and live modes only and takes d3d10, d3d11 or d3d12. The check was not started."
     exit 4
 }
 
@@ -183,7 +183,7 @@ function Quote([string]$text) {
     return '"' + $out.ToString() + '"'
 }
 # The mode's own duration in seconds: the self-test 240 (it takes about 148 to 159 with plan 10's sync section; the same as
-# ctest's limit), the UI check 240 (it takes about 233 s with plan 16's Renderer section; the limit below is this plus 120 s,
+# ctest's limit), the UI check 240 (it takes about 255 s with plan 19's Direct3D 10 steps, 233 s with plan 16's Renderer section; the limit below is this plus 120 s,
 # 360 s, the same as ctest's limit),
 # the first-run check two runs of 8 seconds plus their start and stop, the live check its measuring time plus its warm-up, restarts, dialog and enumeration steps.
 switch ($Mode) {

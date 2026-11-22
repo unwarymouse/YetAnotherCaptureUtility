@@ -195,6 +195,7 @@ void MainWindow::buildMenus()
 		const char *object;
 		QString text;
 	} renderer_entries[] = {
+		{Renderer::D3D10, "renderer10", tr("Direct3D 1&0")},
 		{Renderer::D3D11, "renderer11", tr("Direct3D 1&1")},
 		{Renderer::D3D12, "renderer12", tr("Direct3D 1&2")},
 	};

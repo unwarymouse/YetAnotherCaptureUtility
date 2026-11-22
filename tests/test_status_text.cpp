@@ -245,6 +245,10 @@ TEST(status_text_driver)
 	CHECK(yavcu::DriverFieldText(true) == "Driver: on");
 	CHECK(yavcu::DriverFieldText(false) == "Driver: fullscreen needed");
 	CHECK(yavcu::FrameGenModeMessage(yavcu::FrameGenMode::Driver, 0, 60.0) == "Frame generation driver");
+	// Plan 19: AMD Fluid Motion Frames does not work with Direct3D 10.
+	CHECK(yavcu::DriverNotOnD3D10FieldText() == "Driver: not on Direct3D 10");
+	CHECK(yavcu::DriverNotOnD3D10Tip() ==
+	      "AMD Fluid Motion Frames does not work with Direct3D 10. Choose Direct3D 11 or 12 in Video > Renderer to use it.");
 	CHECK(std::string(yavcu::DriverNoticeTitle()) == "Driver frame generation");
 	CHECK(yavcu::DriverNoticeText() ==
 	      "Driver frame generation shows real frames in fullscreen with VSync off, so that AMD Fluid Motion Frames can add frames. "

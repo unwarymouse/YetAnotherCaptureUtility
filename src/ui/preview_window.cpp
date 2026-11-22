@@ -370,8 +370,12 @@ void PreviewWindow::updateFrameGeneration()
 // Driver (plan 18): the preview's output stage presents with VSync off while Driver is chosen and the window is fullscreen.
 void PreviewWindow::updateDriverPresent()
 {
-	if (stage_)
-		stage_->setDriverPresent(view_.framegen_mode == FrameGenMode::Driver && isFullScreen());
+	if (!stage_)
+		return;
+	// Not on Direct3D 10 (plan 19): no driver presents, and the entry's status tip says why.
+	const bool on_d3d10 = stage_->rendererInUse() == Renderer::D3D10;
+	stage_->setDriverPresent(view_.framegen_mode == FrameGenMode::Driver && isFullScreen() && !on_d3d10);
+	UpdateDriverTip(this, on_d3d10);
 }
 
 void PreviewWindow::poll()

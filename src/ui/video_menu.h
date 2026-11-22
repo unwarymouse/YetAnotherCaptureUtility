@@ -30,6 +30,9 @@ QMenu *AddScalingMenu(QMenu *video, const yavcu::Settings &s, const VideoMenuAct
 // The ticks after a change made elsewhere (the exclusion): entries are found by object name under root.
 void TickFrameGen(QObject *root, yavcu::FrameGenMode mode);
 void TickFrameLimit(QObject *root, int fps);
+// The status tip of the Driver entry (plan 19): the Direct3D 10 text while Direct3D 10 is in use, the entry's normal tip
+// (kept in its property "normalTip") otherwise. The entry is found by object name under root.
+void UpdateDriverTip(QObject *root, bool on_d3d10);
 // Enables Sharpness... for a filter that has one and sets its status tip.
 void UpdateSharpnessAction(QAction *sharpness, yavcu::ScalingFilter filter);
 

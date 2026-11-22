@@ -81,7 +81,8 @@ QString MainWindow::frameGenerationText() const
 	if (frame_gen_failed_)
 		return QStringLiteral("Frame gen: failed");
 	if (settings_.framegen_mode == FrameGenMode::Driver && settings_.frame_rate_limit == 0)
-		return QString::fromStdString(DriverFieldText(isFullScreen()));
+		return QString::fromStdString(stage_ && stage_->rendererInUse() == Renderer::D3D10 ? DriverNotOnD3D10FieldText()
+												   : DriverFieldText(isFullScreen()));
 	if (frame_gen_wanted_) {
 		if (!stage_ || !stage_->frameGenerationActive())
 			return QStringLiteral("Frame gen: starting");
@@ -130,8 +131,12 @@ void MainWindow::updateFrameGeneration()
 
 void MainWindow::updateDriverPresent()
 {
-	if (stage_)
-		stage_->setDriverPresent(settings_.framegen_mode == FrameGenMode::Driver && isFullScreen());
+	if (!stage_)
+		return;
+	// Driver does not work on Direct3D 10 (plan 19): no driver presents, and the entry's status tip says why.
+	const bool on_d3d10 = stage_->rendererInUse() == Renderer::D3D10;
+	stage_->setDriverPresent(settings_.framegen_mode == FrameGenMode::Driver && isFullScreen() && !on_d3d10);
+	UpdateDriverTip(this, on_d3d10);
 }
 
 void MainWindow::applyFrameGenMode(FrameGenMode mode)

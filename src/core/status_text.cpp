@@ -259,6 +259,16 @@ std::string DriverFieldText(bool fullscreen)
 	return fullscreen ? "Driver: on" : "Driver: fullscreen needed";
 }
 
+std::string DriverNotOnD3D10FieldText()
+{
+	return "Driver: not on Direct3D 10";
+}
+
+std::string DriverNotOnD3D10Tip()
+{
+	return "AMD Fluid Motion Frames does not work with Direct3D 10. Choose Direct3D 11 or 12 in Video > Renderer to use it.";
+}
+
 std::string DriverNoticeText()
 {
 	return "Driver frame generation shows real frames in fullscreen with VSync off, so that AMD Fluid Motion Frames can add "

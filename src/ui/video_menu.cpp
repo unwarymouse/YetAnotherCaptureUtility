@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <iterator>
 #include "core/frame_limit.h"
+#include "core/status_text.h"
 #include "ui/frame_rate_limit_dialog.h"
 #include "ui/scale_factor_dialog.h"
 #include "ui/sharpness_dialog.h"
@@ -65,6 +66,7 @@ QMenu *AddFrameGenMenu(QMenu *video, const Settings &s, const VideoMenuActions &
 	framegen_group->addAction(driver);
 	driver->setChecked(s.framegen_mode == FrameGenMode::Driver);
 	driver->setStatusTip(tr("Show real frames in fullscreen with VSync off, for AMD Fluid Motion Frames turned on in AMD Software."));
+	driver->setProperty("normalTip", driver->statusTip()); // UpdateDriverTip puts it back after Direct3D 10
 	QObject::connect(driver, &QAction::triggered, video, [a] { a.frame_gen(FrameGenMode::Driver); });
 	framegen_menu->addSeparator();
 	QAction *target = framegen_menu->addAction(tr("&Target Frame Rate..."));
@@ -163,6 +165,16 @@ void TickFrameGen(QObject *root, FrameGenMode mode)
 		return;
 	if (QAction *action = root->findChild<QAction *>(QString::fromLatin1(names[(int)mode])))
 		action->setChecked(true);
+}
+
+void UpdateDriverTip(QObject *root, bool on_d3d10)
+{
+	QAction *driver = root->findChild<QAction *>(QStringLiteral("frameGen6"));
+	if (!driver)
+		return;
+	const QString tip = on_d3d10 ? QString::fromStdString(DriverNotOnD3D10Tip()) : driver->property("normalTip").toString();
+	if (driver->statusTip() != tip)
+		driver->setStatusTip(tip);
 }
 
 void UpdateSharpnessAction(QAction *sharpness, ScalingFilter filter)
