@@ -720,11 +720,14 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live)
 		uicheck::CheckWindowBehaviour(engine, window, message, rate);
 
-	uicheck::CheckCaptureDeviceEntry(window, options.live);
+	uicheck::CheckCaptureSourceEntry(window, options.live);
 
 	uicheck::CheckAudio(engine, window, options.live);
 
-	uicheck::CheckDeviceDialog(engine, window);
+	uicheck::CheckCaptureSourceDialog(engine, window);
+
+	if (!options.live)
+		uicheck::CheckWindowCaptureSource(engine, window);
 
 	if (!options.live) {
 		uicheck::CheckFrameGeneration(window);

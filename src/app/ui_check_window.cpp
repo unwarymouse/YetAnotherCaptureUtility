@@ -218,7 +218,7 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	const QString expected_dead_text =
 		QStringLiteral("No picture from YAVCU test pattern.\n"
 			       "The device may be missing, in use by another program (such as OBS), "
-			       "or have no signal.\nChoose File > Capture Device to try again.");
+			       "or have no signal.\nChoose File > Capture Source to try again.");
 	const bool dead_shown = message && message->isVisible() && message->text() == expected_dead_text;
 	Line(QStringLiteral("restart without frames: current page %1, message \"%2\", label visible with the expected text %3")
 		     .arg(dead_page, QString(dead_text).replace(QLatin1Char('\n'), QLatin1Char(' ')),
@@ -487,16 +487,19 @@ void CheckWindowBehaviour(Engine &engine, MainWindow &window, QLabel *message, d
 	}
 }
 
-void CheckCaptureDeviceEntry(MainWindow &window, bool live)
+void CheckCaptureSourceEntry(MainWindow &window, bool live)
 {
-	QAction *device_action = window.findChild<QAction *>(QStringLiteral("captureDevice"));
+	QAction *source_action = window.findChild<QAction *>(QStringLiteral("captureSource"));
 	QAction *first_menu = window.menuBar()->actions().value(0);
 	QMenu *file_menu = first_menu ? first_menu->menu() : nullptr;
-	Check(device_action && device_action->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_D) &&
-		      window.actions().contains(device_action) && file_menu && !file_menu->actions().isEmpty() &&
-		      file_menu->actions().first() == device_action,
-	      "File > Capture Device is the first File entry, with the shortcut Ctrl+D, also in fullscreen");
-	if (device_action && !live) {
+	Check(source_action && source_action->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_D) &&
+		      window.actions().contains(source_action) && file_menu && !file_menu->actions().isEmpty() &&
+		      file_menu->actions().first() == source_action,
+	      "File > Capture Source is the first File entry, with the shortcut Ctrl+D, also in fullscreen");
+	Check(source_action && source_action->text() == QStringLiteral("Capture &Source...") &&
+		      !window.findChild<QAction *>(QStringLiteral("captureDevice")),
+	      "the entry is titled \"Capture &Source...\" and there is no File > Capture Device entry any more");
+	if (source_action && !live) {
 		// In test-pattern mode the entry must not open the dialog (or touch a device).
 		bool dialog_opened = false;
 		QTimer::singleShot(500, &window, [&dialog_opened] {
@@ -505,10 +508,10 @@ void CheckCaptureDeviceEntry(MainWindow &window, bool live)
 				modal->close();
 			}
 		});
-		device_action->trigger();
+		source_action->trigger();
 		RunFor(700);
 		Check(!dialog_opened && window.settings().device_id == QStringLiteral("test"),
-		      "File > Capture Device does nothing in test-pattern mode");
+		      "File > Capture Source does nothing in test-pattern mode");
 	}
 }
 

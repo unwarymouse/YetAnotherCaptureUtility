@@ -136,7 +136,9 @@ public:
 	std::string captureName() const;
 	// Checks: list this process's own windows too (the checks capture windows they make); the separate sound source's type id
 	// (empty when the sound is the video source's own or there is none) and its "window" setting.
-	void setOwnWindowsForCheck(bool on);
+	// With window_class, only the own windows of that class are listed (and matched): the UI check's process has other windows of the
+	// same program, which a match by program alone would find when the check's window is gone.
+	void setOwnWindowsForCheck(bool on, const std::string &window_class = std::string());
 	std::string soundSourceIdForCheck() const;
 	std::string soundSourceWindowForCheck() const;
 	bool hasSource() const;

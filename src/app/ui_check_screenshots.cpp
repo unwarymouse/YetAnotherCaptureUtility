@@ -263,9 +263,9 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		      "the three screenshot entries have an access key each and no two entries of View share one");
 	}
 	const QList<QAction *> file_actions = file_menu->actions();
-	Check(file_actions.size() == 4 && file_actions[0]->objectName() == QStringLiteral("captureDevice") &&
+	Check(file_actions.size() == 4 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
 		      file_actions[1] == settings_entry && file_actions[2]->isSeparator() && file_actions[3]->text() == QStringLiteral("E&xit"),
-	      "File holds Capture Device..., Settings..., a separator and Exit");
+	      "File holds Capture Source..., Settings..., a separator and Exit");
 	QStringList file_keys;
 	Check(settings_entry->text() == QStringLiteral("Se&ttings...") && UniqueKeys(EntryTexts(*file_menu), &file_keys),
 	      "File > Settings... is titled \"Se&ttings...\" and every File entry has its own access key");
@@ -437,7 +437,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 				const char *expected;
 			};
 			const Case cases[] = {
-				{Qt::Key_D, Qt::ControlModifier, "Ctrl+D is already used by Capture Device."},
+				{Qt::Key_D, Qt::ControlModifier, "Ctrl+D is already used by Capture Source."},
 				{Qt::Key_Return, Qt::AltModifier, "Alt+Return is already used by Fullscreen."},
 				{Qt::Key_F, Qt::AltModifier, "Alt+F is already used by File."},
 				{Qt::Key_1, Qt::AltModifier, "Alt+1 is already used by Zoom 50 %."},
@@ -500,7 +500,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 						     {{Qt::Key_D, Qt::ControlModifier}, {Qt::Key_Escape, Qt::NoModifier}});
 			const QString alt_shown = alt.shown_after.isEmpty() ? QString() : alt.shown_after.first();
 			seen << alt_shown.left(alt_shown.indexOf(QStringLiteral(". ")) + 1);
-			refused = refused && !alt.accepted && alt_shown.startsWith(QStringLiteral("Ctrl+D is already used by Capture Device."));
+			refused = refused && !alt.accepted && alt_shown.startsWith(QStringLiteral("Ctrl+D is already used by Capture Source."));
 			Line(QStringLiteral("refusals in the Sync Test and filter rows: %1").arg(seen.join(QStringLiteral(" | "))));
 			Check(refused && dialog.keys() == ScreenshotKeys({QStringLiteral("F6"), QStringLiteral("Ctrl+Shift+5"), QStringLiteral("F10"),
 									  QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8")}),
@@ -992,7 +992,7 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	// names the key and what has it; when the default is taken too, as no key.
 	Settings clash = settings;
 	clash.window_geometry.clear();
-	clash.key_screenshot_raw = QStringLiteral("Ctrl+D");       // Capture Device's
+	clash.key_screenshot_raw = QStringLiteral("Ctrl+D");       // Capture Source's
 	// F6 (F7 until 2026-11-20, when F7 became Video > Filters Enabled's default).
 	clash.key_screenshot_processed = QStringLiteral("F6");
 	clash.key_screenshot_both = QStringLiteral("F6");          // the same as Processed's
@@ -1012,7 +1012,7 @@ void CheckScreenshotKeysRestored(Engine &engine, const Settings &settings, const
 	      "a screenshot key equal to another shortcut of the window (Ctrl+D) or to an earlier screenshot key (F6 twice) reads as its default");
 	Check(second.logForCheck().size() == 2 &&
 		      second.logForCheck()[0].contains(QStringLiteral("\"Ctrl+D\" for screenshot_raw")) &&
-		      second.logForCheck()[0].contains(QStringLiteral("already used by Capture Device")) &&
+		      second.logForCheck()[0].contains(QStringLiteral("already used by Capture Source")) &&
 		      second.logForCheck()[1].contains(QStringLiteral("\"F6\" for screenshot_both")) &&
 		      second.logForCheck()[1].contains(QStringLiteral("already used by Take Screenshot (Processed)")),
 	      "each such key gets a log warning that names the key and the entry that has it");

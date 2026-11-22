@@ -156,6 +156,7 @@ struct Engine::Impl {
 	uint64_t window_check_ns = 0;
 	int display = 1;
 	bool own_windows_for_check = false;
+	std::string own_window_class_for_check; // with own_windows_for_check: only own windows of this class (empty: all)
 	uint32_t canvas_w = 1920;
 	uint32_t canvas_h = 1080;
 	int volume = 100;
@@ -242,7 +243,7 @@ struct Engine::Impl {
 	// The saved window among the open windows: the match's handle and title, or false.
 	bool findWindow(HWND *handle, std::string *title) const
 	{
-		const std::vector<WindowInfo> windows = ListWindows(own_windows_for_check);
+		const std::vector<WindowInfo> windows = ListWindows(own_windows_for_check, own_window_class_for_check);
 		const int index = BestWindow(windows, window_target);
 		if (index < 0)
 			return false;
@@ -453,7 +454,7 @@ bool Engine::windowCaptureAvailable() const
 
 std::vector<WindowInfo> Engine::windows() const
 {
-	return ListWindows(d->own_windows_for_check);
+	return ListWindows(d->own_windows_for_check, d->own_window_class_for_check);
 }
 
 std::vector<std::string> Engine::displays() const
@@ -532,9 +533,10 @@ std::string Engine::captureName() const
 	return d->card_name;
 }
 
-void Engine::setOwnWindowsForCheck(bool on)
+void Engine::setOwnWindowsForCheck(bool on, const std::string &window_class)
 {
 	d->own_windows_for_check = on;
+	d->own_window_class_for_check = on ? window_class : std::string();
 }
 
 std::string Engine::soundSourceIdForCheck() const

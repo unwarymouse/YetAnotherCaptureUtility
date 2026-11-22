@@ -217,7 +217,7 @@ std::string TargetFrameRateMessage(int target_fps, double monitor_hz)
 std::string AdaptiveNoticeText()
 {
 	return "Adaptive frame generation adds delay: about one of the game's frames. It works best when the capture runs at "
-	       "the console's own rate, usually 60 fps (File > Capture Device).";
+	       "the console's own rate, usually 60 fps (File > Capture Source).";
 }
 
 std::string AdaptiveGeneratorText(double real_fps, double shown_fps, double generator_ms, uint64_t timed)

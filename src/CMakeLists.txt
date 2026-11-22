@@ -159,7 +159,7 @@ add_executable(yavcu
   app/selftest_renderer.h app/selftest_renderer.cpp
   app/selftest_driver.h app/selftest_driver.cpp
   app/ui_check.h app/ui_check.cpp
-  app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
+  app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_window_capture.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp
   app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp app/ui_check_renderer.cpp app/ui_check_driver.cpp
@@ -171,7 +171,7 @@ add_executable(yavcu
   ui/volume_control.h ui/volume_control.cpp
   ui/video_menu.h ui/video_menu.cpp ui/window_shared.h ui/window_shared.cpp
   ui/preview_window.h ui/preview_window.cpp
-  ui/device_dialog.h ui/device_dialog.cpp
+  ui/capture_source_dialog.h ui/capture_source_dialog.cpp
   ui/sync_offset_dialog.h ui/sync_offset_dialog.cpp
   ui/crop_dialog.h ui/crop_dialog.cpp
   ui/sharpness_dialog.h ui/sharpness_dialog.cpp ui/scale_factor_dialog.h ui/scale_factor_dialog.cpp

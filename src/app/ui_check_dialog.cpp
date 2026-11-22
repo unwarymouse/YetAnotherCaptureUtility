@@ -10,7 +10,7 @@
 #include <vector>
 #include "app/check_harness.h"
 #include "engine/engine.h"
-#include "ui/device_dialog.h"
+#include "ui/capture_source_dialog.h"
 #include "ui/main_window.h"
 
 using namespace yavcu;
@@ -21,7 +21,7 @@ using check::RunFor;
 
 namespace uicheck {
 
-void CheckDeviceDialog(Engine &engine, MainWindow &window)
+void CheckCaptureSourceDialog(Engine &engine, MainWindow &window)
 {
 	const CaptureOptions all = engine.captureOptions({});
 	std::vector<const ListItem *> enabled_devices;
@@ -34,7 +34,7 @@ void CheckDeviceDialog(Engine &engine, MainWindow &window)
 	Line(QStringLiteral("capture devices: %1").arg(device_names.isEmpty() ? QStringLiteral("(none)")
 									 : device_names.join(", ")));
 
-	DeviceDialog dialog(engine, CaptureConfig{}, &window);
+	CaptureSourceDialog dialog(engine, Settings{}, &window);
 	QComboBox *device = dialog.findChild<QComboBox *>("device");
 	QComboBox *resolution = dialog.findChild<QComboBox *>("resolution");
 	QComboBox *rate_list = dialog.findChild<QComboBox *>("rate");
@@ -42,7 +42,7 @@ void CheckDeviceDialog(Engine &engine, MainWindow &window)
 	QCheckBox *custom_audio = dialog.findChild<QCheckBox *>("customAudio");
 	QComboBox *audio_device = dialog.findChild<QComboBox *>("audioDevice");
 	const bool found = device && resolution && rate_list && format && custom_audio && audio_device;
-	Check(found, "the Capture Device dialog has its six controls");
+	Check(found, "the Capture Source dialog has the card page's six controls");
 	if (found) {
 		Check(device->count() == (int)enabled_devices.size(),
 		      "the dialog lists every enabled capture device the engine reports");

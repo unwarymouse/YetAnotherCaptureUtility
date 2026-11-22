@@ -27,10 +27,10 @@ using namespace yavcu;
 void MainWindow::buildMenus()
 {
 	QMenu *file = menuBar()->addMenu(tr("&File"));
-	QAction *device_action = file->addAction(tr("Capture &Device..."));
-	device_action->setObjectName(QStringLiteral("captureDevice"));
-	device_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
-	connect(device_action, &QAction::triggered, this, &MainWindow::chooseCaptureDevice);
+	QAction *source_action = file->addAction(tr("Capture &Source..."));
+	source_action->setObjectName(QStringLiteral("captureSource"));
+	source_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+	connect(source_action, &QAction::triggered, this, &MainWindow::chooseCaptureSource);
 	QAction *settings_action = file->addAction(tr("Se&ttings..."));
 	settings_action->setObjectName(QStringLiteral("settings"));
 	connect(settings_action, &QAction::triggered, this, [this] {

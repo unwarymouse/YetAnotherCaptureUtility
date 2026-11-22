@@ -31,8 +31,8 @@ void CheckWindowBehaviour(yavcu::Engine &engine, MainWindow &window, QLabel *mes
 // so the window need not be in the foreground) while the page switches from the message to the
 // picture; the focus must reach the picture once the menu is left.
 void CheckMenuKeyboardFocus(yavcu::Engine &engine, MainWindow &window);
-// File > Capture Device: its place and shortcut; in test-pattern mode it must do nothing.
-void CheckCaptureDeviceEntry(MainWindow &window, bool live);
+// File > Capture Source: its place and shortcut; in test-pattern mode it must do nothing.
+void CheckCaptureSourceEntry(MainWindow &window, bool live);
 // Test-pattern mode, after the check's window closed: a saved geometry entirely off screen gives a
 // window inside its screen at the default size (default_frame, measured on the check's window).
 void CheckOffScreenGeometry(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder,
@@ -174,11 +174,15 @@ void CheckScreenshotKeysRestored(yavcu::Engine &engine, const yavcu::Settings &s
 // the display timing off.
 void CheckAdvancedStatusBar(MainWindow &window);
 
-// Dialog checks: the Capture Device dialog's controls, names, tab order, lists, cache and keys.
-void CheckDeviceDialog(yavcu::Engine &engine, MainWindow &window);
+// Dialog checks: the Capture Source dialog's controls, names, tab order, lists, cache and keys.
+void CheckCaptureSourceDialog(yavcu::Engine &engine, MainWindow &window);
+// File > Capture Source with a window and a display (plan 21, test-pattern mode): the dialog's three choices, the window and display
+// pages, its tab order and names; choosing the check's own window (made without activation) shows its picture, the sound notice is
+// recorded once, the window's closing shows the waiting message and its reopening the picture again; ends on the test pattern.
+void CheckWindowCaptureSource(yavcu::Engine &engine, MainWindow &window);
 
 // Theme checks, test-pattern mode: the dark theme at the start, View > Dark Mode, the contrast of the
-// palette's main pairs in both themes, the title bars, the Capture Device dialog, and the picture's
+// palette's main pairs in both themes, the title bars, the Capture Source dialog, and the picture's
 // window handle and frames through every switch (also in fullscreen). Saves the window's grab in
 // each theme as <report_path>.dark.png and <report_path>.light.png.
 void CheckTheme(MainWindow &window, yavcu::Engine &engine, const QString &report_path);

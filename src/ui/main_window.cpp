@@ -30,12 +30,13 @@
 #include "core/display_choice.h"
 #include "core/frame_message.h"
 #include "core/geometry.h"
+#include "core/window_match.h"
 #include "core/sound_device.h"
 #include "engine/engine.h"
 #include "output/d3d11_presenter.h"
 #include "output/frame_generator.h"
 #include "output/output_stage.h"
-#include "ui/device_dialog.h"
+#include "ui/capture_source_dialog.h"
 #include "ui/filters_window.h"
 #include "ui/key_capture_dialog.h"
 #include "ui/preview_window.h"
@@ -55,6 +56,14 @@ static CaptureConfig ToConfig(const Settings &s)
 	c.video_format = s.video_format;
 	c.use_custom_audio = s.use_custom_audio;
 	c.audio_device_id = s.audio_device_id.toStdString();
+	c.kind = s.capture_kind;
+	c.window.title = s.window_title.toStdString();
+	c.window.window_class = s.window_class.toStdString();
+	c.window.exe = s.window_exe.toStdString();
+	c.display = s.capture_display;
+	c.cursor = s.capture_cursor;
+	c.window_sound = s.window_sound;
+	c.display_sound_window = s.display_sound_window.toStdString();
 	return c;
 }
 
@@ -128,6 +137,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	  settings_path_(settings_path),
 	  data_folder_(data_folder),
 	  test_pattern_(test_pattern),
+	  pattern_source_(test_pattern),
 	  checks_only_(show_without_activating)
 {
 	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
@@ -392,7 +402,7 @@ void MainWindow::startCapture()
 		abortSyncTest();
 
 	// A restart always creates a new source, so no frame of the old one can follow.
-	if (!test_pattern_ && engine_.hasSource())
+	if (!pattern_source_ && engine_.hasSource())
 		engine_.clearCapture();
 
 	had_frames_ = false;
@@ -418,35 +428,50 @@ void MainWindow::startCapture()
 
 void MainWindow::createCapture()
 {
-	if (test_pattern_) {
+	if (pattern_source_) {
 		settings_.device_id = QStringLiteral("test");
 		settings_.device_name = QStringLiteral("YAVCU test pattern");
 		settings_.resolution = QStringLiteral("640x360");
 		settings_.frame_interval = 333333;
-	} else if (settings_.device_id.isEmpty()) {
+	} else if (settings_.capture_kind == CaptureKind::Card && settings_.device_id.isEmpty()) {
 		first_start_choice_ran_ = true;
 		if (!ChooseFirstCapture(engine_, QString(), &settings_))
 			return; // no capture device: poll() says so
 		scheduleSave();
 	}
 	// The canvas takes the chosen size first, so the new source is never drawn on the old canvas.
-	// poll() still corrects it for the device default and for a card that delivers another size.
+	// poll() still corrects it for the device default and for a card that delivers another size, and sets it for a window or a
+	// display (whose size is not known before the capture runs).
 	int w = 0, h = 0;
-	if (ParseResolution(settings_.resolution.toStdString(), &w, &h))
+	if ((pattern_source_ || settings_.capture_kind == CaptureKind::Card) &&
+	    ParseResolution(settings_.resolution.toStdString(), &w, &h))
 		engine_.setCanvasSize((uint32_t)w, (uint32_t)h);
 	if (!first_capture_start_ns_)
 		first_capture_start_ns_ = NowNs(); // after the first-start choice: the capture itself starts here
-	if (test_pattern_)
+	if (pattern_source_)
 		engine_.setTestPattern(640, 360, 30);
 	else
 		engine_.setCapture(ToConfig(settings_));
+}
+
+QString MainWindow::captureName() const
+{
+	if (!pattern_source_ && settings_.capture_kind != CaptureKind::Card) {
+		const QString name = QString::fromStdString(engine_.captureName());
+		if (!name.isEmpty())
+			return name;
+		if (settings_.capture_kind == CaptureKind::Display)
+			return tr("Display %1").arg(settings_.capture_display);
+		return settings_.window_title;
+	}
+	return settings_.device_name;
 }
 
 void MainWindow::updateCaptureField(bool flowing)
 {
 	if (!stage_ok_) {
 		// No capture was tried: nothing could show it.
-		const QString device = settings_.device_name.isEmpty() ? tr("No capture device") : settings_.device_name;
+		const QString device = captureName().isEmpty() ? tr("No capture device") : captureName();
 		capture_label_->setText(tr("%1, output unavailable").arg(device));
 		return;
 	}
@@ -454,7 +479,7 @@ void MainWindow::updateCaptureField(bool flowing)
 	if (!flowing)
 		state = !had_frames_ && capture_clock_.elapsed() <= 3000 ? CaptureState::Starting : CaptureState::NoSignal;
 	capture_label_->setText(QString::fromStdString(
-		CaptureLabel(settings_.device_name.toStdString(), state, (int)source_w_, (int)source_h_, shownInterval())));
+		CaptureLabel(captureName().toStdString(), state, (int)source_w_, (int)source_h_, shownInterval())));
 }
 
 void MainWindow::restartCaptureForCheck()
@@ -476,6 +501,8 @@ void MainWindow::beginDeviceChange()
 
 QString MainWindow::deviceChangeText() const
 {
+	if (!pattern_source_ && settings_.capture_kind != CaptureKind::Card)
+		return tr("Capture source changed to %1, %2x%3").arg(captureName(), QString::number(source_w_), QString::number(source_h_));
 	QString text = tr("Capture device changed to %1, %2x%3")
 			       .arg(settings_.device_name, QString::number(source_w_), QString::number(source_h_));
 	const QString fps = QString::fromStdString(FpsText(shownInterval()));
@@ -486,20 +513,54 @@ QString MainWindow::deviceChangeText() const
 
 qint64 MainWindow::shownInterval() const
 {
+	// A window or a display has no rate of its own to show.
+	if (!pattern_source_ && settings_.capture_kind != CaptureKind::Card)
+		return 0;
 	return settings_.resolution.isEmpty() ? 0 : settings_.frame_interval;
 }
 
-void MainWindow::chooseCaptureDevice()
+void MainWindow::chooseCaptureSource()
 {
 	if (test_pattern_)
 		return;
-	DeviceDialog dialog(engine_, ToConfig(settings_), this);
+	CaptureSourceDialog dialog(engine_, settings_, this);
 	if (dialog.exec() != QDialog::Accepted)
 		return;
-	const CaptureConfig chosen = dialog.config();
-	if (chosen.device_id.empty())
+	applyCaptureSource(dialog);
+}
+
+CaptureSourceDialog *MainWindow::captureSourceDialogForCheck()
+{
+	delete check_source_dialog_;
+	check_source_dialog_ = new CaptureSourceDialog(engine_, settings_, this);
+	check_source_dialog_->setAttribute(Qt::WA_ShowWithoutActivating);
+	connect(check_source_dialog_, &QDialog::accepted, this, [this] {
+		if (check_source_dialog_)
+			applyCaptureSource(*check_source_dialog_);
+	});
+	return check_source_dialog_;
+}
+
+void MainWindow::useTestPatternForCheck()
+{
+	if (!test_pattern_)
 		return;
-	applyDeviceChoice(chosen, dialog.deviceName());
+	settings_.capture_kind = CaptureKind::Card;
+	pattern_source_ = true;
+	startCapture();
+}
+
+void MainWindow::applyCaptureSource(const CaptureSourceDialog &dialog)
+{
+	// A card choice without a device cannot be applied (the dialog's OK is disabled then).
+	if (dialog.kind() == CaptureKind::Card && dialog.config().device_id.empty())
+		return;
+	dialog.apply(&settings_);
+	pattern_source_ = test_pattern_ && settings_.capture_kind == CaptureKind::Card;
+	beginDeviceChange();
+	scheduleSave();
+	if (settings_.capture_kind == CaptureKind::Window && settings_.window_sound)
+		showWindowSoundNoticeOnce();
 }
 
 void MainWindow::chooseCaptureForCheck(const CaptureConfig &chosen, const QString &device_name)
@@ -509,6 +570,8 @@ void MainWindow::chooseCaptureForCheck(const CaptureConfig &chosen, const QStrin
 
 void MainWindow::applyDeviceChoice(const CaptureConfig &chosen, const QString &device_name)
 {
+	settings_.capture_kind = CaptureKind::Card;
+	pattern_source_ = test_pattern_;
 	settings_.device_id = QString::fromStdString(chosen.device_id);
 	settings_.device_name = device_name;
 	settings_.resolution = QString::fromStdString(chosen.resolution);
@@ -522,6 +585,7 @@ void MainWindow::applyDeviceChoice(const CaptureConfig &chosen, const QString &d
 
 void MainWindow::poll()
 {
+	engine_.updateWindowCapture(); // a window capture whose window closed or opened again (at most once a second)
 	// A focus move held back while the menu was in use goes to the page that is current now.
 	if (focus_pending_ && !menuInUse())
 		focusCurrentPage();
@@ -560,7 +624,7 @@ void MainWindow::poll()
 	if (!screenshot_failures_.isEmpty())
 		queueScreenshotFailures();
 	if (framegen_notice_pending_ || save_failure_pending_ || adaptive_notice_pending_ || driver_notice_pending_ ||
-	    limit_off_gen_notice_pending_ || gen_off_limit_notice_pending_ || !plugin_crash_pending_.isEmpty() ||
+	    limit_off_gen_notice_pending_ || gen_off_limit_notice_pending_ || window_sound_notice_pending_ || !plugin_crash_pending_.isEmpty() ||
 	    !renderer_fallback_pending_.isEmpty() || !filter_notices_pending_.isEmpty())
 		queueOlderNotices();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
@@ -592,8 +656,11 @@ void MainWindow::poll()
 	} else if (!output_error.empty() && !presented_recently) {
 		showPicture(false, tr("The %1 output stopped and is being restarted.\n%2")
 					   .arg(QString::fromLatin1(stage_->apiName()), QString::fromStdString(output_error)));
-	} else if (settings_.device_id.isEmpty()) {
-		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Device."));
+	} else if (settings_.capture_kind == CaptureKind::Card && settings_.device_id.isEmpty()) {
+		showPicture(false, tr("No capture device was found.\nConnect one, then choose File > Capture Source."));
+	} else if (settings_.capture_kind == CaptureKind::Window && !pattern_source_ && engine_.windowWaiting()) {
+		// The window is not open (or closed): the engine looks for it again every second and the picture comes back by itself.
+		showPicture(false, tr("The window %1 is not open; waiting for it.").arg(captureName()));
 	} else if (had_frames_) {
 		if (change_pending_) {
 			// The first frames of a device change: its result, with the real picture size, is shown
@@ -616,10 +683,16 @@ void MainWindow::poll()
 			feedback(tr("Picture restored"));
 		}
 	} else if (since_start_ms > 3000) {
-		showPicture(false, tr("No picture from %1.\n"
-				      "The device may be missing, in use by another program (such as OBS), "
-				      "or have no signal.\nChoose File > Capture Device to try again.")
-					   .arg(settings_.device_name));
+		if (settings_.capture_kind == CaptureKind::Card || pattern_source_)
+			showPicture(false, tr("No picture from %1.\n"
+					      "The device may be missing, in use by another program (such as OBS), "
+					      "or have no signal.\nChoose File > Capture Source to try again.")
+						   .arg(settings_.device_name));
+		else
+			showPicture(false, tr("No picture from %1.\n"
+					      "The source may have closed, or be protected from capture.\n"
+					      "Choose File > Capture Source to try again.")
+						   .arg(captureName()));
 		// This message is the result of a device change that shows no frame. startCapture() put
 		// "Starting the capture..." on the message page or left the picture page, so showPicture()
 		// shows it again, also when the same failure text comes back after a retry.

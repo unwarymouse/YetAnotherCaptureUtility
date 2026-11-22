@@ -207,7 +207,7 @@ TEST(status_text_adaptive_messages)
 	CHECK(yavcu::TargetFrameRateMessage(72, 144.0) == "Target frame rate: 72 fps");
 	CHECK(yavcu::AdaptiveNoticeText() ==
 	      "Adaptive frame generation adds delay: about one of the game's frames. It works best when the capture runs at the "
-	      "console's own rate, usually 60 fps (File > Capture Device).");
+	      "console's own rate, usually 60 fps (File > Capture Source).");
 }
 
 TEST(status_text_adaptive_generator_figure)

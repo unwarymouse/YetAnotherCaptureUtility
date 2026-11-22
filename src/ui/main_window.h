@@ -38,6 +38,7 @@ class QScreen;
 class QStackedWidget;
 class VideoWidget;
 class VolumeControl;
+class CaptureSourceDialog;
 
 namespace yavcu {
 class Engine;
@@ -115,15 +116,20 @@ public:
 	// Restarts the current capture as a plain restart: nothing is shown as a device change, and
 	// the result is "Picture shown" or the "No picture" message, as after the first start.
 	void restartCaptureForCheck();
-	// Restarts the capture as File > Capture Device does after OK, also in test-pattern mode: the
+	// Restarts the capture as File > Capture Source does after OK, also in test-pattern mode: the
 	// change is shown on the status bar when the first frames of the new capture flow.
 	void restartAsDeviceChangeForCheck();
-	// Takes a choice the way File > Capture Device takes the dialog's choice after OK: the settings
+	// Takes a choice the way File > Capture Source takes the dialog's choice after OK: the settings
 	// change, then the capture restarts. Not for test-pattern mode.
 	void chooseCaptureForCheck(const yavcu::CaptureConfig &chosen, const QString &device_name);
-	// File > Capture Device: asks for the device and format, then restarts the capture with them.
+	// File > Capture Source (plan 21): asks for the capture card, a window or a display, then restarts the capture with the choice.
 	// Does nothing in test-pattern mode.
-	void chooseCaptureDevice();
+	void chooseCaptureSource();
+	// Checks (plan 21): a new Capture Source dialog, not modal, that the check drives (it is shown without being activated); its OK
+	// applies the choice as File > Capture Source does. Replaces the one an earlier call made. In test-pattern mode a Window or Display
+	// choice makes the window capture that source; useTestPatternForCheck puts the test pattern back.
+	CaptureSourceDialog *captureSourceDialogForCheck();
+	void useTestPatternForCheck();
 	// Checks: whether the first-start device choice ran, and whether the saved geometry was applied
 	// (false: the default size was used).
 	bool firstStartChoiceRan() const { return first_start_choice_ran_; }
@@ -315,7 +321,14 @@ private:
 	void beginDeviceChange();
 	// Stores a chosen device and format in the settings and restarts the capture with them.
 	void applyDeviceChoice(const yavcu::CaptureConfig &chosen, const QString &device_name);
-	QString deviceChangeText() const; // "Capture device changed to <name>, <W>x<H> at <fps> fps"
+	// The Capture Source dialog's OK: the choice goes into the settings, the capture restarts, the window sound notice is due when
+	// a window is captured with its sound.
+	void applyCaptureSource(const CaptureSourceDialog &dialog);
+	// "Capture device changed to <name>, <W>x<H> at <fps> fps", or "Capture source changed to <name>, <W>x<H>" for a window or a
+	// display
+	QString deviceChangeText() const;
+	// The name the capture field and the messages use: the card's, or the engine's for a window or a display.
+	QString captureName() const;
 	// The saved frame interval as the window shows it: 0 (no rate) for the device default, whose rate
 	// the capture plugin chooses.
 	qint64 shownInterval() const;
@@ -377,6 +390,11 @@ private:
 	// only; posted and waiting like the frame generation and VSync notice. In a check's window the text is recorded.
 	void showAdaptiveNoticeOnce();
 	static QString adaptiveNoticeText();
+	// Tells the owner once that a captured program's own sound is heard twice on the same output device
+	// (Settings::window_sound_notice_shown, plan 21). Called when a window is chosen with its sound; posted and waiting like the
+	// Adaptive notice, recorded in a check's window.
+	void showWindowSoundNoticeOnce();
+	static QString windowSoundNoticeText();
 	// Tells the owner once what Driver does and what it needs (Settings::framegen_driver_notice_shown, plan 18). Posted and
 	// waiting like the Adaptive notice; recorded in a check's window.
 	void showDriverNoticeOnce();
@@ -426,6 +444,9 @@ private:
 	QString settings_path_;
 	QString data_folder_;
 	bool test_pattern_ = false;
+	// The source is the test pattern: in test-pattern mode until a check chooses a window or a display through the dialog.
+	bool pattern_source_ = false;
+	QPointer<CaptureSourceDialog> check_source_dialog_;
 	bool checks_only_ = false; // the constructor's show_without_activating: no message boxes
 	QStringList notices_for_check_;
 	QStringList messages_for_check_;
@@ -470,6 +491,7 @@ private:
 	bool save_failure_pending_ = false;    // the settings-not-saved box waits for such a moment
 	bool adaptive_notice_pending_ = false; // the Adaptive notice waits for a moment when it may open
 	bool driver_notice_pending_ = false;   // the Driver notice waits likewise
+	bool window_sound_notice_pending_ = false; // the window sound notice waits likewise
 	bool limit_off_gen_notice_pending_ = false; // the "limit turned frame generation off" notice waits likewise
 	bool gen_off_limit_notice_pending_ = false; // the "frame generation turned the limit off" notice waits likewise
 	QString plugin_crash_pending_; // the plugin of the crash notice that waits for a moment when it may open

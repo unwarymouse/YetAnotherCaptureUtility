@@ -37,7 +37,7 @@
 #include <vector>
 #include "app/check_harness.h"
 #include "engine/engine.h"
-#include "ui/device_dialog.h"
+#include "ui/capture_source_dialog.h"
 #include "ui/main_window.h"
 #include "ui/theme.h"
 
@@ -382,7 +382,7 @@ Outline MeasureOutline(const QString &what, const QWidget &widget, const QSize &
 	return result;
 }
 
-// A push button, a check box and a combo box, as the Capture Device dialog has them: their focus
+// A push button, a check box and a combo box, as the Capture Source dialog has them: their focus
 // outline must reach 3 to 1 against the window and the control.
 void CheckFocusOutline(const QString &theme)
 {
@@ -670,44 +670,44 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 	      "after switching back to dark the picture keeps its window handle and frames still flow");
 	CheckTitleBar(window, QStringLiteral("main window"), true);
 
-	// The Capture Device dialog follows the theme, also while it is open.
+	// The Capture Source dialog follows the theme, also while it is open.
 	{
-		DeviceDialog dialog(engine, CaptureConfig{}, &window);
+		CaptureSourceDialog dialog(engine, Settings{}, &window);
 		dialog.setAttribute(Qt::WA_ShowWithoutActivating);
 		dialog.show();
 		RunFor(300);
 		const bool dialog_dark = IsDarkPalette(dialog.palette()) &&
 					 dialog.palette().color(QPalette::Window) == window.palette().color(QPalette::Window);
-		Line(QStringLiteral("Capture Device dialog in the dark theme: %1").arg(PaletteText(dialog.palette())));
-		Check(dialog_dark, "the Capture Device dialog opens with the dark palette of the window");
-		CheckDialogContrast(dialog, QStringLiteral("Capture Device dialog in the dark theme"));
-		CheckTitleBar(dialog, QStringLiteral("Capture Device dialog"), true);
+		Line(QStringLiteral("Capture Source dialog in the dark theme: %1").arg(PaletteText(dialog.palette())));
+		Check(dialog_dark, "the Capture Source dialog opens with the dark palette of the window");
+		CheckDialogContrast(dialog, QStringLiteral("Capture Source dialog in the dark theme"));
+		CheckTitleBar(dialog, QStringLiteral("Capture Source dialog"), true);
 		toggle();
 		const bool dialog_light = !IsDarkPalette(dialog.palette()) &&
 					  dialog.palette().color(QPalette::Window) == window.palette().color(QPalette::Window);
-		Line(QStringLiteral("Capture Device dialog after switching to light while it is open: %1")
+		Line(QStringLiteral("Capture Source dialog after switching to light while it is open: %1")
 			     .arg(PaletteText(dialog.palette())));
-		Check(dialog_light, "the open Capture Device dialog follows a switch to the light theme");
-		CheckTitleBar(dialog, QStringLiteral("Capture Device dialog"), false);
+		Check(dialog_light, "the open Capture Source dialog follows a switch to the light theme");
+		CheckTitleBar(dialog, QStringLiteral("Capture Source dialog"), false);
 		toggle();
-		Check(IsDarkPalette(dialog.palette()), "the open Capture Device dialog follows the switch back to dark");
+		Check(IsDarkPalette(dialog.palette()), "the open Capture Source dialog follows the switch back to dark");
 		dialog.close();
 	}
 
-	// The Capture Device dialog created while the theme is light.
+	// The Capture Source dialog created while the theme is light.
 	toggle();
 	{
-		DeviceDialog dialog(engine, CaptureConfig{}, &window);
+		CaptureSourceDialog dialog(engine, Settings{}, &window);
 		dialog.setAttribute(Qt::WA_ShowWithoutActivating);
 		dialog.show();
 		RunFor(300);
 		const bool dialog_light = !IsDarkPalette(dialog.palette()) &&
 					  IsProgramPalette(dialog.palette(), false) &&
 					  dialog.palette().color(QPalette::Window) == window.palette().color(QPalette::Window);
-		Line(QStringLiteral("Capture Device dialog created in the light theme: %1").arg(PaletteText(dialog.palette())));
-		Check(dialog_light, "the Capture Device dialog created in the light theme opens with the light palette");
-		CheckDialogContrast(dialog, QStringLiteral("Capture Device dialog in the light theme"));
-		CheckTitleBar(dialog, QStringLiteral("Capture Device dialog created in the light theme"), false);
+		Line(QStringLiteral("Capture Source dialog created in the light theme: %1").arg(PaletteText(dialog.palette())));
+		Check(dialog_light, "the Capture Source dialog created in the light theme opens with the light palette");
+		CheckDialogContrast(dialog, QStringLiteral("Capture Source dialog in the light theme"));
+		CheckTitleBar(dialog, QStringLiteral("Capture Source dialog created in the light theme"), false);
 		dialog.close();
 	}
 	toggle();

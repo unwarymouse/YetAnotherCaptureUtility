@@ -38,6 +38,7 @@ std::string ExeName(DWORD pid)
 
 struct WindowSearch {
 	bool include_own = false;
+	std::string own_class; // with include_own: only own windows of this class when set
 	DWORD self = 0;
 	std::vector<WindowInfo> found;
 };
@@ -65,6 +66,8 @@ BOOL CALLBACK AddWindow(HWND hwnd, LPARAM param)
 		return TRUE;
 	wchar_t window_class[256] = {};
 	const int class_length = GetClassNameW(hwnd, window_class, (int)(sizeof(window_class) / sizeof(window_class[0])));
+	if (pid == search->self && !search->own_class.empty() && Utf8(window_class, class_length) != search->own_class)
+		return TRUE;
 	WindowInfo info;
 	info.target.title = Utf8(title.c_str(), got);
 	info.target.window_class = Utf8(window_class, class_length);
@@ -101,10 +104,11 @@ std::vector<Monitor> Monitors()
 
 } // namespace
 
-std::vector<WindowInfo> ListWindows(bool include_own)
+std::vector<WindowInfo> ListWindows(bool include_own, const std::string &own_class)
 {
 	WindowSearch search;
 	search.include_own = include_own;
+	search.own_class = own_class;
 	search.self = GetCurrentProcessId();
 	EnumWindows(AddWindow, reinterpret_cast<LPARAM>(&search));
 	return search.found;
