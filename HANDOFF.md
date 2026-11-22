@@ -1,7 +1,7 @@
 # YAVCU handoff
 
-State: `master` holds plans 1 to 16 and 18 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
-in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 18 are merged too, and their branches are gone; plan 7
+State: `master` holds plans 1 to 16, 18 and 19 (plan 1 was merged on 2026-11-14, program at c7d7f90, real-card runs recorded
+in `docs/notes/live-check.md`; plans 2a, 2b, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18 and 19 are merged too, and their branches are gone; plan 7
 was merged on 2026-11-15 at 2c607b6, plan 8 on 2026-11-16 at d69076b, plan 9 on 2026-11-16 at 5a3cf75, plan 10 on
 2026-11-17 at 133c97e, plan 11 on 2026-11-18 at 4007cef, plan 12 on 2026-11-19 at a967c64, plan 13 on 2026-11-19 at 785d56a
 plan 14 (third-party OBS plugin loading; see the paragraph "Plan 14 (plugins)" below) on 2026-11-20 at 053086d and plan 15 (the
@@ -10,7 +10,7 @@ Direct3D 12 renderer; see the paragraph "Plan 16 (Direct3D 12 renderer)" below) 
 choice, as fast-forwards). The build figures of plans 14, 15 and 16 further down are their branches'; `master` at each merge is the
 same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 18 (Driver frame generation) was merged on
 2026-11-21 at 287d8eb (fast-forward; plan 17 was dropped); its live runs and the owner's step 58 are not done. Plan 19 (the Direct3D
-10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) is built on the branch `plan-19-direct3d-10` and not merged; its
+10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) was merged on 2026-11-21 at cb8f1b7 (fast-forward); its
 live runs and the owner's step 59 are not done.
 
 Branch `plan-18-fullscreen`, 2026-11-21, the final fix pass (full `.\build.bat` twice, logs `build\p18-final-build.log` and
@@ -131,7 +131,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 19 (Direct3D 10 renderer) was built on the branch `plan-19-direct3d-10` (not merged). Design
+Plan 19 (Direct3D 10 renderer) was built on the branch `plan-19-direct3d-10` and merged into `master` on 2026-11-21 at cb8f1b7. Design
 `docs/superpowers/specs/2026-11-21-direct3d-10-renderer-design.md`, plan
 `docs/superpowers/plans/2026-11-21-yavcu-plan-19-direct3d-10-renderer.md`; the decisions the plan added to the spec are in
 `.superpowers\sdd\p19-decisions.md` (the constraints in `p19-constraints.md`, one report per task in `p19-task-N-report.md`). What the
@@ -2946,7 +2946,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    Driver frame generation, is built on the branch `plan-18-fullscreen` (Driver only, not merged; owner step 58; the fullscreen
    type, exclusive fullscreen and a fullscreen output window were dropped after the probe found no setup that goes straight to the
    screen on either display, cause unknown; see its paragraph at the top and `docs/notes/fullscreen-probe-results.md`); plan 19,
-   Direct3D 10 presenting what Direct3D 11 drew, is built on the branch `plan-19-direct3d-10` (not merged; owner step 59; see its
+   Direct3D 10 presenting what Direct3D 11 drew, is merged into `master` (2026-11-21, cb8f1b7; owner step 59; see its
    paragraph at the top), which completes the renderer order the owner chose on 2026-11-20. Still open from the old
    list: a shared fence for the Direct3D 11 to 12 synchronisation (it would also remove FrameTap's on-time wait), FRC on a native
    Direct3D 12 device.
