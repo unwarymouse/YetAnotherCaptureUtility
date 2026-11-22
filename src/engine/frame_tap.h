@@ -5,6 +5,8 @@
 #include <memory>
 #include "core/frame_message.h"
 
+struct obs_source; // libobs's obs_source_t
+
 namespace yavcu {
 
 class FrameTap final : public IFrameSource {
@@ -40,12 +42,16 @@ public:
 	uint64_t upstreamGaps() const; // frames libobs discarded before the tap saw them (estimated)
 	bool deviceLost() const;       // the graphics device was removed; the tap no longer copies
 
-	// Engine side. `source` is an obs_source_t*.
-	void install();   // after obs_startup: registers the filter type and the render callback
+	// Engine side.
+	void install();   // after obs_startup: registers the filter types and the render callback
 	void uninstall(); // before obs_shutdown
 	// True only when the frame event, the filter and the callbacks all exist.
 	bool installed() const;
-	void attachTo(void *source);
+	// The tap's filter goes on `video`, the sync beep on `audio` when it has sound (plan 21, decision 3): the same source for a
+	// capture card or the test pattern, the application audio source for a window, null for no sound. A source of
+	// asynchronous video (a capture card, the test pattern) takes the tap at each new frame; a source that draws itself (window
+	// and display capture) at each frame of the canvas it is drawn in.
+	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
 
 	// For the engine check only: the next `count` frames take the late path. Each skips the on-time

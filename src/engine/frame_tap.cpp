@@ -84,6 +84,11 @@ struct FrameTap::Impl {
 	// so once it returns TapFilterVideo is neither running nor called again for that source, and
 	// detach removes it before its graphics section (uninstall detaches first). The members
 	// TapFilterVideo writes (the pickup and gap fields below) are not touched by detach or uninstall.
+	// On a source that draws itself (plan 21: window and display capture) TapSyncRender makes the
+	// pickups instead: it runs on the graphics thread too, inside the graphics context while the canvas
+	// is drawn, before OnMainRendered of the same frame. A draw that took the filter before its removal
+	// can still run after it, but only inside the graphics context, so detach's graphics section
+	// waits for it, and its pickup carries the old epoch.
 	uint64_t seen_serial = 0;  // frames picked up from the source
 	uint64_t sent_serial = 0;  // the last pickup handled by the rendered callback (copied or not)
 	uint64_t capture_ts = 0;   // of the last pickup
@@ -92,6 +97,7 @@ struct FrameTap::Impl {
 	uint32_t gap_epoch = 0;    // the source epoch the gap estimate belongs to
 	GapEstimator gaps;         // upstream gap estimate (TapFilterVideo)
 	uint64_t tick = 0;         // counts rendered callbacks
+	uint64_t render_pickup_time = 0; // the canvas frame time of TapSyncRender's last pickup: one pickup per frame
 
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
@@ -193,10 +199,12 @@ struct FrameTap::Impl {
 	std::atomic<uint32_t> force_late{0}; // see forceLateCopiesForCheck
 
 	// Owner thread.
-	obs_source_t *filter = nullptr;
+	obs_source_t *filter = nullptr;       // on a source of asynchronous video
+	obs_source_t *sync_filter = nullptr;  // on a source that draws itself (plan 21)
 	obs_source_t *audio_filter = nullptr; // the sync test's beep (plan 10), on a source with sound only
-	obs_source_t *attached = nullptr;
-	bool audio_filter_attached = false;
+	obs_source_t *attached = nullptr;        // the video source
+	obs_source_t *attached_filter = nullptr; // filter or sync_filter: the one on `attached`
+	obs_source_t *audio_attached = nullptr;  // the source the beep is on (plan 21: it may differ from `attached`)
 	bool installed = false;
 
 	Impl() { preview.tap = this; }
@@ -592,6 +600,27 @@ struct FrameTap::Impl {
 		return count != 0;
 	}
 
+	// Graphics thread: a new frame of the source, captured at `timestamp` (TapFilterVideo, TapSyncRender).
+	void pickup(uint64_t timestamp)
+	{
+		const uint32_t current_epoch = epoch.load(std::memory_order_acquire);
+		countUpstreamGaps(timestamp, current_epoch);
+		capture_ts = timestamp;
+		pickup_ns = NowNs();
+		pickup_epoch = current_epoch;
+		++seen_serial;
+		// The sync test: the first frame at or after the beep's time is the gray frame.
+		if (sync_active.load(std::memory_order_acquire)) {
+			std::lock_guard<std::mutex> lock(sync_mutex);
+			if (sync.beep_ns && !sync.frame_ns && timestamp >= sync.beep_ns) {
+				sync.frame_ns = timestamp;
+				sync_serial = seen_serial;
+				if (sync.beep_done)
+					sync_active.store(false, std::memory_order_release);
+			}
+		}
+	}
+
 	// Estimates the frames libobs discarded before the filter saw them. An unbuffered async source
 	// keeps only its newest queued frame at each tick (the unbuffered branch of ready_async_frame in
 	// libobs/obs-source.c), so two capture frames inside one engine tick lose one without any counter
@@ -686,25 +715,28 @@ obs_audio_data *TapFilterAudio(void *data, obs_audio_data *audio)
 obs_source_frame *TapFilterVideo(void *data, obs_source_frame *frame)
 {
 	FrameTap::Impl *d = static_cast<FrameTap::Impl *>(data);
-	if (d && frame) {
-		const uint32_t epoch = d->epoch.load(std::memory_order_acquire);
-		d->countUpstreamGaps(frame->timestamp, epoch);
-		d->capture_ts = frame->timestamp;
-		d->pickup_ns = NowNs();
-		d->pickup_epoch = epoch;
-		++d->seen_serial;
-		// The sync test: the first frame at or after the beep's time is the gray frame.
-		if (d->sync_active.load(std::memory_order_acquire)) {
-			std::lock_guard<std::mutex> lock(d->sync_mutex);
-			if (d->sync.beep_ns && !d->sync.frame_ns && frame->timestamp >= d->sync.beep_ns) {
-				d->sync.frame_ns = frame->timestamp;
-				d->sync_serial = d->seen_serial;
-				if (d->sync.beep_done)
-					d->sync_active.store(false, std::memory_order_release);
-			}
-		}
-	}
+	if (d && frame)
+		d->pickup(frame->timestamp);
 	return frame;
+}
+
+// Plan 21: the tap on a source that draws itself (window and display capture), which has no frames of its own for
+// TapFilterVideo. Runs on the graphics thread, inside the graphics context, each time the source is drawn. The canvas is drawn
+// once a frame of libobs (120 a second, ResetVideo in engine.cpp), and each such frame is one pickup, captured at the canvas's
+// frame time (on the clock of libobs's sound); a second draw in the same frame (another view of the source) is not a new
+// pickup. Windows Graphics Capture's own frames cannot be seen through libobs-winrt, so a picture that has not changed since
+// the last frame is taken again, as a capture card that runs faster than its game repeats pictures.
+void TapSyncRender(void *data, gs_effect_t *)
+{
+	FrameTap::Impl *d = static_cast<FrameTap::Impl *>(data);
+	if (!d || !d->sync_filter)
+		return;
+	const uint64_t frame_time = obs_get_video_frame_time();
+	if (frame_time != d->render_pickup_time) {
+		d->render_pickup_time = frame_time;
+		d->pickup(frame_time);
+	}
+	obs_source_skip_video_filter(d->sync_filter);
 }
 
 // Runs on the graphics thread, inside the graphics context, after the main texture is drawn.
@@ -1008,6 +1040,19 @@ void FrameTap::install()
 	info.filter_video = TapFilterVideo;
 	obs_register_source(&info);
 
+	// Plan 21: the tap for a source that draws itself. A filter of asynchronous video never runs on such a source (libobs calls
+	// filter_video only with a source's own frames), so this one passes the drawing through and makes the pickups as it goes.
+	// SRGB: a pass-through filter must not turn linear sRGB off for the source it draws.
+	obs_source_info sync_info = {};
+	sync_info.id = "yavcu_frame_tap_sync";
+	sync_info.type = OBS_SOURCE_TYPE_FILTER;
+	sync_info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED | OBS_SOURCE_SRGB; // hidden from every list
+	sync_info.get_name = TapName;
+	sync_info.create = TapCreate;
+	sync_info.destroy = TapDestroy;
+	sync_info.video_render = TapSyncRender;
+	obs_register_source(&sync_info);
+
 	// The sync test's beep (plan 10) is a second filter, audio only: libobs attaches a filter only to a source that has every
 	// capability the filter declares (filter_compatible in obs-source.c), so one filter with both flags would never be
 	// attached to a source without sound, and the video tap would be lost there with it.
@@ -1027,6 +1072,9 @@ void FrameTap::install()
 		g_tap = nullptr;
 		return; // installed() stays false
 	}
+	d->sync_filter = obs_source_create_private("yavcu_frame_tap_sync", "YAVCU frame tap", nullptr);
+	if (!d->sync_filter)
+		blog(LOG_ERROR, "YAVCU frame tap: could not create the filter for window and display capture; they deliver no frames");
 	d->audio_filter = obs_source_create_private("yavcu_sync_beep", "YAVCU sync beep", nullptr);
 	if (!d->audio_filter)
 		blog(LOG_ERROR, "YAVCU frame tap: could not create the sync beep filter; the sync test cannot play its beep");
@@ -1055,6 +1103,10 @@ void FrameTap::uninstall()
 		obs_source_release(d->filter);
 		d->filter = nullptr;
 	}
+	if (d->sync_filter) {
+		obs_source_release(d->sync_filter);
+		d->sync_filter = nullptr;
+	}
 	if (d->audio_filter) {
 		obs_source_release(d->audio_filter);
 		d->audio_filter = nullptr;
@@ -1063,18 +1115,20 @@ void FrameTap::uninstall()
 	d->installed = false;
 }
 
-void FrameTap::attachTo(void *source)
+void FrameTap::attachTo(obs_source *video, obs_source *audio)
 {
 	detach(); // also starts a new epoch, which resets the upstream gap estimate
-	if (!d->filter || !source)
+	if (!d->filter || !video)
 		return;
-	d->attached = static_cast<obs_source_t *>(source);
-	obs_source_filter_add(d->attached, d->filter);
+	d->attached = video;
+	d->attached_filter = (obs_source_get_output_flags(video) & OBS_SOURCE_ASYNC) ? d->filter : d->sync_filter;
+	if (d->attached_filter)
+		obs_source_filter_add(d->attached, d->attached_filter);
 	// The beep filter goes only onto a source with sound. A source without sound never sets the beep's time B, and the sync
 	// test reports that the source has no sound.
-	if (d->audio_filter && (obs_source_get_output_flags(d->attached) & OBS_SOURCE_AUDIO)) {
-		obs_source_filter_add(d->attached, d->audio_filter);
-		d->audio_filter_attached = true;
+	if (d->audio_filter && audio && (obs_source_get_output_flags(audio) & OBS_SOURCE_AUDIO)) {
+		obs_source_filter_add(audio, d->audio_filter);
+		d->audio_attached = audio;
 	}
 }
 
@@ -1082,12 +1136,15 @@ void FrameTap::detach()
 {
 	// obs_source_filter_remove takes the filter mutex the tick holds while it runs the filters, so
 	// TapFilterVideo is not called for this source after it returns.
-	if (d->attached && d->filter)
-		obs_source_filter_remove(d->attached, d->filter);
+	// TapSyncRender may still run once after its removal (see Impl's graphics thread notes); the graphics section below waits
+	// for it.
+	if (d->attached && d->attached_filter)
+		obs_source_filter_remove(d->attached, d->attached_filter);
 	// The same holds for TapFilterAudio and the source's sound thread (filter_async_audio holds the same filter mutex).
-	if (d->attached && d->audio_filter && d->audio_filter_attached)
-		obs_source_filter_remove(d->attached, d->audio_filter);
-	d->audio_filter_attached = false;
+	if (d->audio_attached && d->audio_filter)
+		obs_source_filter_remove(d->audio_attached, d->audio_filter);
+	d->audio_attached = nullptr;
+	d->attached_filter = nullptr;
 	d->attached = nullptr;
 	// A new epoch: the graphics thread discards a pickup of the old source (see Impl::epoch).
 	// Entering the graphics context then waits for a rendered callback that read the old epoch before

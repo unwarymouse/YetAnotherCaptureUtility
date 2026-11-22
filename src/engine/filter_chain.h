@@ -34,7 +34,10 @@ public:
 	FilterFileStatus load(const std::string &file_path, const std::string &marker_path, const std::vector<std::string> &crashed,
 			      bool *kept_bad);
 	bool save(const std::string &path) const;
-	void attachTo(obs_source *source); // after the frame tap; each filter_add is a "set up" step
+	// After the frame tap; each filter_add is a "set up" step. The video filters (and the timer) go on `video`, the audio filters
+	// on `audio` (plan 21, decision 3): the same source for a capture card or the test pattern, the application audio source for
+	// a window, null for no sound (the audio filters are then held unattached, as on a source without sound).
+	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
 
 	// The display name of a type; the id when it is not registered.
@@ -64,7 +67,8 @@ public:
 	// The self-test's figure: the graphics-card time of the drawing of the capture with its filters (the timer filter wraps it).
 	void setTiming(bool on);
 	void timingTotals(uint64_t *frames, uint64_t *total_ns) const;
-	// Checks: the names of the filters on the source, in the order applied; a filter's settings (user values) as JSON.
+	// Checks: the names of the filters on the source, in the order applied (then those on a separate sound source); a filter's
+	// settings (user values) as JSON.
 	std::vector<std::string> attachedNames() const;
 	std::string settingsJson(uint64_t id) const;
 

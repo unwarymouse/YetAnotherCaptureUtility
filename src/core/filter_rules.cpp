@@ -119,7 +119,7 @@ void SortFilterTypes(std::vector<FilterType> *types)
 
 bool ListedFilterType(FilterKind kind, const std::string &id, uint32_t output_flags)
 {
-	if (id == "yavcu_frame_tap" || id == "yavcu_sync_beep" || id == "yavcu_filter_timer")
+	if (id == "yavcu_frame_tap" || id == "yavcu_frame_tap_sync" || id == "yavcu_sync_beep" || id == "yavcu_filter_timer")
 		return false;
 	if (output_flags & (kDeprecatedFlag | kCapDisabledFlag))
 		return false;

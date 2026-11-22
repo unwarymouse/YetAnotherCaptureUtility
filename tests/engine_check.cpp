@@ -14,6 +14,7 @@
 #include "core/clock.h"
 #include "core/filter_rules.h"
 #include "core/plugin_list.h"
+#include "core/window_match.h"
 
 static int g_failures = 0;
 
@@ -65,8 +66,69 @@ static int CountSubdirectories()
 	return count;
 }
 
+// Plan 21: the check's own window to capture, filled with RGB(0, 160, 255).
+constexpr wchar_t kCheckWindowClass[] = L"YavcuCheckCapture";
+constexpr wchar_t kCheckWindowTitle[] = L"YAVCU capture check";
+
+static LRESULT CALLBACK CheckWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	if (message == WM_ERASEBKGND)
+		return 1;
+	if (message == WM_PAINT) {
+		PAINTSTRUCT paint;
+		HDC dc = BeginPaint(hwnd, &paint);
+		HBRUSH brush = CreateSolidBrush(RGB(0, 160, 255));
+		FillRect(dc, &paint.rcPaint, brush);
+		DeleteObject(brush);
+		EndPaint(hwnd, &paint);
+		return 0;
+	}
+	return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+// A top-level window with a 320x200 client area, shown without activation. The size is set again from the client area the
+// window got, as the frame's size depends on the display's scale.
+static HWND MakeCheckWindow()
+{
+	static bool registered = false;
+	if (!registered) {
+		WNDCLASSEXW wc = {};
+		wc.cbSize = sizeof(wc);
+		wc.lpfnWndProc = CheckWindowProc;
+		wc.hInstance = GetModuleHandleW(nullptr);
+		wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+		wc.lpszClassName = kCheckWindowClass;
+		registered = RegisterClassExW(&wc) != 0;
+	}
+	HWND hwnd = CreateWindowExW(0, kCheckWindowClass, kCheckWindowTitle, WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, nullptr, nullptr,
+				    GetModuleHandleW(nullptr), nullptr);
+	if (!hwnd)
+		return nullptr;
+	RECT window_rect = {}, client_rect = {};
+	GetWindowRect(hwnd, &window_rect);
+	GetClientRect(hwnd, &client_rect);
+	const int frame_w = (window_rect.right - window_rect.left) - client_rect.right;
+	const int frame_h = (window_rect.bottom - window_rect.top) - client_rect.bottom;
+	SetWindowPos(hwnd, nullptr, 0, 0, 320 + frame_w, 200 + frame_h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+	UpdateWindow(hwnd);
+	return hwnd;
+}
+
+// Runs the check thread's messages (the check window paints itself) while waiting.
+static void PumpMessages()
+{
+	MSG msg;
+	while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+		TranslateMessage(&msg);
+		DispatchMessageW(&msg);
+	}
+}
+
 int main()
 {
+	// Plan 21: sizes in pixels, as Windows Graphics Capture gives them (the check window's client area, the display's size).
+	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	wchar_t exe[MAX_PATH];
 	GetModuleFileNameW(nullptr, exe, MAX_PATH);
 	std::wstring dir(exe);
@@ -1001,6 +1063,129 @@ int main()
 		Check(engine.sourceFilterNamesForCheck() == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep"}) &&
 			      engine.filters(FilterKind::Video).empty(),
 		      "removing every filter leaves the program's own filters only");
+	}
+
+	// Plan 21: window and display capture (Windows Graphics Capture through libobs-winrt), with the check's own window. The
+	// window list leaves this process's windows out, so the check lists them for itself (Engine::setOwnWindowsForCheck).
+	{
+		std::printf("window capture (plan 21)\n");
+		Check(engine.windowCaptureAvailable(), "window capture is available on this PC (Windows Graphics Capture)");
+		engine.setOwnWindowsForCheck(true);
+		// Waits up to timeout_ms for done, running the window's messages and taking the published frames meanwhile.
+		auto wait_pumping = [&](const std::function<bool()> &done, DWORD timeout_ms) {
+			return WaitFor([&] {
+				PumpMessages();
+				yavcu::FrameMessage m;
+				while (tap.pop(&m)) {
+				}
+				return done();
+			}, timeout_ms);
+		};
+		// The newest frame's pixel at the window's centre (the source is drawn at the canvas's top left), within 8 of the
+		// window's colour (B 255, G 160, R 0).
+		uint8_t centre[4] = {};
+		auto window_colour = [&] {
+			if (!engine.canvasPixelForCheck(160, 100, centre))
+				return false;
+			return std::abs((int)centre[0] - 255) <= 8 && std::abs((int)centre[1] - 160) <= 8 && std::abs((int)centre[2] - 0) <= 8;
+		};
+		auto find_target = [&](yavcu::WindowTarget *target) {
+			for (const yavcu::WindowInfo &info : engine.windows()) {
+				if (info.target.title == "YAVCU capture check" && info.target.window_class == "YavcuCheckCapture") {
+					*target = info.target;
+					return true;
+				}
+			}
+			return false;
+		};
+
+		HWND window = MakeCheckWindow();
+		PumpMessages();
+		yavcu::WindowTarget target;
+		const bool listed = window && find_target(&target);
+		std::printf("check window: %s, listed as \"%s\" (%s, %s)\n", window ? "made" : "not made", target.title.c_str(),
+			    target.window_class.c_str(), target.exe.c_str());
+		yavcu::CaptureConfig config;
+		config.kind = yavcu::CaptureKind::Window;
+		config.window = target;
+		config.window_sound = false;
+		engine.setCapture(config);
+		const uint64_t handoffs_at_start = tap.handoffs();
+		uint32_t ww = 0, wh = 0;
+		const bool window_sized = wait_pumping([&] { return engine.sourceSize(&ww, &wh) && ww == 320 && wh == 200; }, 3000);
+		const bool coloured = wait_pumping([&] { return tap.handoffs() > handoffs_at_start && window_colour(); }, 3000);
+		std::printf("window capture: size %ux%u, %llu frames, centre B=%d G=%d R=%d, name \"%s\"\n", ww, wh,
+			    (unsigned long long)(tap.handoffs() - handoffs_at_start), centre[0], centre[1], centre[2],
+			    engine.captureName().c_str());
+		Check(listed && window_sized && coloured && !engine.windowWaiting(),
+		      "a window capture of the check's window is 320x200 within 3 s and its frames show the window's colour");
+		// For the record: the tap takes a source that draws itself at each frame of the canvas (TapSyncRender).
+		const uint64_t handoffs_second = tap.handoffs();
+		wait_pumping([] { return false; }, 1000);
+		std::printf("window capture: %llu frames published in 1 s\n", (unsigned long long)(tap.handoffs() - handoffs_second));
+
+		DestroyWindow(window);
+		PumpMessages();
+		const bool waiting = wait_pumping([&] {
+			engine.updateWindowCapture();
+			return engine.windowWaiting();
+		}, 3000);
+		Check(waiting, "with the window destroyed, the engine reports waiting for it within 3 s");
+		window = MakeCheckWindow();
+		const bool found_again = wait_pumping([&] {
+			engine.updateWindowCapture();
+			return !engine.windowWaiting();
+		}, 3000);
+		const uint64_t handoffs_again = tap.handoffs();
+		const bool coloured_again = found_again && wait_pumping([&] { return tap.handoffs() > handoffs_again && window_colour(); }, 3000);
+		std::printf("window reopened: %s, centre B=%d G=%d R=%d\n", found_again ? "found" : "not found", centre[0], centre[1],
+			    centre[2]);
+		Check(found_again && coloured_again,
+		      "a new window of the same class and title is found within 3 s and the frames show its colour again");
+
+		HMONITOR primary = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+		MONITORINFO monitor_info = {};
+		monitor_info.cbSize = sizeof(monitor_info);
+		GetMonitorInfoW(primary, &monitor_info);
+		const uint32_t primary_w = (uint32_t)(monitor_info.rcMonitor.right - monitor_info.rcMonitor.left);
+		const uint32_t primary_h = (uint32_t)(monitor_info.rcMonitor.bottom - monitor_info.rcMonitor.top);
+		yavcu::CaptureConfig display_config;
+		display_config.kind = yavcu::CaptureKind::Display;
+		display_config.display = 1;
+		engine.setCapture(display_config);
+		uint32_t dw = 0, dh = 0;
+		const bool display_sized =
+			wait_pumping([&] { return engine.sourceSize(&dw, &dh) && dw == primary_w && dh == primary_h; }, 3000);
+		const std::vector<std::string> displays = engine.displays();
+		std::printf("display capture: size %ux%u, primary display %ux%u, first row \"%s\", name \"%s\"\n", dw, dh, primary_w,
+			    primary_h, displays.empty() ? "" : displays[0].c_str(), engine.captureName().c_str());
+		Check(display_sized, "a display capture of display 1 has the primary display's size within 3 s");
+
+		config.window_sound = true;
+		engine.setCapture(config);
+		const std::string sound_id = engine.soundSourceIdForCheck();
+		const std::string sound_window = engine.soundSourceWindowForCheck();
+		const std::vector<std::string> sound_names = engine.sourceFilterNamesForCheck();
+		config.window_sound = false;
+		engine.setCapture(config);
+		const std::string no_sound_id = engine.soundSourceIdForCheck();
+		std::printf("window sound: \"%s\" with window \"%s\"; without: \"%s\"\n", sound_id.c_str(), sound_window.c_str(),
+			    no_sound_id.c_str());
+		Check(sound_id == "wasapi_process_output_capture" && sound_window == yavcu::ObsWindowText(target) && no_sound_id.empty(),
+		      "with the window's sound an application audio source has the window's text; without it there is none");
+		// Decision 3: the frame tap on the window capture, the sync beep on the application audio source.
+		std::string sound_names_text;
+		for (const std::string &n : sound_names)
+			sound_names_text += (sound_names_text.empty() ? "" : " | ") + n;
+		std::printf("filters with the window's sound: %s\n", sound_names_text.c_str());
+		Check(sound_names == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep"}),
+		      "with the window's sound the frame tap is on the window capture and the sync beep on the application audio source");
+
+		engine.setTestPattern(640, 360, 30, true);
+		engine.setOwnWindowsForCheck(false);
+		if (window)
+			DestroyWindow(window);
+		PumpMessages();
 	}
 
 	engine.clearCapture();

@@ -33,7 +33,7 @@ bool IsFilterType(const std::string &id)
 // The program's own hidden filters: never created from a file, like a type that is not registered.
 bool IsOwnType(const std::string &id)
 {
-	return id == "yavcu_frame_tap" || id == "yavcu_sync_beep" || id == kTimerId;
+	return id == "yavcu_frame_tap" || id == "yavcu_frame_tap_sync" || id == "yavcu_sync_beep" || id == kTimerId;
 }
 
 std::string TypeName(const std::string &id)
@@ -152,7 +152,11 @@ struct FilterChain::Impl {
 	};
 	std::vector<Entry> video;
 	std::vector<Entry> audio;
-	obs_source_t *parent = nullptr; // the capture source the filters are on
+	// The sources the filters are on (plan 21, decision 3): the video filters and the timer on the video source, the audio
+	// filters on the source that carries the sound. For a capture card (or the test pattern) both are its own source; for a window
+	// the sound is the application audio source, and null without sound (the audio filters then stay unattached).
+	obs_source_t *video_parent = nullptr;
+	obs_source_t *audio_parent = nullptr;
 	obs_source_t *timer = nullptr;
 	bool timing = false;
 	bool timer_attached = false;
@@ -166,6 +170,7 @@ struct FilterChain::Impl {
 	std::vector<Entry> &list(FilterKind kind) { return kind == FilterKind::Video ? video : audio; }
 	const std::vector<Entry> &list(FilterKind kind) const { return kind == FilterKind::Video ? video : audio; }
 	bool kindOff(FilterKind kind) const { return kind == FilterKind::Video ? video_off : audio_off; }
+	obs_source_t *parent(FilterKind kind) const { return kind == FilterKind::Video ? video_parent : audio_parent; }
 
 	Entry *find(uint64_t id, size_t *position = nullptr)
 	{
@@ -191,14 +196,19 @@ struct FilterChain::Impl {
 		return out;
 	}
 
-	ChainLayout layout() const
+	// The filters on the parent of `kind`: on one source both lists' (and the timer), on separate sources that kind's alone
+	// (the timer is on the video source).
+	ChainLayout layout(FilterKind kind) const
 	{
+		const bool shared = video_parent == audio_parent;
+		const bool with_video = shared || kind == FilterKind::Video;
+		const bool with_audio = shared || kind == FilterKind::Audio;
 		ChainLayout l;
-		l.outer = timer_attached ? 1 : 0;
+		l.outer = timer_attached && with_video ? 1 : 0;
 		for (const Entry &e : video)
-			l.video.push_back(e.attached);
+			l.video.push_back(e.attached && with_video);
 		for (const Entry &e : audio)
-			l.audio.push_back(e.attached);
+			l.audio.push_back(e.attached && with_audio);
 		return l;
 	}
 
@@ -243,28 +253,31 @@ struct FilterChain::Impl {
 	// Puts an attached filter at its place among the attached ones (libobs added it at index 0).
 	void place(Entry &e, size_t position)
 	{
-		if (!parent || !e.attached)
+		obs_source_t *p = parent(e.kind);
+		if (!p || !e.attached)
 			return;
-		const int index = ChainIndex(layout(), e.kind, position);
+		const int index = ChainIndex(layout(e.kind), e.kind, position);
 		if (index >= 0)
-			obs_source_filter_set_index(parent, e.source, (size_t)index);
+			obs_source_filter_set_index(p, e.source, (size_t)index);
 	}
 
 	// Not while the filter's kind is off (setKindOn): it is attached when the kind is turned on.
 	void attach(Entry &e, size_t position)
 	{
-		if (!parent || e.state != FilterState::Ready || e.attached || kindOff(e.kind))
+		obs_source_t *p = parent(e.kind);
+		if (!p || e.state != FilterState::Ready || e.attached || kindOff(e.kind))
 			return;
-		guarded(FilterStep::SetUp, e, false, [&] { obs_source_filter_add(parent, e.source); });
+		guarded(FilterStep::SetUp, e, false, [&] { obs_source_filter_add(p, e.source); });
 		// libobs refuses a filter the source cannot take (an audio filter on a source without sound) without saying so.
-		e.attached = obs_source_filter_get_index(parent, e.source) >= 0;
+		e.attached = obs_source_filter_get_index(p, e.source) >= 0;
 		place(e, position);
 	}
 
 	void detachEntry(Entry &e)
 	{
-		if (parent && e.attached)
-			obs_source_filter_remove(parent, e.source);
+		obs_source_t *p = parent(e.kind);
+		if (p && e.attached)
+			obs_source_filter_remove(p, e.source);
 		e.attached = false;
 	}
 
@@ -312,16 +325,16 @@ struct FilterChain::Impl {
 
 	void attachTimer()
 	{
-		if (!parent || !timer || !timing || timer_attached)
+		if (!video_parent || !timer || !timing || timer_attached)
 			return;
-		obs_source_filter_add(parent, timer); // at index 0: outside every user filter
-		timer_attached = obs_source_filter_get_index(parent, timer) >= 0;
+		obs_source_filter_add(video_parent, timer); // at index 0: outside every user filter
+		timer_attached = obs_source_filter_get_index(video_parent, timer) >= 0;
 	}
 
 	void detachTimer()
 	{
-		if (parent && timer_attached)
-			obs_source_filter_remove(parent, timer);
+		if (video_parent && timer_attached)
+			obs_source_filter_remove(video_parent, timer);
 		timer_attached = false;
 	}
 
@@ -378,7 +391,8 @@ void FilterChain::uninstall()
 	if (!d->installed)
 		return;
 	d->clear();
-	d->parent = nullptr;
+	d->video_parent = nullptr;
+	d->audio_parent = nullptr;
 	obs_remove_tick_callback(OnTick, d.get());
 	if (d->timer) {
 		obs_source_release(d->timer);
@@ -458,11 +472,12 @@ bool FilterChain::save(const std::string &path) const
 	return WriteFilterFile(path, entries);
 }
 
-void FilterChain::attachTo(obs_source *source)
+void FilterChain::attachTo(obs_source *video, obs_source *audio)
 {
 	detach();
-	d->parent = source;
-	if (!source)
+	d->video_parent = video;
+	d->audio_parent = audio;
+	if (!video && !audio)
 		return;
 	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio}) {
 		std::vector<Impl::Entry> &l = d->list(kind);
@@ -474,13 +489,14 @@ void FilterChain::attachTo(obs_source *source)
 
 void FilterChain::detach()
 {
-	if (!d->parent)
+	if (!d->video_parent && !d->audio_parent)
 		return;
 	d->detachTimer();
 	for (std::vector<Impl::Entry> *l : {&d->video, &d->audio})
 		for (Impl::Entry &e : *l)
 			d->detachEntry(e);
-	d->parent = nullptr;
+	d->video_parent = nullptr;
+	d->audio_parent = nullptr;
 }
 
 std::string FilterChain::typeName(const std::string &type_id)
@@ -536,11 +552,12 @@ uint64_t FilterChain::add(FilterKind kind, const std::string &type_id)
 	obs_source_t *created = nullptr;
 	// Created and attached in one step: filters.json gets the filter only after this returned (the window saves afterwards). While
 	// its kind is off it is only created; setKindOn attaches it with the others.
-	const bool attach_now = d->parent && !d->kindOff(kind);
+	obs_source_t *parent = d->parent(kind);
+	const bool attach_now = parent && !d->kindOff(kind);
 	d->guarded(FilterStep::Add, added, HasVideo(type_id), [&] {
 		created = obs_source_create(type_id.c_str(), added.name.c_str(), nullptr, nullptr);
 		if (created && attach_now)
-			obs_source_filter_add(d->parent, created);
+			obs_source_filter_add(parent, created);
 	});
 	if (!created) {
 		l.pop_back();
@@ -549,7 +566,7 @@ uint64_t FilterChain::add(FilterKind kind, const std::string &type_id)
 	SetKind(created, kind);
 	added.source = created;
 	added.state = FilterState::Ready;
-	added.attached = d->parent && obs_source_filter_get_index(d->parent, created) >= 0;
+	added.attached = parent && obs_source_filter_get_index(parent, created) >= 0;
 	d->place(added, position);
 	blog(LOG_INFO, "filters: added the %s filter %s (%s)", FilterKindName(kind), added.name.c_str(), type_id.c_str());
 	return added.id;
@@ -707,8 +724,10 @@ void FilterChain::timingTotals(uint64_t *frames, uint64_t *total_ns) const
 std::vector<std::string> FilterChain::attachedNames() const
 {
 	std::vector<std::string> names;
-	if (d->parent)
-		obs_source_enum_filters(d->parent, CollectName, &names); // from the end of the array: the order applied
+	if (d->video_parent)
+		obs_source_enum_filters(d->video_parent, CollectName, &names); // from the end of the array: the order applied
+	if (d->audio_parent && d->audio_parent != d->video_parent)
+		obs_source_enum_filters(d->audio_parent, CollectName, &names); // then the sound source's (plan 21)
 	return names;
 }
 

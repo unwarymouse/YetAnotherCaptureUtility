@@ -49,8 +49,8 @@ std::string UniqueFilterName(const std::string &base, const std::vector<std::str
 void SortFilterTypes(std::vector<FilterType> *types);
 // Whether a type belongs in a window's Add menu. output_flags are libobs's OBS_SOURCE_* bits (passed as a number, so this file
 // needs no OBS header): video (1 << 0) for the video window, audio (1 << 1) for the audio window, and neither CAP_DISABLED
-// (1 << 10, also CAP_OBSOLETE) nor DEPRECATED (1 << 8). The program's own types (yavcu_frame_tap, yavcu_sync_beep,
-// yavcu_filter_timer) are never listed.
+// (1 << 10, also CAP_OBSOLETE) nor DEPRECATED (1 << 8). The program's own types (yavcu_frame_tap, yavcu_frame_tap_sync,
+// yavcu_sync_beep, yavcu_filter_timer) are never listed.
 bool ListedFilterType(FilterKind kind, const std::string &id, uint32_t output_flags);
 
 // A move of a row by delta (-1 up, +1 down) in a list of count rows: false when it would leave the list.

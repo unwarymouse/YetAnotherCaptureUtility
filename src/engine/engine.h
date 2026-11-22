@@ -6,6 +6,7 @@
 #include <vector>
 #include "core/filter_rules.h"
 #include "core/plugin_list.h"
+#include "core/window_match.h"
 
 struct obs_source; // libobs's obs_source_t, for the filter windows' panel (plan 15)
 
@@ -19,12 +20,19 @@ struct ListItem {
 };
 
 struct CaptureConfig {
+	// What is captured (plan 21): a capture card (the fields up to audio_device_id), a window or a display.
+	CaptureKind kind = CaptureKind::Card;
 	std::string device_id;  // win-dshow device id
 	std::string resolution; // "1920x1080"; empty = device default
 	int64_t frame_interval = 333333; // 100 ns units
 	int video_format = 0;            // DShow::VideoFormat; 0 = any
 	bool use_custom_audio = false;
 	std::string audio_device_id;
+	WindowTarget window;               // Window: the saved window, found again among the open windows (BestWindow)
+	int display = 1;                   // Display: 1 the primary display, 2 the next one (engine/window_list.h's order)
+	bool cursor = true;                // Window and Display: the mouse pointer is drawn
+	bool window_sound = true;          // Window: the window's program's sound (an application audio source)
+	std::string display_sound_window;  // Display: OBS's window text of the program whose sound is played; empty for none
 };
 
 struct CaptureOptions {
@@ -112,6 +120,25 @@ public:
 	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio = false,
 			    const TestPatternMotion &motion = TestPatternMotion{});
 	void clearCapture();
+	// Window and display capture (plan 21). Available when libobs-winrt.dll has Windows Graphics Capture (Windows 10 1903 or
+	// later).
+	bool windowCaptureAvailable() const;
+	std::vector<WindowInfo> windows() const;   // the windows a capture can take, in z-order (engine/window_list.h)
+	std::vector<std::string> displays() const; // "Display N (WxH)", display 1 first
+	// The programs win-wasapi's application audio capture lists (label: the window's row; value: OBS's window text).
+	std::vector<ListItem> soundPrograms() const;
+	// The window watch (decision 4): call it often (the main window's poll); it acts at most once a second. For a window capture
+	// whose window is gone it matches the saved window again among the open windows and gives the source the new window, or
+	// reports waiting when none matches.
+	void updateWindowCapture();
+	bool windowWaiting() const; // a window capture's window is not open
+	// The window's title, "Display N", the capture card's name or "YAVCU test pattern"; empty without a source.
+	std::string captureName() const;
+	// Checks: list this process's own windows too (the checks capture windows they make); the separate sound source's type id
+	// (empty when the sound is the video source's own or there is none) and its "window" setting.
+	void setOwnWindowsForCheck(bool on);
+	std::string soundSourceIdForCheck() const;
+	std::string soundSourceWindowForCheck() const;
 	bool hasSource() const;
 	bool sourceSize(uint32_t *width, uint32_t *height) const; // false until frames arrive
 	// When libobs cannot change the size (Failed), the previous size is restored; if that fails too,
@@ -128,6 +155,8 @@ public:
 	// source. Remembered, and applied to the current and every later source.
 	void setAudioDelayMs(int ms);
 	int audioDelayMs() const; // what libobs holds for the current source; the remembered value without one
+	// The sound calls below act on the source that carries the sound: the capture's own, or a window's application audio source
+	// (plan 21).
 	// True when the current source has audio and monitoring is switched on for it: after
 	// setMuted(false), false after setMuted(true). This is libobs's flag, which is set even when
 	// libobs could not create the monitor (for example on a device that failed to open); it does not

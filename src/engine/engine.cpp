@@ -5,6 +5,9 @@
 #include "engine/obs_log.h"
 #include "engine/plugin_loader.h"
 #include "engine/test_pattern.h"
+#include "engine/window_capture.h"
+#include "engine/window_list.h"
+#include "core/clock.h"
 #include <algorithm>
 #include <atomic>
 #include <string>
@@ -108,11 +111,51 @@ bool CollectAudioDevice(void *data, const char *name, const char *id)
 	return true;
 }
 
+// win-wasapi's application audio capture (plan 21).
+constexpr const char *kProcessSoundId = "wasapi_process_output_capture";
+// WINDOW_PRIORITY_EXE of obs-studio/libobs/util/windows/window-helpers.h (CLASS 0, TITLE 1, EXE 2): win-wasapi finds the window
+// of the same program first, then the same title.
+constexpr int64_t kWindowPriorityExe = 2;
+constexpr uint64_t kWindowWatchNs = 1'000'000'000ull; // the window watch acts at most once a second
+
+// An application audio source for the program of OBS's window text, or null.
+obs_source_t *CreateProcessSound(const std::string &window_text)
+{
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "window", window_text.c_str());
+	obs_data_set_int(s, "priority", kWindowPriorityExe);
+	obs_source_t *sound = obs_source_create(kProcessSoundId, "window sound", s, nullptr);
+	obs_data_release(s);
+	if (!sound)
+		blog(LOG_WARNING, "The application audio source for %s could not be created", window_text.c_str());
+	return sound;
+}
+
+int64_t HandleNumber(HWND hwnd)
+{
+	return (int64_t)(intptr_t)hwnd;
+}
+
 } // namespace
 
 struct Engine::Impl {
 	std::atomic<bool> running{false}; // read by log() on other threads
-	obs_source_t *source = nullptr;
+	obs_source_t *source = nullptr; // the video source, in output channel 0
+	// Plan 21: the application audio source of a window or display capture, in output channel 1 (decision 2); null when the
+	// sound is the video source's own (a capture card, the test pattern) or there is none.
+	obs_source_t *sound = nullptr;
+	CaptureKind kind = CaptureKind::Card;
+	bool test_pattern = false;
+	std::string card_device_id;
+	mutable std::string card_name; // looked up when first asked for (captureName)
+	mutable bool card_name_known = false;
+	WindowTarget window_target; // the saved window of a window capture
+	std::string window_title;   // the title of the window found (the saved title while waiting)
+	HWND window_handle = nullptr;
+	bool window_waiting = false;
+	uint64_t window_check_ns = 0;
+	int display = 1;
+	bool own_windows_for_check = false;
 	uint32_t canvas_w = 1920;
 	uint32_t canvas_h = 1080;
 	int volume = 100;
@@ -123,38 +166,51 @@ struct Engine::Impl {
 	FrameTap tap;
 	FilterChain filters; // the user's filters (plan 15)
 
+	// The source that carries the sound: the application audio source, else the video source itself.
+	obs_source_t *carrier() const { return sound ? sound : source; }
+	bool carrierHasAudio() const
+	{
+		obs_source_t *c = carrier();
+		return c && (obs_source_get_output_flags(c) & OBS_SOURCE_AUDIO);
+	}
+
 	void applyAudio()
 	{
-		if (!source)
-			return;
 		// libobs removes a source from the monitoring mix on destroy only when the source has audio,
 		// so monitoring a video-only source (the test pattern) leaves a dangling mix entry that
 		// crashes obs_shutdown.
-		if (!(obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO))
+		if (!carrierHasAudio())
 			return;
-		obs_source_set_audio_mixers(source, 0); // sound device only, no output mix
-		obs_source_set_volume(source, (float)volume / 100.0f);
-		obs_source_set_sync_offset(source, (int64_t)audio_delay_ms * 1'000'000); // nanoseconds
+		obs_source_t *c = carrier();
+		obs_source_set_audio_mixers(c, 0); // sound device only, no output mix
+		obs_source_set_volume(c, (float)volume / 100.0f);
+		obs_source_set_sync_offset(c, (int64_t)audio_delay_ms * 1'000'000); // nanoseconds
 		// The monitor ignores the source's mute flag, so mute switches monitoring off.
-		obs_source_set_monitoring_enabled(source, !muted);
+		obs_source_set_monitoring_enabled(c, !muted);
 	}
 
-	void setSource(obs_source_t *new_source)
+	// `new_sound`: a separate source of the sound (plan 21), or null when the sound is the video source's own or there is none.
+	void setSource(obs_source_t *new_source, obs_source_t *new_sound = nullptr)
 	{
 		clearSource();
 		source = new_source;
+		sound = new_sound != new_source ? new_sound : nullptr;
 		// The source goes into the canvas before the tap is attached: libobs ticks every source,
 		// shown or not, so a frame the tap picked up before the source is in output channel 0 would
 		// be a copy of the empty canvas.
 		obs_set_output_source(0, source);
-		tap.attachTo(source);
-		filters.attachTo(source); // the user's filters after the program's own (plan 15)
+		// A separate sound source in channel 1, so libobs treats it as active (it captures and its monitor plays), as OBS's
+		// desktop audio channels are (decision 2).
+		if (sound)
+			obs_set_output_source(1, sound);
+		tap.attachTo(source, carrier());
+		filters.attachTo(source, carrier()); // the user's filters after the program's own (plan 15)
 		applyAudio();
 	}
 
 	void clearSource()
 	{
-		if (!source)
+		if (!source && !sound)
 			return;
 		// The tap is detached before the source leaves output channel 0, so it never copies a canvas
 		// without the source; when detach returns nothing of the source can be published any more.
@@ -163,14 +219,36 @@ struct Engine::Impl {
 		filters.detach(); // the user's filters stay for the next source (plan 15)
 		tap.detach();
 		obs_set_output_source(0, nullptr);
+		if (sound)
+			obs_set_output_source(1, nullptr);
 		// Monitoring off first, so the release does not depend on libobs's own clean-up order.
-		if (obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO)
-			obs_source_set_monitoring_enabled(source, false);
-		obs_source_release(source);
-		source = nullptr;
+		if (carrierHasAudio())
+			obs_source_set_monitoring_enabled(carrier(), false);
+		if (sound) {
+			obs_source_release(sound);
+			sound = nullptr;
+		}
+		if (source) {
+			obs_source_release(source);
+			source = nullptr;
+		}
+		window_handle = nullptr;
+		window_waiting = false;
 		// The release only queues the destroy. Wait for it: a DirectShow source's destroy ends its
 		// graph and thread, so a new source on the same device does not find it in use.
 		obs_wait_for_destroy_queue();
+	}
+
+	// The saved window among the open windows: the match's handle and title, or false.
+	bool findWindow(HWND *handle, std::string *title) const
+	{
+		const std::vector<WindowInfo> windows = ListWindows(own_windows_for_check);
+		const int index = BestWindow(windows, window_target);
+		if (index < 0)
+			return false;
+		*handle = reinterpret_cast<HWND>((uintptr_t)windows[(size_t)index].handle);
+		*title = windows[(size_t)index].target.title;
+		return true;
 	}
 };
 
@@ -239,6 +317,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 		return fail("The capture plugin (win-dshow) did not load. Is the program running from dist\\bin\\64bit?",
 			    true);
 	RegisterTestPattern();
+	RegisterWindowCapture(); // plan 21
 	d->tap.install();
 	if (!d->tap.installed())
 		return fail("The frame handoff could not be set up.", true);
@@ -316,11 +395,163 @@ void Engine::setCapture(const CaptureConfig &config)
 		return;
 	// First, so the old capture has ended (and released its device) before the new one opens it.
 	d->clearSource();
-	obs_data_t *settings = DshowSettings(config);
-	obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
+	d->kind = config.kind;
+	d->test_pattern = false;
+	if (config.kind == CaptureKind::Card) {
+		d->card_device_id = config.device_id;
+		d->card_name_known = false;
+		obs_data_t *settings = DshowSettings(config);
+		obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
+		obs_data_release(settings);
+		if (source)
+			d->setSource(source); // the card's own source carries its sound
+		return;
+	}
+	// Window and display capture (plan 21).
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_bool(settings, "cursor", config.cursor);
+	obs_source_t *sound = nullptr;
+	HWND handle = nullptr; // the window found (Window)
+	if (config.kind == CaptureKind::Window) {
+		d->window_target = config.window;
+		d->window_title = config.window.title;
+		std::string title;
+		if (d->findWindow(&handle, &title)) {
+			d->window_title = title;
+		} else {
+			blog(LOG_INFO, "window capture: no open window matches %s; waiting for it", ObsWindowText(config.window).c_str());
+		}
+		obs_data_set_string(settings, "kind", "window");
+		obs_data_set_int(settings, "hwnd", HandleNumber(handle));
+		if (config.window_sound)
+			sound = CreateProcessSound(ObsWindowText(config.window));
+	} else {
+		d->display = config.display;
+		obs_data_set_string(settings, "kind", "display");
+		obs_data_set_int(settings, "monitor", config.display);
+		if (!config.display_sound_window.empty())
+			sound = CreateProcessSound(config.display_sound_window);
+	}
+	obs_source_t *source = obs_source_create(kWindowCaptureId, "window capture", settings, nullptr);
 	obs_data_release(settings);
-	if (source)
-		d->setSource(source);
+	if (!source) {
+		if (sound)
+			obs_source_release(sound);
+		return;
+	}
+	d->setSource(source, sound);
+	// The window watch's state, after setSource (clearSource resets it).
+	d->window_handle = handle;
+	d->window_waiting = config.kind == CaptureKind::Window && !handle;
+	d->window_check_ns = NowNs();
+}
+
+bool Engine::windowCaptureAvailable() const
+{
+	return d->running && hasSourceType(kWindowCaptureId) && WindowCaptureAvailable();
+}
+
+std::vector<WindowInfo> Engine::windows() const
+{
+	return ListWindows(d->own_windows_for_check);
+}
+
+std::vector<std::string> Engine::displays() const
+{
+	return ListDisplays();
+}
+
+std::vector<ListItem> Engine::soundPrograms() const
+{
+	std::vector<ListItem> out;
+	if (!d->running)
+		return out;
+	obs_properties_t *props = obs_get_source_properties(kProcessSoundId);
+	if (!props)
+		return out;
+	out = ReadList(props, "window");
+	obs_properties_destroy(props);
+	return out;
+}
+
+void Engine::updateWindowCapture()
+{
+	if (!d->running || !d->source || d->kind != CaptureKind::Window)
+		return;
+	const uint64_t now = NowNs();
+	if (d->window_check_ns && now - d->window_check_ns < kWindowWatchNs)
+		return;
+	d->window_check_ns = now;
+	if (d->window_handle && IsWindow(d->window_handle))
+		return;
+	HWND handle = nullptr;
+	std::string title;
+	if (!d->findWindow(&handle, &title)) {
+		if (!d->window_waiting)
+			blog(LOG_INFO, "window capture: the window %s is not open; waiting for it", d->window_title.c_str());
+		d->window_handle = nullptr;
+		d->window_waiting = true;
+		return;
+	}
+	d->window_handle = handle;
+	d->window_title = title;
+	d->window_waiting = false;
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "hwnd", HandleNumber(handle));
+	obs_source_update(d->source, settings); // applied by libobs at the source's next tick
+	obs_data_release(settings);
+	blog(LOG_INFO, "window capture: found the window %s again", title.c_str());
+}
+
+bool Engine::windowWaiting() const
+{
+	return d->source && d->kind == CaptureKind::Window && d->window_waiting;
+}
+
+std::string Engine::captureName() const
+{
+	if (!d->source)
+		return std::string();
+	if (d->test_pattern)
+		return "YAVCU test pattern";
+	switch (d->kind) {
+	case CaptureKind::Window:
+		return d->window_title;
+	case CaptureKind::Display:
+		return "Display " + std::to_string(d->display);
+	case CaptureKind::Card:
+		break;
+	}
+	if (!d->card_name_known) {
+		d->card_name = d->card_device_id;
+		for (const ListItem &item : captureOptions({}).devices)
+			if (item.value == d->card_device_id)
+				d->card_name = item.label;
+		d->card_name_known = true;
+	}
+	return d->card_name;
+}
+
+void Engine::setOwnWindowsForCheck(bool on)
+{
+	d->own_windows_for_check = on;
+}
+
+std::string Engine::soundSourceIdForCheck() const
+{
+	const char *id = d->sound ? obs_source_get_id(d->sound) : nullptr;
+	return id ? id : "";
+}
+
+std::string Engine::soundSourceWindowForCheck() const
+{
+	if (!d->sound)
+		return std::string();
+	obs_data_t *settings = obs_source_get_settings(d->sound);
+	const char *window = obs_data_get_string(settings, "window");
+	const std::string text = window ? window : "";
+	obs_data_release(settings);
+	return text;
 }
 
 void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio, const TestPatternMotion &motion)
@@ -350,6 +581,8 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 		return;
 	obs_source_set_async_unbuffered(source, true);
 	d->setSource(source);
+	d->kind = CaptureKind::Card;
+	d->test_pattern = true;
 }
 
 void Engine::clearCapture()
@@ -426,16 +659,15 @@ void Engine::setMonitorDevice(const std::string &name, const std::string &id)
 	// is created, and never retries a monitor that failed to be created. Switching monitoring off and
 	// on destroys the current source's monitor and creates a new one on the device now set. Only a
 	// source with audio is ever monitored (see applyAudio), and a muted one has no monitor.
-	if (d->source && (obs_source_get_output_flags(d->source) & OBS_SOURCE_AUDIO) && !d->muted) {
-		obs_source_set_monitoring_enabled(d->source, false);
-		obs_source_set_monitoring_enabled(d->source, true);
+	if (d->carrierHasAudio() && !d->muted) {
+		obs_source_set_monitoring_enabled(d->carrier(), false);
+		obs_source_set_monitoring_enabled(d->carrier(), true);
 	}
 }
 
 bool Engine::monitoring() const
 {
-	return d->source && (obs_source_get_output_flags(d->source) & OBS_SOURCE_AUDIO) &&
-	       obs_source_get_monitoring_enabled(d->source);
+	return d->carrierHasAudio() && obs_source_get_monitoring_enabled(d->carrier());
 }
 
 void Engine::setVolume(int percent)
@@ -458,8 +690,8 @@ void Engine::setAudioDelayMs(int ms)
 
 int Engine::audioDelayMs() const
 {
-	if (d->source && (obs_source_get_output_flags(d->source) & OBS_SOURCE_AUDIO))
-		return (int)(obs_source_get_sync_offset(d->source) / 1'000'000);
+	if (d->carrierHasAudio())
+		return (int)(obs_source_get_sync_offset(d->carrier()) / 1'000'000);
 	return d->audio_delay_ms;
 }
 
