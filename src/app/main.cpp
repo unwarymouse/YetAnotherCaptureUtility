@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <windows.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <QApplication>
 #include <QCoreApplication>
@@ -192,7 +193,16 @@ int main(int argc, char **argv)
 	QString window_text;
 	bool window_given = false;
 	if (argc >= 6 && std::string(argv[1]) == "--live-check" && std::string(argv[4]) == "--window") {
-		window_text = QString::fromLocal8Bit(argv[5]);
+		// The text is read from the wide command line (the same argument), so a title outside the ANSI code page works; argv
+		// holds it converted to that code page, with '?' for what it cannot show.
+		int wide_count = 0;
+		LPWSTR *wide = CommandLineToArgvW(GetCommandLineW(), &wide_count);
+		if (wide && wide_count > 5)
+			window_text = QString::fromWCharArray(wide[5]);
+		else
+			window_text = QString::fromLocal8Bit(argv[5]);
+		if (wide)
+			LocalFree(wide);
 		window_given = true;
 		if (window_text.isEmpty()) {
 			std::fprintf(stderr, "--window needs part of a window's title.\n");

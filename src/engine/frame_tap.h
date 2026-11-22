@@ -36,7 +36,8 @@ public:
 	// Frames picked up but not published: the queue had no room, a newer frame displaced the oldest
 	// frame whose GPU copy was still running, the GPU copy failed, or the GPU copy never completed
 	// (still incomplete one second after it was issued). Frames cancelled because their ring, source
-	// or device went away are counted in loss().cancelled instead.
+	// or device went away are counted in loss().cancelled instead, and a compared frame of a source
+	// that draws itself that is displaced or never completes in compareDroppedForCheck.
 	uint64_t skipped() const;
 	uint64_t late() const;         // frames whose GPU copy finished late, published on a later tick
 	uint64_t upstreamGaps() const; // frames libobs discarded before the tap saw them (estimated)
@@ -69,6 +70,20 @@ public:
 	// that were not handed on because the canvas had not changed since the last frame published. They are not skipped, late,
 	// cancelled or lost, and are counted nowhere else. Any thread.
 	uint64_t unchangedForCheck() const;
+	// For the checks only (plan 21's final review): the compared frames of a source that draws itself that were dropped before
+	// their comparison was read: displaced by a newer frame while their GPU copy was late, or their copy never completed. Such a
+	// source makes a frame at each frame of the canvas, so most of them are repeats; they are not counted as skipped (a frame
+	// that was not compared still is). Any thread.
+	uint64_t compareDroppedForCheck() const;
+	// For the checks only: the copies issued so far, and the skipped frames by reason (they add up to skipped()). Any thread.
+	struct SkipReasons {
+		uint64_t queue_full = 0;      // the queue had no room
+		uint64_t displaced = 0;       // displaced by a newer frame while the GPU copy was late
+		uint64_t copy_failed = 0;     // the GPU copy failed
+		uint64_t never_completed = 0; // the GPU copy never completed
+	};
+	uint64_t takenForCheck() const;
+	SkipReasons skipReasonsForCheck() const;
 	// For the engine check only (plan 15): B, G, R, A of the pixel (x, y) of the newest frame published. False before the first
 	// frame, outside the frame, or when the copy cannot be read. Owner thread.
 	bool pixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4]);

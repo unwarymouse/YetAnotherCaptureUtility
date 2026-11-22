@@ -1235,9 +1235,24 @@ TEST(settings_bad_capture_kind_reads_as_card_with_a_warning)
 	}
 }
 
-TEST(settings_capture_display_outside_1_to_2_reads_as_1_with_a_warning)
+TEST(settings_capture_display_1_to_9_is_read_without_a_warning)
 {
-	for (const char *value : {"0", "3", "-1", "x", ""}) {
+	for (int display = 1; display <= 9; ++display) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		CHECK(WriteBytes(path, QByteArray("[capture]\ndisplay=") + QByteArray::number(display) + "\n"));
+		Settings s;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+		CHECK_EQ(s.capture_display, display);
+		CHECK(warnings.isEmpty());
+	}
+}
+
+TEST(settings_capture_display_outside_1_to_9_reads_as_1_with_a_warning)
+{
+	for (const char *value : {"0", "10", "-1", "x", "", "02", "1.5"}) {
 		QTemporaryDir dir;
 		CHECK(dir.isValid());
 		const QString path = dir.filePath("yavcu.ini");
@@ -1249,7 +1264,7 @@ TEST(settings_capture_display_outside_1_to_2_reads_as_1_with_a_warning)
 		CHECK_EQ(s.capture_cursor, false);
 		CHECK_EQ(warnings.size(), 1);
 		CHECK(!warnings.isEmpty() &&
-		      warnings.first() == QStringLiteral("capture.display=%1: expected 1 or 2; the default is used")
+		      warnings.first() == QStringLiteral("capture.display=%1: expected 1 to 9; the default is used")
 						  .arg(QString::fromLatin1(value)));
 	}
 }

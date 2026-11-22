@@ -410,6 +410,8 @@ void MainWindow::startCapture()
 	baseline_taken_ = false;
 	source_w_ = 0;
 	source_h_ = 0;
+	size_pending_w_ = 0;
+	size_pending_h_ = 0;
 	capture_clock_.start();
 	canvas_changed_ms_ = 0;
 	// Until poll() takes the real baseline, the dropped counter starts from here.
@@ -590,11 +592,29 @@ void MainWindow::poll()
 	if (focus_pending_ && !menuInUse())
 		focusCurrentPage();
 	uint32_t w = 0, h = 0;
-	if (engine_.sourceSize(&w, &h) && (w != source_w_ || h != source_h_)) {
-		source_w_ = w;
-		source_h_ = h;
-		if (engine_.setCanvasSize(w, h) == CanvasChange::Changed)
-			canvas_changed_ms_ = capture_clock_.elapsed();
+	if (engine_.sourceSize(&w, &h)) {
+		// A captured window's size changes at each step of a drag on its edge: a new size is applied only once it has held for
+		// 500 ms, so the canvas is not rebuilt at every step. The first size of a capture, and a card's or a display's size, are
+		// applied at once.
+		const bool changed = w != source_w_ || h != source_h_;
+		const bool settle = settings_.capture_kind == CaptureKind::Window && source_w_ && source_h_;
+		const qint64 now_ms = capture_clock_.elapsed();
+		if (!changed) {
+			size_pending_w_ = 0; // back to the size applied: a change under way is forgotten
+			size_pending_h_ = 0;
+		} else if (settle && (w != size_pending_w_ || h != size_pending_h_)) {
+			size_pending_w_ = w; // a new size: it is applied once it has held for 500 ms
+			size_pending_h_ = h;
+			size_pending_ms_ = now_ms;
+		}
+		if (changed && (!settle || now_ms - size_pending_ms_ >= 500)) {
+			source_w_ = w;
+			source_h_ = h;
+			size_pending_w_ = 0;
+			size_pending_h_ = 0;
+			if (engine_.setCanvasSize(w, h) == CanvasChange::Changed)
+				canvas_changed_ms_ = capture_clock_.elapsed();
+		}
 	}
 
 	const StatsSnapshot s = stage_->stats();

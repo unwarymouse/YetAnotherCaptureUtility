@@ -63,7 +63,7 @@ void MainWindow::buildStatusBar()
 	// normal widgets while a temporary message shows, so a message such as "Muted" gets the capture
 	// field's room and is shown in full. statusTexts() still reads it while it is hidden.
 	capture_label_ = new ElidedLabel(this);
-	capture_label_->setAccessibleDescription(tr("Capture device and format"));
+	capture_label_->setAccessibleDescription(tr("Capture source and format"));
 	statusBar()->addWidget(capture_label_, 1);
 	// The volume control (plan 10): a normal widget, like the capture field, so it gives its room to a 3-second message and
 	// sits just before the permanent fields (the capture field's stretch pushes it there).

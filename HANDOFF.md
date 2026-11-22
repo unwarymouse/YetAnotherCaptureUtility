@@ -14,6 +14,22 @@ same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 
 live runs and the owner's step 59 are not done. Plan 21 (window and display capture; see the paragraph "Plan 21 (window and display
 capture)" below) is built on the branch `plan-21-window-capture` and not merged; its live runs and the owner's step 61 are not done.
 
+Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
+`.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
+on the graphics thread (`obs_queue_task(OBS_TASK_GRAPHICS, ..., true)` from `destroy`, as OBS does), so it no longer races the
+capture's FrameArrived handler; the `ui` window capture section prints the frame tap's counts before and after it and the skip
+reasons; a compared frame of a window or display that is displaced or never completes is counted on its own
+(`FrameTap::compareDroppedForCheck`), not as skipped; the capture field's accessible description is `Capture source and format`;
+`--window` reads its text from the wide command line; the live check passes over console windows; `run-check.ps1` refuses a card run
+only while OBS Studio runs; `[capture] display` takes 1 to 9; the dialog keeps a saved window that is not open (`<row> (not open)`)
+and a display that is not connected (`Display N (not connected)`) as its first row, chosen; a captured window's new size is applied
+once it has held for 500 ms. Full `.\build.bat` (log `build\p21-ff-build.log`, the rerun `build\p21-ff-rerun.log`, not kept in
+git; the nine entries 904.8 s): no compiler warning; `unit` (444 tests), `selftest-d3d10`, `plugins`, `filters` and `frc` passed;
+`engine` failed on its sound line only (`audio_monitor_init_wasapi: 8889000A`); `selftest` (two Adaptive timing lines; the rerun
+the median lag line), `selftest-d3d12` (one Adaptive line; passed in the rerun) and `ui` ("the frame tap skipped no frame during
+the check" only, 17 skipped in both runs) failed on known load-dependent lines (WSL's `vmmem` held 4.9 GB); the new line showed
+0 skipped in the window capture section in both runs, so those skips are elsewhere.
+
 Branch `plan-18-fullscreen`, 2026-11-21, the final fix pass (full `.\build.bat` twice, logs `build\p18-final-build.log` and
 `build\p18-final-build2.log`, not kept in git): no compiler warning; `unit`, `selftest` (193.4 s and 185.2 s, 736 checks),
 `selftest-d3d12` (180.9 s and 179.8 s, 316), `ui` (239.8 s and 240.0 s, 703), `plugins`, `filters` and `frc` passed both times;
@@ -169,20 +185,21 @@ the tap and the video filters on the video source, and the sync beep and the Aud
 is an asynchronous video filter, which libobs calls only for a source's own frames, so for a source that draws itself (task 2b) the tap
 picks a frame up in its own rendered callback, once per canvas frame, copies it into a slot as before, compares that copy with the
 newest frame handed on or on its way in a compute shader (16-byte result) and hands on only changed frames, with a keep-alive of 400
-ms: a still window sends about 2.5 frames a second (the engine check: 5 published and 235 unchanged in 2 s) and the status bar's "In"
+ms: a still window sends about 2.5 frames a second (the engine check in the final fix pass's build, log `build\p21-ff-build.log`: 5 published and 235 unchanged in 2 s; the task 4
+build had 237) and the status bar's "In"
 figure reads that, and Adaptive and the AMD generators see real changes only. Check modes: the unit tests (`window_match`, the
 settings), the engine check's window capture section (a window of the check's own filled with a known colour: frames of that colour at
 its size within 3 s; the window destroyed: waiting within 3 s; a new window of the same class and title found again; display 1 at its
 size; the application audio source with the window's text; a still window and a repainted one; the name following the title; the
-filters with the sound), the `ui` check's `CheckWindowCaptureSource` (37 lines: the dialog by keyboard on the three pages, the
+filters with the sound), the `ui` check's `CheckWindowCaptureSource` (36 lines: the dialog by keyboard on the three pages, the
 display list, choosing the check's test window and its picture, the notice once, the waiting message and the resume, back to the test
 pattern), and `yavcu --live-check <report> <seconds> --window <title text> [fps] ...` (`run-check.ps1 -Mode live -Window <text>`,
 live only, exclusive with `-Device`; refusals exit 4, "-Window applies to the live mode only and cannot be used with -Device. The
 check was not started."): `--window` takes the device text's place, is taken off in `main.cpp` with the other flags (after `--limit`,
 before `--fullscreen`), and the first window whose title contains the text (case-insensitive, topmost first) is captured with its
 sound; the report prints `window: <row text>`, or `window: none matches "<text>"` and the check fails; the frame figures are judged as
-for a card (a window has no chosen size or rate: the capture's own timestamps give the rate, the restart and enumeration sections
-skip themselves); `-Fps` is not used by a window but is still needed with `-FrameGen`, which the program reads after it. The
+for a card (a window has no chosen size or rate: the capture's own timestamps give the rate, the restart section skips itself,
+and the enumeration section still runs its queries and skips only its frame-count judgement); `-Fps` is not used by a window but is still needed with `-FrameGen`, which the program reads after it. The
 first-run check is unchanged. The live and first-run checks of plan 21 were not run by the implementers; the controller's runs are
 asked for in "Live runs of plan 21" and owner step 61 is below. Findings: the frame tap could not take a window capture as first
 built (the cause is above; the first fix, a second hidden filter, was replaced in task 2b by the pickup in the rendered callback); a
@@ -200,7 +217,11 @@ capture" (the frame rate limit scenario) and two Adaptive "presents' frame times
 median lag line ("with frame generation the median lag of the source frames is below the catch-up's own current small-lag limit"),
 and in the rerun (226.0 s) on "Adaptive, a 30 fps game in the 60 fps pattern: the output thread woke for each refresh at most 4 ms
 late"; `ui` (271.7 s) on "the frame tap skipped no frame during the check" only (17 skipped, 95 late, 8 upstream
-gaps), and in the rerun (270.0 s) on the same line only (17 skipped, 66 late, 9 upstream gaps). Every failing self-test line differs
+gaps), and in the rerun (270.0 s) on the same line only (17 skipped, 66 late, 9 upstream gaps). Why the `ui` line failed (from the
+whole-branch review of the run): the 17 skips were all "because the queue had no room", in a test-pattern section about 3 minutes
+after the window capture section; the window and display parts of the run had 0 skipped and 0 late. The final fix pass added a
+line to `CheckWindowCaptureSource` with the frame tap's counts before and after the section and its skip reasons, so a later run
+says where its skips were. Every failing self-test line differs
 between a run and its rerun, and the self-test uses the test pattern only (the window capture path is not in it), so these are the
 known load-dependent lines, not plan 21's; a quiet machine should confirm them. The new live option was not run (refusals of
 `run-check.ps1 -Window` were: outside the live mode and with `-Device`, both exit 4, and an empty text, exit 4).
@@ -1790,7 +1811,8 @@ How frames are returned:
   (7) If a saved window or display capture is started where Windows Graphics Capture is missing, the dialog falls back to the card
   but the start still asks for the window source (no picture; the "No picture from ..." text shows); not handled. (8) The window's
   sound is the program's sound: on the same output device it is heard twice (the notice says so once). Its timing against the picture
-  is not measured (the card's sound sync figures, Known limits, do not apply).
+  is not measured (the card's sound sync figures, Known limits, do not apply). (9) Capturing the display that shows YAVCU itself
+  makes a recursive picture (the program's window shows itself, smaller each time), as in OBS; choose the other display or a window.
 - Direct3D 10 (plan 19), as seen by the implementers, not yet on the live card. (1) Adaptive paces a little worse than on Direct3D 12:
   in the self-test's scenario "Adaptive, a 30 fps game in the 60 fps pattern: one frame is shown per monitor refresh" Direct3D 10 had 6,
   2 and 1 intervals of two refreshes or more over three runs (53.9, 59.0 and 60.0 fps shown; the line failed once and passed twice),
@@ -2593,7 +2615,7 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     Try a Video filter (Video > Filters...) on it, Video > Frame Generation > Adaptive, and Audio > Output Device; the game's
     sound should come through the program. Then open File > Capture Source..., untick `Include the window's sound`, choose OK, and hear
     that the program no longer plays it; tick it again. Close the game: the picture page says `The window <title> is not open;
-    waiting for it.`; start the game again and the picture returns within a few seconds. Choose Display (access key D) and Display 1:
+    waiting for it.`; start the game again and the picture returns within a few seconds. Close and restart YAVCU: it reopens on the window. Choose Display (access key D) and Display 1:
     the whole display is shown. Report which game or program and how it was shown (windowed, borderless), whether any window gave
     no picture at all (programs with an overlay or launcher style, which may be the `WS_EX_NOACTIVATE` window style: say which
     program), the pointer tick, and what the screen reader said for the dialog's lists.

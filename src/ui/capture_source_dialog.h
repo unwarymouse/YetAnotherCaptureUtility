@@ -46,8 +46,10 @@ private:
 	void buildCardPage(const yavcu::Settings &current);
 	void buildWindowPage(const yavcu::Settings &current);
 	void buildDisplayPage(const yavcu::Settings &current);
-	void fillWindows(const yavcu::WindowTarget &select); // the window list again; the row that best matches `select` is chosen
-	yavcu::WindowTarget currentWindow() const;            // the chosen row's window; empty without one
+	// The window list again; the row that best matches `select` is chosen. When no open window matches it, `select` is the first
+	// row (its row text and " (not open)"), chosen, so OK keeps it.
+	void fillWindows(const yavcu::WindowTarget &select);
+	yavcu::WindowTarget currentWindow() const; // the chosen row's window; empty without one
 	void fillSoundPrograms(const std::string &select);    // the display page's sound list: "(none)", then the programs
 	void kindChanged();                                   // the page, the description and OK follow the choice
 	void updateOk();
@@ -73,7 +75,11 @@ private:
 	QListWidget *display_list_ = nullptr;
 	QCheckBox *display_cursor_ = nullptr;
 	QComboBox *display_sound_ = nullptr;
-	std::vector<yavcu::WindowInfo> windows_; // the rows of the window list, in order
+	std::vector<yavcu::WindowInfo> windows_; // the open windows' rows of the window list, in order
+	// The saved window that is not open (fillWindows): the window list's first row while missing_window_shown_.
+	yavcu::WindowTarget missing_window_;
+	bool missing_window_shown_ = false;
+	int missing_display_ = 0; // the saved display that is not connected: the display list's first row; 0: none
 	QPushButton *ok_ = nullptr;
 	QPushButton *cancel_ = nullptr;
 	QLabel *no_device_ = nullptr; // "No capture device was found...", shown only then

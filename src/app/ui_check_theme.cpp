@@ -528,7 +528,7 @@ void CheckMessagePage(Engine &engine, MainWindow &window, const QString &theme)
 // null).
 QList<QLabel *> StatusFields(MainWindow &window)
 {
-	const QStringList descriptions = {QStringLiteral("Capture device and format"), QStringLiteral("Output rate"),
+	const QStringList descriptions = {QStringLiteral("Capture source and format"), QStringLiteral("Output rate"),
 					  QStringLiteral("Frame generation"),          QStringLiteral("Renderer"),
 					  QStringLiteral("Delay from capture pickup to screen"), QStringLiteral("Dropped frames")};
 	const QList<QLabel *> labels = window.statusBar()->findChildren<QLabel *>();

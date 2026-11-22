@@ -96,6 +96,7 @@ struct FrameTap::Impl {
 		uint64_t skipped = 0;
 		uint64_t cancelled = 0;
 		uint64_t unchanged = 0; // a source that draws itself: not published, the canvas had not changed (Task 2b)
+		uint64_t compare_dropped = 0; // a source that draws itself: compared, dropped before the result was read
 		uint64_t max_wait_ns = 0;            // the longest on-time wait
 		std::array<uint64_t, 5> wait_ms{};   // on-time waits: under 1 ms, 1-2, 2-3, 3-4, 4 or more
 	};
@@ -162,6 +163,7 @@ struct FrameTap::Impl {
 	uint64_t skipped_displaced_unlogged = 0;
 	uint64_t skipped_failed_unlogged = 0;
 	uint64_t skipped_never_unlogged = 0;
+	uint64_t compare_dropped_unlogged = 0; // see countCompareDropped; written with the skips
 	uint64_t late_log_ns = 0; // when the last "late" line was written
 	uint64_t late_unlogged = 0;
 	uint64_t late_max_ns = 0; // the largest lateness since that line
@@ -218,6 +220,13 @@ struct FrameTap::Impl {
 	std::atomic<uint64_t> late{0};
 	std::atomic<uint64_t> cancelled{0};
 	std::atomic<uint64_t> unchanged{0}; // see unchangedForCheck
+	std::atomic<uint64_t> compare_dropped{0}; // see compareDroppedForCheck
+	std::atomic<uint64_t> taken{0};           // copies issued (takenForCheck)
+	// The skipped frames by reason (skipReasonsForCheck); they add up to skipped.
+	std::atomic<uint64_t> skipped_full{0};
+	std::atomic<uint64_t> skipped_displaced{0};
+	std::atomic<uint64_t> skipped_failed{0};
+	std::atomic<uint64_t> skipped_never{0};
 	std::atomic<uint64_t> upstream_gaps{0};
 	std::atomic<uint32_t> pending_now{0}; // a copy of pending_count for pendingForCheck
 	std::atomic<bool> device_lost{false};
@@ -337,27 +346,38 @@ struct FrameTap::Impl {
 		return count;
 	}
 
+	// Writes the skips the rate limit held back (a warning) and the compared frames dropped meanwhile (an information line, as
+	// they are most likely repeats, not losses).
 	void logSkips(uint64_t now)
 	{
-		blog(LOG_WARNING,
-		     "YAVCU frame tap: %llu frame(s) not published since the last warning: %llu because the queue had no "
-		     "room, %llu displaced by a newer frame while their GPU copy was late, %llu because the GPU copy failed, "
-		     "%llu because the GPU copy never completed",
-		     (unsigned long long)(skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged +
-					  skipped_never_unlogged),
-		     (unsigned long long)skipped_full_unlogged, (unsigned long long)skipped_displaced_unlogged,
-		     (unsigned long long)skipped_failed_unlogged, (unsigned long long)skipped_never_unlogged);
+		const uint64_t skips =
+			skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged + skipped_never_unlogged;
+		if (skips)
+			blog(LOG_WARNING,
+			     "YAVCU frame tap: %llu frame(s) not published since the last warning: %llu because the queue had no "
+			     "room, %llu displaced by a newer frame while their GPU copy was late, %llu because the GPU copy failed, "
+			     "%llu because the GPU copy never completed",
+			     (unsigned long long)skips, (unsigned long long)skipped_full_unlogged,
+			     (unsigned long long)skipped_displaced_unlogged, (unsigned long long)skipped_failed_unlogged,
+			     (unsigned long long)skipped_never_unlogged);
+		if (compare_dropped_unlogged)
+			blog(LOG_INFO,
+			     "YAVCU frame tap: %llu compared frame(s) of a source that draws itself dropped since the last line before "
+			     "their comparison was read (displaced by a newer frame, or the GPU copy never completed); most likely "
+			     "repeats, so not counted as skipped",
+			     (unsigned long long)compare_dropped_unlogged);
 		skip_log_ns = now;
 		skipped_full_unlogged = 0;
 		skipped_displaced_unlogged = 0;
 		skipped_failed_unlogged = 0;
 		skipped_never_unlogged = 0;
+		compare_dropped_unlogged = 0;
 	}
 
 	bool hasUnloggedSkips() const
 	{
-		return skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged +
-			       skipped_never_unlogged !=
+		return skipped_full_unlogged + skipped_displaced_unlogged + skipped_failed_unlogged + skipped_never_unlogged +
+			       compare_dropped_unlogged !=
 		       0;
 	}
 
@@ -368,18 +388,36 @@ struct FrameTap::Impl {
 		++totals.skipped;
 		switch (reason) {
 		case SkipReason::QueueFull:
+			++skipped_full;
 			++skipped_full_unlogged;
 			break;
 		case SkipReason::Displaced:
+			++skipped_displaced;
 			++skipped_displaced_unlogged;
 			break;
 		case SkipReason::CopyFailed:
+			++skipped_failed;
 			++skipped_failed_unlogged;
 			break;
 		case SkipReason::NeverCompleted:
+			++skipped_never;
 			++skipped_never_unlogged;
 			break;
 		}
+		const uint64_t now = NowNs();
+		if (skip_log_ns == 0 || now - skip_log_ns >= kLogIntervalNs)
+			logSkips(now);
+	}
+
+	// A compared frame of a source that draws itself (Task 2b) dropped before its comparison was read: displaced by a newer frame
+	// while its copy was late, or its copy never completed. Such a source makes a frame at each frame of the canvas, so the frame
+	// was most likely a repeat of the last one handed on: counted on its own (compareDroppedForCheck), not as skipped, and logged
+	// with the skips under the same rate limit.
+	void countCompareDropped()
+	{
+		++compare_dropped;
+		++totals.compare_dropped;
+		++compare_dropped_unlogged;
 		const uint64_t now = NowNs();
 		if (skip_log_ns == 0 || now - skip_log_ns >= kLogIntervalNs)
 			logSkips(now);
@@ -415,9 +453,11 @@ struct FrameTap::Impl {
 		     (unsigned long long)t.late_more, (unsigned long long)t.skipped, (unsigned long long)t.cancelled,
 		     (double)t.max_wait_ns / 1e6, (unsigned long long)t.wait_ms[0], (unsigned long long)t.wait_ms[1],
 		     (unsigned long long)t.wait_ms[2], (unsigned long long)t.wait_ms[3], (unsigned long long)t.wait_ms[4]);
-		if (t.unchanged)
-			blog(LOG_INFO, "YAVCU frame tap totals for this source: %llu of the frames taken were unchanged and not handed on",
-			     (unsigned long long)t.unchanged);
+		if (t.unchanged || t.compare_dropped)
+			blog(LOG_INFO,
+			     "YAVCU frame tap totals for this source: %llu of the frames taken were unchanged and not handed on, %llu "
+			     "compared frame(s) were dropped before their comparison was read",
+			     (unsigned long long)t.unchanged, (unsigned long long)t.compare_dropped);
 		totals = Totals{};
 	}
 
@@ -730,7 +770,10 @@ struct FrameTap::Impl {
 				if (NowNs() - entry.issued_ns < kNeverCompletedNs)
 					return true;
 				dropOldestPending(); // the copy will not complete: stop waiting for it
-				countSkip(SkipReason::NeverCompleted);
+				if (entry.compare)
+					countCompareDropped();
+				else
+					countSkip(SkipReason::NeverCompleted);
 				continue;
 			}
 			if (entry.compare) {
@@ -949,8 +992,12 @@ void OnMainRendered(void *param)
 	}
 	// Too many late copies: a live viewer wants the newest frame, so the oldest pending one goes.
 	if (d->pending_count == kMaxPending) {
+		const bool compared = d->pendingAt(0).compare;
 		d->dropOldestPending();
-		d->countSkip(SkipReason::Displaced);
+		if (compared)
+			d->countCompareDropped();
+		else
+			d->countSkip(SkipReason::Displaced);
 	}
 
 	// At most kMaxPending - 1 slots are pending here and one more is protected, so at least two of
@@ -1003,6 +1050,7 @@ void OnMainRendered(void *param)
 	entry.compare = compare;
 	d->appendPending(entry);
 	++d->totals.taken;
+	++d->taken;
 
 	if (entry.forced)
 		return; // the check's seam: no on-time wait
@@ -1127,6 +1175,26 @@ uint32_t FrameTap::pendingForCheck() const
 uint64_t FrameTap::unchangedForCheck() const
 {
 	return d->unchanged.load(std::memory_order_relaxed);
+}
+
+uint64_t FrameTap::compareDroppedForCheck() const
+{
+	return d->compare_dropped.load(std::memory_order_relaxed);
+}
+
+uint64_t FrameTap::takenForCheck() const
+{
+	return d->taken.load(std::memory_order_relaxed);
+}
+
+FrameTap::SkipReasons FrameTap::skipReasonsForCheck() const
+{
+	SkipReasons reasons;
+	reasons.queue_full = d->skipped_full.load(std::memory_order_relaxed);
+	reasons.displaced = d->skipped_displaced.load(std::memory_order_relaxed);
+	reasons.copy_failed = d->skipped_failed.load(std::memory_order_relaxed);
+	reasons.never_completed = d->skipped_never.load(std::memory_order_relaxed);
+	return reasons;
 }
 
 bool FrameTap::pixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4])

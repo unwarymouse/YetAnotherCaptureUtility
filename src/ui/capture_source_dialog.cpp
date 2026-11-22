@@ -307,9 +307,17 @@ void CaptureSourceDialog::buildDisplayPage(const Settings &current)
 	layout->addLayout(form);
 
 	const std::vector<std::string> displays = engine_.displays();
+	// The saved display is not connected: it stays as the first row, chosen, so OK keeps it (the engine tries it again each
+	// second).
+	if (current.capture_display > (int)displays.size()) {
+		missing_display_ = current.capture_display;
+		display_list_->addItem(tr("Display %1 (not connected)").arg(missing_display_));
+	}
 	for (const std::string &row : displays)
 		display_list_->addItem(QString::fromStdString(row));
-	if (!displays.empty())
+	if (missing_display_)
+		display_list_->setCurrentRow(0);
+	else if (!displays.empty())
 		display_list_->setCurrentRow(std::clamp(current.capture_display, 1, (int)displays.size()) - 1);
 	display_list_->setAccessibleDescription(displays.empty() ? tr("No display was found") : QString());
 	fillSoundPrograms(current.display_sound_window.toStdString());
@@ -320,13 +328,19 @@ void CaptureSourceDialog::fillWindows(const WindowTarget &select)
 {
 	windows_ = engine_.windows();
 	// An empty target (nothing was saved) matches no window: the first row is chosen then.
-	const int best = select.title.empty() && select.exe.empty() ? -1 : BestWindow(windows_, select);
+	const bool saved = !select.title.empty() || !select.exe.empty();
+	const int best = saved ? BestWindow(windows_, select) : -1;
+	// A saved window that is not open stays as the first row, chosen, so OK keeps it (the engine waits for it).
+	missing_window_shown_ = saved && best < 0;
+	missing_window_ = missing_window_shown_ ? select : WindowTarget();
 	{
 		const QSignalBlocker blocker(window_list_);
 		window_list_->clear();
+		if (missing_window_shown_)
+			window_list_->addItem(tr("%1 (not open)").arg(QString::fromStdString(WindowRowText(select))));
 		for (const WindowInfo &w : windows_)
 			window_list_->addItem(QString::fromStdString(WindowRowText(w.target)));
-		window_list_->setCurrentRow(best >= 0 ? best : (windows_.empty() ? -1 : 0));
+		window_list_->setCurrentRow(missing_window_shown_ ? 0 : best >= 0 ? best : (windows_.empty() ? -1 : 0));
 	}
 	window_list_->setAccessibleDescription(windows_.empty() ? tr("No window that can be captured is open") : QString());
 	updateOk();
@@ -334,7 +348,12 @@ void CaptureSourceDialog::fillWindows(const WindowTarget &select)
 
 WindowTarget CaptureSourceDialog::currentWindow() const
 {
-	const int row = window_list_->currentRow();
+	int row = window_list_->currentRow();
+	if (missing_window_shown_) {
+		if (row == 0)
+			return missing_window_;
+		--row;
+	}
 	return row >= 0 && (size_t)row < windows_.size() ? windows_[(size_t)row].target : WindowTarget();
 }
 
@@ -381,7 +400,11 @@ void CaptureSourceDialog::apply(Settings *s) const
 		s->capture_cursor = window_cursor_->isChecked();
 		s->window_sound = window_sound_->isChecked();
 	} else {
-		s->capture_display = std::max(1, display_list_->currentRow() + 1);
+		const int row = display_list_->currentRow();
+		if (missing_display_)
+			s->capture_display = row <= 0 ? missing_display_ : row; // the connected displays follow the first row
+		else
+			s->capture_display = std::max(1, row + 1);
 		s->capture_cursor = display_cursor_->isChecked();
 		s->display_sound_window = display_sound_->currentData().toString();
 	}

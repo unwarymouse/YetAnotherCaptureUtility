@@ -23,6 +23,7 @@
 #include "core/settings.h"
 #include "core/window_match.h"
 #include "engine/engine.h"
+#include "engine/frame_tap.h"
 #include "ui/capture_source_dialog.h"
 #include "ui/main_window.h"
 
@@ -171,6 +172,39 @@ bool AllDifferent(const QStringList &keys)
 	return std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
 }
 
+// The frame tap's counts, read before and after the section, so the UI check's final "skipped no frame" line can be put down to
+// this section or not (plan 21's final review).
+struct TapCounts {
+	uint64_t taken = 0;
+	uint64_t skipped = 0;
+	uint64_t late = 0;
+	uint64_t unchanged = 0;
+	uint64_t compare_dropped = 0;
+	FrameTap::SkipReasons reasons;
+};
+
+TapCounts ReadTapCounts(const FrameTap &tap)
+{
+	TapCounts c;
+	c.taken = tap.takenForCheck();
+	c.skipped = tap.skipped();
+	c.late = tap.late();
+	c.unchanged = tap.unchangedForCheck();
+	c.compare_dropped = tap.compareDroppedForCheck();
+	c.reasons = tap.skipReasonsForCheck();
+	return c;
+}
+
+QString TapCountsText(const TapCounts &c)
+{
+	return QStringLiteral("taken %1, skipped %2, late %3, unchanged %4, compared and dropped %5")
+		.arg(c.taken)
+		.arg(c.skipped)
+		.arg(c.late)
+		.arg(c.unchanged)
+		.arg(c.compare_dropped);
+}
+
 void PressKey(QWidget *target, int key)
 {
 	QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, key == Qt::Key_Space ? QStringLiteral(" ") : QString());
@@ -186,6 +220,7 @@ namespace uicheck {
 void CheckWindowCaptureSource(Engine &engine, MainWindow &window)
 {
 	Line(QStringLiteral("window capture source (plan 21)"));
+	const TapCounts tap_before = ReadTapCounts(engine.tap());
 	const bool available = engine.windowCaptureAvailable();
 	Check(available, "window capture is available on this PC (Windows Graphics Capture)");
 	if (!available)
@@ -515,6 +550,15 @@ void CheckWindowCaptureSource(Engine &engine, MainWindow &window)
 	if (test_window)
 		DestroyWindow(test_window);
 	RunFor(100);
+	const TapCounts tap_after = ReadTapCounts(engine.tap());
+	Line(QStringLiteral("frame tap before the window capture section: %1; after it: %2; skipped in the section: %3 because the queue "
+			    "had no room, %4 displaced by a newer frame, %5 because the GPU copy failed, %6 because the GPU copy never "
+			    "completed")
+		     .arg(TapCountsText(tap_before), TapCountsText(tap_after))
+		     .arg(tap_after.reasons.queue_full - tap_before.reasons.queue_full)
+		     .arg(tap_after.reasons.displaced - tap_before.reasons.displaced)
+		     .arg(tap_after.reasons.copy_failed - tap_before.reasons.copy_failed)
+		     .arg(tap_after.reasons.never_completed - tap_before.reasons.never_completed));
 	engine.setOwnWindowsForCheck(false);
 	delete window.captureSourceDialogForCheck(); // makes a new dialog and deletes the one before; this one goes too
 	window.clearMessagesForCheck();

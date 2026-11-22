@@ -3,12 +3,14 @@
 // time, so win-capture (which rewrites C:\ProgramData\obs-studio-hook when it loads) is never needed. The pattern follows OBS's
 // window-capture.c (wc_tick, wc_render): the capture starts inside the graphics context in video_tick, at most once a second (less
 // often while Windows Graphics Capture keeps refusing the same window or display), and is freed in video_render once it is no
-// longer active. A minimized window keeps its last picture (decision 1).
+// longer active, and in destroy through a graphics-thread task, as OBS does. A minimized window keeps its last picture
+// (decision 1).
 //
-// Threads: video_tick, video_render and the deferred update (libobs runs a video source's update at its next tick) all run on
-// libobs's graphics thread, and libobs-winrt delivers its frames on that thread too (its dispatcher queue is pumped there), so
-// the capture handle needs no lock. get_width and get_height are called from any thread (Engine::sourceSize): they read sizes
-// the graphics thread stores, never the capture handle, which that thread may free at any time.
+// Threads: video_tick, video_render, the deferred update (libobs runs a video source's update at its next tick) and the
+// destroy's task all run on libobs's graphics thread, and libobs-winrt delivers its frames on that thread too (its dispatcher
+// queue is pumped there), so the capture handle needs no lock. get_width and get_height are called from any thread
+// (Engine::sourceSize): they read sizes the graphics thread stores, never the capture handle, which that thread may free at any
+// time.
 #include "engine/window_capture.h"
 #include <windows.h>
 #include <atomic>
@@ -80,7 +82,7 @@ struct Capture {
 	HWND window = nullptr;
 	int monitor = 1;
 	bool cursor = true;
-	winrt_capture *capture = nullptr; // graphics thread (and create and destroy)
+	winrt_capture *capture = nullptr; // graphics thread (and create)
 	float retry_in = 0.0f;
 	// Task 2b: the window or display Windows Graphics Capture refused last (logged once for it), and the time to the next try,
 	// which doubles after each refusal up to kMaxRetrySeconds (libobs-winrt logs every refusal itself), and is back at 1 s after
@@ -129,13 +131,24 @@ void *Create(obs_data_t *settings, obs_source_t *source)
 	return c;
 }
 
-void Destroy(void *data)
+// The destroy's second half, on the graphics thread: libobs-winrt's FrameArrived handler runs there (from the message pump in
+// libobs's graphics loop, outside the graphics context), so freeing the capture there cannot race a frame that is arriving.
+void DestroyOnGraphics(void *data)
 {
 	auto *c = static_cast<Capture *>(data);
 	obs_enter_graphics();
 	FreeCapture(c);
 	obs_leave_graphics();
 	delete c;
+}
+
+// libobs calls destroy on its destruction thread, so the capture is freed on the graphics thread, as OBS's window-capture.c and
+// duplicator-monitor-capture.c do. The destruction thread waits for the task (the graphics thread never waits for that thread),
+// so when the engine's obs_wait_for_destroy_queue returns the capture is gone. The engine releases its source while libobs's
+// graphics thread still runs, also at exit (Engine::stop clears the source before obs_shutdown).
+void Destroy(void *data)
+{
+	obs_queue_task(OBS_TASK_GRAPHICS, DestroyOnGraphics, data, true);
 }
 
 void Tick(void *data, float seconds)

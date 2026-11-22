@@ -249,10 +249,13 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (options.live && !options.window_text.isEmpty()) {
 		// Plan 21: a window in the place of the device, the first (topmost) whose title contains the text, with its program's sound.
 		// The frame figures below are judged as for a card; a window has no chosen size or rate, so the capture's own timestamps give
-		// the rate.
+		// the rate. Console windows are passed over: the title of the one the check was started from often holds its command
+		// line, the text included, and it is usually the topmost.
 		const std::vector<WindowInfo> open_windows = engine.windows();
 		const WindowInfo *found = nullptr;
 		for (const WindowInfo &w : open_windows) {
+			if (w.target.window_class == "ConsoleWindowClass" || w.target.window_class == "CASCADIA_HOSTING_WINDOW_CLASS")
+				continue;
 			if (QString::fromStdString(w.target.title).contains(options.window_text, Qt::CaseInsensitive)) {
 				found = &w;
 				break;

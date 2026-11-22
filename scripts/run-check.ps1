@@ -31,8 +31,8 @@
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
 # script starts it and waits. The live and first-run checks open the capture card; they are refused
-# while OBS Studio (obs64) is running, which would hold the card. This script never starts or stops
-# OBS Studio.
+# while OBS Studio (obs64) is running, which would hold the card. A live check of a window (-Window)
+# opens no card, so it is not refused. This script never starts or stops OBS Studio.
 #
 # The report path is made a full path here (relative to the current PowerShell location) and its
 # folder is created when missing. The report and the files a check keeps beside it are deleted
@@ -151,7 +151,8 @@ if ($SyncTest -and $Mode -ne 'live') {
     exit 4
 }
 
-if ($Mode -eq 'live' -or $Mode -eq 'first-run') {
+# Card runs only: a live check of a window (-Window) opens no capture card.
+if (($Mode -eq 'live' -and -not $windowGiven) -or $Mode -eq 'first-run') {
     $obs = Get-Process -Name 'obs64' -ErrorAction SilentlyContinue
     if ($obs) {
         Write-Host "OBS Studio (obs64) is running and would hold the capture card. Close OBS Studio, then run this check again. The check was not started."

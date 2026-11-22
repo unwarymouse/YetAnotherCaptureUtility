@@ -530,6 +530,10 @@ private:
 	QTimer save_timer_;
 	uint32_t source_w_ = 0;
 	uint32_t source_h_ = 0;
+	// A captured window's new size that has not held for 500 ms yet (poll), and since when (capture_clock_ time); 0 x 0: none.
+	uint32_t size_pending_w_ = 0;
+	uint32_t size_pending_h_ = 0;
+	qint64 size_pending_ms_ = 0;
 	QElapsedTimer capture_clock_; // since the capture last (re)started
 	uint64_t first_capture_start_ns_ = 0; // NowNs() when the window first started a capture
 	uint64_t closed_ns_ = 0;              // NowNs() when the window closed

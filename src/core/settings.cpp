@@ -29,7 +29,7 @@ static QByteArray ToIni(const Settings &s)
 	QString out = QStringLiteral("; Yet Another Video Capture Utility settings.\n"
 				     "; Edit only while the program is closed: it rewrites this file.\n"
 				     "; [capture] kind: card, window or display (File > Capture Source...). window_title, window_class, window_exe: the window "
-				     "to capture. display: 1 or 2. cursor, window_sound, window_sound_notice_shown: true or false. display_sound_window: "
+				     "to capture. display: 1 to 9. cursor, window_sound, window_sound_notice_shown: true or false. display_sound_window: "
 				     "the program whose sound goes with a display, as title:class:exe.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
 				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
@@ -377,10 +377,11 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.window_class = r.text(QStringLiteral("capture.window_class"), s.window_class);
 	s.window_exe = r.text(QStringLiteral("capture.window_exe"), s.window_exe);
 	const QString display_text = r.text(QStringLiteral("capture.display"), QString::number(s.capture_display));
-	if (display_text == QLatin1String("1") || display_text == QLatin1String("2"))
+	// One digit from 1 to 9, as the dialog lists the displays (Display 1 to Display N) and saves the chosen one's number.
+	if (display_text.size() == 1 && display_text[0] >= QLatin1Char('1') && display_text[0] <= QLatin1Char('9'))
 		s.capture_display = display_text.toInt();
 	else
-		warnings->append(QStringLiteral("capture.display=%1: expected 1 or 2; the default is used").arg(display_text));
+		warnings->append(QStringLiteral("capture.display=%1: expected 1 to 9; the default is used").arg(display_text));
 	s.capture_cursor = r.flag(QStringLiteral("capture.cursor"), s.capture_cursor);
 	s.window_sound = r.flag(QStringLiteral("capture.window_sound"), s.window_sound);
 	s.display_sound_window = r.text(QStringLiteral("capture.display_sound_window"), s.display_sound_window);
