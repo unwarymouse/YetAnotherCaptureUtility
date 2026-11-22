@@ -536,8 +536,9 @@ void MainWindow::poll()
 	const StatsSnapshot s = stage_->stats();
 	// Plan 16: a fallback from Direct3D 12 (its box once per run, queued) and the message of a renderer choice.
 	std::string fallback;
-	while (stage_->takeRendererFallback(&fallback))
-		noteRendererFallback(QString::fromStdString(fallback));
+	Renderer fallback_failed = Renderer::D3D12;
+	while (stage_->takeRendererFallback(&fallback, &fallback_failed))
+		noteRendererFallback(fallback_failed, QString::fromStdString(fallback));
 	updateRendererMessage();
 	adaptive_delay_ms_ = s.adaptive_delay_ms;
 	// Scaling: a filter that could not be built, and the first fallback to Lanczos (both from the output's last

@@ -34,7 +34,7 @@ static QByteArray ToIni(const Settings &s)
 				     "fullscreen with VSync off, for AMD Fluid Motion Frames). target_fps (adaptive only): 0 "
 				     "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown, "
 				     "driver_notice_shown: true or false.\n"
-				     "; [video] vsync: true or false. renderer: d3d11 or d3d12 (Video > Renderer). frame_rate_limit: 0 (off) or 1 to 240 frames a second; frame generation is off while it is set. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
+				     "; [video] vsync: true or false. renderer: d3d10, d3d11 or d3d12 (Video > Renderer). frame_rate_limit: 0 (off) or 1 to 240 frames a second; frame generation is off while it is set. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
 				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
 				     "scale_mode: fit or custom. scale_percent: 25 to 800. limit_framegen_off_notice_shown, "
 				     "framegen_limit_off_notice_shown: true or false.\n"
@@ -396,7 +396,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	const QString renderer_text =
 		r.text(QStringLiteral("video.renderer"), QString::fromLatin1(RendererIniValue(s.renderer)));
 	if (!ParseRenderer(renderer_text.toStdString(), &s.renderer))
-		warnings->append(QStringLiteral("video.renderer=%1: expected d3d11 or d3d12; the default is used").arg(renderer_text));
+		warnings->append(QStringLiteral("video.renderer=%1: expected d3d10, d3d11 or d3d12; the default is used").arg(renderer_text));
 	s.frame_rate_limit = (int)r.integer(QStringLiteral("video.frame_rate_limit"), s.frame_rate_limit, 0, kFrameLimitMax);
 	s.crop_top = (int)r.integer(QStringLiteral("video.crop_top"), s.crop_top, 0, kCropMax);
 	s.crop_bottom = (int)r.integer(QStringLiteral("video.crop_bottom"), s.crop_bottom, 0, kCropMax);

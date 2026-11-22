@@ -1136,17 +1136,25 @@ TEST(settings_renderer_is_written_and_read)
 	s.renderer = yavcu::Renderer::D3D12;
 	CHECK(SaveSettings(path, s));
 	CHECK(ReadBytes(path).contains("\nrenderer=d3d12\n"));
-	CHECK(ReadBytes(path).contains("renderer: d3d11 or d3d12 (Video > Renderer)."));
+	CHECK(ReadBytes(path).contains("renderer: d3d10, d3d11 or d3d12 (Video > Renderer)."));
 	Settings back;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
 	CHECK(back.renderer == yavcu::Renderer::D3D12);
 	CHECK(warnings.isEmpty());
+	s.renderer = yavcu::Renderer::D3D10;
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("\nrenderer=d3d10\n"));
+	Settings ten;
+	warnings.clear();
+	CHECK(LoadSettings(path, &ten, &warnings) == LoadResult::Loaded);
+	CHECK(ten.renderer == yavcu::Renderer::D3D10);
+	CHECK(warnings.isEmpty());
 }
 
 TEST(settings_bad_renderer_reads_as_d3d11_with_a_warning)
 {
-	for (const char *value : {"d3d10", "D3D12", "12", ""}) {
+	for (const char *value : {"D3D10", "D3D12", "12", ""}) {
 		QTemporaryDir dir;
 		CHECK(dir.isValid());
 		const QString path = dir.filePath("yavcu.ini");
@@ -1157,7 +1165,7 @@ TEST(settings_bad_renderer_reads_as_d3d11_with_a_warning)
 		CHECK(s.renderer == yavcu::Renderer::D3D11);
 		CHECK_EQ(s.vsync, false); // the rest of the section is kept
 		CHECK_EQ(warnings.size(), 1);
-		CHECK(!warnings.isEmpty() && warnings.first() == QStringLiteral("video.renderer=%1: expected d3d11 or d3d12; the default is used")
+		CHECK(!warnings.isEmpty() && warnings.first() == QStringLiteral("video.renderer=%1: expected d3d10, d3d11 or d3d12; the default is used")
 									.arg(QString::fromLatin1(value)));
 	}
 }

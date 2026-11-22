@@ -380,8 +380,9 @@ void PreviewWindow::poll()
 		return;
 	// A fallback of the preview's output: the main window shows the box, once per run for both windows (plan 16).
 	std::string fallback;
-	while (stage_->takeRendererFallback(&fallback))
-		owner_.noteRendererFallback(QString::fromStdString(fallback));
+	Renderer fallback_failed = Renderer::D3D12;
+	while (stage_->takeRendererFallback(&fallback, &fallback_failed))
+		owner_.noteRendererFallback(fallback_failed, QString::fromStdString(fallback));
 	if (stage_ok_) {
 		const StatsSnapshot s = stage_->stats();
 		// A scaling filter that failed in the preview, or its first fallback to Lanczos: told once through the main window's

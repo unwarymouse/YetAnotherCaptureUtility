@@ -231,22 +231,24 @@ void OutputStage::relayRendererFallback()
 		return;
 	{
 		std::lock_guard<std::mutex> lock(fallback_mutex_);
-		fallbacks_.push_back(reason);
+		fallbacks_.push_back({renderer_wanted_.load(), reason});
 		while (fallbacks_.size() > 8)
 			fallbacks_.pop_front();
 	}
 	if (reason != last_fallback_logged_ && log_)
-		log_("Direct3D 12 could not be used; the output uses Direct3D 11. Reason: " + reason);
+		log_(std::string(RendererName(renderer_wanted_.load())) + " could not be used; the output uses Direct3D 11. Reason: " + reason);
 	last_fallback_logged_ = reason;
 }
 
-bool OutputStage::takeRendererFallback(std::string *reason)
+bool OutputStage::takeRendererFallback(std::string *reason, Renderer *failed)
 {
 	std::lock_guard<std::mutex> lock(fallback_mutex_);
 	if (fallbacks_.empty())
 		return false;
 	if (reason)
-		*reason = fallbacks_.front();
+		*reason = fallbacks_.front().second;
+	if (failed)
+		*failed = fallbacks_.front().first;
 	fallbacks_.pop_front();
 	return true;
 }

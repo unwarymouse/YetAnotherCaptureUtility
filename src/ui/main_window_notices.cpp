@@ -164,13 +164,14 @@ void MainWindow::noteFilterFileUnreadable(bool kept)
 	queueOlderNotices();
 }
 
-void MainWindow::noteRendererFallback(const QString &reason)
+void MainWindow::noteRendererFallback(Renderer failed, const QString &reason)
 {
 	// Once per run for both windows (plan 16); a later fallback is only logged, by the output stage.
 	if (renderer_fallback_noted_)
 		return;
 	renderer_fallback_noted_ = true;
-	const QString text = QString::fromStdString(RendererFallbackNoticeText(reason.toStdString()));
+	renderer_fallback_failed_ = failed;
+	const QString text = QString::fromStdString(RendererFallbackNoticeText(failed, reason.toStdString()));
 	if (checks_only_) {
 		notices_for_check_ << text;
 		return;
@@ -241,7 +242,7 @@ void MainWindow::showOlderNotice()
 	} else if (!renderer_fallback_pending_.isEmpty()) {
 		const QString text = renderer_fallback_pending_;
 		renderer_fallback_pending_.clear();
-		QMessageBox::warning(this, QString::fromLatin1(RendererFallbackNoticeTitle()), text);
+		QMessageBox::warning(this, QString::fromLatin1(RendererFallbackNoticeTitle(renderer_fallback_failed_)), text);
 	} else if (!filter_notices_pending_.isEmpty()) {
 		const QPair<QString, QString> notice = filter_notices_pending_.takeFirst();
 		QMessageBox::information(this, notice.first, notice.second);

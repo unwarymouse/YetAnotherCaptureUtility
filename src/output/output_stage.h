@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include "core/adaptive.h"
 #include "core/crop.h"
@@ -85,9 +86,9 @@ public:
 	Renderer rendererInUse() const { return renderer_in_use_.load(); }
 	// Successful builds of the output (start() and every rebuild) since the stage was made, from any thread.
 	uint64_t buildCount() const { return build_count_.load(); }
-	// A fallback from Direct3D 12 to Direct3D 11 (plan 16), oldest first, each once; the window's thread takes them. The stage
-	// also logs each (plan decision 5).
-	bool takeRendererFallback(std::string *reason);
+	// A fallback from Direct3D 12 or Direct3D 10 to Direct3D 11 (plans 16 and 19), oldest first, each once; the window's thread
+	// takes them. *failed, when given, is the renderer that was asked for when the fallback happened. The stage also logs each.
+	bool takeRendererFallback(std::string *reason, Renderer *failed = nullptr);
 	// Checks: Direct3D 12 fails at that point every time the output is built or opens the frames, until None. It applies from the
 	// next build on (it builds nothing by itself).
 	void failRendererForCheck(RendererFailPoint point) { renderer_fail_point_ = point; }
@@ -306,7 +307,7 @@ private:
 	void relayRendererFallback(); // the thread that inits, after init and after openRing
 	std::atomic<RendererFailPoint> renderer_fail_point_{RendererFailPoint::None};
 	std::mutex fallback_mutex_;
-	std::deque<std::string> fallbacks_; // at most 8 not taken
+	std::deque<std::pair<Renderer, std::string>> fallbacks_; // at most 8 not taken
 	std::string last_fallback_logged_;   // the thread that inits
 
 	IFrameSource &source_;

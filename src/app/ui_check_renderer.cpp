@@ -150,7 +150,7 @@ void CheckRenderer(MainWindow &window)
 	      "a fallback: the message names Direct3D 11, the tick and the setting stay Direct3D 12, the field and the preview (built "
 	      "again after the choice) read Direct3D 11");
 	const QString expected_notice =
-		QString::fromStdString(RendererFallbackNoticeText("Direct3D 12 was made to fail by a check (0x80004005)"));
+		QString::fromStdString(RendererFallbackNoticeText(Renderer::D3D12, "Direct3D 12 was made to fail by a check (0x80004005)"));
 	Check(FallbackNotices(window) == 1 && window.noticesForCheck().contains(expected_notice),
 	      "the fallback notice was recorded once for both windows, with its reason");
 

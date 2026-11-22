@@ -227,12 +227,13 @@ private:
 	// Video > Renderer (plan 16).
 	void applyRenderer(yavcu::Renderer renderer);
 	void updateRendererMessage(); // the poll: the message of a choice, once the build has held still for a second
-	void noteRendererFallback(const QString &reason); // the box, once per run for both windows
+	void noteRendererFallback(yavcu::Renderer failed, const QString &reason); // the box, once per run for both windows
 	bool renderer_message_due_ = false;
 	uint64_t renderer_builds_at_choice_ = 0;
 	uint64_t renderer_builds_seen_ = 0;
 	QElapsedTimer renderer_builds_clock_;
 	bool renderer_fallback_noted_ = false;
+	yavcu::Renderer renderer_fallback_failed_ = yavcu::Renderer::D3D12; // the renderer the box names, for its title
 	QString renderer_fallback_pending_; // the box's text while it waits for a moment when it may open
 
 	// A message that says one setting turned another off stays longer than the usual 3 seconds (the owner's wish, 2026-11-19).
