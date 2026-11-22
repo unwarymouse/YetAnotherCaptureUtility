@@ -14,8 +14,8 @@
 #   ... -Mode live ... -Display 0|1|2 [-Filter <filter>] [-Target <fps>] [-SyncTest]
 #       -SyncTest: five sync tests after the measuring period: the PC beeps five times at half volume; printed, not judged.
 #   ... -Mode live ... [-Limit <fps>]: the window's frame rate limit, 1 to 240; frame generation off.
-#   ... -Mode selftest|live ... [-Renderer d3d10|d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 is also the
-#       ctest entry selftest-d3d12. On the program's command line it comes after the positional arguments, before --limit.
+#   ... -Mode selftest|live ... [-Renderer d3d10|d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 and on Direct3D 10 are also the
+#       ctest entries selftest-d3d12 and selftest-d3d10. On the program's command line it comes after the positional arguments, before --limit.
 #   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
 #       beside the main window's (plan 13). The order on the program's command line: --renderer, --fullscreen, --limit, --preview,
 #       --sync-test.

@@ -48,7 +48,8 @@ private:
 	Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex11_;
 	Microsoft::WRL::ComPtr<ID3D10Texture2D> shared10_;
 	Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex10_;
-	bool frame_open_ = false; // the Direct3D 11 side holds key 0 (beginFrame to present)
+	bool frame_open_ = false; // the Direct3D 11 side holds a key (beginFrame to present)
+	UINT key11_ = 0;          // the key the Direct3D 11 side takes next: 0, or 1 after the Direct3D 10 side's wait ran out
 	HANDLE waitable_ = nullptr;
 	bool tearing_ = false;
 	UINT swap_flags_ = 0;

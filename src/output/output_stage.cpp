@@ -227,16 +227,17 @@ void OutputStage::applyRendererChoice()
 void OutputStage::relayRendererFallback()
 {
 	std::string reason;
-	if (!presenter_->takeRendererFallback(&reason))
+	Renderer failed = Renderer::D3D12; // the presenter says which renderer failed (it may not be the one asked for last)
+	if (!presenter_->takeRendererFallback(&reason, &failed))
 		return;
 	{
 		std::lock_guard<std::mutex> lock(fallback_mutex_);
-		fallbacks_.push_back({renderer_wanted_.load(), reason});
+		fallbacks_.push_back({failed, reason});
 		while (fallbacks_.size() > 8)
 			fallbacks_.pop_front();
 	}
 	if (reason != last_fallback_logged_ && log_)
-		log_(std::string(RendererName(renderer_wanted_.load())) + " could not be used; the output uses Direct3D 11. Reason: " + reason);
+		log_(std::string(RendererName(failed)) + " could not be used; the output uses Direct3D 11. Reason: " + reason);
 	last_fallback_logged_ = reason;
 }
 
@@ -794,10 +795,11 @@ void OutputStage::run()
 				applyRendererChoice();
 				const bool ok = presenter_->init(hwnd_, &error);
 				relayRendererFallback();
+				const Renderer wanted = renderer_wanted_.load();
 				const uint64_t rebuild_took_ns = NowNs() - now;
 				if (rebuild_took_ns >= kSlowCallNs && log_)
 					log_("The output's rebuild took " + std::to_string(rebuild_took_ns / 1'000'000ull) + " ms.");
-				noteResult(ok, error.empty() ? std::string("Could not build the ") + RendererName(renderer_wanted_.load()) +
+				noteResult(ok, error.empty() ? std::string("Could not build the ") + RendererName(wanted) +
 								       " output again."
 							     : error);
 				if (ok) {

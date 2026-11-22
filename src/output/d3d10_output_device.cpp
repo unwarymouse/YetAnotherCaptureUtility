@@ -64,8 +64,13 @@ bool D3D10OutputDevice::create(HWND hwnd, std::string *error)
 bool D3D10OutputDevice::makeShared(uint32_t width, uint32_t height)
 {
 	releaseShared();
-	if (FAILED(swap_->GetBuffer(0, IID_PPV_ARGS(&back10_))))
+	width_ = height_ = 0;
+	key11_ = 0; // a new keyed mutex starts at key 0
+	// A partial failure leaves nothing half built: beginFrame and present fail cleanly and the stage builds the output again.
+	if (FAILED(swap_->GetBuffer(0, IID_PPV_ARGS(&back10_)))) {
+		releaseShared();
 		return false;
+	}
 	D3D11_TEXTURE2D_DESC td = {};
 	td.Width = width;
 	td.Height = height;
@@ -81,8 +86,10 @@ bool D3D10OutputDevice::makeShared(uint32_t width, uint32_t height)
 	if (FAILED(device_->CreateTexture2D(&td, nullptr, &shared11_)) ||
 	    FAILED(device_->CreateRenderTargetView(shared11_.Get(), nullptr, &target_)) || FAILED(shared11_.As(&mutex11_)) ||
 	    FAILED(shared11_.As(&resource)) || FAILED(resource->GetSharedHandle(&handle)) ||
-	    FAILED(device10_->OpenSharedResource(handle, IID_PPV_ARGS(&shared10_))) || FAILED(shared10_.As(&mutex10_)))
+	    FAILED(device10_->OpenSharedResource(handle, IID_PPV_ARGS(&shared10_))) || FAILED(shared10_.As(&mutex10_))) {
+		releaseShared();
 		return false;
+	}
 	width_ = width;
 	height_ = height;
 	return true;
@@ -155,12 +162,13 @@ bool D3D10OutputDevice::openShared(HANDLE handle, ComPtr<ID3D11Texture2D> *textu
 
 bool D3D10OutputDevice::beginFrame()
 {
-	if (!swap_ || !mutex11_)
+	if (!swap_ || !mutex10_ || !back10_ || !mutex11_)
 		return false;
 	if (frame_open_)
 		return true;
-	// Plan 19 decision 4: a wait that runs out skips the frame.
-	if (mutex11_->AcquireSync(0, 1000) != S_OK)
+	// Plan 19 decision 4: a wait that runs out skips the frame. key11_ is 0 unless the Direct3D 10 side's wait ran out last time
+	// (then key 1 is still there, and the frame drawn now takes it and hands it over again).
+	if (mutex11_->AcquireSync(key11_, 1000) != S_OK)
 		return false;
 	frame_open_ = true;
 	return true;
@@ -168,18 +176,22 @@ bool D3D10OutputDevice::beginFrame()
 
 HRESULT D3D10OutputDevice::present(UINT sync_interval, UINT flags)
 {
-	if (!swap_ || !mutex11_)
-		return E_FAIL;
-	if (frame_open_) {
-		context_->OMSetRenderTargets(0, nullptr, nullptr);
-		mutex11_->ReleaseSync(1);
-		frame_open_ = false;
-	}
+	if (!swap_ || !mutex10_ || !back10_ || !mutex11_ || !frame_open_)
+		return E_FAIL; // nothing is built, or no frame is open: the stage builds the output again
+	context_->OMSetRenderTargets(0, nullptr, nullptr);
+	mutex11_->ReleaseSync(1);
+	frame_open_ = false;
 	context_->Flush();
-	if (mutex10_->AcquireSync(1, 1000) != S_OK)
-		return S_FALSE; // decision 4: nothing presented, not a failure
+	const HRESULT acquired = mutex10_->AcquireSync(1, 1000);
+	if (acquired == static_cast<HRESULT>(WAIT_TIMEOUT)) {
+		key11_ = 1; // decision 4: nothing presented, not a failure; key 1 waits for the next frame
+		return S_FALSE;
+	}
+	if (acquired != S_OK)
+		return FAILED(acquired) ? acquired : E_FAIL; // WAIT_ABANDONED and the like: the stage builds the output again
 	device10_->CopyResource(back10_.Get(), shared10_.Get());
 	mutex10_->ReleaseSync(0);
+	key11_ = 0;
 	return swap_->Present(sync_interval, flags);
 }
 

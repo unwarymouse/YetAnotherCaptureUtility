@@ -534,7 +534,7 @@ void MainWindow::poll()
 	}
 
 	const StatsSnapshot s = stage_->stats();
-	// Plan 16: a fallback from Direct3D 12 (its box once per run, queued) and the message of a renderer choice.
+	// Plans 16 and 19: a fallback from Direct3D 12 or 10 (its box once per run, queued) and the message of a renderer choice.
 	std::string fallback;
 	Renderer fallback_failed = Renderer::D3D12;
 	while (stage_->takeRendererFallback(&fallback, &fallback_failed))

@@ -89,8 +89,8 @@ public:
 	// A fallback from Direct3D 12 or Direct3D 10 to Direct3D 11 (plans 16 and 19), oldest first, each once; the window's thread
 	// takes them. *failed, when given, is the renderer that was asked for when the fallback happened. The stage also logs each.
 	bool takeRendererFallback(std::string *reason, Renderer *failed = nullptr);
-	// Checks: Direct3D 12 fails at that point every time the output is built or opens the frames, until None. It applies from the
-	// next build on (it builds nothing by itself).
+	// Checks: Direct3D 12 or Direct3D 10, whichever is asked for, fails at that point every time the output is built (Device), or
+	// Direct3D 12 every time it opens the frames (Frames), until None. It applies from the next build on (it builds nothing by itself).
 	void failRendererForCheck(RendererFailPoint point) { renderer_fail_point_ = point; }
 
 	// Frame generation, asked for from any thread and applied by the output thread. AmdX2: AMD's x2 as before plan 8, each

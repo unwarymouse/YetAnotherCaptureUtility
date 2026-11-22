@@ -525,7 +525,10 @@ public:
 	const char *apiName() const override { return inner_->apiName(); }
 	void setRenderer(Renderer wanted) override { inner_->setRenderer(wanted); }
 	Renderer rendererInUse() const override { return inner_->rendererInUse(); }
-	bool takeRendererFallback(std::string *reason) override { return inner_->takeRendererFallback(reason); }
+	bool takeRendererFallback(std::string *reason, Renderer *failed = nullptr) override
+	{
+		return inner_->takeRendererFallback(reason, failed);
+	}
 	bool takeRebuildNeeded() override { return inner_->takeRebuildNeeded(); }
 	void failRendererForCheck(RendererFailPoint point) override { inner_->failRendererForCheck(point); }
 

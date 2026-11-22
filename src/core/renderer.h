@@ -9,8 +9,8 @@ namespace yavcu {
 // D3D10 is added last (plan 19), so the values of plan 16 keep their numbers.
 enum class Renderer { D3D11, D3D12, D3D10 };
 
-// Checks only: where Direct3D 12 is made to fail (OutputStage::failRendererForCheck): building its device, or opening the
-// capture's frames on it.
+// Checks only: where the renderer asked for (Direct3D 12 or Direct3D 10) is made to fail (OutputStage::failRendererForCheck): building
+// its device, or (Direct3D 12 only) opening the capture's frames on it.
 enum class RendererFailPoint { None, Device, Frames };
 
 // "d3d10", "d3d11", "d3d12": the value of [video] renderer.

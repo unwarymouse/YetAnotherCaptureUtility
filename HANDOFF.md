@@ -148,8 +148,8 @@ Direct3D 11. Reason: <reason>`. How it works: `Renderer::D3D10` is added last (`
 numbers); `MakeD3D11Device` (`d3d11_output_device.{h,cpp}`) makes the Direct3D 11 device for both devices; `D3D10OutputDevice`
 (`src/output/d3d10_output_device.{h,cpp}`) renders into a Direct3D 11 texture shared with the Direct3D 10.1 device through a keyed mutex
 (Direct3D 11 takes key 0 in `beginFrame`, `present()` hands over with key 1, copies into the swap chain's buffer and presents; a wait
-of 1000 ms that runs out skips the frame); the stage's fallback queue carries the renderer asked for, and `takeRendererFallback`
-returns it; both windows' `updateDriverPresent()` turn driver presents off on Direct3D 10 and set the Driver entry's tip through
+of 1000 ms that runs out skips one frame); the presenter records the renderer that failed, `takeRendererFallback(reason, &failed)`
+returns it and the stage's fallback queue carries it; both windows' `updateDriverPresent()` turn driver presents off on Direct3D 10 and set the Driver entry's tip through
 `UpdateDriverTip` (the normal tip is kept in the action's property `normalTip`). The checks: unit tests (the renderer's value, name
 and parse, both box texts and titles, the settings warning, `DriverNotOnD3D10FieldText` and `DriverNotOnD3D10Tip`); the ctest entry
 `selftest-d3d10` (the whole self-test on Direct3D 10 less the two own-device benches, with the fallback section's device case and
@@ -1707,11 +1707,15 @@ How frames are returned:
   acquires, one copy) is the likely cost, and the machine was loaded then (a python process and WSL's vmmem), so part of it may be the
   load; to be watched in the live runs of plan 19. (2) Each present copies the finished picture once (the Direct3D 11 texture into the
   swap chain's buffer on the Direct3D 10.1 device), so the delay and the graphics card's time rise slightly against Direct3D 11. (3) A
-  keyed-mutex wait that runs out is not mended in place: when the Direct3D 10 side cannot take key 1 within 1000 ms, `present()` returns
-  `S_FALSE` and the keyed mutex stays at key 1, so the next `beginFrame` cannot take key 0 and fails after 1000 ms; the stage then logs
-  "Could not present the picture ..." and rebuilds the output (a new shared texture), a stall of about a second and a log line, never
-  seen in the runs. An `S_FALSE` present counts as presented in the statistics. (4) Driver does not work on Direct3D 10 (no driver
-  presents; the field and the entry's status tip say so).
+  keyed-mutex wait that runs out skips one frame: when the Direct3D 10 side cannot take key 1 within 1000 ms, `present()` returns
+  `S_FALSE` (nothing presented; the presenter then sets its present count to 0, so the stage records no second entry) and the
+  Direct3D 11 side takes key 1 next (`key11_`) instead of key 0, so the next frame goes through; never seen in the runs. A failed keyed-mutex
+  call (an error, or an abandoned mutex) is returned as a failure and the stage rebuilds the output at once (a new shared texture); a
+  shared texture that could not be made (at the first build or a resize) leaves the device unbuilt in the same way, so no frame is drawn
+  into it. (4) Driver does not work on Direct3D 10 (no driver
+  presents; the field and the entry's status tip say so). The preview window's Driver rule on Direct3D 10 has no check line of its own,
+  and no check switches the renderer from Direct3D 10 directly to Direct3D 12 (the `ui` Renderer section goes through Direct3D 11).
+  `selftest-d3d10` took 201.6 s of its 240 s limit under load (the machine was loaded then); there is little room left.
 - Direct3D 12 (plan 16), lines that depend on the machine's load, none fixed and no check changed. In both self-test entries,
   `selftest` and `selftest-d3d12`: the x3 and x4 lines "...: the rate shown is N fps (within 1)" and "at least 30 frames are presented
   in the 1.5 seconds after a rebuild". Seen to fail once, each passing on a rerun: in `selftest-d3d12`, "x3, a 15 fps game in the 60

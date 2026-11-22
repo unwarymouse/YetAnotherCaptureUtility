@@ -203,10 +203,12 @@ public:
 	// names the renderer that was tried; from any thread. The defaults: Direct3D 11 only.
 	virtual void setRenderer(Renderer wanted) { (void)wanted; }
 	virtual Renderer rendererInUse() const { return Renderer::D3D11; }
-	// A fallback from Direct3D 12 to Direct3D 11 since the last call: true once per fallback, with its reason (plan 16).
-	virtual bool takeRendererFallback(std::string *reason)
+	// A fallback from Direct3D 12 or 10 to Direct3D 11 since the last call: true once per fallback, with its reason (plan 16) and
+	// the renderer that failed (plan 19; *failed is left alone by the default and when null).
+	virtual bool takeRendererFallback(std::string *reason, Renderer *failed = nullptr)
 	{
 		(void)reason;
+		(void)failed;
 		return false;
 	}
 	// True once after openRing failed in a way only a new init mends (the capture's frames would not open on Direct3D 12): the

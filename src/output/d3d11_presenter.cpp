@@ -102,23 +102,26 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 		return false;
 	// Noted only now that Direct3D 11 runs: the log line and the box say the output uses Direct3D 11.
 	if (fell_back)
-		noteRendererFallback(reason);
+		noteRendererFallback(wanted_, reason);
 	return true;
 }
 
-void D3D11Presenter::noteRendererFallback(const std::string &reason)
+void D3D11Presenter::noteRendererFallback(Renderer failed, const std::string &reason)
 {
+	fallback_failed_ = failed;
 	fallback_reason_ = reason;
 	fallback_pending_ = true;
 }
 
-bool D3D11Presenter::takeRendererFallback(std::string *reason)
+bool D3D11Presenter::takeRendererFallback(std::string *reason, Renderer *failed)
 {
 	if (!fallback_pending_)
 		return false;
 	fallback_pending_ = false;
 	if (reason)
 		*reason = fallback_reason_;
+	if (failed)
+		*failed = fallback_failed_;
 	return true;
 }
 
@@ -172,7 +175,7 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 				// 2 and 3).
 				frames_failed_on_d3d12_ = true;
 				rebuild_needed_ = true;
-				noteRendererFallback(text);
+				noteRendererFallback(Renderer::D3D12, text);
 			}
 			if (error)
 				*error = text;
@@ -876,7 +879,9 @@ bool D3D11Presenter::present(const PresentParams &params)
 	const bool tear = !params.vsync && out_->tearing();
 	const HRESULT hr = out_->present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
 	UINT count = 0;
-	last_present_count_ = SUCCEEDED(hr) && SUCCEEDED(out_->swapChain()->GetLastPresentCount(&count)) ? count : 0;
+	// S_FALSE: nothing was presented (Direct3D 10, a wait that ran out): the count is unknown, so the stage does not record the
+	// previous one a second time.
+	last_present_count_ = SUCCEEDED(hr) && hr != S_FALSE && SUCCEEDED(out_->swapChain()->GetLastPresentCount(&count)) ? count : 0;
 	return SUCCEEDED(hr);
 }
 

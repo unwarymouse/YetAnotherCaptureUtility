@@ -43,7 +43,7 @@ public:
 		wanted_ = wanted;
 		frames_failed_on_d3d12_ = false; // chosen anew: Direct3D 12 is tried again (plan decision 4)
 	}
-	bool takeRendererFallback(std::string *reason) override;
+	bool takeRendererFallback(std::string *reason, Renderer *failed = nullptr) override;
 	bool takeRebuildNeeded() override;
 	void failRendererForCheck(RendererFailPoint point) override { fail_point_ = point; }
 	Renderer rendererInUse() const override { return in_use_.load(); }
@@ -178,10 +178,11 @@ private:
 	std::atomic<Renderer> in_use_{Renderer::D3D11};
 	// Plan 16: the fallback. The frames would not open on Direct3D 12: Direct3D 11 until the renderer is chosen again (plan
 	// decision 2). A fallback waits here until the stage takes it.
-	void noteRendererFallback(const std::string &reason);
+	void noteRendererFallback(Renderer failed, const std::string &reason); // failed: the renderer that could not be used
 	bool frames_failed_on_d3d12_ = false;
 	bool rebuild_needed_ = false;
 	bool fallback_pending_ = false;
+	Renderer fallback_failed_ = Renderer::D3D12; // the renderer that failed, with fallback_reason_
 	std::string fallback_reason_;
 	RendererFailPoint fail_point_ = RendererFailPoint::None;
 	Microsoft::WRL::ComPtr<ID3D11Device> device_;
