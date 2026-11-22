@@ -13,6 +13,11 @@ same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 
 10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) was merged on 2026-11-21 at cb8f1b7 (fast-forward); its
 live runs and the owner's step 59 are not done. Plan 21 (window and display capture; see the paragraph "Plan 21 (window and display
 capture)" below) was merged on 2026-11-22 at af357fc (fast-forward); its live runs and the owner's step 61 are not done.
+Plan 22 (game capture) is designed and planned but not started (spec `docs/superpowers/specs/2026-11-22-game-capture-design.md`,
+plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`, 54ec711); the owner asked to wait before it is built.
+Plan 20 (the generator's Flow Scale and Performance Mode; spec `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`,
+d56503a, design approved, the owner's spec review pending) and the preferred GPU are on hold by the owner's choice; HDR is skipped (the
+owner's e-ink displays cannot show it).
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -3100,9 +3105,16 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    detecting AFMF (AMD's ADLX SDK).
 4. Plan 21, window and display capture with Windows Graphics Capture and the window's application audio, is merged into `master`
    (2026-11-22, af357fc; see its paragraph at the top; owner step 61; live runs asked for in "Live runs of plan 21"). Plan 22, game
-   capture (OBS's hook, for exclusive fullscreen games), is next and builds on plan 21's source choice; the program never loads
-   `win-capture` (its hook folder in `C:\ProgramData` is the installed OBS Studio's), so plan 22 needs its own way. Plan 20 (the
-   generator's quality settings) and the preferred GPU are on hold.
+   capture (OBS's hook, for exclusive fullscreen games), is designed and planned (spec
+   `docs/superpowers/specs/2026-11-22-game-capture-design.md`, d2e0177; plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`,
+   54ec711), not started: the owner asked to wait. Its decisions (2026-11-22): the installed OBS Studio's signed hook first, read-only from
+   `C:\ProgramData\obs-studio-hook` (OBS 32.0.4's hooks, 1.8.7.0, signatures valid when checked), the build's unsigned hook from
+   `dist\core\win-capture\data` as the fallback; game capture built from OBS's `game-capture.c` in place as a plugin of the program's own
+   (`yavcu-game-capture.dll`), with its own start-up and hook-path files so nothing is copied, registered or downloaded; Any fullscreen
+   game (default) and A specific window. Plan 20 (the generator's Flow Scale and Performance Mode: spec
+   `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, d56503a, design approved, spec review pending) and the
+   preferred GPU are on hold; HDR is skipped (the owner's displays cannot show it). Live runs and owner steps still open: plans 16 (57),
+   18 (58), 19 (59) and 21 (61).
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still
