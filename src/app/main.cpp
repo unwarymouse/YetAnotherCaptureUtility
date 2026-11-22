@@ -55,7 +55,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report> [--renderer d3d10|d3d11|d3d12]\n"
 			     "       yavcu --ui-check <report> [test plugin folder]\n"
-			     "       yavcu --live-check <report> <seconds> [device text] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--limit <fps>] [--preview] [--sync-test]\n"
+			     "       yavcu --live-check <report> <seconds> [device text | --window <title text>] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
 			     "       yavcu --plugin-check <report> <test plugin folder>\n"
 			     "       yavcu --filter-check <report> <test plugin folder>\n");
@@ -185,6 +185,25 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		argc -= 2;
+	}
+	// --window <text> (plan 21): only with --live-check, in the place of the device text (right after the seconds); the window
+	// whose title contains the text is captured, with its sound. Taken off here, after --limit and before --fullscreen: the two
+	// arguments become an empty device text, so the positional arguments that follow keep their places.
+	QString window_text;
+	bool window_given = false;
+	if (argc >= 6 && std::string(argv[1]) == "--live-check" && std::string(argv[4]) == "--window") {
+		window_text = QString::fromLocal8Bit(argv[5]);
+		window_given = true;
+		if (window_text.isEmpty()) {
+			std::fprintf(stderr, "--window needs part of a window's title.\n");
+			PrintUsage();
+			return 2;
+		}
+		static char no_device_text[] = "";
+		argv[4] = no_device_text;
+		for (int i = 5; i < argc; ++i) // includes the terminating null pointer
+			argv[i] = argv[i + 1];
+		--argc;
 	}
 	// --fullscreen (plan 18): only with --live-check, after --renderer and before --limit; a flag without a type, taken off
 	// here, after --limit and before --renderer.
@@ -379,6 +398,8 @@ int main(int argc, char **argv)
 		options.seconds = seconds;
 	if (live_check && argc >= 5)
 		options.device_text = QString::fromLocal8Bit(argv[4]);
+	if (window_given)
+		options.window_text = window_text;
 	options.fps = fps;
 	options.framegen = framegen;
 	options.display = display;

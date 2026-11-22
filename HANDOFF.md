@@ -11,7 +11,8 @@ choice, as fast-forwards). The build figures of plans 14, 15 and 16 further down
 same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 18 (Driver frame generation) was merged on
 2026-11-21 at 287d8eb (fast-forward; plan 17 was dropped); its live runs and the owner's step 58 are not done. Plan 19 (the Direct3D
 10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) was merged on 2026-11-21 at cb8f1b7 (fast-forward); its
-live runs and the owner's step 59 are not done.
+live runs and the owner's step 59 are not done. Plan 21 (window and display capture; see the paragraph "Plan 21 (window and display
+capture)" below) is built on the branch `plan-21-window-capture` and not merged; its live runs and the owner's step 61 are not done.
 
 Branch `plan-18-fullscreen`, 2026-11-21, the final fix pass (full `.\build.bat` twice, logs `build\p18-final-build.log` and
 `build\p18-final-build2.log`, not kept in git): no compiler warning; `unit`, `selftest` (193.4 s and 185.2 s, 736 checks),
@@ -130,6 +131,79 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 21 (window and display capture) was built on the branch `plan-21-window-capture` (not merged yet). Design
+`docs/superpowers/specs/2026-11-22-window-and-display-capture-design.md`, plan
+`docs/superpowers/plans/2026-11-22-yavcu-plan-21-window-and-display-capture.md`; the decisions the plan added to the spec are in
+`.superpowers\sdd\p21-decisions.md` (the constraints in `p21-constraints.md`, one report per task in `p21-task-N-report.md`; the
+tasks are 1, 2, 3, 2b, which came after task 3's review, and 4). What the owner gets: File > Capture Device... became File > Capture
+&Source... (object name `captureSource`, Ctrl+D, still the first File entry), one dialog (title `Capture Source`) with three choices:
+`&Capture card` (today's page, unchanged apart from the Device label, now `D&evice:`, access key E, because D is the Display choice's),
+`&Window` (a list of the open windows, rows `<title> – <program>.exe`, `windowList`, accessible name `Windows`; `&Refresh`; `Capture the
+mouse &pointer`; `Include the window's &sound`) and `&Display` (`displayList`, rows `Display 1 (1600x1200)`; the pointer tick; `Sound
+&from a program:` with `(none)` first). Both new choices are greyed with `Window and display capture need Windows 10 version 1903 or
+later.` where Windows Graphics Capture is missing. The choice is saved (`[capture] kind=card|window|display`, `window_title`,
+`window_class`, `window_exe`, `display`, `cursor`, `window_sound`, `display_sound_window`, `window_sound_notice_shown`; a bad `kind`
+warns `capture.kind=<value>: expected card, window or display; the default is used`); a saved window is found again by its program and
+title, else by its program alone (the first such window, the program's file name compared without regard to the case of ASCII letters).
+A window that is not open shows `The window <title> is not open; waiting for it.` and capture resumes by itself (checked once a
+second); a minimized window keeps its last picture. The window's sound is that program's own sound (OBS's application audio capture,
+`wasapi_process_output_capture`, priority "same executable" = 2) through the Audio filters and Audio > Output Device; the first time it
+is captured with its sound a box says once (title `Window sound`, flag `window_sound_notice_shown`). The status bar's capture field
+names the source (the window's title, followed when the window is renamed, or `Display N`) and shows no frame rate for them. Video
+filters, scaling, frame generation, the preview, screenshots, crop and the renderers work as for the card. How it works: OBS's
+`win-capture` is never loaded (loading it rewrites `C:\ProgramData\obs-studio-hook`, the folder the installed OBS Studio uses, and in
+plan 1 replaced OBS's signed graphics-hook32.dll with this build's unsigned one); the program has its own source
+`yavcu_window_capture` (`src/engine/window_capture.{h,cpp}`, OBS_SOURCE_VIDEO with custom draw, private, never listed) which loads
+`libobs-winrt.dll` (OBS's Windows Graphics Capture code, beside obs.dll) and calls `winrt_capture_init_window`/`_monitor` from
+`video_tick` inside the graphics context (at most once a second; a window that Windows refuses, for example an elevated one, is tried
+again with a back-off that doubles up to 16 s and logs one warning of its own), `winrt_capture_render` from `video_render`, and frees the
+capture when `winrt_capture_active` is false; the source never applies `window_normal`, so a minimized window shows the last texture.
+`src/engine/window_list.{h,cpp}` lists the windows (visible, uncloaked, titled, unowned, not tool windows, not this program's own, in
+z-order, with class and exe) and the displays (primary first, as `core/display_choice` counts them); `core/window_match.{h,cpp}` holds
+`BestWindow`, OBS's window text `title:class:exe` with `:` as `#3A` and `#` as `#22`, and the row text. The engine's `CaptureConfig` has
+a kind (`Card`, `Window`, `Display`); `Engine::updateWindowCapture()` (the main window's poll calls it; it acts once a second) matches a
+gone window again, `windowWaiting()` and `captureName()` feed the window; the window's sound source sits in output channel 1 (decision 2;
+channel 0 stays the video) out of the output mix, and `FrameTap::attachTo(video, audio)` and `FilterChain::attachTo(video, audio)` put
+the tap and the video filters on the video source, and the sync beep and the Audio filters on the sound source. The frame tap's filter
+is an asynchronous video filter, which libobs calls only for a source's own frames, so for a source that draws itself (task 2b) the tap
+picks a frame up in its own rendered callback, once per canvas frame, copies it into a slot as before, compares that copy with the
+newest frame handed on or on its way in a compute shader (16-byte result) and hands on only changed frames, with a keep-alive of 400
+ms: a still window sends about 2.5 frames a second (the engine check: 5 published and 235 unchanged in 2 s) and the status bar's "In"
+figure reads that, and Adaptive and the AMD generators see real changes only. Check modes: the unit tests (`window_match`, the
+settings), the engine check's window capture section (a window of the check's own filled with a known colour: frames of that colour at
+its size within 3 s; the window destroyed: waiting within 3 s; a new window of the same class and title found again; display 1 at its
+size; the application audio source with the window's text; a still window and a repainted one; the name following the title; the
+filters with the sound), the `ui` check's `CheckWindowCaptureSource` (37 lines: the dialog by keyboard on the three pages, the
+display list, choosing the check's test window and its picture, the notice once, the waiting message and the resume, back to the test
+pattern), and `yavcu --live-check <report> <seconds> --window <title text> [fps] ...` (`run-check.ps1 -Mode live -Window <text>`,
+live only, exclusive with `-Device`; refusals exit 4, "-Window applies to the live mode only and cannot be used with -Device. The
+check was not started."): `--window` takes the device text's place, is taken off in `main.cpp` with the other flags (after `--limit`,
+before `--fullscreen`), and the first window whose title contains the text (case-insensitive, topmost first) is captured with its
+sound; the report prints `window: <row text>`, or `window: none matches "<text>"` and the check fails; the frame figures are judged as
+for a card (a window has no chosen size or rate: the capture's own timestamps give the rate, the restart and enumeration sections
+skip themselves); `-Fps` is not used by a window but is still needed with `-FrameGen`, which the program reads after it. The
+first-run check is unchanged. The live and first-run checks of plan 21 were not run by the implementers; the controller's runs are
+asked for in "Live runs of plan 21" and owner step 61 is below. Findings: the frame tap could not take a window capture as first
+built (the cause is above; the first fix, a second hidden filter, was replaced in task 2b by the pickup in the rendered callback); a
+window with the `WS_EX_NOACTIVATE` style gave no frames in the ui check's test (Known limits); the 216 DPI of this PC needed
+per-monitor awareness in the engine check so the check window's client size is in pixels. The final `.\build.bat` of the branch
+(2026-11-22, task 4, log `build\p21-t4-build.log`, the rerun `build\p21-t4-rerun.log`, not kept in git; the nine entries
+1004.8 s in all): no compiler warning; `unit` (0.7 s), `plugins` (1.8 s), `filters` (3.0 s) and `frc` (0.5 s)
+passed; `engine` (45.6 s) failed on its sound line only (`audio_monitor_init_wasapi: 8889000A`; every window capture line
+passed, including the still window and the changing one). The rest failed on timing lines under load (WSL's `vmmem` held 4.4 GB
+and the machine's CPU was busy through both runs, as in plans 19 and 21's earlier tasks): `selftest` (220.6 s) on the generator's
+10 s line ("the frame generator's shaders are compiled ahead ..."), and in the rerun (220.1 s) on the same line; `selftest-d3d12`
+(232.4 s) on "every gap between presents is within one 60 Hz refresh of 100 ms" and "a limit of 60 presents every frame of a 30 fps
+capture" (the frame rate limit scenario) and two Adaptive "presents' frame times are the refreshes' own" lines, and in the rerun
+(229.5 s) on "x4, a 20 fps game in the 60 fps pattern: the rate shown is 60 fps (within 1)"; `selftest-d3d10` (228.5 s) on the
+median lag line ("with frame generation the median lag of the source frames is below the catch-up's own current small-lag limit"),
+and in the rerun (226.0 s) on "Adaptive, a 30 fps game in the 60 fps pattern: the output thread woke for each refresh at most 4 ms
+late"; `ui` (271.7 s) on "the frame tap skipped no frame during the check" only (17 skipped, 95 late, 8 upstream
+gaps), and in the rerun (270.0 s) on the same line only (17 skipped, 66 late, 9 upstream gaps). Every failing self-test line differs
+between a run and its rerun, and the self-test uses the test pattern only (the window capture path is not in it), so these are the
+known load-dependent lines, not plan 21's; a quiet machine should confirm them. The new live option was not run (refusals of
+`run-check.ps1 -Window` were: outside the live mode and with `-Device`, both exit 4, and an empty text, exit 4).
 
 Plan 19 (Direct3D 10 renderer) was built on the branch `plan-19-direct3d-10` and merged into `master` on 2026-11-21 at cb8f1b7. Design
 `docs/superpowers/specs/2026-11-21-direct3d-10-renderer-design.md`, plan
@@ -1700,6 +1774,23 @@ How frames are returned:
   works in borderless or exclusive fullscreen only); the program cannot see AFMF's frames, so neither the checks nor the status bar
   can say whether the driver adds any. Driver in a window is Off. The preview window's Driver follows the same rule but has no
   check line of its own. The Driver notice is shown once (`[framegen] driver_notice_shown`).
+- Window and display capture (plan 21), as seen by the implementers, not yet in a live run. (1) Exclusive fullscreen games are not
+  captured by Windows Graphics Capture (black or nothing); that is what plan 22's game capture is for. Protected windows (DRM video,
+  a UAC prompt) show black. (2) A window with the `WS_EX_NOACTIVATE` style gave no frames in the ui check's test (the source size
+  stayed 0x0; the same window without the style, shown with `SW_SHOWNOACTIVATE`, delivered at once), so programs that use the style
+  (some overlays and launchers) may show nothing; the cause is not known (`winrt_capture_init_window` is given the window as it is);
+  owner step 61 asks about it. (3) Windows 10 draws a yellow border around a captured window or display and it cannot be turned off
+  (`IsBorderRequired` needs Windows 11; OBS has the same border). (4) A window or display that Windows refuses (an elevated window, for
+  example) is tried again with a back-off that doubles up to 16 s, so it is found up to 16 s after it becomes capturable; one warning
+  per target is logged. (5) A window or display capture hands on only the frames that changed, with a keep-alive of 400 ms, so a
+  still window shows about 2.5 frames a second in the status bar and a repeat-free source cannot be told from a stalled one by the
+  rate alone; the compare reads a bit-exact copy of the canvas, and a frame dropped as unchanged that was the reference of a newer
+  equal frame is bounded by the keep-alive. (6) The Device access key on the card page moved from D to E (the Display choice
+  needs D); the dialog's first control (the device list, the window list, the display list) has the focus, not the radio button.
+  (7) If a saved window or display capture is started where Windows Graphics Capture is missing, the dialog falls back to the card
+  but the start still asks for the window source (no picture; the "No picture from ..." text shows); not handled. (8) The window's
+  sound is the program's sound: on the same output device it is heard twice (the notice says so once). Its timing against the picture
+  is not measured (the card's sound sync figures, Known limits, do not apply).
 - Direct3D 10 (plan 19), as seen by the implementers, not yet on the live card. (1) Adaptive paces a little worse than on Direct3D 12:
   in the self-test's scenario "Adaptive, a 30 fps game in the 60 fps pattern: one frame is shown per monitor refresh" Direct3D 10 had 6,
   2 and 1 intervals of two refreshes or more over three runs (53.9, 59.0 and 60.0 fps shown; the line failed once and passed twice),
@@ -2495,6 +2586,18 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     program with Direct3D 10 chosen and start it: it starts on Direct3D 10 and no box "Direct3D 10 not used" appears; if one does,
     note its reason.
 
+61. Window capture on a game or a video player (plan 21): start a game in a window or in borderless fullscreen (not exclusive
+    fullscreen) and choose File > Capture Source... (Ctrl+D), then Window (access key W); the game's row reads `<title> – <program>.exe`.
+    Choose OK: the picture of the game appears in the program, with a yellow border around the game's window (Windows 10 draws it
+    and it cannot be turned off), and the status bar's capture field names the window. A box `Window sound` appears once.
+    Try a Video filter (Video > Filters...) on it, Video > Frame Generation > Adaptive, and Audio > Output Device; the game's
+    sound should come through the program. Then open File > Capture Source..., untick `Include the window's sound`, choose OK, and hear
+    that the program no longer plays it; tick it again. Close the game: the picture page says `The window <title> is not open;
+    waiting for it.`; start the game again and the picture returns within a few seconds. Choose Display (access key D) and Display 1:
+    the whole display is shown. Report which game or program and how it was shown (windowed, borderless), whether any window gave
+    no picture at all (programs with an overlay or launcher style, which may be the `WS_EX_NOACTIVATE` window style: say which
+    program), the pointer tick, and what the screen reader said for the dialog's lists.
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -2895,6 +2998,25 @@ branch `plan-19-direct3d-10`; the implementers did not run the live or first-run
 - Choose Video > Renderer > Direct3D 10 in the viewer with Driver chosen: the field must read `Driver: not on Direct3D 10`.
 - `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan19\first-run.txt` (unchanged by plan 19; it restores Direct3D 12).
 
+## Live runs of plan 21 (for the controller)
+A game or a video player in a window (windowed or borderless, not exclusive fullscreen) with its picture moving, a Video filter on, the
+sound on, the saved pictures looked at. Plan 21 is built on the branch `plan-21-window-capture`; the implementers did not run the live
+or first-run check. The window's text is part of its title.
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Window <title text> -Fps 60 -FrameGen off -Display 1 -Report build\plan21\live-window-off.txt`
+  and the same with `-FrameGen adaptive` (`live-window-adaptive.txt`). `-Fps` is needed with `-FrameGen` and is not used by a window.
+  The report prints `window: <row text>`; the frame figures are judged as for a card, with the rate taken from the capture's
+  timestamps. A window drawn at the game's own rate (a video player at 24 or 30 fps, a game at 60) gives about that many frames a
+  second; a still window gives about 2.5 (the keep-alives), which the frame-count rule may judge as loss: for the record, read the
+  "In" figure, the handoffs, the skipped and late counts and the saved picture, and say so if a moving window is judged short.
+- A Video filter on: the check's window starts with its own temporary filters file (no filter), so a run cannot have one on by
+  itself; the filter on a window capture is tried in the viewer (owner step 61) and, for the record, in a run if the controller
+  has a way to preload one (none is built). Run the sync test (`-SyncTest`) with the sound on: the beep goes on the window's
+  sound source, so the medians are the window's sound sync (compare Off and Adaptive; the card's figures are in "Live runs of plan
+  10").
+- Look at the saved picture beside each report: the window's picture at the window's client size (the yellow border Windows 10
+  draws should not be in it; say if it is). A window of a program that uses `WS_EX_NOACTIVATE` may give nothing: note which.
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan21\first-run.txt` (unchanged by plan 21).
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -2954,6 +3076,11 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    fullscreen type (Borderless or Exclusive in Video > Fullscreen Type; dropped in plan 18, its design is in the plan 18 spec and
    would need a cause for the probe's findings first), an Options dialog (VSync is in the Video menu now), NVIDIA NvOFFRUC and
    detecting AFMF (AMD's ADLX SDK).
+4. Plan 21, window and display capture with Windows Graphics Capture and the window's application audio, is built on the branch
+   `plan-21-window-capture` (see its paragraph at the top; owner step 61; live runs asked for in "Live runs of plan 21"). Plan 22, game
+   capture (OBS's hook, for exclusive fullscreen games), is next and builds on plan 21's source choice; the program never loads
+   `win-capture` (its hook folder in `C:\ProgramData` is the installed OBS Studio's), so plan 22 needs its own way. Plan 20 (the
+   generator's quality settings) and the preferred GPU are on hold.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

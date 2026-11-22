@@ -23,6 +23,10 @@
 #       leaves it before the checks that read the status bar; the report prints "fullscreen: yes" (plan 18). For -FrameGen driver.
 #       With -Fullscreen the sync tests (-SyncTest) and the saved picture are taken after leaving fullscreen, in the window.
 #       -Fullscreen -Preview puts the fullscreen main window over the preview window.
+#   ... -Mode live -Window <text> [-Seconds n] [other live options] [-Report path]: captures the window whose title contains the text
+#       (case-insensitive; the first one, topmost first) with its program's sound, in place of a capture card (plan 21). It takes
+#       the place of -Device and cannot be given with it. -Fps is not used by a window (it has no chosen rate) but is still needed
+#       with -FrameGen, which the program reads after it. The report prints "window: <row text>".
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -35,7 +39,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a -Window outside the live mode or with -Device, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -43,6 +47,7 @@ param(
     [string]$Mode,
     [int]$Seconds = 60,
     [string]$Device = '',
+    [string]$Window = '',
     [int]$Fps = 0,
     [string]$FrameGen = '',
     [int]$Display = 0,
@@ -61,6 +66,15 @@ $bin = Join-Path $Root 'dist\bin\64bit'
 $exe = Join-Path $bin 'yavcu.exe'
 if (-not (Test-Path $exe)) {
     Write-Host "yavcu.exe was not found at $exe. Run build.bat first."
+    exit 4
+}
+$windowGiven = $PSBoundParameters.ContainsKey('Window')
+if ($windowGiven -and ($Mode -ne 'live' -or $PSBoundParameters.ContainsKey('Device'))) {
+    Write-Host "-Window applies to the live mode only and cannot be used with -Device. The check was not started."
+    exit 4
+}
+if ($windowGiven -and -not $Window) {
+    Write-Host "-Window needs part of a window's title. The check was not started."
     exit 4
 }
 $fpsGiven = $PSBoundParameters.ContainsKey('Fps')
@@ -194,7 +208,8 @@ switch ($Mode) {
     'ui' { $arguments = @('--ui-check', $Report); $duration = 240 }
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)
-        if ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device
+        if ($windowGiven) { $arguments += '--window'; $arguments += $Window } # in the place of the device text (plan 21)
+        elseif ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device
         if ($fpsGiven) { $arguments += [string]$Fps }
         if ($frameGenGiven) { $arguments += $FrameGen.ToLower() }
         if ($displayGiven) { $arguments += [string]$Display }

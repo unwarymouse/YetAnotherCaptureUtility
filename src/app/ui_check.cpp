@@ -246,7 +246,31 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		settings.monitor_name = QStringLiteral("Made-up sound device");
 	}
 
-	if (options.live) {
+	if (options.live && !options.window_text.isEmpty()) {
+		// Plan 21: a window in the place of the device, the first (topmost) whose title contains the text, with its program's sound.
+		// The frame figures below are judged as for a card; a window has no chosen size or rate, so the capture's own timestamps give
+		// the rate.
+		const std::vector<WindowInfo> open_windows = engine.windows();
+		const WindowInfo *found = nullptr;
+		for (const WindowInfo &w : open_windows) {
+			if (QString::fromStdString(w.target.title).contains(options.window_text, Qt::CaseInsensitive)) {
+				found = &w;
+				break;
+			}
+		}
+		if (found)
+			Line(QStringLiteral("window: %1").arg(QString::fromStdString(WindowRowText(found->target))));
+		else
+			Line(QStringLiteral("window: none matches \"%1\"").arg(options.window_text));
+		Check(found != nullptr, QStringLiteral("a window whose title contains \"%1\" is open").arg(options.window_text));
+		if (!found)
+			return check::Finish();
+		settings.capture_kind = CaptureKind::Window;
+		settings.window_title = QString::fromStdString(found->target.title);
+		settings.window_class = QString::fromStdString(found->target.window_class);
+		settings.window_exe = QString::fromStdString(found->target.exe);
+		settings.window_sound = true;
+	} else if (options.live) {
 		// The first-start choice the window itself makes, for the device asked for.
 		const bool chosen = ChooseFirstCapture(engine, options.device_text, &settings);
 		Check(chosen, QStringLiteral("a capture device matching \"%1\" is present").arg(options.device_text));

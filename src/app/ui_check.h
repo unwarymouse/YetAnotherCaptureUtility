@@ -14,6 +14,9 @@ struct UiCheckOptions {
 	bool live = false;   // false: test pattern; true: a real capture device
 	int seconds = 4;     // measuring time after a 2 second warm-up
 	QString device_text; // live only: part of the device name; empty = first device
+	// Live only (plan 21): part of a window's title; when it is not empty the first window whose title contains it (without
+	// regard to case) is captured with its sound, in the place of a device.
+	QString window_text;
 	// Live only: the rate to capture at, 1 to 240 fps: the enabled rate of the chosen resolution
 	// closest to it. 0 = the first-start choice's rate.
 	int fps = 0;
