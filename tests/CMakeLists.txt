@@ -52,6 +52,12 @@ add_test(NAME selftest-d3d12
   COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-d3d12-report.txt" --renderer d3d12
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
 set_tests_properties(selftest-d3d12 PROPERTIES TIMEOUT 240)
+# Plan 19: the self-test with every output stage on Direct3D 10 (the benches on devices of their own left out; the fallback
+# section's device case runs).
+add_test(NAME selftest-d3d10
+  COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-d3d10-report.txt" --renderer d3d10
+  WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+set_tests_properties(selftest-d3d10 PROPERTIES TIMEOUT 240)
 add_test(NAME ui
   COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt" "${CMAKE_BINARY_DIR}/test-plugins"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")

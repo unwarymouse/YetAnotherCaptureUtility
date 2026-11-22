@@ -1035,8 +1035,8 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 	// The recovery checks, on their own window and output stage, with the 30 fps pattern.
 	engine.setTestPattern(640, 360, 30);
 	PumpFor(300);
-	if (renderer == Renderer::D3D12)
-		CheckRendererFallback(engine.frames(), wc.hInstance); // the fallback (plan 16), on the 30 fps pattern
+	if (renderer != Renderer::D3D11)
+		CheckRendererFallback(engine.frames(), wc.hInstance, renderer); // the fallback (plans 16, 19), on the 30 fps pattern
 	CheckRecovery(engine.frames(), wc.hInstance, renderer);
 
 	engine.clearCapture();

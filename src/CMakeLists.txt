@@ -50,6 +50,7 @@ add_library(yavcu_output STATIC
   output/output_device.h
   output/d3d11_output_device.h output/d3d11_output_device.cpp
   output/d3d12_output_device.h output/d3d12_output_device.cpp
+  output/d3d10_output_device.h output/d3d10_output_device.cpp
   output/d3d11_presenter.h output/d3d11_presenter.cpp
   output/shader_compile.h output/shader_compile.cpp
   output/shader_cache.h output/shader_cache.cpp
@@ -62,7 +63,7 @@ add_library(yavcu_output STATIC
   output/monitor.h output/monitor.cpp
   output/output_stage.h output/output_stage.cpp
   output/amf_frc.h output/amf_frc.cpp)
-target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 d3d12 dxgi d3dcompiler version)
+target_link_libraries(yavcu_output PUBLIC yavcu_core PRIVATE d3d11 d3d12 d3d10_1 dxgi d3dcompiler version)
 target_include_directories(yavcu_output PRIVATE "${AMF_ROOT}")
 target_include_directories(yavcu_output PRIVATE "${CMAKE_SOURCE_DIR}/third_party/nvidia-image-scaling")
 yavcu_common(yavcu_output)

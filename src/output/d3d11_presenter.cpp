@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/d3d11_presenter.h"
+#include "output/d3d10_output_device.h"
 #include "output/d3d11_output_device.h"
 #include "output/d3d12_output_device.h"
 #include <algorithm>
@@ -71,16 +72,24 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 {
 	releaseAll();
 	const HWND hwnd = static_cast<HWND>(hwnd_ptr);
-	// Plan 16: Direct3D 12 when it is wanted, unless the capture's frames would not open on it. Any failure on it, at its device
-	// or at what is built on that device (adoptDevice: the scaling chain on the 11-on-12 device), is a fallback to Direct3D 11.
+	// Plan 16: Direct3D 12 when it is wanted, unless the capture's frames would not open on it; plan 19: Direct3D 10 when it is
+	// wanted. Any failure on either, at its device or at what is built on that device (adoptDevice: the scaling chain on its
+	// Direct3D 11 device), is a fallback to Direct3D 11.
 	bool fell_back = false;
 	std::string reason;
-	if (wanted_ == Renderer::D3D12 && !frames_failed_on_d3d12_) {
-		auto d3d12 = std::make_unique<D3D12OutputDevice>();
-		const bool made = fail_point_ == RendererFailPoint::Device
-					  ? Fail(&reason, "Direct3D 12 was made to fail by a check", E_FAIL)
-					  : d3d12->create(hwnd, &reason);
-		if (made && adoptDevice(std::move(d3d12), &reason))
+	std::unique_ptr<IOutputDevice> other;
+	const char *fail_text = nullptr;
+	if (wanted_ == Renderer::D3D10) {
+		other = std::make_unique<D3D10OutputDevice>();
+		fail_text = "Direct3D 10 was made to fail by a check";
+	} else if (wanted_ == Renderer::D3D12 && !frames_failed_on_d3d12_) {
+		other = std::make_unique<D3D12OutputDevice>();
+		fail_text = "Direct3D 12 was made to fail by a check";
+	}
+	if (other) {
+		const bool made = fail_point_ == RendererFailPoint::Device ? Fail(&reason, fail_text, E_FAIL)
+									    : other->create(hwnd, &reason);
+		if (made && adoptDevice(std::move(other), &reason))
 			return true;
 		fell_back = true; // a failed adoptDevice has released everything: Direct3D 11 is built afresh below
 	}

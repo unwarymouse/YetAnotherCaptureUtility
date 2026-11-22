@@ -5,6 +5,13 @@
 
 namespace yavcu {
 
+// The Direct3D 11.1 device the presenter draws with, on the given adapter (plan 19 decision 3: D3D11OutputDevice's and
+// D3D10OutputDevice's): levels 11.1 and 11.0, BGRA support, multithread protected (AMF's worker threads use it). A failure sets
+// *error and leaves the three untouched.
+bool MakeD3D11Device(IDXGIAdapter1 *adapter, Microsoft::WRL::ComPtr<ID3D11Device> *device,
+		     Microsoft::WRL::ComPtr<ID3D11Device1> *device1, Microsoft::WRL::ComPtr<ID3D11DeviceContext> *context,
+		     std::string *error);
+
 // Direct3D 11 output (plan 1's device and swap chain, moved here in plan 16): a Direct3D 11.1 device on adapter 0 (libobs's;
 // shared textures need the same adapter) and a flip-discard swap chain whose buffer 0 is always the one drawn.
 class D3D11OutputDevice final : public IOutputDevice {

@@ -3,10 +3,35 @@
 #include <d3d10.h>
 #include <dxgi1_5.h>
 #include <algorithm>
+#include <utility>
 
 using Microsoft::WRL::ComPtr;
 
 namespace yavcu {
+
+bool MakeD3D11Device(IDXGIAdapter1 *adapter, ComPtr<ID3D11Device> *device, ComPtr<ID3D11Device1> *device1,
+		     ComPtr<ID3D11DeviceContext> *context, std::string *error)
+{
+	ComPtr<ID3D11Device> made;
+	ComPtr<ID3D11Device1> made1;
+	ComPtr<ID3D11DeviceContext> made_context;
+	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+	HRESULT hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
+				       D3D11_SDK_VERSION, &made, nullptr, &made_context);
+	if (FAILED(hr))
+		return DeviceFail(error, "Could not create the Direct3D 11 device", hr);
+	hr = made.As(&made1);
+	if (FAILED(hr))
+		return DeviceFail(error, "Direct3D 11.1 is not available", hr);
+	// AMF works on this device from the output thread's calls and its own worker threads.
+	ComPtr<ID3D10Multithread> multithread;
+	if (SUCCEEDED(made.As(&multithread)))
+		multithread->SetMultithreadProtected(TRUE);
+	*device = std::move(made);
+	*device1 = std::move(made1);
+	*context = std::move(made_context);
+	return true;
+}
 
 bool D3D11OutputDevice::create(HWND hwnd, std::string *error)
 {
@@ -26,18 +51,10 @@ bool D3D11OutputDevice::create(HWND hwnd, std::string *error)
 	if (FAILED(hr))
 		return fail("No graphics adapter was found", hr);
 
-	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-	hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
-			       D3D11_SDK_VERSION, &device_, nullptr, &context_);
-	if (FAILED(hr))
-		return fail("Could not create the Direct3D 11 device", hr);
-	hr = device_.As(&device1_);
-	if (FAILED(hr))
-		return fail("Direct3D 11.1 is not available", hr);
-	// AMF works on this device from the output thread's calls and its own worker threads.
-	ComPtr<ID3D10Multithread> multithread;
-	if (SUCCEEDED(device_.As(&multithread)))
-		multithread->SetMultithreadProtected(TRUE);
+	if (!MakeD3D11Device(adapter.Get(), &device_, &device1_, &context_, error)) {
+		release();
+		return false;
+	}
 
 	ComPtr<IDXGIFactory5> factory5;
 	BOOL allow_tearing = FALSE;
