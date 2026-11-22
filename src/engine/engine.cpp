@@ -483,8 +483,14 @@ void Engine::updateWindowCapture()
 	if (d->window_check_ns && now - d->window_check_ns < kWindowWatchNs)
 		return;
 	d->window_check_ns = now;
-	if (d->window_handle && IsWindow(d->window_handle))
+	if (d->window_handle && IsWindow(d->window_handle)) {
+		// The title the window has now (a game's changes with its level or menu), for captureName; an empty title (a window
+		// between two titles) keeps the last one.
+		const std::string title = WindowTitle(d->window_handle);
+		if (!title.empty())
+			d->window_title = title;
 		return;
+	}
 	HWND handle = nullptr;
 	std::string title;
 	if (!d->findWindow(&handle, &title)) {

@@ -129,7 +129,7 @@ public:
 	std::vector<ListItem> soundPrograms() const;
 	// The window watch (decision 4): call it often (the main window's poll); it acts at most once a second. For a window capture
 	// whose window is gone it matches the saved window again among the open windows and gives the source the new window, or
-	// reports waiting when none matches.
+	// reports waiting when none matches; while the window is open it takes the window's current title for captureName.
 	void updateWindowCapture();
 	bool windowWaiting() const; // a window capture's window is not open
 	// The window's title, "Display N", the capture card's name or "YAVCU test pattern"; empty without a source.

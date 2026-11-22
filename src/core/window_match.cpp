@@ -27,11 +27,26 @@ bool ParseCaptureKind(const std::string &text, CaptureKind *kind)
 	return false;
 }
 
+// ASCII letters only, as OBS's dstr_cmpi (astrcmpi) compares: a program's name differs in case between the saved target and
+// the window found (GAME.EXE and game.exe) and is still the same program.
+static bool SameExe(const std::string &a, const std::string &b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i) {
+		const char x = (a[i] >= 'A' && a[i] <= 'Z') ? (char)(a[i] - 'A' + 'a') : a[i];
+		const char y = (b[i] >= 'A' && b[i] <= 'Z') ? (char)(b[i] - 'A' + 'a') : b[i];
+		if (x != y)
+			return false;
+	}
+	return true;
+}
+
 int BestWindow(const std::vector<WindowInfo> &windows, const WindowTarget &target)
 {
 	int same_exe = -1;
 	for (size_t i = 0; i < windows.size(); ++i) {
-		if (windows[i].target.exe != target.exe)
+		if (!SameExe(windows[i].target.exe, target.exe))
 			continue;
 		if (windows[i].target.title == target.title)
 			return (int)i;

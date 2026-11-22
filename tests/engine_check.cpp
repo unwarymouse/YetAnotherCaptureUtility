@@ -66,9 +66,11 @@ static int CountSubdirectories()
 	return count;
 }
 
-// Plan 21: the check's own window to capture, filled with RGB(0, 160, 255).
+// Plan 21: the check's own window to capture, filled with g_check_colour (RGB(0, 160, 255) unless a check repaints it).
 constexpr wchar_t kCheckWindowClass[] = L"YavcuCheckCapture";
 constexpr wchar_t kCheckWindowTitle[] = L"YAVCU capture check";
+constexpr COLORREF kCheckWindowColour = RGB(0, 160, 255);
+static COLORREF g_check_colour = kCheckWindowColour;
 
 static LRESULT CALLBACK CheckWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -77,7 +79,7 @@ static LRESULT CALLBACK CheckWindowProc(HWND hwnd, UINT message, WPARAM wparam, 
 	if (message == WM_PAINT) {
 		PAINTSTRUCT paint;
 		HDC dc = BeginPaint(hwnd, &paint);
-		HBRUSH brush = CreateSolidBrush(RGB(0, 160, 255));
+		HBRUSH brush = CreateSolidBrush(g_check_colour);
 		FillRect(dc, &paint.rcPaint, brush);
 		DeleteObject(brush);
 		EndPaint(hwnd, &paint);
@@ -128,7 +130,10 @@ static void PumpMessages()
 int main()
 {
 	// Plan 21: sizes in pixels, as Windows Graphics Capture gives them (the check window's client area, the display's size).
-	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	const BOOL dpi_aware = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	const DWORD dpi_error = dpi_aware ? 0 : GetLastError();
+	std::printf("SetProcessDpiAwarenessContext(per monitor v2): %s (error %lu)\n", dpi_aware ? "set" : "not set",
+		    (unsigned long)dpi_error);
 	wchar_t exe[MAX_PATH];
 	GetModuleFileNameW(nullptr, exe, MAX_PATH);
 	std::wstring dir(exe);
@@ -1109,6 +1114,7 @@ int main()
 		config.kind = yavcu::CaptureKind::Window;
 		config.window = target;
 		config.window_sound = false;
+		config.cursor = false; // the pointer passing over the window would change its pictures
 		engine.setCapture(config);
 		const uint64_t handoffs_at_start = tap.handoffs();
 		uint32_t ww = 0, wh = 0;
@@ -1119,10 +1125,53 @@ int main()
 			    engine.captureName().c_str());
 		Check(listed && window_sized && coloured && !engine.windowWaiting(),
 		      "a window capture of the check's window is 320x200 within 3 s and its frames show the window's colour");
-		// For the record: the tap takes a source that draws itself at each frame of the canvas (TapSyncRender).
-		const uint64_t handoffs_second = tap.handoffs();
-		wait_pumping([] { return false; }, 1000);
-		std::printf("window capture: %llu frames published in 1 s\n", (unsigned long long)(tap.handoffs() - handoffs_second));
+		// Task 2b: the tap hands on a frame of a source that draws itself only when the canvas changed, and a keep-alive when
+		// none has gone out for 400 ms. A still window: keep-alives only (about five in 2 s), the rest counted as unchanged.
+		wait_pumping([] { return false; }, 500); // the first pictures of the capture have settled
+		const uint64_t still_handoffs = tap.handoffs();
+		const uint64_t still_unchanged = tap.unchangedForCheck();
+		wait_pumping([] { return false; }, 2000);
+		const uint64_t still_published = tap.handoffs() - still_handoffs;
+		const uint64_t still_unchanged_now = tap.unchangedForCheck() - still_unchanged;
+		std::printf("still window: %llu frames published in 2 s, %llu unchanged\n", (unsigned long long)still_published,
+			    (unsigned long long)still_unchanged_now);
+		Check(still_published >= 3 && still_published <= 8 && still_unchanged_now > 0,
+		      "a still window publishes 3 to 8 frames in 2 s (keep-alives only) and counts the others as unchanged");
+		// A window that changes every 100 ms: each change is handed on, and the newest frame shows the last colour painted.
+		const uint64_t changing_handoffs = tap.handoffs();
+		COLORREF last_colour = kCheckWindowColour;
+		for (int i = 0; i < 20; ++i) {
+			last_colour = RGB(40 + 10 * i, 80, 200 - 5 * i);
+			g_check_colour = last_colour;
+			InvalidateRect(window, nullptr, FALSE);
+			UpdateWindow(window);
+			wait_pumping([] { return false; }, 100);
+		}
+		const uint64_t changing_published = tap.handoffs() - changing_handoffs;
+		auto last_painted = [&] {
+			return engine.canvasPixelForCheck(160, 100, centre) && std::abs((int)centre[0] - (int)GetBValue(last_colour)) <= 8 &&
+			       std::abs((int)centre[1] - (int)GetGValue(last_colour)) <= 8 &&
+			       std::abs((int)centre[2] - (int)GetRValue(last_colour)) <= 8;
+		};
+		const bool shows_last = wait_pumping(last_painted, 1000);
+		std::printf("changing window: %llu frames published in 2 s; newest B=%d G=%d R=%d, last painted B=%d G=%d R=%d\n",
+			    (unsigned long long)changing_published, centre[0], centre[1], centre[2], (int)GetBValue(last_colour),
+			    (int)GetGValue(last_colour), (int)GetRValue(last_colour));
+		Check(changing_published >= 15 && shows_last,
+		      "a window repainted with a new colour every 100 ms for 2 s publishes at least 15 frames and the newest shows the "
+		      "last colour painted");
+		g_check_colour = kCheckWindowColour;
+		InvalidateRect(window, nullptr, FALSE);
+		UpdateWindow(window);
+		// The window watch takes the window's new title for the capture's name (Task 2b).
+		SetWindowTextW(window, L"YAVCU capture check (renamed)");
+		const bool renamed = wait_pumping([&] {
+			engine.updateWindowCapture();
+			return engine.captureName() == "YAVCU capture check (renamed)";
+		}, 3000);
+		std::printf("renamed window: name \"%s\"\n", engine.captureName().c_str());
+		Check(renamed, "a window capture's name follows the window's new title within 3 s");
+		SetWindowTextW(window, kCheckWindowTitle);
 
 		DestroyWindow(window);
 		PumpMessages();
@@ -1173,13 +1222,15 @@ int main()
 			    no_sound_id.c_str());
 		Check(sound_id == "wasapi_process_output_capture" && sound_window == yavcu::ObsWindowText(target) && no_sound_id.empty(),
 		      "with the window's sound an application audio source has the window's text; without it there is none");
-		// Decision 3: the frame tap on the window capture, the sync beep on the application audio source.
+		// Decision 3: the sync beep on the application audio source. The frame tap puts no filter on a source that draws itself
+		// (Task 2b): it takes the canvas in its rendered callback.
 		std::string sound_names_text;
 		for (const std::string &n : sound_names)
 			sound_names_text += (sound_names_text.empty() ? "" : " | ") + n;
 		std::printf("filters with the window's sound: %s\n", sound_names_text.c_str());
-		Check(sound_names == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep"}),
-		      "with the window's sound the frame tap is on the window capture and the sync beep on the application audio source");
+		Check(sound_names == std::vector<std::string>({"YAVCU sync beep"}),
+		      "with the window's sound the sync beep is on the application audio source and no frame tap filter is on the window "
+		      "capture");
 
 		engine.setTestPattern(640, 360, 30, true);
 		engine.setOwnWindowsForCheck(false);

@@ -56,6 +56,14 @@ TEST(window_match_best_window_takes_the_first_of_equal_matches)
 	CHECK_EQ(BestWindow(list, {"Level 1", "C", "game.exe"}), 1);
 }
 
+// OBS's window_rating compares the program's name with dstr_cmpi (ASCII, case-insensitive); the title stays exact.
+TEST(window_match_best_window_compares_the_exe_case_insensitively)
+{
+	const std::vector<WindowInfo> list = Candidates();
+	CHECK_EQ(BestWindow(list, {"Level 1", "C", "GAME.EXE"}), 1);
+	CHECK_EQ(BestWindow(list, {"level 1", "C", "Game.Exe"}), 0); // the title is not matched case-insensitively
+}
+
 TEST(window_match_obs_window_text_encodes_colon_and_hash)
 {
 	const WindowTarget t{"a:b#c", "Cls", "x.exe"};

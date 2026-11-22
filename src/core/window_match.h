@@ -27,6 +27,7 @@ struct WindowInfo {
 };
 
 // The best match for a saved target: the same exe and title, else the same exe (the first such, in the list's order); -1 for none.
+// The exe is compared without regard to the case of ASCII letters (as OBS's window_rating does), the title exactly.
 int BestWindow(const std::vector<WindowInfo> &windows, const WindowTarget &target);
 
 // OBS's window text, "title:class:exe", each part with '#' written as "#22" and ':' as "#3A" (window-helpers.c's encoding).

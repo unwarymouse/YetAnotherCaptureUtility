@@ -104,6 +104,16 @@ std::vector<Monitor> Monitors()
 
 } // namespace
 
+std::string WindowTitle(HWND window)
+{
+	const int length = GetWindowTextLengthW(window);
+	if (length <= 0)
+		return std::string();
+	std::wstring title((size_t)length + 1, L'\0');
+	const int got = GetWindowTextW(window, title.data(), length + 1);
+	return Utf8(title.c_str(), got);
+}
+
 std::vector<WindowInfo> ListWindows(bool include_own, const std::string &own_class)
 {
 	WindowSearch search;

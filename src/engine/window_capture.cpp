@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The program's own window and display capture (plan 21): Windows Graphics Capture through OBS's libobs-winrt.dll, loaded at run
 // time, so win-capture (which rewrites C:\ProgramData\obs-studio-hook when it loads) is never needed. The pattern follows OBS's
-// window-capture.c (wc_tick, wc_render): the capture starts inside the graphics context in video_tick, at most once a second, and
-// is freed in video_render once it is no longer active. A minimized window keeps its last picture (decision 1).
+// window-capture.c (wc_tick, wc_render): the capture starts inside the graphics context in video_tick, at most once a second (less
+// often while Windows Graphics Capture keeps refusing the same window or display), and is freed in video_render once it is no
+// longer active. A minimized window keeps its last picture (decision 1).
 //
 // Threads: video_tick, video_render and the deferred update (libobs runs a video source's update at its next tick) all run on
 // libobs's graphics thread, and libobs-winrt delivers its frames on that thread too (its dispatcher queue is pumped there), so
@@ -20,6 +21,9 @@ struct winrt_capture;
 
 namespace yavcu {
 namespace {
+
+// The longest time between two tries of a window or display that Windows Graphics Capture refuses.
+constexpr float kMaxRetrySeconds = 16.0f;
 
 // libobs-winrt.dll's exports (obs-studio/libobs-winrt/winrt-capture.h).
 struct WinrtExports {
@@ -78,6 +82,11 @@ struct Capture {
 	bool cursor = true;
 	winrt_capture *capture = nullptr; // graphics thread (and create and destroy)
 	float retry_in = 0.0f;
+	// Task 2b: the window or display Windows Graphics Capture refused last (logged once for it), and the time to the next try,
+	// which doubles after each refusal up to kMaxRetrySeconds (libobs-winrt logs every refusal itself), and is back at 1 s after
+	// a capture starts or the settings change. Graphics thread (and create).
+	const void *refused = nullptr;
+	float retry_interval = 1.0f;
 	std::atomic<uint32_t> width{0}; // of the newest picture; 0 without a capture (any thread)
 	std::atomic<uint32_t> height{0};
 };
@@ -109,6 +118,7 @@ void Update(void *data, obs_data_t *settings)
 	c->monitor = (int)obs_data_get_int(settings, "monitor");
 	c->cursor = obs_data_get_bool(settings, "cursor");
 	c->retry_in = 0.0f;
+	c->retry_interval = 1.0f;
 }
 
 void *Create(obs_data_t *settings, obs_source_t *source)
@@ -156,6 +166,26 @@ void Tick(void *data, float seconds)
 	c->capture = c->display ? Winrt()->init_monitor(c->cursor, monitor, TRUE)
 				: Winrt()->init_window(c->cursor, c->window, TRUE, TRUE);
 	obs_leave_graphics();
+	if (c->capture) {
+		c->refused = nullptr;
+		c->retry_interval = 1.0f;
+		return;
+	}
+	// Refused (libobs-winrt has logged why): logged here once per window or display, not at every try.
+	const void *target = c->display ? static_cast<const void *>(monitor) : static_cast<const void *>(c->window);
+	if (target != c->refused) {
+		c->refused = target;
+		if (c->display)
+			blog(LOG_WARNING, "window capture: Windows Graphics Capture refused display %d; it is tried again, less often each time",
+			     c->monitor);
+		else
+			blog(LOG_WARNING,
+			     "window capture: Windows Graphics Capture refused the window \"%s\" (handle %p); it is tried again, less often "
+			     "each time",
+			     WindowTitle(c->window).c_str(), static_cast<void *>(c->window));
+	}
+	c->retry_in = c->retry_interval;
+	c->retry_interval = c->retry_interval * 2.0f < kMaxRetrySeconds ? c->retry_interval * 2.0f : kMaxRetrySeconds;
 }
 
 void Render(void *data, gs_effect_t *)

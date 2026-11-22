@@ -11,8 +11,9 @@ struct obs_source;
 namespace yavcu {
 
 // The user's filters (plan 15). Owns one reference to each filter source, apart from the capture source. attachTo adds them to
-// a new capture source after the program's own filters (the frame tap, the sync beep), in their lists' order (the video list,
-// then the audio list), and detach removes them before the source goes, so a change of the capture keeps them and their state.
+// a new capture source after the program's own filters (the frame tap's, on a source of asynchronous video only, and the sync
+// beep), in their lists' order (the video list, then the audio list), and detach removes them before the source goes, so a
+// change of the capture keeps them and their state.
 // Every move keeps each user filter between the program's own filters and the timer (core/filter_rules.h, ChainIndex).
 // Every step that runs a filter's own code to set it up or change it (create, update, filter_add, rename, enable) is guarded by
 // the marker file (Impl::guarded in filter_chain.cpp). Owner thread only (the UI thread), as OBS's filters window does it.
@@ -36,7 +37,8 @@ public:
 	bool save(const std::string &path) const;
 	// After the frame tap; each filter_add is a "set up" step. The video filters (and the timer) go on `video`, the audio filters
 	// on `audio` (plan 21, decision 3): the same source for a capture card or the test pattern, the application audio source for
-	// a window, null for no sound (the audio filters are then held unattached, as on a source without sound).
+	// a window or display with sound. Without sound the engine passes the video source itself as `audio`: libobs refuses an
+	// audio filter on a source without sound (without saying so), and the audio filters are then held unattached.
 	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
 

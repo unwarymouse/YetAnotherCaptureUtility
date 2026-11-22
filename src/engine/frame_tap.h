@@ -47,10 +47,14 @@ public:
 	void uninstall(); // before obs_shutdown
 	// True only when the frame event, the filter and the callbacks all exist.
 	bool installed() const;
-	// The tap's filter goes on `video`, the sync beep on `audio` when it has sound (plan 21, decision 3): the same source for a
-	// capture card or the test pattern, the application audio source for a window, null for no sound. A source of
-	// asynchronous video (a capture card, the test pattern) takes the tap at each new frame; a source that draws itself (window
-	// and display capture) at each frame of the canvas it is drawn in.
+	// The tap takes the frames of `video`, the sync beep goes on `audio` (plan 21, decision 3): the engine passes the same source
+	// for a capture card or the test pattern, and the application audio source for a window or display with sound. Without
+	// such a source the engine passes the video source itself as `audio`; the beep then goes on only when that source has sound
+	// (OBS_SOURCE_AUDIO), as libobs would refuse an audio filter on a source without it, and the sync test reports no sound.
+	// A source of asynchronous video (a capture card, the test pattern) takes the tap's filter and is taken at each new frame.
+	// A source that draws itself (window and display capture) takes no filter: the rendered callback takes the canvas at each
+	// of its frames and hands on only the frames that differ from the last one handed on, and a keep-alive when none has gone
+	// out for 400 ms (Task 2b; see unchangedForCheck).
 	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
 
@@ -61,6 +65,10 @@ public:
 	void forceLateCopiesForCheck(uint32_t count);
 	// For the engine check only: how many frames are waiting for their GPU copy now. Any thread.
 	uint32_t pendingForCheck() const;
+	// For the engine check only (Task 2b of plan 21): the frames of a source that draws itself (window and display capture)
+	// that were not handed on because the canvas had not changed since the last frame published. They are not skipped, late,
+	// cancelled or lost, and are counted nowhere else. Any thread.
+	uint64_t unchangedForCheck() const;
 	// For the engine check only (plan 15): B, G, R, A of the pixel (x, y) of the newest frame published. False before the first
 	// frame, outside the frame, or when the copy cannot be read. Owner thread.
 	bool pixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4]);

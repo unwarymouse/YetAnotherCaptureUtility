@@ -29,7 +29,9 @@ constexpr uint32_t kRingSlots = 6;
 //   as about two source frame intervals after the publish; about five when the frame was on time.
 //   A consumer must copy the slot within that time of its pop, so it copies right after the pop.
 // - Messages arrive in serial order (serials rise strictly). Every gap in the serials is a frame
-//   that was picked up but skipped or cancelled, and is counted in IFrameSource::SourceLoss.
+//   that was picked up but skipped or cancelled, and is counted in IFrameSource::SourceLoss, or,
+//   for a source that draws itself (window and display capture), a frame of the canvas that had
+//   not changed since the last message, which is not a loss (FrameTap::unchangedForCheck).
 struct FrameMessage {
 	uint32_t ring_generation = 0; // which ring the slot belongs to
 	uint32_t slot = 0;            // index into the ring

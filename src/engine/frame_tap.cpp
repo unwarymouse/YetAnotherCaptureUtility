@@ -2,6 +2,7 @@
 #include "engine/frame_tap.h"
 #include <windows.h>
 #include <d3d11.h>
+#include <d3dcompiler.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -38,6 +39,27 @@ constexpr uint64_t kOnTimeWaitNs = 5'000'000ull;
 constexpr uint64_t kNeverCompletedNs = 1'000'000'000ull;
 constexpr uint64_t kLogIntervalNs = 1'000'000'000ull; // at most one line a second per kind
 constexpr uint32_t kNoSlot = kRingSlots;
+// Task 2b of plan 21: a source that draws itself (window and display capture) is taken at every frame of the canvas, 120 a
+// second, most of them repeats; only a frame that differs from the last one handed on is published. A still window would then
+// publish nothing and read as a lost signal (the output's presentedRecently allows 1 s), so a frame goes out anyway when none
+// has for this long.
+constexpr uint64_t kKeepAliveNs = 400'000'000ull;
+
+// The comparison of a new frame with the last one handed on (Task 2b), on the graphics card: one thread per pixel writes 1
+// when its two pixels differ. Both textures are the ring's (8-bit BGRA, the same size), so equal pictures are equal bit for
+// bit; a load outside the picture gives 0 for both.
+const char kCompareShader[] = R"(
+Texture2D<float4> current : register(t0);
+Texture2D<float4> previous : register(t1);
+RWByteAddressBuffer changed : register(u0);
+
+[numthreads(8, 8, 1)]
+void cs_changed(uint3 id : SV_DispatchThreadID)
+{
+	if (any(current.Load(int3(id.xy, 0)) != previous.Load(int3(id.xy, 0))))
+		changed.Store(0, 1u);
+}
+)";
 
 enum class SkipReason { QueueFull, Displaced, CopyFailed, NeverCompleted };
 
@@ -58,6 +80,9 @@ struct FrameTap::Impl {
 		uint64_t issued_tick = 0; // the rendered callback that issued it
 		bool forced = false;      // the engine check's seam (see forceLateCopiesForCheck)
 		bool sync_mark = false;   // the slot holds the sync test's gray frame
+		// A frame of a source that draws itself, compared with the last frame handed on (Task 2b): published only when the
+		// comparison, issued with its copy and done with its query, found a difference; otherwise dropped as unchanged.
+		bool compare = false;
 	};
 
 	// What happened to the frames of one source, from attach to detach (and to uninstall). Written
@@ -70,6 +95,7 @@ struct FrameTap::Impl {
 		uint64_t late_more = 0; // published two or more ticks later
 		uint64_t skipped = 0;
 		uint64_t cancelled = 0;
+		uint64_t unchanged = 0; // a source that draws itself: not published, the canvas had not changed (Task 2b)
 		uint64_t max_wait_ns = 0;            // the longest on-time wait
 		std::array<uint64_t, 5> wait_ms{};   // on-time waits: under 1 ms, 1-2, 2-3, 3-4, 4 or more
 	};
@@ -84,11 +110,9 @@ struct FrameTap::Impl {
 	// so once it returns TapFilterVideo is neither running nor called again for that source, and
 	// detach removes it before its graphics section (uninstall detaches first). The members
 	// TapFilterVideo writes (the pickup and gap fields below) are not touched by detach or uninstall.
-	// On a source that draws itself (plan 21: window and display capture) TapSyncRender makes the
-	// pickups instead: it runs on the graphics thread too, inside the graphics context while the canvas
-	// is drawn, before OnMainRendered of the same frame. A draw that took the filter before its removal
-	// can still run after it, but only inside the graphics context, so detach's graphics section
-	// waits for it, and its pickup carries the old epoch.
+	// A source that draws itself (plan 21: window and display capture) has no frames of its own and
+	// takes no filter: OnMainRendered makes its pickups itself, one per frame of the canvas, while
+	// sync_source says such a source is attached in the current epoch (Task 2b).
 	uint64_t seen_serial = 0;  // frames picked up from the source
 	uint64_t sent_serial = 0;  // the last pickup handled by the rendered callback (copied or not)
 	uint64_t capture_ts = 0;   // of the last pickup
@@ -97,7 +121,9 @@ struct FrameTap::Impl {
 	uint32_t gap_epoch = 0;    // the source epoch the gap estimate belongs to
 	GapEstimator gaps;         // upstream gap estimate (TapFilterVideo)
 	uint64_t tick = 0;         // counts rendered callbacks
-	uint64_t render_pickup_time = 0; // the canvas frame time of TapSyncRender's last pickup: one pickup per frame
+	uint64_t sync_pickup_time = 0; // the canvas frame time of the last pickup of a source that draws itself
+	// When a frame was last handed on, or issued so that it surely will be (it is not compared): the keep-alive's clock.
+	uint64_t last_out_ns = 0;
 
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
@@ -115,6 +141,14 @@ struct FrameTap::Impl {
 	// cleared by OnMainRendered.
 	uint64_t sync_serial = 0;
 	std::array<ComPtr<ID3D11RenderTargetView>, kRingSlots> slot_views; // made when a slot is first cleared
+	// The comparison (Task 2b), made the first time a frame is compared. Its result for the frame in slot i is copied into
+	// compare_staging[i] before that slot's copy query ends, so a complete query means a readable result.
+	std::array<ComPtr<ID3D11ShaderResourceView>, kRingSlots> slot_inputs; // made when a slot is first compared
+	ComPtr<ID3D11ComputeShader> compare_shader;
+	ComPtr<ID3D11Buffer> compare_result;
+	ComPtr<ID3D11UnorderedAccessView> compare_result_view;
+	std::array<ComPtr<ID3D11Buffer>, kRingSlots> compare_staging;
+	bool compare_failed = false; // could not be made on this device (logged once): frames are handed on uncompared
 	uint32_t next_slot = 0;
 	std::array<Pending, kMaxPending> pending; // oldest first, from pending_first
 	uint32_t pending_first = 0;
@@ -183,6 +217,7 @@ struct FrameTap::Impl {
 	std::atomic<uint64_t> skipped{0};
 	std::atomic<uint64_t> late{0};
 	std::atomic<uint64_t> cancelled{0};
+	std::atomic<uint64_t> unchanged{0}; // see unchangedForCheck
 	std::atomic<uint64_t> upstream_gaps{0};
 	std::atomic<uint32_t> pending_now{0}; // a copy of pending_count for pendingForCheck
 	std::atomic<bool> device_lost{false};
@@ -197,14 +232,21 @@ struct FrameTap::Impl {
 	// needs no new lock on the graphics thread's path.
 	std::atomic<uint32_t> epoch{0};
 	std::atomic<uint32_t> force_late{0}; // see forceLateCopiesForCheck
+	// Task 2b: the epoch plus one while a source that draws itself is attached, 0 otherwise. attachTo stores it after detach's
+	// increment and detach clears it before the next one, so OnMainRendered makes a pickup only when it equals the epoch it read
+	// plus one, and stamps the pickup with that epoch: a pickup it made for a source detached meanwhile is discarded on the next
+	// tick (see epoch above).
+	std::atomic<uint64_t> sync_source{0};
+	// The comparison's compiled shader (Task 2b): compiled by the owner thread at the first attach of a source that draws
+	// itself, before sync_source is stored, and never changed after; the graphics thread reads it only after seeing that store.
+	ComPtr<ID3DBlob> compare_code;
+	bool compare_compile_tried = false; // owner thread
 
 	// Owner thread.
 	obs_source_t *filter = nullptr;       // on a source of asynchronous video
-	obs_source_t *sync_filter = nullptr;  // on a source that draws itself (plan 21)
 	obs_source_t *audio_filter = nullptr; // the sync test's beep (plan 10), on a source with sound only
-	obs_source_t *attached = nullptr;        // the video source
-	obs_source_t *attached_filter = nullptr; // filter or sync_filter: the one on `attached`
-	obs_source_t *audio_attached = nullptr;  // the source the beep is on (plan 21: it may differ from `attached`)
+	obs_source_t *attached = nullptr;       // the source of asynchronous video the filter is on
+	obs_source_t *audio_attached = nullptr; // the source the beep is on (plan 21: it may differ from the video source)
 	bool installed = false;
 
 	Impl() { preview.tap = this; }
@@ -283,6 +325,7 @@ struct FrameTap::Impl {
 				CloseHandle(static_cast<HANDLE>(ring.handles[i]));
 			ring.handles[i] = nullptr;
 			slot_views[i].Reset();
+			slot_inputs[i].Reset();
 			textures[i].Reset();
 		}
 		ring.width = 0;
@@ -372,6 +415,9 @@ struct FrameTap::Impl {
 		     (unsigned long long)t.late_more, (unsigned long long)t.skipped, (unsigned long long)t.cancelled,
 		     (double)t.max_wait_ns / 1e6, (unsigned long long)t.wait_ms[0], (unsigned long long)t.wait_ms[1],
 		     (unsigned long long)t.wait_ms[2], (unsigned long long)t.wait_ms[3], (unsigned long long)t.wait_ms[4]);
+		if (t.unchanged)
+			blog(LOG_INFO, "YAVCU frame tap totals for this source: %llu of the frames taken were unchanged and not handed on",
+			     (unsigned long long)t.unchanged);
 		totals = Totals{};
 	}
 
@@ -417,8 +463,109 @@ struct FrameTap::Impl {
 		logCancelled(count, "the graphics device was released");
 		for (ComPtr<ID3D11Query> &query : queries)
 			query.Reset();
+		for (ComPtr<ID3D11Buffer> &staging : compare_staging)
+			staging.Reset();
+		compare_result_view.Reset();
+		compare_result.Reset();
+		compare_shader.Reset();
+		compare_failed = false; // a new device may make them
 		context.Reset();
 		device.Reset();
+	}
+
+	// Graphics thread, inside the graphics context: the comparison's shader and buffers (Task 2b). False when they cannot be
+	// made (logged once per device); the caller then hands the frame on uncompared, as before the comparison existed.
+	bool ensureCompare()
+	{
+		if (compare_shader)
+			return true;
+		if (compare_failed)
+			return false;
+		HRESULT hr = compare_code ? device->CreateComputeShader(compare_code->GetBufferPointer(), compare_code->GetBufferSize(),
+									nullptr, &compare_shader)
+					  : E_FAIL;
+		D3D11_BUFFER_DESC rd = {};
+		rd.ByteWidth = 16;
+		rd.Usage = D3D11_USAGE_DEFAULT;
+		rd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+		rd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+		if (SUCCEEDED(hr))
+			hr = device->CreateBuffer(&rd, nullptr, &compare_result);
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uav = {};
+		uav.Format = DXGI_FORMAT_R32_TYPELESS;
+		uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+		uav.Buffer.FirstElement = 0;
+		uav.Buffer.NumElements = 4;
+		uav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+		if (SUCCEEDED(hr))
+			hr = device->CreateUnorderedAccessView(compare_result.Get(), &uav, &compare_result_view);
+		D3D11_BUFFER_DESC sd = {};
+		sd.ByteWidth = 16;
+		sd.Usage = D3D11_USAGE_STAGING;
+		sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		for (ComPtr<ID3D11Buffer> &staging : compare_staging)
+			if (SUCCEEDED(hr))
+				hr = device->CreateBuffer(&sd, nullptr, &staging);
+		if (SUCCEEDED(hr))
+			return true;
+		blog(LOG_ERROR,
+		     "YAVCU frame tap: could not make the comparison of window and display capture frames (0x%08lX); every frame of "
+		     "the canvas is handed on",
+		     (unsigned long)hr);
+		for (ComPtr<ID3D11Buffer> &staging : compare_staging)
+			staging.Reset();
+		compare_result_view.Reset();
+		compare_result.Reset();
+		compare_shader.Reset();
+		compare_failed = true;
+		return false;
+	}
+
+	// Graphics thread, inside the graphics context: issues the comparison of the frame just copied into `slot` with the frame
+	// in `reference` (Task 2b), and the copy of its result into compare_staging[slot]. The caller ends the slot's copy query
+	// after this, so the result is ready when the query is complete. Commands on one context run in order, so the comparison
+	// reads the slot after its copy, and a later copy into `reference` (once it is free) after the comparison. libobs's
+	// Direct3D 11 renderer never uses the compute stage, so binding it here leaves no state libobs relies on; the bindings are
+	// cleared afterwards anyway. Nothing waits here, and only 16 bytes are ever read back. False: not issued (the frame is
+	// then handed on uncompared).
+	bool issueCompare(uint32_t slot, uint32_t reference)
+	{
+		if (!ensureCompare())
+			return false;
+		for (const uint32_t i : {slot, reference})
+			if (!slot_inputs[i] && FAILED(device->CreateShaderResourceView(textures[i].Get(), nullptr, &slot_inputs[i])))
+				return false;
+		const UINT zero[4] = {0, 0, 0, 0};
+		context->ClearUnorderedAccessViewUint(compare_result_view.Get(), zero);
+		ID3D11ShaderResourceView *inputs[2] = {slot_inputs[slot].Get(), slot_inputs[reference].Get()};
+		context->CSSetShader(compare_shader.Get(), nullptr, 0);
+		context->CSSetShaderResources(0, 2, inputs);
+		context->CSSetUnorderedAccessViews(0, 1, compare_result_view.GetAddressOf(), nullptr);
+		context->Dispatch((ring.width + 7) / 8, (ring.height + 7) / 8, 1);
+		ID3D11ShaderResourceView *no_inputs[2] = {};
+		ID3D11UnorderedAccessView *no_output = nullptr;
+		context->CSSetShaderResources(0, 2, no_inputs);
+		context->CSSetUnorderedAccessViews(0, 1, &no_output, nullptr);
+		context->CSSetShader(nullptr, nullptr, 0);
+		context->CopyResource(compare_staging[slot].Get(), compare_result.Get());
+		return true;
+	}
+
+	enum class Compared { Changed, Unchanged, NotReady };
+
+	// The comparison's result for the frame in `slot`, read once its copy query is complete (so the result is too; the read
+	// never waits). A result that cannot be read counts as changed: the frame is handed on rather than lost.
+	Compared readCompare(uint32_t slot)
+	{
+		D3D11_MAPPED_SUBRESOURCE mapped = {};
+		const HRESULT hr = context->Map(compare_staging[slot].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+		if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
+			return Compared::NotReady;
+		if (FAILED(hr))
+			return Compared::Changed;
+		const uint32_t changed = *static_cast<const uint32_t *>(mapped.pData);
+		context->Unmap(compare_staging[slot].Get(), 0);
+		return changed ? Compared::Changed : Compared::Unchanged;
 	}
 
 	bool ensureDevice()
@@ -535,6 +682,7 @@ struct FrameTap::Impl {
 			}
 		}
 		const uint64_t now = NowNs();
+		last_out_ns = now;
 		const uint64_t ticks_late = tick - entry.issued_tick;
 		if (ticks_late == 0) {
 			const uint64_t wait = now - entry.issued_ns;
@@ -585,6 +733,18 @@ struct FrameTap::Impl {
 				countSkip(SkipReason::NeverCompleted);
 				continue;
 			}
+			if (entry.compare) {
+				const Compared compared = readCompare(entry.slot);
+				if (compared == Compared::NotReady && NowNs() - entry.issued_ns < kNeverCompletedNs)
+					return true;
+				if (compared == Compared::Unchanged) {
+					// The same picture as the last frame handed on: not published, and not a loss.
+					dropOldestPending();
+					++unchanged;
+					++totals.unchanged;
+					continue;
+				}
+			}
 			dropOldestPending(); // the slot may be written again once its frame is published
 			publish(entry);
 		}
@@ -600,10 +760,10 @@ struct FrameTap::Impl {
 		return count != 0;
 	}
 
-	// Graphics thread: a new frame of the source, captured at `timestamp` (TapFilterVideo, TapSyncRender).
-	void pickup(uint64_t timestamp)
+	// Graphics thread: a new frame of the source, captured at `timestamp`, picked up in `current_epoch` (TapFilterVideo for a
+	// source of asynchronous video, OnMainRendered for a source that draws itself).
+	void pickup(uint64_t timestamp, uint32_t current_epoch)
 	{
-		const uint32_t current_epoch = epoch.load(std::memory_order_acquire);
 		countUpstreamGaps(timestamp, current_epoch);
 		capture_ts = timestamp;
 		pickup_ns = NowNs();
@@ -716,27 +876,8 @@ obs_source_frame *TapFilterVideo(void *data, obs_source_frame *frame)
 {
 	FrameTap::Impl *d = static_cast<FrameTap::Impl *>(data);
 	if (d && frame)
-		d->pickup(frame->timestamp);
+		d->pickup(frame->timestamp, d->epoch.load(std::memory_order_acquire));
 	return frame;
-}
-
-// Plan 21: the tap on a source that draws itself (window and display capture), which has no frames of its own for
-// TapFilterVideo. Runs on the graphics thread, inside the graphics context, each time the source is drawn. The canvas is drawn
-// once a frame of libobs (120 a second, ResetVideo in engine.cpp), and each such frame is one pickup, captured at the canvas's
-// frame time (on the clock of libobs's sound); a second draw in the same frame (another view of the source) is not a new
-// pickup. Windows Graphics Capture's own frames cannot be seen through libobs-winrt, so a picture that has not changed since
-// the last frame is taken again, as a capture card that runs faster than its game repeats pictures.
-void TapSyncRender(void *data, gs_effect_t *)
-{
-	FrameTap::Impl *d = static_cast<FrameTap::Impl *>(data);
-	if (!d || !d->sync_filter)
-		return;
-	const uint64_t frame_time = obs_get_video_frame_time();
-	if (frame_time != d->render_pickup_time) {
-		d->render_pickup_time = frame_time;
-		d->pickup(frame_time);
-	}
-	obs_source_skip_video_filter(d->sync_filter);
 }
 
 // Runs on the graphics thread, inside the graphics context, after the main texture is drawn.
@@ -753,6 +894,19 @@ void OnMainRendered(void *param)
 		d->onDeviceLost();
 		d->cancelPickups(true);
 		return;
+	}
+	// A source that draws itself (plan 21: window and display capture; Task 2b): each frame of the canvas, 120 a second
+	// (ResetVideo in engine.cpp), is a pickup, captured at the canvas's frame time (on the clock of libobs's sound). Windows
+	// Graphics Capture's own frames cannot be seen through libobs-winrt, so most of these pickups repeat the last picture; they
+	// are compared with the last frame handed on below and published only when they differ (or as a keep-alive). A second call
+	// in the same frame (another mix) is not a new pickup.
+	const bool sync = d->sync_source.load(std::memory_order_acquire) == (uint64_t)epoch + 1;
+	if (sync) {
+		const uint64_t frame_time = obs_get_video_frame_time();
+		if (frame_time != d->sync_pickup_time) {
+			d->sync_pickup_time = frame_time;
+			d->pickup(frame_time, epoch);
+		}
 	}
 	gs_texture_t *main = obs_get_main_texture();
 	ID3D11Texture2D *src = main ? static_cast<ID3D11Texture2D *>(gs_texture_get_obj(main)) : nullptr;
@@ -816,6 +970,21 @@ void OnMainRendered(void *param)
 	}
 	if (!sync_mark)
 		d->context->CopyResource(d->textures[slot].Get(), src);
+	// A source that draws itself (Task 2b): the frame is compared with the newest frame that is handed on or on its way, the
+	// newest pending frame or else the newest published one. A pending frame that the comparison drops equals its own
+	// reference, so a comparison with it is a comparison with what was last handed on. The first frame, the sync test's gray
+	// frame and a keep-alive (no frame out for kKeepAliveNs) are handed on uncompared.
+	bool compare = false;
+	if (sync) {
+		const uint64_t now = NowNs();
+		if (!sync_mark) {
+			const uint32_t reference = d->pending_count ? d->pendingAt(d->pending_count - 1).slot : d->protected_slot;
+			const bool keep_alive = d->last_out_ns == 0 || now - d->last_out_ns >= kKeepAliveNs;
+			compare = !keep_alive && reference != kNoSlot && d->issueCompare(slot, reference);
+		}
+		if (!compare)
+			d->last_out_ns = now; // it will be handed on unless it is lost
+	}
 	d->context->End(d->queries[slot].Get());
 	d->context->Flush();
 
@@ -831,13 +1000,15 @@ void OnMainRendered(void *param)
 	entry.issued_tick = d->tick;
 	entry.forced = d->takeForcedLate();
 	entry.sync_mark = sync_mark;
+	entry.compare = compare;
 	d->appendPending(entry);
 	++d->totals.taken;
 
 	if (entry.forced)
 		return; // the check's seam: no on-time wait
 	// Wait briefly for the copy, so the other device reads a complete frame. Event queries on one
-	// context complete in submission order, so the older pending frames are done by then too.
+	// context complete in submission order, so the older pending frames are done by then too. A
+	// compared frame's result is complete with its query, so the same wait decides it.
 	const uint64_t deadline = entry.issued_ns + kOnTimeWaitNs;
 	while (d->publishReady() && d->pending_count && NowNs() <= deadline)
 		YieldProcessor();
@@ -953,6 +1124,11 @@ uint32_t FrameTap::pendingForCheck() const
 	return d->pending_now.load(std::memory_order_relaxed);
 }
 
+uint64_t FrameTap::unchangedForCheck() const
+{
+	return d->unchanged.load(std::memory_order_relaxed);
+}
+
 bool FrameTap::pixelForCheck(uint32_t x, uint32_t y, uint8_t bgra[4])
 {
 	if (!d->installed)
@@ -1040,19 +1216,6 @@ void FrameTap::install()
 	info.filter_video = TapFilterVideo;
 	obs_register_source(&info);
 
-	// Plan 21: the tap for a source that draws itself. A filter of asynchronous video never runs on such a source (libobs calls
-	// filter_video only with a source's own frames), so this one passes the drawing through and makes the pickups as it goes.
-	// SRGB: a pass-through filter must not turn linear sRGB off for the source it draws.
-	obs_source_info sync_info = {};
-	sync_info.id = "yavcu_frame_tap_sync";
-	sync_info.type = OBS_SOURCE_TYPE_FILTER;
-	sync_info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CAP_DISABLED | OBS_SOURCE_SRGB; // hidden from every list
-	sync_info.get_name = TapName;
-	sync_info.create = TapCreate;
-	sync_info.destroy = TapDestroy;
-	sync_info.video_render = TapSyncRender;
-	obs_register_source(&sync_info);
-
 	// The sync test's beep (plan 10) is a second filter, audio only: libobs attaches a filter only to a source that has every
 	// capability the filter declares (filter_compatible in obs-source.c), so one filter with both flags would never be
 	// attached to a source without sound, and the video tap would be lost there with it.
@@ -1072,9 +1235,6 @@ void FrameTap::install()
 		g_tap = nullptr;
 		return; // installed() stays false
 	}
-	d->sync_filter = obs_source_create_private("yavcu_frame_tap_sync", "YAVCU frame tap", nullptr);
-	if (!d->sync_filter)
-		blog(LOG_ERROR, "YAVCU frame tap: could not create the filter for window and display capture; they deliver no frames");
 	d->audio_filter = obs_source_create_private("yavcu_sync_beep", "YAVCU sync beep", nullptr);
 	if (!d->audio_filter)
 		blog(LOG_ERROR, "YAVCU frame tap: could not create the sync beep filter; the sync test cannot play its beep");
@@ -1103,10 +1263,6 @@ void FrameTap::uninstall()
 		obs_source_release(d->filter);
 		d->filter = nullptr;
 	}
-	if (d->sync_filter) {
-		obs_source_release(d->sync_filter);
-		d->sync_filter = nullptr;
-	}
 	if (d->audio_filter) {
 		obs_source_release(d->audio_filter);
 		d->audio_filter = nullptr;
@@ -1120,10 +1276,29 @@ void FrameTap::attachTo(obs_source *video, obs_source *audio)
 	detach(); // also starts a new epoch, which resets the upstream gap estimate
 	if (!d->filter || !video)
 		return;
-	d->attached = video;
-	d->attached_filter = (obs_source_get_output_flags(video) & OBS_SOURCE_ASYNC) ? d->filter : d->sync_filter;
-	if (d->attached_filter)
-		obs_source_filter_add(d->attached, d->attached_filter);
+	const uint32_t video_flags = obs_source_get_output_flags(video);
+	if (video_flags & OBS_SOURCE_ASYNC) {
+		d->attached = video;
+		obs_source_filter_add(d->attached, d->filter);
+	} else if (video_flags & OBS_SOURCE_VIDEO) {
+		// A source that draws itself (Task 2b): OnMainRendered takes the canvas from the next frame on. The comparison's
+		// shader is compiled once, here, before the store that lets the graphics thread use it.
+		if (!d->compare_compile_tried) {
+			d->compare_compile_tried = true;
+			ComPtr<ID3DBlob> errors;
+			const HRESULT hr = D3DCompile(kCompareShader, sizeof(kCompareShader) - 1, "yavcu_frame_compare", nullptr, nullptr,
+						      "cs_changed", "cs_5_0", 0, 0, &d->compare_code, &errors);
+			if (FAILED(hr)) {
+				d->compare_code.Reset();
+				blog(LOG_ERROR,
+				     "YAVCU frame tap: could not compile the comparison of window and display capture frames (0x%08lX)%s%s; "
+				     "every frame of the canvas is handed on",
+				     (unsigned long)hr, errors ? ": " : "",
+				     errors ? static_cast<const char *>(errors->GetBufferPointer()) : "");
+			}
+		}
+		d->sync_source.store((uint64_t)d->epoch.load(std::memory_order_acquire) + 1, std::memory_order_release);
+	}
 	// The beep filter goes only onto a source with sound. A source without sound never sets the beep's time B, and the sync
 	// test reports that the source has no sound.
 	if (d->audio_filter && audio && (obs_source_get_output_flags(audio) & OBS_SOURCE_AUDIO)) {
@@ -1136,15 +1311,15 @@ void FrameTap::detach()
 {
 	// obs_source_filter_remove takes the filter mutex the tick holds while it runs the filters, so
 	// TapFilterVideo is not called for this source after it returns.
-	// TapSyncRender may still run once after its removal (see Impl's graphics thread notes); the graphics section below waits
-	// for it.
-	if (d->attached && d->attached_filter)
-		obs_source_filter_remove(d->attached, d->attached_filter);
+	if (d->attached)
+		obs_source_filter_remove(d->attached, d->filter);
+	// A source that draws itself: no more pickups for it. A rendered callback that read the old value may still make one; it
+	// carries the old epoch, and the graphics section below waits for that callback.
+	d->sync_source.store(0, std::memory_order_release);
 	// The same holds for TapFilterAudio and the source's sound thread (filter_async_audio holds the same filter mutex).
 	if (d->audio_attached && d->audio_filter)
 		obs_source_filter_remove(d->audio_attached, d->audio_filter);
 	d->audio_attached = nullptr;
-	d->attached_filter = nullptr;
 	d->attached = nullptr;
 	// A new epoch: the graphics thread discards a pickup of the old source (see Impl::epoch).
 	// Entering the graphics context then waits for a rendered callback that read the old epoch before

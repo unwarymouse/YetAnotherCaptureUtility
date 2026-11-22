@@ -33,7 +33,7 @@ bool IsFilterType(const std::string &id)
 // The program's own hidden filters: never created from a file, like a type that is not registered.
 bool IsOwnType(const std::string &id)
 {
-	return id == "yavcu_frame_tap" || id == "yavcu_frame_tap_sync" || id == "yavcu_sync_beep" || id == kTimerId;
+	return id == "yavcu_frame_tap" || id == "yavcu_sync_beep" || id == kTimerId;
 }
 
 std::string TypeName(const std::string &id)

@@ -42,7 +42,7 @@ add_library(yavcu_engine STATIC
   engine/filter_chain.h engine/filter_chain.cpp
   engine/window_list.h engine/window_list.cpp
   engine/window_capture.h engine/window_capture.cpp)
-target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 dxgi ole32 advapi32 dwmapi)
+target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 d3dcompiler dxgi ole32 advapi32 dwmapi)
 yavcu_common(yavcu_engine)
 set(AMF_ROOT "${CMAKE_SOURCE_DIR}/third_party/amf/amf" CACHE PATH "The 'amf' folder of the AMF SDK")
 if(NOT EXISTS "${AMF_ROOT}/public/include/components/FRC.h")

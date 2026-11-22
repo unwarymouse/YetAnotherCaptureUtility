@@ -13,6 +13,8 @@ namespace yavcu {
 // (the checks capture windows they make themselves); with own_class set, only the own windows of that class are listed (the UI
 // check's process has other windows of the same program, which a match by program alone would otherwise find).
 std::vector<WindowInfo> ListWindows(bool include_own = false, const std::string &own_class = std::string());
+// The window's title as UTF-8 (GetWindowTextW); empty when it has none or is not a window.
+std::string WindowTitle(HWND window);
 // "Display N (WxH)" for each display in the program's display order (core/display_choice): the primary display first, then the
 // others in the order Windows enumerates them.
 std::vector<std::string> ListDisplays();
