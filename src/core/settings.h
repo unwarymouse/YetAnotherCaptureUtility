@@ -7,6 +7,7 @@
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/screenshot.h"
+#include "core/window_match.h"
 
 namespace yavcu {
 
@@ -56,6 +57,18 @@ struct Settings {
 	int video_format = 0;           // DShow::VideoFormat; 0 = any
 	bool use_custom_audio = false;
 	QString audio_device_id;
+	// File > Capture Source... (plan 21, core/window_match.h): what is captured; the saved window (empty until one is chosen); the
+	// display (1 or 2); whether the mouse pointer and a window's own sound are captured; the program whose sound goes with a
+	// display ("title:class:exe" in OBS's text, empty = none); and the one-time notice about a window's sound.
+	CaptureKind capture_kind = CaptureKind::Card;
+	QString window_title;
+	QString window_class;
+	QString window_exe;
+	int capture_display = 1;
+	bool capture_cursor = true;
+	bool window_sound = true;
+	QString display_sound_window;
+	bool window_sound_notice_shown = false;
 	// sound output
 	QString monitor_id = QStringLiteral("default");
 	QString monitor_name = QStringLiteral("Default");

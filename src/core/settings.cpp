@@ -28,6 +28,9 @@ static QByteArray ToIni(const Settings &s)
 {
 	QString out = QStringLiteral("; Yet Another Video Capture Utility settings.\n"
 				     "; Edit only while the program is closed: it rewrites this file.\n"
+				     "; [capture] kind: card, window or display (File > Capture Source...). window_title, window_class, window_exe: the window "
+				     "to capture. display: 1 or 2. cursor, window_sound, window_sound_notice_shown: true or false. display_sound_window: "
+				     "the program whose sound goes with a display, as title:class:exe.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
 				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
 				     "most the monitor's refresh rate), adaptive (to the target frame rate) or driver (real frames in "
@@ -59,6 +62,15 @@ static QByteArray ToIni(const Settings &s)
 	put("video_format", QString::number(s.video_format));
 	put("use_custom_audio", yes(s.use_custom_audio));
 	put("audio_device_id", s.audio_device_id);
+	put("kind", QString::fromLatin1(CaptureKindIniValue(s.capture_kind)));
+	put("window_title", s.window_title);
+	put("window_class", s.window_class);
+	put("window_exe", s.window_exe);
+	put("display", QString::number(s.capture_display));
+	put("cursor", yes(s.capture_cursor));
+	put("window_sound", yes(s.window_sound));
+	put("display_sound_window", s.display_sound_window);
+	put("window_sound_notice_shown", yes(s.window_sound_notice_shown));
 	section("audio");
 	put("monitor_id", s.monitor_id);
 	put("monitor_name", s.monitor_name);
@@ -358,6 +370,21 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.video_format = (int)r.integer(QStringLiteral("capture.video_format"), s.video_format, 0, 1'000'000'000);
 	s.use_custom_audio = r.flag(QStringLiteral("capture.use_custom_audio"), s.use_custom_audio);
 	s.audio_device_id = r.text(QStringLiteral("capture.audio_device_id"), s.audio_device_id);
+	const QString kind_text = r.text(QStringLiteral("capture.kind"), QString::fromLatin1(CaptureKindIniValue(s.capture_kind)));
+	if (!ParseCaptureKind(kind_text.toStdString(), &s.capture_kind))
+		warnings->append(QStringLiteral("capture.kind=%1: expected card, window or display; the default is used").arg(kind_text));
+	s.window_title = r.text(QStringLiteral("capture.window_title"), s.window_title);
+	s.window_class = r.text(QStringLiteral("capture.window_class"), s.window_class);
+	s.window_exe = r.text(QStringLiteral("capture.window_exe"), s.window_exe);
+	const QString display_text = r.text(QStringLiteral("capture.display"), QString::number(s.capture_display));
+	if (display_text == QLatin1String("1") || display_text == QLatin1String("2"))
+		s.capture_display = display_text.toInt();
+	else
+		warnings->append(QStringLiteral("capture.display=%1: expected 1 or 2; the default is used").arg(display_text));
+	s.capture_cursor = r.flag(QStringLiteral("capture.cursor"), s.capture_cursor);
+	s.window_sound = r.flag(QStringLiteral("capture.window_sound"), s.window_sound);
+	s.display_sound_window = r.text(QStringLiteral("capture.display_sound_window"), s.display_sound_window);
+	s.window_sound_notice_shown = r.flag(QStringLiteral("capture.window_sound_notice_shown"), s.window_sound_notice_shown);
 
 	s.monitor_id = r.text(QStringLiteral("audio.monitor_id"), s.monitor_id);
 	s.monitor_name = r.text(QStringLiteral("audio.monitor_name"), s.monitor_name);

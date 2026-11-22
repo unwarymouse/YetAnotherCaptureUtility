@@ -8,6 +8,7 @@ add_library(yavcu_core STATIC
   core/capture_text.h core/capture_text.cpp
   core/capture_defaults.h core/capture_defaults.cpp
   core/check_rules.h core/check_rules.cpp
+  core/window_match.h core/window_match.cpp
   core/settings.h core/settings.cpp
   core/display_choice.h core/display_choice.cpp
   core/framegen.h core/framegen.cpp

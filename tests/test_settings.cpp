@@ -104,6 +104,15 @@ TEST(settings_round_trip)
 	a.renderer = yavcu::Renderer::D3D12;
 	a.framegen_mode = yavcu::FrameGenMode::Driver;
 	a.framegen_driver_notice_shown = true;
+	a.capture_kind = yavcu::CaptureKind::Window;
+	a.window_title = "Level 1: the \"start\"";
+	a.window_class = "UnrealWindow";
+	a.window_exe = "game.exe";
+	a.capture_display = 2;
+	a.capture_cursor = false;
+	a.window_sound = false;
+	a.display_sound_window = "Music Player:MusicWnd:player.exe";
+	a.window_sound_notice_shown = true;
 	CHECK(SaveSettings(path, a));
 	Settings b;
 	QStringList warnings;
@@ -1167,5 +1176,80 @@ TEST(settings_bad_renderer_reads_as_d3d11_with_a_warning)
 		CHECK_EQ(warnings.size(), 1);
 		CHECK(!warnings.isEmpty() && warnings.first() == QStringLiteral("video.renderer=%1: expected d3d10, d3d11 or d3d12; the default is used")
 									.arg(QString::fromLatin1(value)));
+	}
+}
+
+TEST(settings_capture_source_defaults)
+{
+	const Settings s;
+	CHECK(s.capture_kind == yavcu::CaptureKind::Card);
+	CHECK(s.window_title.isEmpty() && s.window_class.isEmpty() && s.window_exe.isEmpty());
+	CHECK_EQ(s.capture_display, 1);
+	CHECK_EQ(s.capture_cursor, true);
+	CHECK_EQ(s.window_sound, true);
+	CHECK(s.display_sound_window.isEmpty());
+	CHECK_EQ(s.window_sound_notice_shown, false);
+}
+
+TEST(settings_capture_source_keys_are_written_and_read)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.capture_kind = yavcu::CaptureKind::Display;
+	s.capture_display = 2;
+	s.window_exe = "game.exe";
+	CHECK(SaveSettings(path, s));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\nkind=display\n"));
+	CHECK(text.contains("\nwindow_exe=game.exe\n"));
+	CHECK(text.contains("\ndisplay=2\n"));
+	CHECK(text.contains("\ncursor=true\n"));
+	CHECK(text.contains("\nwindow_sound=true\n"));
+	CHECK(text.contains("\nwindow_sound_notice_shown=false\n"));
+	CHECK(text.contains("[capture] kind: card, window or display"));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back == s);
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_bad_capture_kind_reads_as_card_with_a_warning)
+{
+	for (const char *value : {"Card", "screen", "", "1"}) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		CHECK(WriteBytes(path, QByteArray("[capture]\nkind=") + value + "\nwindow_exe=game.exe\n"));
+		Settings s;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+		CHECK(s.capture_kind == yavcu::CaptureKind::Card);
+		CHECK(s.window_exe == QStringLiteral("game.exe")); // the rest of the section is kept
+		CHECK_EQ(warnings.size(), 1);
+		CHECK(!warnings.isEmpty() &&
+		      warnings.first() == QStringLiteral("capture.kind=%1: expected card, window or display; the default is used")
+						  .arg(QString::fromLatin1(value)));
+	}
+}
+
+TEST(settings_capture_display_outside_1_to_2_reads_as_1_with_a_warning)
+{
+	for (const char *value : {"0", "3", "-1", "x", ""}) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		CHECK(WriteBytes(path, QByteArray("[capture]\ndisplay=") + value + "\ncursor=false\n"));
+		Settings s;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+		CHECK_EQ(s.capture_display, 1);
+		CHECK_EQ(s.capture_cursor, false);
+		CHECK_EQ(warnings.size(), 1);
+		CHECK(!warnings.isEmpty() &&
+		      warnings.first() == QStringLiteral("capture.display=%1: expected 1 or 2; the default is used")
+						  .arg(QString::fromLatin1(value)));
 	}
 }
