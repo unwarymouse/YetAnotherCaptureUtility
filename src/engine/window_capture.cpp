@@ -3,7 +3,7 @@
 // time, so win-capture (which rewrites C:\ProgramData\obs-studio-hook when it loads) is never needed. The pattern follows OBS's
 // window-capture.c (wc_tick, wc_render): the capture starts inside the graphics context in video_tick, at most once a second (less
 // often while Windows Graphics Capture keeps refusing the same window or display), and is freed in video_render once it is no
-// longer active, and in destroy through a graphics-thread task, as OBS does. A minimized window keeps its last picture
+// longer active, and in destroy through a graphics-thread task, not waited for, as OBS does. A minimized window keeps its last picture
 // (decision 1).
 //
 // Threads: video_tick, video_render, the deferred update (libobs runs a video source's update at its next tick) and the
@@ -142,13 +142,14 @@ void DestroyOnGraphics(void *data)
 	delete c;
 }
 
-// libobs calls destroy on its destruction thread, so the capture is freed on the graphics thread, as OBS's window-capture.c and
-// duplicator-monitor-capture.c do. The destruction thread waits for the task (the graphics thread never waits for that thread),
-// so when the engine's obs_wait_for_destroy_queue returns the capture is gone. The engine releases its source while libobs's
-// graphics thread still runs, also at exit (Engine::stop clears the source before obs_shutdown).
+// libobs calls destroy on its destruction thread, so the capture is freed in a graphics-thread task, not waited for, as OBS's
+// window-capture.c and duplicator-monitor-capture.c do. Waiting would hang for good if the graphics thread had already stopped
+// (a destroy during obs_shutdown, or while video is being reset), as libobs sets the wait's event only when the task runs; not
+// waiting, the task runs at the graphics thread's next pass, or is dropped at shutdown (a harmless leak). A capture made right
+// after (the engine's next source) lives alongside the old one until the task frees it.
 void Destroy(void *data)
 {
-	obs_queue_task(OBS_TASK_GRAPHICS, DestroyOnGraphics, data, true);
+	obs_queue_task(OBS_TASK_GRAPHICS, DestroyOnGraphics, data, false);
 }
 
 void Tick(void *data, float seconds)

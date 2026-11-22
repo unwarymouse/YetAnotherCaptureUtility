@@ -16,7 +16,7 @@ capture)" below) is built on the branch `plan-21-window-capture` and not merged;
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
-on the graphics thread (`obs_queue_task(OBS_TASK_GRAPHICS, ..., true)` from `destroy`, as OBS does), so it no longer races the
+on the graphics thread (`obs_queue_task(OBS_TASK_GRAPHICS, ..., false)` from `destroy`, a task not waited for, as OBS does), so it no longer races the
 capture's FrameArrived handler; the `ui` window capture section prints the frame tap's counts before and after it and the skip
 reasons; a compared frame of a window or display that is displaced or never completes is counted on its own
 (`FrameTap::compareDroppedForCheck`), not as skipped; the capture field's accessible description is `Capture source and format`;
