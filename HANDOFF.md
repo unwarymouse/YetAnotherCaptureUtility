@@ -2943,7 +2943,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    owner step 57). The owner decided on 2026-11-20 that Direct3D 12 comes first, before Direct3D 10 and the fullscreen mode. The
    order that follows: plan 17, AMD's Direct3D 12 engine, only if the probe had found AMD's x2 failing on the 11-on-12 device (it
    passed on the owner's card, so plan 17 is dropped unless a live run or the owner's step 57 shows otherwise); plan 18,
-   Driver frame generation, is built on the branch `plan-18-fullscreen` (Driver only, not merged; owner step 58; the fullscreen
+   Driver frame generation, is merged into `master` (2026-11-21, 287d8eb; Driver only; owner step 58; the fullscreen
    type, exclusive fullscreen and a fullscreen output window were dropped after the probe found no setup that goes straight to the
    screen on either display, cause unknown; see its paragraph at the top and `docs/notes/fullscreen-probe-results.md`); plan 19,
    Direct3D 10 presenting what Direct3D 11 drew, is merged into `master` (2026-11-21, cb8f1b7; owner step 59; see its
