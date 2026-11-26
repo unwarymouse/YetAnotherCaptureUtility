@@ -17,8 +17,12 @@
 #   ... -Mode selftest|live ... [-Renderer d3d10|d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 and on Direct3D 10 are also the
 #       ctest entries selftest-d3d12 and selftest-d3d10. On the program's command line it comes after the positional arguments, before --limit.
 #   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
-#       beside the main window's (plan 13). The order on the program's command line: --renderer, --fullscreen, --limit, --preview,
-#       --sync-test.
+#       beside the main window's (plan 13). The order on the program's command line: --renderer, --fullscreen, --flow-scale,
+#       --performance, --limit, --preview, --sync-test.
+#   ... -Mode live ... [-FlowScale 100|50|25] [-Performance]: the window's Flow Scale and Performance Mode (plan 20), the program's own
+#       frame generator's quality settings (Adaptive, x3, x4); the default is 100 % and Performance Mode off. The report prints
+#       "generator quality: ..." and the adaptive line carries both. The order on the program's command line: --renderer,
+#       --fullscreen, --flow-scale, --performance, --limit, --preview, --sync-test.
 #   ... -Mode live ... [-Fullscreen]: the window is fullscreen (View > Fullscreen) during the warm-up and the measuring period and
 #       leaves it before the checks that read the status bar; the report prints "fullscreen: yes" (plan 18). For -FrameGen driver.
 #       With -Fullscreen the sync tests (-SyncTest) and the saved picture are taken after leaving fullscreen, in the window.
@@ -45,7 +49,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a -Window or -Game outside the live mode, or -Window, -Game and -Device together, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a -Window or -Game outside the live mode, or -Window, -Game and -Device together, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes, or -FlowScale outside the live mode or with a value other than 100, 50 or 25, or -Performance outside the live mode), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -64,6 +68,8 @@ param(
     [string]$Renderer = '',
     [switch]$Preview,
     [switch]$Fullscreen,
+    [int]$FlowScale = 100,
+    [switch]$Performance,
     [switch]$SyncTest,
     [switch]$Sound,
     [string]$Report = ''
@@ -159,6 +165,17 @@ if ($Fullscreen -and $Mode -ne 'live') {
     exit 4
 }
 
+$flowScaleGiven = $PSBoundParameters.ContainsKey('FlowScale')
+if ($flowScaleGiven -and ($Mode -ne 'live' -or @(100, 50, 25) -notcontains $FlowScale)) {
+    Write-Host "-FlowScale applies to the live mode only and takes 100, 50 or 25. The check was not started."
+    exit 4
+}
+
+if ($Performance -and $Mode -ne 'live') {
+    Write-Host "-Performance applies to the live mode only. The check was not started."
+    exit 4
+}
+
 if ($SyncTest -and $Mode -ne 'live') {
     Write-Host "-SyncTest applies to the live mode only. The check was not started."
     exit 4
@@ -238,6 +255,8 @@ switch ($Mode) {
         $duration = $Seconds + 90
         if ($rendererGiven) { $arguments += '--renderer'; $arguments += $Renderer.ToLower() }
         if ($Fullscreen) { $arguments += '--fullscreen' }
+        if ($flowScaleGiven) { $arguments += '--flow-scale'; $arguments += [string]$FlowScale }
+        if ($Performance) { $arguments += '--performance' }
         if ($limitGiven) { $arguments += '--limit'; $arguments += [string]$Limit }
         if ($Preview) { $arguments += '--preview' }
         if ($SyncTest) { $arguments += '--sync-test'; $duration += 35 }

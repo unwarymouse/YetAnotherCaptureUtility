@@ -16,9 +16,10 @@ capture)" below) was merged on 2026-11-22 at af357fc (fast-forward); its live ru
 Plan 22 (game capture; see the paragraph "Plan 22 (game capture)" below) was merged on 2026-11-26 at cb40e25 (fast-forward;
 spec `docs/superpowers/specs/2026-11-22-game-capture-design.md`, plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`);
 its live runs and the owner's step 62 are not done.
-Plan 20 (the generator's Flow Scale and Performance Mode; spec `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`,
-d56503a, design approved, the owner's spec review pending) and the preferred GPU are on hold by the owner's choice; HDR is skipped (the
-owner's e-ink displays cannot show it).
+Plan 20 (the generator's Flow Scale and Performance Mode; see the paragraph "Plan 20 (generator quality)" below) is built on the branch
+`plan-20-generator-quality` (from `master` at 227132a, which holds plan 22 and the plan 20 documents; not merged; spec
+`docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, approved by the owner on 2026-11-26); its live runs and the
+owner's step 60 are not done. The preferred GPU is next; HDR is skipped (the owner's e-ink displays cannot show it).
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -153,6 +154,48 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 20 (generator quality) was built on the branch `plan-20-generator-quality` (from `master` at 227132a; not merged). Spec
+`docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md` (approved by the owner on 2026-11-26), plan
+`docs/superpowers/plans/2026-11-26-yavcu-plan-20-generator-quality.md` (decisions and constraints in `.superpowers\sdd\p20-constraints.md`,
+one report per task in `.superpowers\sdd\task-N-report.md`). Commits: 24e7c82 (task 1: the values and the settings), b32ee7e (task 2:
+the generator and the bench), a75fe2a (task 2b: the pan line for Performance Mode at 100 % is printed, the owner's decision), 9c4c977
+(task 3: the menus in both windows) and the task 4 commit (the live check's flags, this file). What the owner gets: in Video > Frame
+Generation, after Target Frame Rate... and a separator, `Flow Scale` (100 %, 50 %, 25 %, exclusive ticks, 100 % the default) and a
+`Performance Mode` tick, with the status tips that say the settings are the program's own generator's (Adaptive, x3 and x4) and are kept
+and unused with Off, Auto, Always x2 and Driver; the messages `Flow scale 50 %` and `Performance mode on` (the preview's with the
+prefix `Preview: `); the settings `[framegen] flow_scale` and `performance` with the warning `framegen.flow_scale=<value>: expected 100,
+50 or 25; the default is used`; the preview window's own entries and `[preview] flow_scale` and `performance`, copied at the first open and
+by Copy Settings from Main Window. They take effect at once. How it works (the plan's decisions 2 to 7): `core/generator_quality.{h,cpp}`
+holds the values; `FrameGenerator::setQuality` keeps them across `release()` and `resize()` and on a change forgets the pair and its
+fields. The motion search stops at level 0, 1 or 2 for 100, 50 and 25 %; each level below the stopping level is an expansion, one
+`cs_refine` dispatch with `refine_expand = 1` that takes the parent's doubled vector as it is and stores its mean-removed sum and
+brightness change (no candidates), so level 0's field, the noise measurement, the forward-backward check, the layers, the warp and
+`readField` run at the frame's size unchanged (level 1 skipped at 25 % is written straight to the smoothed field and not smoothed; level
+0 gets the frame-size smoothing once). The constant buffer grew from 144 to 160 bytes by two constants, `half_pixel` (0 in Performance
+Mode) and `refine_expand`. Performance Mode runs one smoothing pass at the smaller levels (`small_level_passes_`, 1 instead of 2) and the
+half-pixel step skipped is that of `cs_layers`' window match (only the plain offset is tried); the noise measurement's `HalfPixelCost`
+is not skipped, since it sets which blocks match badly. In Performance Mode the level-3 scene-cut counts come from a field smoothed once
+instead of twice (a slight change to the cut judgement). `IPresenter::setGeneratorQuality` reaches the generator through
+`D3D11Presenter` (all three renderers); `OutputStage::setGeneratorQuality` is asked from any thread and applied by the output thread
+(`generatorQuality()` gives the last asked value). The checks: `unit` (the values, parse, names, messages, the settings' round trip and
+warnings); the generator bench's `CheckQualitySettings` (the bench's six settings: the bar placed exactly at every one, 615.00 and 679.00,
+within 1, 2 and 4 pixels at 100, 50 and 25 %; times in "The program's own frame generator: what the bench measured": the bar 1.71 to
+1.73 ms at 100 %, 1.62 with Performance Mode, 1.44 to 1.46 at 50 %, 1.33 to 1.36 at 25 %; the pan 1.72 at 100 %, 1.53 to 1.57 at 50 %,
+1.48 to 1.51 at 25 %; Performance Mode at 100 % judged faster on the moving bar only, by the owner's decision of 2026-11-26, and its pan
+time printed); the `ui` section `src/app/ui_check_quality.cpp` (the entries, messages, settings, ticks, the stage's value, Adaptive with 25 %
+and Performance Mode running, the preview's entries and Copy Settings, the restored window; `CheckAdaptive`'s list of the Frame Generation
+entries has 12 entries now); the live check's `--flow-scale` and `--performance` (`run-check.ps1 -FlowScale`, `-Performance`) and its
+`generator quality:` line. The live and first-run checks were not run by the implementers; the controller's runs are asked for in "Live
+runs of plan 20" and owner step 60 is below. Not tried live: `--flow-scale` and `--performance` themselves (a live run needs the console),
+only the script's refusals (`-Mode ui -FlowScale 50`, `-Mode live -FlowScale 75`, `-Mode selftest -Performance`: all exit 4, nothing
+started). Final build figures: the task 4 `.\build.bat` (2026-11-26, log `build\p20-t4-build.log`, not kept in git; the nine entries 855.5 s of
+tests): no compiler warning; `unit` (0.4 s), `selftest` (177.5 s), `selftest-d3d12` (174.0 s), `ui` (275.5 s), `plugins` (2.0 s), `filters`
+(2.9 s) and `frc` (0.3 s) passed; `selftest-d3d10` (173.6 s) failed on known load-dependent Adaptive lines only ("uneven repeats (2, 3, 2, 3)
+in the 60 fps pattern": the real rate read within 1, one frame shown per monitor refresh, the thread woke at most 4 ms late) and passed on
+its rerun (173.9 s); `engine` (49.2 s) failed on its one known flaky line only ("the log has no failed sound device change and no audio
+monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, the VB-Cable monitor device on this PC, not from
+this branch).
 
 Plan 22 (game capture) was built on the branch `plan-22-game-capture` (from `master` at a88789b; not merged). Design
 `docs/superpowers/specs/2026-11-22-game-capture-design.md`, plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`
@@ -1504,7 +1547,11 @@ fail with it. Find the cause before the next plan relies on these checks.
     without a type; the window is fullscreen for the warm-up and the measuring period and leaves it before the checks that read the
     status bar; `fullscreen: yes` is printed and judged, and with `-FrameGen driver` the Driver presents (VSync off) at the end of the
     period are judged too; the sync tests and the saved picture are taken after leaving fullscreen, in the window, and
-    `--fullscreen --preview` puts the fullscreen main window over the preview), `--limit`, `--preview`,
+    `--fullscreen --preview` puts the fullscreen main window over the preview), `--flow-scale 100|50|25` and `--performance` (plan 20:
+    the window's Flow Scale and Performance Mode, after `--fullscreen` and before `--limit`, so the order on the command line is
+    `--renderer`, `--fullscreen`, `--flow-scale`, `--performance`, `--limit`, `--preview`, `--sync-test`; every live run prints
+    `generator quality: flow scale N %, performance mode on|off (the stage's: ...)` and judges that the output stage has the quality
+    asked for; `run-check.ps1 -FlowScale 100|50|25` and `-Performance`), `--limit`, `--preview`,
     `--sync-test`). It prints a `scaling:` line (the filter chosen,
     the one in use, whether it was Lanczos standing in for a filter that only enlarges, its graphics-card time per present
     and the number of presents measured, the filters that could not be built); the line is printed, not judged. It prints
@@ -1512,7 +1559,8 @@ fail with it. Find the cause before the next plan relies on these checks.
     picture against the one before, repeats and new frames apart; with x2 the comparison would change the timing, so it is
     not made). With Adaptive the check first waits for the generator to run (at most 30 s; it prints "adaptive started N
     s after the warm-up"), then 2 s more, and the measuring period follows. It then prints the `adaptive:` line (the target,
-    the game's real rate, the rate shown, D now and its mean over the period, the generator's graphics-card time and the
+    the game's real rate, the rate shown, D now and its mean over the period, the generator's graphics-card time (with the flow scale and
+    Performance Mode of the run beside it) and the
     frames made, the frame times with a hitch, the repeats and new frames, the monitor's rate and the composition rate) and
     judges, with a refresh meaning one period of the desktop's composition (the panel's rate where the two agree; both are
     printed): one frame shown per refresh (the mean interval on the screen within 0.5 ms of one refresh, at least 99 %
@@ -1857,6 +1905,19 @@ plan's tasks measured the same things within the ranges named in the paragraphs 
   and up to 61.6 ms after it (limit 70.3 ms); a second run: wait 103.7 ms, regular 53.1 ms, D 61.5 ms before and up to 61.6
   ms after (limit 72.1 ms). (The old rule: the wait 100.8 ms, D 58.4 ms before it and up to 104.8 ms after it.) Adaptive with AMD FSR 1 drawing larger:
   106 presents (93 made), 4 screenshots, 0 textures made by the scaling chain in the 2 seconds.
+- Flow Scale and Performance Mode (plan 20; the bench's `CheckQualitySettings` section, about 266 ms; Task 2's three self-test runs,
+  least ms of graphics-card time per made frame that computes its pair's fields, the 1080p test scenes on the owner's RX 7900 XTX, the
+  best and worst of the runs): the moving bar at 100 % 1.71 to 1.73, at 100 % with Performance Mode 1.62, at 50 % 1.44 to 1.46, at 50 %
+  with Performance Mode 1.44, at 25 % 1.33 to 1.36, at 25 % with Performance Mode 1.32 to 1.36; the pan at 100 % 1.72, at 100 % with
+  Performance Mode 1.71 to 1.76, at 50 % 1.53 to 1.57, at 50 % with Performance Mode 1.52 to 1.54, at 25 % 1.48 to 1.51, at 25 % with
+  Performance Mode 1.45 to 1.49. The bar is placed exactly (615.00 and 679.00 for 615 and 679) at every one of the six settings, within
+  the limit of its flow scale (1 pixel at 100 %, 2 at 50 %, 4 at 25 %); the pan's difference is a mean of 0.000 (largest 0) at all six
+  (printed; judged at 100 % without Performance Mode by the older lines); a change of the setting makes the next frame compute its
+  pair's fields anew (the change-rule line). Each of the five other settings is judged below 100 % without Performance Mode in both
+  scenes, except 100 % with Performance Mode on the pan: by the owner's decision of 2026-11-26 Performance Mode at 100 % is judged
+  faster on the moving bar only, and on the pan its time is printed, not judged (on a uniform pan there are almost no edge blocks, so
+  the half-pixel skip never runs and the dropped small-level passes save only microseconds; the line failed by 0.03 to 0.04 ms in 2 of
+  4 runs before it was changed). The gain is small at 1080p on this card (at most about 0.4 ms of 1.7); a weaker card gains more.
 - Not measured, and not run: the generator at 4K; any of this by eye. (Adaptive on the 42 Hz panel was run live by the
   controller at the end of the final fix pass: see "Live runs of plan 8", `live-adaptive-60-d2.txt`.)
 
@@ -1884,6 +1945,19 @@ How frames are returned:
   2.82 ms submit twice.
 
 ## Known limits
+- Flow Scale and Performance Mode (plan 20), as seen by the implementers, not yet in a live run or by eye. (1) There is no 75 %: the
+  pyramid halves, so only 100, 50 and 25 % fit without a resample (a finer scale would need one). (2) There are no settings for AMD's
+  x2 engine (Always x2 and Driver keep the values and do not use them). (3) Performance Mode's half-pixel skip only touches blocks that
+  straddle two motions (the pixels' layer choice in `cs_layers` tries only the plain offset), and the noise measurement keeps its
+  half-pixel offsets, so the pair's noise cost, and with it which blocks match badly, is the same as without it. (4) At 50 % and 25 % a
+  moving object's edge is placed from blocks of motion measured at 16 or 32 pixels of the frame before the frame-size check, so its
+  place can be off by a few pixels (the bench's limits: 2 pixels at 50 % and 4 at 25 %); a thing smaller than 16 or 32 pixels that
+  moves differently from its surroundings is easily missed (the status tip says so). (5) Performance Mode at 100 % is judged faster on
+  the moving bar only (the owner's decision of 2026-11-26): on the pan its time is printed, not judged, because on a uniform pan there
+  are almost no edge blocks, so the half-pixel skip never runs and the dropped small-level passes save only microseconds. (6) In
+  Performance Mode the level-3 scene-cut counts come from a field smoothed once instead of twice, a slight change to the cut judgement
+  (the bench's cut, textured and grain scenes still pass). (7) A change of either setting makes the next made frame compute its
+  pair's fields anew and forgets the cached pair, so the first frame after it costs what a first frame costs.
 - Fullscreen and Driver (plan 18). The fullscreen probe (`docs/notes/fullscreen-probe-results.md`, 2026-11-21, one run on display 1
   and two on display 2) found no setup that presents straight to the screen on this PC: today's fullscreen (a child window), a
   top-level borderless window, both activated, and with `DXGI_SCALING_NONE` are all composed (the same median Present to screen as a
@@ -2739,6 +2813,11 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     no picture at all (programs with an overlay or launcher style, which may be the `WS_EX_NOACTIVATE` window style: say which
     program), the pointer tick, and what the screen reader said for the dialog's lists.
 
+60. Generator quality (plan 20): with Adaptive (or x3) on the console, choose Video > Frame Generation > Flow Scale > 50 % and 25 %, and
+    Performance Mode on and off (the status bar says `Flow scale 50 %` and so on): does the picture still look right in motion (small
+    moving things, text)? The settings are kept and unused with Off, Auto, Always x2 and Driver (the status tips say so). Report which
+    settings looked right, what broke up at 50 % and 25 % (the thin things that move), and what the screen reader said for the entries.
+
 62. Game capture (plan 22): start a game in exclusive fullscreen and choose File > Capture Source... (Ctrl+D), then Game (access key
     G) with `Any fullscreen game`; the hook line reads `Hook: OBS Studio's signed hook (installed)` on this PC. Choose OK: the picture
     page says `Waiting for a game to go fullscreen.`, and when the game's picture is hooked it shows in the program and the status bar's
@@ -3189,6 +3268,17 @@ at that moment (Known limits).
 - A run of the same check with a game in a window, `-Game <title text>`, for the window mode.
 - `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan22\first-run.txt` (unchanged by plan 22).
 
+## Live runs of plan 20 (for the controller)
+With the console on and its picture moving, the sound on, `-Display 1`. The plan's implementers did not run the live or first-run checks.
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen adaptive -Display 1 -Report build\plan20\live-adaptive-100.txt`,
+  then the same with `-FlowScale 50` (`live-adaptive-50.txt`), `-FlowScale 25` (`live-adaptive-25.txt`) and each with `-Performance`
+  (`live-adaptive-100-perf.txt`, `live-adaptive-50-perf.txt`, `live-adaptive-25-perf.txt`): compare the `adaptive:` line's generator time
+  per made frame and the made frames with their pair's fields (the line that follows it) across the six; the line carries the flow scale
+  and Performance Mode of the run, and `generator quality:` shows the stage has them.
+- Look at the saved picture beside each report (small moving things, text) at each setting.
+- One run with `-FrameGen x3 -FlowScale 25 -Performance` (`live-x3-25-perf.txt`; its `-Fps` is the card's rate).
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan20\first-run.txt` (unchanged by plan 20).
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -3253,9 +3343,9 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    capture (OBS's own game capture with the installed signed hook first and the build's own as the fallback, Any fullscreen game and
    A specific window), is merged into `master` (2026-11-26, cb40e25; see its paragraph at the top; owner step 62); the owner ran the live
    check with a game on 2026-11-26 and reported it good. Plan 20 (the generator's Flow Scale and Performance Mode: spec
-   `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, d56503a, design approved, spec review pending) and the
-   preferred GPU are on hold; HDR is skipped (the owner's displays cannot show it). Live runs and owner steps still open: plans 16 (57),
-   18 (58), 19 (59), 21 (61) and 22 (62).
+   `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`) is built on the branch `plan-20-generator-quality`
+   (awaiting merge; its live runs in "Live runs of plan 20" and owner step 60 are open); next the preferred GPU; HDR is skipped (the
+   owner's displays cannot show it). Live runs and owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61) and 22 (62).
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

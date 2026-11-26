@@ -19,6 +19,7 @@
 #include "app/ui_check.h"
 #include "app/viewer.h"
 #include "core/adaptive.h"
+#include "core/generator_quality.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/settings.h"
@@ -58,7 +59,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report> [--renderer d3d10|d3d11|d3d12]\n"
 			     "       yavcu --ui-check <report> [test plugin folder] [--game-target <path>]\n"
-			     "       yavcu --live-check <report> <seconds> [device text | --window <title text> | --game [title text]] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--limit <fps>] [--preview] [--sync-test]\n"
+			     "       yavcu --live-check <report> <seconds> [device text | --window <title text> | --game [title text]] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--flow-scale 100|50|25] [--performance] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
 			     "       yavcu --plugin-check <report> <test plugin folder>\n"
 			     "       yavcu --filter-check <report> <test plugin folder>\n");
@@ -252,6 +253,23 @@ int main(int argc, char **argv)
 		} else {
 			argv[4] = no_device_text; // an empty device text, so nothing else changes
 		}
+	}
+	// --flow-scale 100|50|25 and --performance (plan 20): only with --live-check, after --fullscreen and before --limit (the
+	// order on the command line: --renderer, --fullscreen, --flow-scale, --performance, --limit, --preview, --sync-test); taken
+	// off here, --performance first, after --limit and before --fullscreen.
+	bool performance = false;
+	if (argc >= 5 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 1]) == "--performance") {
+		performance = true;
+		--argc;
+	}
+	int flow_scale = 100;
+	if (argc >= 6 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 2]) == "--flow-scale") {
+		if (!yavcu::ParseFlowScale(argv[argc - 1], &flow_scale)) {
+			std::fprintf(stderr, "The flow scale %s is not 100, 50 or 25.\n", argv[argc - 1]);
+			PrintUsage();
+			return 2;
+		}
+		argc -= 2;
 	}
 	// --fullscreen (plan 18): only with --live-check, after --renderer and before --limit; a flag without a type, taken off
 	// here, after --limit and before --renderer.
@@ -468,6 +486,8 @@ int main(int argc, char **argv)
 	options.frame_rate_limit = frame_rate_limit;
 	options.renderer = renderer;
 	options.fullscreen = fullscreen;
+	options.flow_scale = flow_scale;
+	options.performance = performance;
 	options.preview = preview;
 	options.sync_test = sync_test;
 	options.test_plugins = with_test_plugins;

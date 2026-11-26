@@ -22,6 +22,7 @@
 #include "core/check_rules.h"
 #include "core/clock.h"
 #include "core/framegen.h"
+#include "core/generator_quality.h"
 #include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
 #include "core/scaling.h"
@@ -85,16 +86,17 @@ QString RepeatFiguresLine(const StatsSnapshot &s)
 // the screen intervals between successive presents over the whole period (counted as the screen times arrive,
 // MainWindow::adaptiveScreenIntervalsForCheck).
 void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, double panel_hz, quint64 stage_dropped,
-		   int target_fps, uint64_t intervals, uint64_t off_refresh, int multiplier)
+		   int target_fps, uint64_t intervals, uint64_t off_refresh, int multiplier,
+		   const yavcu::GeneratorQuality &quality)
 {
 	const double composition_hz = CompositionRefreshHz();
 	const double monitor_hz = composition_hz > 0.0 ? composition_hz : panel_hz;
 	const double refresh_ms = monitor_hz > 0.0 ? 1000.0 / monitor_hz : 0.0;
 	const quint64 made = after.generated - before.generated;
 	Line(QStringLiteral("adaptive: target %1, the game's real rate %2 fps, shown %3 fps, D %4 ms (mean %5 ms over the period), "
-			    "generator %6 ms per made frame (%7 measured), %8 frames made in the period, %9 frame times with a hitch since Adaptive "
-			    "started, %10 repeats and %11 new frames since Adaptive started; monitor %12 Hz (MonitorRefreshHz), desktop composed "
-			    "at %13 Hz (CompositionRefreshHz)")
+			    "generator %6 ms per made frame (%7 measured; flow scale %8 %, performance mode %9), %10 frames made in the period, "
+			    "%11 frame times with a hitch since Adaptive started, %12 repeats and %13 new frames since Adaptive started; monitor "
+			    "%14 Hz (MonitorRefreshHz), desktop composed at %15 Hz (CompositionRefreshHz)")
 		     .arg(multiplier ? QStringLiteral("x%1 (%1 times the game's rate, held to the monitor's rate)").arg(multiplier)
 				     : target_fps > 0 ? QStringLiteral("%1 fps").arg(target_fps)
 						      : QStringLiteral("the monitor's refresh rate"))
@@ -104,6 +106,8 @@ void JudgeAdaptive(const StatsSnapshot &before, const StatsSnapshot &after, doub
 		     .arg(after.adaptive_delay_mean_ms, 0, 'f', 1)
 		     .arg(after.generator_ms, 0, 'f', 3)
 		     .arg(after.generator_timed)
+		     .arg(quality.flow_scale)
+		     .arg(quality.performance ? QStringLiteral("on") : QStringLiteral("off"))
 		     .arg(made)
 		     .arg(after.adaptive_hitches)
 		     .arg(after.adaptive_repeats)
@@ -327,6 +331,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		settings.framegen_target_fps = options.target_fps;
 		settings.frame_rate_limit = options.frame_rate_limit;
 		settings.renderer = options.renderer;
+		settings.framegen_quality = yavcu::GeneratorQuality{options.flow_scale, options.performance};
 	}
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
 	ApplyTheme(settings.dark_mode);
@@ -497,6 +502,18 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			     .arg(after.fps, 0, 'f', 2)
 			     .arg(options.frame_rate_limit > 0 ? QStringLiteral(", limit %1 fps").arg(options.frame_rate_limit)
 							       : QString()));
+		{
+			const yavcu::GeneratorQuality asked{options.flow_scale, options.performance};
+			const yavcu::GeneratorQuality in_stage =
+				window.stageForCheck() ? window.stageForCheck()->generatorQuality() : yavcu::GeneratorQuality{-1, false};
+			Line(QStringLiteral("generator quality: flow scale %1 %, performance mode %2 (the stage's: flow scale %3 %, "
+					    "performance mode %4)")
+				     .arg(asked.flow_scale)
+				     .arg(asked.performance ? QStringLiteral("on") : QStringLiteral("off"))
+				     .arg(in_stage.flow_scale)
+				     .arg(in_stage.performance ? QStringLiteral("on") : QStringLiteral("off")));
+			Check(asked == in_stage, "the window's output stage has the generator quality asked for");
+		}
 		if (options.fullscreen) {
 			Line(QStringLiteral("fullscreen: %1").arg(check::YesNo(fullscreen_at_end)));
 			Check(fullscreen_at_end, "the window was fullscreen during the measuring period");
@@ -667,7 +684,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			// judged rate is the composition rate (see JudgeAdaptive).
 			const double panel_hz = window.monitorHzForCheck();
 			JudgeAdaptive(before, after, panel_hz > 0.0 ? panel_hz : monitor_hz, stage_dropped, options.target_fps,
-				      screen_intervals, screen_off_refresh, yavcu::FrameGenMultiplier(options.framegen));
+				      screen_intervals, screen_off_refresh, yavcu::FrameGenMultiplier(options.framegen),
+				      yavcu::GeneratorQuality{options.flow_scale, options.performance});
 		} else if (window.frameGenerationActive()) {
 			const quint64 generated = after.generated - before.generated;
 			Check(generated * 10 >= presented * 9, "in-between frames were presented for at least 90 % of the real frames");

@@ -41,6 +41,9 @@ struct UiCheckOptions {
 	// Live only: the window is fullscreen (the View > Fullscreen action) during the warm-up and the measuring period and leaves
 	// it before the checks that read the status bar (plan 18).
 	bool fullscreen = false;
+	// Live only: the window's Flow Scale and Performance Mode (Settings::framegen_quality, plan 20).
+	int flow_scale = 100;
+	bool performance = false;
 	// Live only: the preview window is open during the warm-up and the measuring period (plan 13); its figures are printed and
 	// judged beside the main window's, which stay as they are.
 	bool preview = false;
