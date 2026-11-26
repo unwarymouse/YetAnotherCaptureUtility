@@ -822,6 +822,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckAdaptive(window);
 		uicheck::CheckMultipliers(window);
 		uicheck::CheckDriverMode(window);
+		uicheck::CheckGeneratorQuality(window);
 		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
 		uicheck::CheckVolumeControl(window);
@@ -859,6 +860,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckScreenshotKeysRestored(engine, settings, temp.path());
 		uicheck::CheckAdaptiveRestored(engine, settings, temp.path());
 		uicheck::CheckMultipliersRestored(engine, settings, temp.path());
+		uicheck::CheckGeneratorQualityRestored(engine, settings, temp.path());
 		uicheck::CheckRendererRestored(engine, settings, temp.path());
 	}
 

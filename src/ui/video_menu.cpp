@@ -73,6 +73,31 @@ QMenu *AddFrameGenMenu(QMenu *video, const Settings &s, const VideoMenuActions &
 	target->setObjectName(QStringLiteral("targetFrameRate"));
 	target->setStatusTip(tr("Choose the frame rate Adaptive frame generation shows."));
 	QObject::connect(target, &QAction::triggered, video, [a] { a.target_fps(); });
+	// Plan 20: the program's own generator's quality, Lossless Scaling's names; kept and unused with Off, Auto, Always x2 and
+	// Driver (the status tips say where they apply).
+	framegen_menu->addSeparator();
+	QMenu *flow = framegen_menu->addMenu(tr("Flow &Scale"));
+	flow->setObjectName(QStringLiteral("flowScale"));
+	flow->setStatusTip(tr("The resolution the program's own frame generator measures motion at. Lower is faster and misses small "
+			      "moving details. Used by Adaptive, x3 and x4."));
+	QActionGroup *flow_group = new QActionGroup(flow);
+	flow_group->setExclusive(true);
+	for (const int percent : kFlowScales) {
+		QAction *choice = flow->addAction(QString::fromStdString(FlowScaleMenuText(percent)));
+		choice->setObjectName(QString::fromStdString(FlowScaleObjectName(percent)));
+		choice->setCheckable(true);
+		flow_group->addAction(choice);
+		choice->setChecked(s.framegen_quality.flow_scale == percent);
+		QObject::connect(choice, &QAction::triggered, video, [a, percent] { a.flow_scale(percent); });
+	}
+	QAction *performance = framegen_menu->addAction(tr("&Performance Mode"));
+	performance->setObjectName(QStringLiteral("performanceMode"));
+	performance->setCheckable(true);
+	performance->setChecked(s.framegen_quality.performance);
+	performance->setStatusTip(tr("Fewer refinement passes in the program's own frame generator: faster, slightly rougher. Used "
+				     "by Adaptive, x3 and x4."));
+	// triggered, not toggled: a tick set by TickGeneratorQuality does not choose anything.
+	QObject::connect(performance, &QAction::triggered, video, [a](bool on) { a.performance(on); });
 	return framegen_menu;
 }
 
@@ -155,6 +180,14 @@ void TickFrameLimit(QObject *root, int fps)
 						       : QStringLiteral("frameLimitCustom");
 	if (QAction *action = root->findChild<QAction *>(name))
 		action->setChecked(true);
+}
+
+void TickGeneratorQuality(QObject *root, const GeneratorQuality &quality)
+{
+	if (QAction *flow = root->findChild<QAction *>(QString::fromStdString(FlowScaleObjectName(quality.flow_scale))))
+		flow->setChecked(true);
+	if (QAction *performance = root->findChild<QAction *>(QStringLiteral("performanceMode")))
+		performance->setChecked(quality.performance);
 }
 
 void TickFrameGen(QObject *root, FrameGenMode mode)

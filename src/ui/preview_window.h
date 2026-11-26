@@ -46,6 +46,7 @@ public:
 	QString rendererForCheck() const;
 	yavcu::Renderer rendererInUse() const; // the renderer of the preview's output now built (OutputStage::rendererInUse)
 	uint64_t buildCountForCheck() const;   // checks: the preview's output builds (OutputStage::buildCount)
+	yavcu::GeneratorQuality generatorQualityForCheck() const; // checks: the flow scale and Performance Mode the preview's stage was given
 	// Copy Settings from Main Window: the preview's video settings become the main window's.
 	void copyFromMain();
 	yavcu::StatsSnapshot stats() const; // the preview stage's (checks)
@@ -79,6 +80,8 @@ private:
 	void applyFrameGenMode(yavcu::FrameGenMode mode);
 	void applyFrameRateLimit(int fps);
 	void applyTargetFps(int target_fps);
+	void applyFlowScale(int percent);
+	void applyPerformanceMode(bool on);
 	void applyVsync(bool on);
 	void applyScalingFilter(yavcu::ScalingFilter filter);
 	void applySharpness(int sharpness);

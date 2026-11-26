@@ -114,7 +114,8 @@ QString GenFigure(const MainWindow &window)
 
 void CheckAdaptive(MainWindow &window)
 {
-	// The submenu: Off, Auto, Always x2, Always x3, Always x4 (plan 9), Adaptive, Driver (plan 18), a separator, Target Frame Rate...
+	// The submenu: Off, Auto, Always x2, Always x3, Always x4 (plan 9), Adaptive, Driver (plan 18), a separator, Target Frame Rate...,
+	// a separator, Flow Scale and Performance Mode (plan 20).
 	QMenu *framegen = window.findChild<QMenu *>(QStringLiteral("frameGen"));
 	Check(framegen != nullptr, "Video > Frame Generation exists");
 	if (!framegen)
@@ -122,16 +123,18 @@ void CheckAdaptive(MainWindow &window)
 	const QStringList expected = {QStringLiteral("&Off"), QStringLiteral("&Auto (x2 when the capture is at most half the monitor rate)"),
 				      QStringLiteral("Always &x2"), QStringLiteral("Always x&3"), QStringLiteral("Always x&4"),
 				      QStringLiteral("A&daptive (to the target frame rate)"), QStringLiteral("D&river (Fluid Motion Frames)"),
-				      QStringLiteral("&Target Frame Rate...")};
+				      QStringLiteral("&Target Frame Rate..."),
+					      QStringLiteral("Flow &Scale"), QStringLiteral("&Performance Mode")};
 	const QStringList entries = EntryTexts(*framegen);
 	Line(QStringLiteral("Frame Generation entries: %1").arg(WithoutAmpersand(entries).join(QStringLiteral(" | "))));
-	Check(entries == expected, "Frame Generation holds Off, Auto, Always x2, Always x3, Always x4, Adaptive, Driver and Target "
-				   "Frame Rate..., with the design's access keys");
+	Check(entries == expected, "Frame Generation holds Off, Auto, Always x2, Always x3, Always x4, Adaptive, Driver, Target "
+				   "Frame Rate..., Flow Scale and Performance Mode, with the design's access keys");
 	const QList<QAction *> actions = framegen->actions();
-	Check(actions.size() == 9 && actions[7]->isSeparator(), "a separator stands between Driver and Target Frame Rate...");
+	Check(actions.size() == 12 && actions[7]->isSeparator() && actions[9]->isSeparator(),
+	      "a separator stands between Driver and Target Frame Rate..., and one between Target Frame Rate... and Flow Scale");
 	QStringList keys;
 	Check(UniqueKeys(entries, &keys), "every Frame Generation entry has an access key and no two share one (3 and 4 for Always "
-					  "x3 and x4, D for Adaptive, R for Driver, T for Target Frame Rate...)");
+					  "x3 and x4, D for Adaptive, R for Driver, T for Target Frame Rate..., S for Flow Scale, P for Performance Mode)");
 	Line(QStringLiteral("Frame Generation access keys: %1").arg(keys.join(QStringLiteral(", "))));
 	QAction *off = window.findChild<QAction *>(QStringLiteral("frameGen0"));
 	QAction *adaptive = window.findChild<QAction *>(QStringLiteral("frameGen3"));

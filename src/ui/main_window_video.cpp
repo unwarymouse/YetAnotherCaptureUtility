@@ -157,6 +157,26 @@ void MainWindow::applyFrameGenMode(FrameGenMode mode)
 	showFrameGenModeNotices(mode, limit_turned_off);
 }
 
+void MainWindow::applyFlowScale(int percent)
+{
+	if (!ValidFlowScale(percent))
+		return;
+	settings_.framegen_quality.flow_scale = percent;
+	if (stage_)
+		stage_->setGeneratorQuality(settings_.framegen_quality);
+	feedback(QString::fromStdString(FlowScaleMessage(percent)));
+	scheduleSave();
+}
+
+void MainWindow::applyPerformanceMode(bool on)
+{
+	settings_.framegen_quality.performance = on;
+	if (stage_)
+		stage_->setGeneratorQuality(settings_.framegen_quality);
+	feedback(QString::fromStdString(PerformanceModeMessage(on)));
+	scheduleSave();
+}
+
 void MainWindow::showFrameGenModeNotices(FrameGenMode mode, bool limit_turned_off)
 {
 	if (limit_turned_off)
@@ -305,6 +325,8 @@ VideoMenuActions MainWindow::mainVideoActions()
 		if (AskTargetFps(this, settings_.framegen_target_fps, &chosen))
 			applyTargetFps(chosen);
 	};
+	actions.flow_scale = [this](int percent) { applyFlowScale(percent); };
+	actions.performance = [this](bool on) { applyPerformanceMode(on); };
 	actions.frame_limit = [this](int fps) { applyFrameRateLimit(fps); };
 	actions.frame_limit_custom = [this] {
 		int chosen = 0;

@@ -64,6 +64,8 @@ public:
 	bool prepareAdaptive(const AdaptiveShow &show, uint64_t probe_tag) override;
 	void setGeneratorTiming(bool on) override { generator_.setTiming(on); }
 	bool takeGeneratorTime(double *ms, bool *new_pair) override { return generator_.takeGpuTime(ms, new_pair); }
+	// The one generator serves Direct3D 11, 12 and 10: those are output devices under this presenter.
+	void setGeneratorQuality(const GeneratorQuality &quality) override { generator_.setQuality(quality); }
 	void setRowProbe(int row) override;
 	bool takeRowProbe(RowProbe *probe) override;
 	void *paceHandle() const override { return out_ ? out_->waitable() : nullptr; }

@@ -15,6 +15,7 @@
 #include "core/adaptive.h"
 #include "core/crop.h"
 #include "core/frame_limit.h"
+#include "core/generator_quality.h"
 #include "core/frame_message.h"
 #include "core/frame_stats.h"
 #include "core/framegen.h"
@@ -111,6 +112,11 @@ public:
 	// is timed and stats() has the time (StatsSnapshot::generator_ms, generator_timed); off, no timing query is used. From any
 	// thread; changing it starts the measured times again.
 	void setGeneratorTiming(bool on);
+	// Flow Scale and Performance Mode of the program's own generator (plan 20, core/generator_quality.h), asked for from any
+	// thread and applied by the output thread (as setGeneration): the presenter's generator takes it at its next pair. Kept
+	// across rebuilds (the presenter keeps it). generatorQuality: the last asked (the checks).
+	void setGeneratorQuality(const GeneratorQuality &quality);
+	GeneratorQuality generatorQuality() const;
 	// Why repeat detection could not work while setRepeatFigures(true) asks for it (its shader or the copy of the previous
 	// picture could not be made); empty otherwise. The first such error is also logged, once.
 	std::string repeatError() const;
@@ -275,6 +281,7 @@ private:
 	void traceDisplayed(uint32_t present_count, uint64_t display_ns);
 	// Output thread, plan 8: the steps of the loop that run() calls in turn.
 	void applyGenerationRequest(bool needs_rebuild); // a new setGeneration: the presenter switched
+	void applyGeneratorQuality(bool needs_rebuild);  // a new setGeneratorQuality: passed to the presenter
 	void applyCheckSwitches(bool needs_rebuild);     // repeat figures, generator timing, row probe
 	void prepareChosenScaling();                     // compile ahead of the chosen filter (Task 2)
 	void updateGenerationState();                    // fg_on_, the error, Adaptive running or not
@@ -338,6 +345,10 @@ private:
 	std::atomic<int> adaptive_multiplier_{0}; // 0, 3 or 4
 	std::atomic<bool> fg_on_{false};
 	std::atomic<uint32_t> fg_request_{0}; // counts setGeneration calls
+	mutable std::mutex quality_mutex_;
+	GeneratorQuality quality_;                 // under quality_mutex_
+	std::atomic<uint32_t> quality_request_{0}; // counts setGeneratorQuality calls
+	uint32_t quality_applied_request_ = 0;     // output thread
 	uint32_t fg_applied_request_ = 0;    // output thread: the last request passed to the presenter
 	GenerationKind applied_kind_ = GenerationKind::Off; // output thread: what the presenter was last switched to
 	std::string fg_error_seen_;  // output thread: the last presenter error passed on

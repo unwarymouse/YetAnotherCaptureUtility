@@ -837,6 +837,7 @@ void OutputStage::run()
 			draw = true;
 		}
 		applyGenerationRequest(needs_rebuild);
+		applyGeneratorQuality(needs_rebuild);
 		applyCheckSwitches(needs_rebuild);
 		if (!needs_rebuild)
 			prepareChosenScaling();
@@ -1098,6 +1099,36 @@ void OutputStage::run()
 		updateRefreshPeriod(); // after the presents of a frame: its cost counts as no frame's lag
 	}
 	fg_on_ = false;
+}
+
+void OutputStage::setGeneratorQuality(const GeneratorQuality &quality)
+{
+	{
+		std::lock_guard<std::mutex> lock(quality_mutex_);
+		quality_ = quality;
+	}
+	++quality_request_;
+	SetEvent(static_cast<HANDLE>(wake_));
+}
+
+GeneratorQuality OutputStage::generatorQuality() const
+{
+	std::lock_guard<std::mutex> lock(quality_mutex_);
+	return quality_;
+}
+
+void OutputStage::applyGeneratorQuality(bool needs_rebuild)
+{
+	const uint32_t request = quality_request_;
+	if (request == quality_applied_request_ || needs_rebuild)
+		return;
+	quality_applied_request_ = request;
+	GeneratorQuality quality;
+	{
+		std::lock_guard<std::mutex> lock(quality_mutex_);
+		quality = quality_;
+	}
+	presenter_->setGeneratorQuality(quality);
 }
 
 void OutputStage::applyGenerationRequest(bool needs_rebuild)

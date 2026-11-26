@@ -157,6 +157,15 @@ void CheckDriverMode(MainWindow &window);
 // notice; in a window whose notice flag is clear, the first of Always x4, Always x3 and Adaptive records the notice and the
 // others do not.
 void CheckMultipliersRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+// Video > Frame Generation > Flow Scale and Performance Mode (plan 20) on the test pattern: their place after Target Frame Rate... and a
+// separator, texts, access keys, status tips and ticks; each choice's message, setting, tick and the stage's value with frame
+// generation Off; both changed while Adaptive runs (it keeps running and making frames); the preview's own entries, messages and
+// settings, and Copy Settings from Main Window. Runs after CheckDriverMode. Leaves frame generation Off, flow scale 100 %,
+// Performance Mode off and the preview closed.
+void CheckGeneratorQuality(MainWindow &window);
+// Test-pattern mode, after the check's window closed: a window started with flow scale 25 % and Performance Mode ticks both and
+// gives its stage the setting; its preview, opened for the first time, takes them from it.
+void CheckGeneratorQualityRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
 
 // View > Take Screenshot (Raw, Processed, Both) and File > Settings... on the test pattern: the entries, their keys and
 // access keys; the Settings dialog's controls, names, tab order, the Change... box (keys not accepted, refused keys, Esc),

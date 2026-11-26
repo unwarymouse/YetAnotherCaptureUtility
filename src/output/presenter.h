@@ -6,6 +6,7 @@
 #include "core/crop.h"
 #include "core/adaptive.h"
 #include "core/frame_message.h"
+#include "core/generator_quality.h"
 #include "core/scaling.h"
 #include "core/renderer.h"
 
@@ -183,6 +184,9 @@ public:
 		(void)new_pair;
 		return false;
 	}
+	// The program's own generator's Flow Scale and Performance Mode (plan 20, FrameGenerator::setQuality), output thread: taken
+	// at its next pair and kept across init(). The default does nothing.
+	virtual void setGeneratorQuality(const GeneratorQuality &quality) { (void)quality; }
 	// Checks: row `row` (-1: none) of each kept frame and of each prepared picture is read back without waiting; takeRowProbe
 	// gives the next one that came back.
 	virtual void setRowProbe(int row) { (void)row; }

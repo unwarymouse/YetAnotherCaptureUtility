@@ -241,6 +241,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	stage_->setFrameRateLimit(settings_.frame_rate_limit);
 	stage_->setCrop(crop());
 	stage_->setScaling(ScalingChoiceOf(settings_));
+	stage_->setGeneratorQuality(settings_.framegen_quality);
 	connect(video_, &VideoWidget::pixelSizeChanged, this,
 		[this](int w, int h) { stage_->resize((uint32_t)w, (uint32_t)h); });
 	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });

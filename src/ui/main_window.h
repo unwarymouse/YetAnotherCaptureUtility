@@ -299,6 +299,8 @@ private:
 	void applyFrameGenMode(yavcu::FrameGenMode mode);
 	// Target Frame Rate...'s OK: 0 (the monitor's refresh rate) or 30 to 240.
 	void applyTargetFps(int target_fps);
+	void applyFlowScale(int percent);
+	void applyPerformanceMode(bool on);
 	// A Frame Rate Limit entry chosen (0 off, else 1 to 240): the setting, frame generation turned off, the output stage, the
 	// ticks, the field, the message, save.
 	void applyFrameRateLimit(int fps);

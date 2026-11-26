@@ -79,6 +79,7 @@ PreviewWindow::PreviewWindow(MainWindow &owner, Engine &engine, bool show_withou
 	stage_->setFrameRateLimit(view_.frame_rate_limit);
 	stage_->setCrop(owner_.crop());
 	stage_->setScaling(ScalingChoiceOf(view_));
+	stage_->setGeneratorQuality(view_.framegen_quality);
 	connect(video_, &VideoWidget::pixelSizeChanged, this, [this](int w, int h) { stage_->resize((uint32_t)w, (uint32_t)h); });
 	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });
 	connect(video_, &VideoWidget::doubleClicked, this, &PreviewWindow::toggleFullscreen);
@@ -151,6 +152,8 @@ VideoMenuActions PreviewWindow::videoActions()
 		if (AskTargetFps(this, view_.framegen_target_fps, &chosen))
 			applyTargetFps(chosen);
 	};
+	actions.flow_scale = [this](int percent) { applyFlowScale(percent); };
+	actions.performance = [this](bool on) { applyPerformanceMode(on); };
 	actions.frame_limit = [this](int fps) { applyFrameRateLimit(fps); };
 	actions.frame_limit_custom = [this] {
 		int chosen = 0;
@@ -237,6 +240,24 @@ void PreviewWindow::applyTargetFps(int target_fps)
 		    : QString::fromStdString(TargetFrameRateMessage(view_.framegen_target_fps, monitorHz())));
 }
 
+void PreviewWindow::applyFlowScale(int percent)
+{
+	if (!ValidFlowScale(percent))
+		return;
+	view_.framegen_quality.flow_scale = percent;
+	stage_->setGeneratorQuality(view_.framegen_quality);
+	say(QString::fromStdString(FlowScaleMessage(percent)));
+	store();
+}
+
+void PreviewWindow::applyPerformanceMode(bool on)
+{
+	view_.framegen_quality.performance = on;
+	stage_->setGeneratorQuality(view_.framegen_quality);
+	say(QString::fromStdString(PerformanceModeMessage(on)));
+	store();
+}
+
 void PreviewWindow::applyVsync(bool on)
 {
 	view_.vsync = on;
@@ -283,6 +304,7 @@ void PreviewWindow::copyFromMain()
 	stage_->setVsync(view_.vsync);
 	stage_->setFrameRateLimit(view_.frame_rate_limit);
 	stage_->setScaling(ScalingChoiceOf(view_));
+	stage_->setGeneratorQuality(view_.framegen_quality);
 	updateTicks();
 	gen_failed_ = false; // the mode may have changed: a new attempt
 	updateFrameGeneration();
@@ -294,6 +316,7 @@ void PreviewWindow::updateTicks()
 {
 	TickFrameGen(this, view_.framegen_mode);
 	TickFrameLimit(this, view_.frame_rate_limit);
+	TickGeneratorQuality(this, view_.framegen_quality);
 	{
 		const QSignalBlocker quiet(vsync_action_); // its toggled signal is the menu choice
 		vsync_action_->setChecked(view_.vsync);
@@ -338,6 +361,11 @@ QString PreviewWindow::rendererForCheck() const
 Renderer PreviewWindow::rendererInUse() const
 {
 	return stage_->rendererInUse();
+}
+
+GeneratorQuality PreviewWindow::generatorQualityForCheck() const
+{
+	return stage_ ? stage_->generatorQuality() : GeneratorQuality{};
 }
 
 uint64_t PreviewWindow::buildCountForCheck() const
