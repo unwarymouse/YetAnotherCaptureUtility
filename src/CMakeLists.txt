@@ -160,7 +160,7 @@ add_executable(yavcu
   app/selftest_renderer.h app/selftest_renderer.cpp
   app/selftest_driver.h app/selftest_driver.cpp
   app/ui_check.h app/ui_check.cpp
-  app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_window_capture.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
+  app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_window_capture.cpp app/ui_check_game_capture.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp
   app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp app/ui_check_renderer.cpp app/ui_check_driver.cpp

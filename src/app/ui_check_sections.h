@@ -180,6 +180,11 @@ void CheckCaptureSourceDialog(yavcu::Engine &engine, MainWindow &window);
 // pages, its tab order and names; choosing the check's own window (made without activation) shows its picture, the sound notice is
 // recorded once, the window's closing shows the waiting message and its reopening the picture again; ends on the test pattern.
 void CheckWindowCaptureSource(yavcu::Engine &engine, MainWindow &window);
+// File > Capture Source > Game (plan 22, test-pattern mode): the fourth choice and its page (two modes, the window list switching,
+// the ticks, the hook line, access keys, tab order), the greyed choice without the plugin (a check-only switch), and capturing the
+// check's game (the program at game_target_path, started without activation) in window mode: its colour in the window, the capture
+// field, the waiting message after it ends; ends on the test pattern.
+void CheckGameCaptureSource(yavcu::Engine &engine, MainWindow &window, const QString &game_target_path);
 
 // Theme checks, test-pattern mode: the dark theme at the start, View > Dark Mode, the contrast of the
 // palette's main pairs in both themes, the title bars, the Capture Source dialog, and the picture's

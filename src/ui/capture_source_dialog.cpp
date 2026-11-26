@@ -82,14 +82,17 @@ CaptureSourceDialog::CaptureSourceDialog(Engine &engine, const Settings &current
 {
 	setWindowTitle(tr("Capture Source"));
 	capture_available_ = engine.windowCaptureAvailable();
+	game_available_ = engine.gameCaptureAvailable();
 
 	card_choice_ = MakeChoice(this, "cardChoice", tr("&Capture card"), tr("Capture card"));
 	window_choice_ = MakeChoice(this, "windowChoice", tr("&Window"), tr("Window"));
 	display_choice_ = MakeChoice(this, "displayChoice", tr("&Display"), tr("Display"));
+	game_choice_ = MakeChoice(this, "gameChoice", tr("&Game"), tr("Game"));
 	QButtonGroup *choices = new QButtonGroup(this);
 	choices->addButton(card_choice_);
 	choices->addButton(window_choice_);
 	choices->addButton(display_choice_);
+	choices->addButton(game_choice_);
 	// Without Windows Graphics Capture the two choices are greyed, and a line says why (also as the buttons' description: the
 	// description of a disabled button alone is skipped by Tab).
 	unavailable_ = new QLabel(tr("Window and display capture need Windows 10 version 1903 or later."), this);
@@ -100,11 +103,19 @@ CaptureSourceDialog::CaptureSourceDialog(Engine &engine, const Settings &current
 		button->setEnabled(capture_available_);
 		button->setAccessibleDescription(capture_available_ ? QString() : unavailable_->text());
 	}
+	// Without the game capture plugin the Game choice is greyed too, and the engine's reason is the line (and the button's description).
+	game_unavailable_ = new QLabel(QString::fromStdString(engine.gameCaptureError()), this);
+	game_unavailable_->setObjectName(QStringLiteral("gameUnavailableMessage"));
+	game_unavailable_->setWordWrap(true);
+	game_unavailable_->setVisible(!game_available_);
+	game_choice_->setEnabled(game_available_);
+	game_choice_->setAccessibleDescription(game_available_ ? QString() : game_unavailable_->text());
 
 	pages_ = new QStackedWidget(this);
 	buildCardPage(current);
 	buildWindowPage(current);
 	buildDisplayPage(current);
+	buildGamePage(current);
 
 	// OK is the default button (Enter); Cancel answers Esc.
 	QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -117,26 +128,36 @@ CaptureSourceDialog::CaptureSourceDialog(Engine &engine, const Settings &current
 	choice_row->addWidget(card_choice_);
 	choice_row->addWidget(window_choice_);
 	choice_row->addWidget(display_choice_);
+	choice_row->addWidget(game_choice_);
 	choice_row->addStretch(1);
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	layout->addLayout(choice_row);
 	layout->addWidget(unavailable_);
+	layout->addWidget(game_unavailable_);
 	layout->addWidget(pages_);
 	layout->addWidget(buttons);
 
 	// The tab order follows the visual order, top to bottom: the choices, the controls of the shown page, then OK and Cancel (the
 	// controls of a page that is not shown are skipped).
-	const QList<QWidget *> order = {card_choice_, window_choice_, display_choice_, device_, resolution_, rate_, format_, custom_audio_,
-					audio_device_, window_list_, refresh_, window_cursor_, window_sound_, display_list_,
-					display_cursor_, display_sound_, ok_, cancel_};
+	const QList<QWidget *> order = {card_choice_, window_choice_, display_choice_, game_choice_, device_, resolution_, rate_, format_,
+					custom_audio_, audio_device_, window_list_, refresh_, window_cursor_, window_sound_, display_list_,
+					display_cursor_, display_sound_, game_any_, game_window_, game_list_, game_refresh_, game_cursor_,
+					game_anticheat_, game_sound_, ok_, cancel_};
 	for (qsizetype i = 0; i + 1 < order.size(); ++i)
 		setTabOrder(order[i], order[i + 1]);
 
-	const CaptureKind chosen = capture_available_ ? current.capture_kind : CaptureKind::Card;
-	(chosen == CaptureKind::Window ? window_choice_ : chosen == CaptureKind::Display ? display_choice_ : card_choice_)->setChecked(true);
+	CaptureKind chosen = current.capture_kind;
+	if (chosen == CaptureKind::Game ? !game_available_ : chosen != CaptureKind::Card && !capture_available_)
+		chosen = CaptureKind::Card;
+	(chosen == CaptureKind::Window    ? window_choice_
+	 : chosen == CaptureKind::Display ? display_choice_
+	 : chosen == CaptureKind::Game    ? game_choice_
+					  : card_choice_)
+		->setChecked(true);
 	connect(card_choice_, &QRadioButton::toggled, this, &CaptureSourceDialog::kindChanged);
 	connect(window_choice_, &QRadioButton::toggled, this, &CaptureSourceDialog::kindChanged);
 	connect(display_choice_, &QRadioButton::toggled, this, &CaptureSourceDialog::kindChanged);
+	connect(game_choice_, &QRadioButton::toggled, this, &CaptureSourceDialog::kindChanged);
 	kindChanged();
 
 	// The first control of the chosen page has the focus; its choices are one Shift+Tab or their access keys away.
@@ -144,6 +165,8 @@ CaptureSourceDialog::CaptureSourceDialog(Engine &engine, const Settings &current
 		window_list_->setFocus();
 	else if (chosen == CaptureKind::Display)
 		display_list_->setFocus();
+	else if (chosen == CaptureKind::Game)
+		(game_window_->isChecked() ? game_list_ : static_cast<QWidget *>(game_any_))->setFocus();
 	else if (device_->count() > 0)
 		device_->setFocus();
 	else
@@ -154,13 +177,15 @@ CaptureKind CaptureSourceDialog::kind() const
 {
 	if (window_choice_->isChecked())
 		return CaptureKind::Window;
+	if (game_choice_->isChecked())
+		return CaptureKind::Game;
 	return display_choice_->isChecked() ? CaptureKind::Display : CaptureKind::Card;
 }
 
 void CaptureSourceDialog::kindChanged()
 {
 	const CaptureKind chosen = kind();
-	pages_->setCurrentIndex(chosen == CaptureKind::Card ? 0 : chosen == CaptureKind::Window ? 1 : 2);
+	pages_->setCurrentIndex(chosen == CaptureKind::Card ? 0 : chosen == CaptureKind::Window ? 1 : chosen == CaptureKind::Display ? 2 : 3);
 	// The card page's reason for having no device is the dialog's description only while that page is shown.
 	setAccessibleDescription(chosen == CaptureKind::Card && device_->count() == 0 ? no_device_->text() : QString());
 	updateOk();
@@ -176,6 +201,10 @@ void CaptureSourceDialog::updateOk()
 		break;
 	case CaptureKind::Window:
 		ok_->setEnabled(window_list_->currentRow() >= 0);
+		break;
+	case CaptureKind::Game:
+		// Any fullscreen game needs no window; a specific window needs a row.
+		ok_->setEnabled(!game_window_->isChecked() || game_list_->currentRow() >= 0);
 		break;
 	case CaptureKind::Display:
 		ok_->setEnabled(display_list_->currentRow() >= 0);
@@ -283,9 +312,10 @@ void CaptureSourceDialog::buildWindowPage(const Settings &current)
 	saved.title = current.window_title.toStdString();
 	saved.window_class = current.window_class.toStdString();
 	saved.exe = current.window_exe.toStdString();
-	fillWindows(saved);
+	fillWindows(window_list_, window_rows_, saved);
 	connect(window_list_, &QListWidget::currentRowChanged, this, [this] { updateOk(); });
-	connect(refresh_, &QPushButton::clicked, this, [this] { fillWindows(currentWindow()); });
+	connect(refresh_, &QPushButton::clicked, this,
+		[this] { fillWindows(window_list_, window_rows_, currentWindow(window_list_, window_rows_)); });
 }
 
 void CaptureSourceDialog::buildDisplayPage(const Settings &current)
@@ -324,37 +354,108 @@ void CaptureSourceDialog::buildDisplayPage(const Settings &current)
 	connect(display_list_, &QListWidget::currentRowChanged, this, [this] { updateOk(); });
 }
 
-void CaptureSourceDialog::fillWindows(const WindowTarget &select)
+void CaptureSourceDialog::buildGamePage(const Settings &current)
 {
-	windows_ = engine_.windows();
+	QWidget *page = new QWidget(pages_);
+	pages_->addWidget(page);
+	// The access key of "A specific window" is I: W is the Window choice's.
+	game_any_ = MakeChoice(page, "gameAny", tr("Any &fullscreen game"), tr("Any fullscreen game"));
+	game_window_ = MakeChoice(page, "gameWindow", tr("A specific w&indow:"), tr("A specific window"));
+	QButtonGroup *modes = new QButtonGroup(this);
+	modes->addButton(game_any_);
+	modes->addButton(game_window_);
+	game_list_ = MakeList(page, "gameWindowList", tr("Game windows"));
+	game_refresh_ = new QPushButton(tr("&Refresh"), page);
+	game_refresh_->setObjectName(QStringLiteral("gameRefresh"));
+	game_refresh_->setAccessibleName(tr("Refresh"));
+	game_cursor_ = MakeCheck(page, "gameCursor", tr("Capture the mouse &pointer"), tr("Capture the mouse pointer"));
+	game_cursor_->setChecked(current.capture_cursor);
+	game_anticheat_ = MakeCheck(page, "gameAnticheat", tr("Use the &anti-cheat compatibility hook"),
+				    tr("Use the anti-cheat compatibility hook"));
+	game_anticheat_->setChecked(current.game_anticheat);
+	game_sound_ = MakeCheck(page, "gameSound", tr("Include the game's &sound"), tr("Include the game's sound"));
+	game_sound_->setChecked(current.window_sound);
+	hook_line_ = new QLabel(QString::fromStdString(HookLineText(engine_.installedHookPresent())), page);
+	hook_line_->setObjectName(QStringLiteral("hookLine"));
+	hook_line_->setWordWrap(true);
+
+	QHBoxLayout *refresh_row = new QHBoxLayout;
+	refresh_row->addWidget(game_refresh_);
+	refresh_row->addStretch(1);
+	QVBoxLayout *layout = new QVBoxLayout(page);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->addWidget(game_any_);
+	layout->addWidget(game_window_);
+	layout->addWidget(game_list_, 1);
+	layout->addLayout(refresh_row);
+	layout->addWidget(game_cursor_);
+	layout->addWidget(game_anticheat_);
+	layout->addWidget(game_sound_);
+	layout->addWidget(hook_line_);
+
+	// The window of the Window page is the saved one for both pages (the settings hold one window).
+	WindowTarget saved;
+	saved.title = current.window_title.toStdString();
+	saved.window_class = current.window_class.toStdString();
+	saved.exe = current.window_exe.toStdString();
+	fillWindows(game_list_, game_rows_, saved);
+	(current.game_mode == GameMode::Window ? game_window_ : game_any_)->setChecked(true);
+	gameModeChanged();
+	connect(game_window_, &QRadioButton::toggled, this, [this] {
+		gameModeChanged();
+		updateOk();
+	});
+	connect(game_list_, &QListWidget::currentRowChanged, this, [this] { updateOk(); });
+	connect(game_refresh_, &QPushButton::clicked, this, [this] {
+		fillWindows(game_list_, game_rows_, currentWindow(game_list_, game_rows_));
+		gameModeChanged();
+	});
+}
+
+void CaptureSourceDialog::gameModeChanged()
+{
+	// A disabled list says why in its accessible description (the description of a disabled control alone is skipped by Tab).
+	const bool specific = game_window_->isChecked();
+	game_list_->setEnabled(specific);
+	if (!specific)
+		game_list_->setAccessibleDescription(tr("Choose \"A specific window\" first"));
+	else
+		game_list_->setAccessibleDescription(game_rows_.windows.empty() && !game_rows_.missing_shown
+							     ? tr("No window that can be captured is open")
+							     : QString());
+}
+
+void CaptureSourceDialog::fillWindows(QListWidget *list, WindowRows &rows, const WindowTarget &select)
+{
+	rows.windows = engine_.windows();
 	// An empty target (nothing was saved) matches no window: the first row is chosen then.
 	const bool saved = !select.title.empty() || !select.exe.empty();
-	const int best = saved ? BestWindow(windows_, select) : -1;
+	const int best = saved ? BestWindow(rows.windows, select) : -1;
 	// A saved window that is not open stays as the first row, chosen, so OK keeps it (the engine waits for it).
-	missing_window_shown_ = saved && best < 0;
-	missing_window_ = missing_window_shown_ ? select : WindowTarget();
+	rows.missing_shown = saved && best < 0;
+	rows.missing = rows.missing_shown ? select : WindowTarget();
 	{
-		const QSignalBlocker blocker(window_list_);
-		window_list_->clear();
-		if (missing_window_shown_)
-			window_list_->addItem(tr("%1 (not open)").arg(QString::fromStdString(WindowRowText(select))));
-		for (const WindowInfo &w : windows_)
-			window_list_->addItem(QString::fromStdString(WindowRowText(w.target)));
-		window_list_->setCurrentRow(missing_window_shown_ ? 0 : best >= 0 ? best : (windows_.empty() ? -1 : 0));
+		const QSignalBlocker blocker(list);
+		list->clear();
+		if (rows.missing_shown)
+			list->addItem(tr("%1 (not open)").arg(QString::fromStdString(WindowRowText(select))));
+		for (const WindowInfo &w : rows.windows)
+			list->addItem(QString::fromStdString(WindowRowText(w.target)));
+		list->setCurrentRow(rows.missing_shown ? 0 : best >= 0 ? best : (rows.windows.empty() ? -1 : 0));
 	}
-	window_list_->setAccessibleDescription(windows_.empty() ? tr("No window that can be captured is open") : QString());
+	list->setAccessibleDescription(rows.windows.empty() ? tr("No window that can be captured is open") : QString());
 	updateOk();
 }
 
-WindowTarget CaptureSourceDialog::currentWindow() const
+WindowTarget CaptureSourceDialog::currentWindow(const QListWidget *list, const WindowRows &rows)
 {
-	int row = window_list_->currentRow();
-	if (missing_window_shown_) {
+	int row = list->currentRow();
+	if (rows.missing_shown) {
 		if (row == 0)
-			return missing_window_;
+			return rows.missing;
 		--row;
 	}
-	return row >= 0 && (size_t)row < windows_.size() ? windows_[(size_t)row].target : WindowTarget();
+	return row >= 0 && (size_t)row < rows.windows.size() ? rows.windows[(size_t)row].target : WindowTarget();
 }
 
 void CaptureSourceDialog::fillSoundPrograms(const std::string &select)
@@ -393,12 +494,24 @@ void CaptureSourceDialog::apply(Settings *s) const
 		s->use_custom_audio = c.use_custom_audio;
 		s->audio_device_id = QString::fromStdString(c.audio_device_id);
 	} else if (chosen == CaptureKind::Window) {
-		const WindowTarget target = currentWindow();
+		const WindowTarget target = currentWindow(window_list_, window_rows_);
 		s->window_title = QString::fromStdString(target.title);
 		s->window_class = QString::fromStdString(target.window_class);
 		s->window_exe = QString::fromStdString(target.exe);
 		s->capture_cursor = window_cursor_->isChecked();
 		s->window_sound = window_sound_->isChecked();
+	} else if (chosen == CaptureKind::Game) {
+		s->game_mode = game_window_->isChecked() ? GameMode::Window : GameMode::Any;
+		if (s->game_mode == GameMode::Window) {
+			// Any fullscreen game leaves the saved window as it is.
+			const WindowTarget target = currentWindow(game_list_, game_rows_);
+			s->window_title = QString::fromStdString(target.title);
+			s->window_class = QString::fromStdString(target.window_class);
+			s->window_exe = QString::fromStdString(target.exe);
+		}
+		s->capture_cursor = game_cursor_->isChecked();
+		s->game_anticheat = game_anticheat_->isChecked();
+		s->window_sound = game_sound_->isChecked();
 	} else {
 		const int row = display_list_->currentRow();
 		if (missing_display_)

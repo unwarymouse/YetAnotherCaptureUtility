@@ -43,6 +43,9 @@ struct UiCheckOptions {
 	// Live only: 5 sync tests after the measuring period (plan 10).
 	bool sync_test = false;
 	bool test_plugins = false; // the test plugins are loaded (plan 14; yavcu-test-crash listed as crashed)
+	// The check's game (yavcu_game_target.exe, plan 22) for the Game page's capture; ctest passes it (--game-target). The section's
+	// "game found" line fails without it.
+	QString game_target_path;
 };
 
 // Opens the real main window, lets it run, and checks what it shows. Uses a

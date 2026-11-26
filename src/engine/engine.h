@@ -147,6 +147,9 @@ public:
 	// Checks (decision 3): makes the plugin's get_hook_path take its own hook even when OBS Studio's installed hook exists. Applies
 	// to the next hook attempt. Does nothing when the plugin is not loaded.
 	void forceOwnHookForCheck(bool on);
+	// Checks: gameCaptureAvailable reports false, with a reason in gameCaptureError, as when the plugin did not load (the dialog's
+	// greyed Game choice); the plugin itself is untouched.
+	void forceGameUnavailableForCheck(bool on);
 	// The window watch (decision 4): call it often (the main window's poll); it acts at most once a second. For a window capture
 	// whose window is gone it matches the saved window again among the open windows and gives the source the new window, or
 	// reports waiting when none matches; while the window is open it takes the window's current title for captureName.

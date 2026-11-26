@@ -69,6 +69,7 @@ add_test(NAME selftest-d3d10
 set_tests_properties(selftest-d3d10 PROPERTIES TIMEOUT 240)
 add_test(NAME ui
   COMMAND yavcu --ui-check "${CMAKE_BINARY_DIR}/ui-check-report.txt" "${CMAKE_BINARY_DIR}/test-plugins"
+          --game-target "$<TARGET_FILE:yavcu_game_target>"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
 # 360 s: plan 16's Renderer section added about 22 s, so the ui check took about 233 s of the 300 s limit before (plan 9's x3 and x4
 # section had made the limit 300 s: it starts the generator once more, about 7 s, and runs it about 10 s, and its restored-window

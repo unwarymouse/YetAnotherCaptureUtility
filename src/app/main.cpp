@@ -56,7 +56,7 @@ static void PrintUsage()
 {
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report> [--renderer d3d10|d3d11|d3d12]\n"
-			     "       yavcu --ui-check <report> [test plugin folder]\n"
+			     "       yavcu --ui-check <report> [test plugin folder] [--game-target <path>]\n"
 			     "       yavcu --live-check <report> <seconds> [device text | --window <title text>] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
 			     "       yavcu --plugin-check <report> <test plugin folder>\n"
@@ -188,6 +188,13 @@ int main(int argc, char **argv)
 			PrintUsage();
 			return 2;
 		}
+		argc -= 2;
+	}
+	// --game-target <path> (plan 22): only with --ui-check, after the test plugin folder: the check's game (yavcu_game_target.exe,
+	// which ctest gives from the build tree); taken off here.
+	std::string game_target_arg;
+	if (argc >= 5 && std::string(argv[1]) == "--ui-check" && std::string(argv[argc - 2]) == "--game-target") {
+		game_target_arg = argv[argc - 1];
 		argc -= 2;
 	}
 	// --window <text> (plan 21): only with --live-check, in the place of the device text (right after the seconds); the window
@@ -328,6 +335,11 @@ int main(int argc, char **argv)
 		std::fprintf(stderr, "The report path %s could not be resolved.\n", argv[2]);
 		return 2;
 	}
+	std::string game_target_path; // --ui-check: the check's game, resolved here like the report
+	if (!game_target_arg.empty() && !FullPath(game_target_arg.c_str(), &game_target_path)) {
+		std::fprintf(stderr, "The game target path %s could not be resolved.\n", game_target_arg.c_str());
+		return 2;
+	}
 	std::string test_plugin_folder; // --plugin-check and --ui-check: the test plugins (plan 14)
 	if ((plugin_check || filter_check || (ui_check && argc == 4)) && !FullPath(argv[3], &test_plugin_folder)) {
 		std::fprintf(stderr, "The test plugin folder %s could not be resolved.\n", argv[3]);
@@ -429,6 +441,7 @@ int main(int argc, char **argv)
 	options.preview = preview;
 	options.sync_test = sync_test;
 	options.test_plugins = with_test_plugins;
+	options.game_target_path = QString::fromLocal8Bit(game_target_path.c_str());
 	const int result = RunUiCheck(engine, options);
 	yavcu::SetShaderCacheLog(nullptr); // before the engine goes away
 	engine.stop();

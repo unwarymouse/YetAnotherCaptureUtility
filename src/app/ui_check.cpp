@@ -756,6 +756,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!options.live)
 		uicheck::CheckWindowCaptureSource(engine, window);
 
+	if (!options.live)
+		uicheck::CheckGameCaptureSource(engine, window, options.game_target_path);
+
 	if (!options.live) {
 		uicheck::CheckFrameGeneration(window);
 		uicheck::CheckFrameRateLimit(window);

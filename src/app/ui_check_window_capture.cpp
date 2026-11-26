@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <vector>
 #include "app/check_harness.h"
+#include "app/ui_check_capture_helpers.h"
 #include "core/settings.h"
 #include "core/window_match.h"
 #include "engine/engine.h"
@@ -86,20 +87,6 @@ HWND MakeTestWindow()
 
 const QString kTestRow = QStringLiteral("YAVCU capture check ") + QChar(0x2013) + QStringLiteral(" yavcu.exe");
 
-int RowOf(const QListWidget *list, const QString &text)
-{
-	for (int i = 0; list && i < list->count(); ++i)
-		if (list->item(i)->text() == text)
-			return i;
-	return -1;
-}
-
-QString CurrentPage(const MainWindow &window)
-{
-	const auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("pictureStack"));
-	return stack && stack->currentWidget() ? stack->currentWidget()->objectName() : QString();
-}
-
 // Waits up to timeout_ms for the presented picture's centre to have the test window's colour (B 255, G 160, R 0, each within 8).
 // *pixel gets the last centre pixel read (B, G, R).
 bool WaitForTestColour(MainWindow &window, int timeout_ms, int pixel[3])
@@ -121,6 +108,57 @@ bool WaitForTestColour(MainWindow &window, int timeout_ms, int pixel[3])
 		RunFor(20);
 	}
 	return false;
+}
+
+// The frame tap's counts, read before and after the section, so the UI check's final "skipped no frame" line can be put down to
+// this section or not (plan 21's final review).
+struct TapCounts {
+	uint64_t taken = 0;
+	uint64_t skipped = 0;
+	uint64_t late = 0;
+	uint64_t unchanged = 0;
+	uint64_t compare_dropped = 0;
+	FrameTap::SkipReasons reasons;
+};
+
+TapCounts ReadTapCounts(const FrameTap &tap)
+{
+	TapCounts c;
+	c.taken = tap.takenForCheck();
+	c.skipped = tap.skipped();
+	c.late = tap.late();
+	c.unchanged = tap.unchangedForCheck();
+	c.compare_dropped = tap.compareDroppedForCheck();
+	c.reasons = tap.skipReasonsForCheck();
+	return c;
+}
+
+QString TapCountsText(const TapCounts &c)
+{
+	return QStringLiteral("taken %1, skipped %2, late %3, unchanged %4, compared and dropped %5")
+		.arg(c.taken)
+		.arg(c.skipped)
+		.arg(c.late)
+		.arg(c.unchanged)
+		.arg(c.compare_dropped);
+}
+
+} // namespace
+
+namespace uicheck {
+
+int RowOf(const QListWidget *list, const QString &text)
+{
+	for (int i = 0; list && i < list->count(); ++i)
+		if (list->item(i)->text() == text)
+			return i;
+	return -1;
+}
+
+QString CurrentPage(const MainWindow &window)
+{
+	const auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("pictureStack"));
+	return stack && stack->currentWidget() ? stack->currentWidget()->objectName() : QString();
 }
 
 bool WaitForPage(const MainWindow &window, const QString &page, int timeout_ms)
@@ -172,39 +210,6 @@ bool AllDifferent(const QStringList &keys)
 	return std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
 }
 
-// The frame tap's counts, read before and after the section, so the UI check's final "skipped no frame" line can be put down to
-// this section or not (plan 21's final review).
-struct TapCounts {
-	uint64_t taken = 0;
-	uint64_t skipped = 0;
-	uint64_t late = 0;
-	uint64_t unchanged = 0;
-	uint64_t compare_dropped = 0;
-	FrameTap::SkipReasons reasons;
-};
-
-TapCounts ReadTapCounts(const FrameTap &tap)
-{
-	TapCounts c;
-	c.taken = tap.takenForCheck();
-	c.skipped = tap.skipped();
-	c.late = tap.late();
-	c.unchanged = tap.unchangedForCheck();
-	c.compare_dropped = tap.compareDroppedForCheck();
-	c.reasons = tap.skipReasonsForCheck();
-	return c;
-}
-
-QString TapCountsText(const TapCounts &c)
-{
-	return QStringLiteral("taken %1, skipped %2, late %3, unchanged %4, compared and dropped %5")
-		.arg(c.taken)
-		.arg(c.skipped)
-		.arg(c.late)
-		.arg(c.unchanged)
-		.arg(c.compare_dropped);
-}
-
 void PressKey(QWidget *target, int key)
 {
 	QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, key == Qt::Key_Space ? QStringLiteral(" ") : QString());
@@ -213,9 +218,6 @@ void PressKey(QWidget *target, int key)
 	QApplication::sendEvent(target, &release);
 }
 
-} // namespace
-
-namespace uicheck {
 
 void CheckWindowCaptureSource(Engine &engine, MainWindow &window)
 {

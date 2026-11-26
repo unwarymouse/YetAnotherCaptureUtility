@@ -64,6 +64,8 @@ static CaptureConfig ToConfig(const Settings &s)
 	c.cursor = s.capture_cursor;
 	c.window_sound = s.window_sound;
 	c.display_sound_window = s.display_sound_window.toStdString();
+	c.game_mode = s.game_mode;
+	c.game_anticheat = s.game_anticheat;
 	return c;
 }
 
@@ -561,7 +563,8 @@ void MainWindow::applyCaptureSource(const CaptureSourceDialog &dialog)
 	pattern_source_ = test_pattern_ && settings_.capture_kind == CaptureKind::Card;
 	beginDeviceChange();
 	scheduleSave();
-	if (settings_.capture_kind == CaptureKind::Window && settings_.window_sound)
+	// The sound of a window and of a game is the program's own sound source (plan 21's notice, kept as it is).
+	if ((settings_.capture_kind == CaptureKind::Window || settings_.capture_kind == CaptureKind::Game) && settings_.window_sound)
 		showWindowSoundNoticeOnce();
 }
 
@@ -597,7 +600,8 @@ void MainWindow::poll()
 		// 500 ms, so the canvas is not rebuilt at every step. The first size of a capture, and a card's or a display's size, are
 		// applied at once.
 		const bool changed = w != source_w_ || h != source_h_;
-		const bool settle = settings_.capture_kind == CaptureKind::Window && source_w_ && source_h_;
+		const bool settle = (settings_.capture_kind == CaptureKind::Window || settings_.capture_kind == CaptureKind::Game) &&
+				    source_w_ && source_h_;
 		const qint64 now_ms = capture_clock_.elapsed();
 		if (!changed) {
 			size_pending_w_ = 0; // back to the size applied: a change under way is forgotten
@@ -667,6 +671,8 @@ void MainWindow::poll()
 	if (flowing)
 		had_frames_ = true;
 	const std::string output_error = stage_ok_ ? stage_->lastError() : std::string();
+	const std::string game_waiting = settings_.capture_kind == CaptureKind::Game && !pattern_source_ ? engine_.gameWaitingText()
+												   : std::string();
 
 	if (graphics_lost_) {
 		// Nothing can be shown any more; this message stays.
@@ -681,6 +687,9 @@ void MainWindow::poll()
 	} else if (settings_.capture_kind == CaptureKind::Window && !pattern_source_ && engine_.windowWaiting()) {
 		// The window is not open (or closed): the engine looks for it again every second and the picture comes back by itself.
 		showPicture(false, tr("The window %1 is not open; waiting for it.").arg(captureName()));
+	} else if (!game_waiting.empty()) {
+		// No game is hooked (yet, or any more): the hook reports in by itself and the picture comes back.
+		showPicture(false, QString::fromStdString(game_waiting));
 	} else if (had_frames_) {
 		if (change_pending_) {
 			// The first frames of a device change: its result, with the real picture size, is shown

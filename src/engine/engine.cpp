@@ -217,6 +217,7 @@ struct Engine::Impl {
 	uint64_t window_check_ns = 0;
 	int display = 1;
 	bool own_windows_for_check = false;
+	bool game_unavailable_for_check = false; // plan 22: gameCaptureAvailable reports false (the dialog's greyed Game choice)
 	std::string own_window_class_for_check; // with own_windows_for_check: only own windows of this class (empty: all)
 	uint32_t canvas_w = 1920;
 	uint32_t canvas_h = 1080;
@@ -658,11 +659,13 @@ bool Engine::windowCaptureAvailable() const
 
 bool Engine::gameCaptureAvailable() const
 {
-	return d->running && d->game_module && hasSourceType("game_capture");
+	return d->running && d->game_module && hasSourceType("game_capture") && !d->game_unavailable_for_check;
 }
 
 std::string Engine::gameCaptureError() const
 {
+	if (d->game_unavailable_for_check)
+		return "The game capture plugin (yavcu-game-capture.dll) is switched off for a check.";
 	if (d->running && d->game_module && !hasSourceType("game_capture"))
 		return "The game capture plugin (yavcu-game-capture.dll) did not register game capture.";
 	return d->game_capture_error;
@@ -678,6 +681,11 @@ std::string Engine::gameWaitingText() const
 {
 	std::lock_guard<std::mutex> lock(d->game_mutex);
 	return d->game_hooked ? std::string() : d->game_waiting;
+}
+
+void Engine::forceGameUnavailableForCheck(bool on)
+{
+	d->game_unavailable_for_check = on;
 }
 
 void Engine::forceOwnHookForCheck(bool on)
