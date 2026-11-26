@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <obs-module.h>
 #include "engine/window_list.h"
@@ -39,24 +40,35 @@ struct WinrtExports {
 	uint32_t (*height)(const winrt_capture *capture) = nullptr;
 };
 
-// libobs-winrt.dll from obs.dll's folder (libobs itself has loaded it from there for its graphics thread); loaded once and
-// never unloaded while the program runs.
+// libobs-winrt.dll from obs.dll's folder (libobs itself loads it from there for each graphics thread), loaded at the first use
+// and kept until ReleaseWindowCapture after obs_shutdown. Plan 23: it must not stay loaded across a second start of the engine
+// in the same process: C++/WinRT caches activation factories in the DLL's statics, made in the apartment of the graphics thread
+// that obs_shutdown ends, and the next graphics thread's winrt_dispatcher_init would call such a stale factory and crash. With
+// our reference dropped, libobs's own os_dlclose at the end of the graphics thread unloads it, so the next start gets it fresh.
+std::mutex g_winrt_mutex;
+std::atomic<bool> g_winrt_loaded{false};
+HMODULE g_winrt_module = nullptr;
+WinrtExports g_winrt;
+
 const WinrtExports *Winrt()
 {
-	static const WinrtExports exports = [] {
-		WinrtExports x;
-		std::wstring path = L"libobs-winrt.dll";
-		wchar_t obs_path[MAX_PATH] = {};
-		HMODULE obs = GetModuleHandleW(L"obs.dll");
-		const DWORD length = obs ? GetModuleFileNameW(obs, obs_path, MAX_PATH) : 0;
-		if (length > 0 && length < MAX_PATH) {
-			std::wstring folder(obs_path, length);
-			folder.resize(folder.find_last_of(L'\\') + 1);
-			path = folder + path;
-		}
-		HMODULE module = LoadLibraryW(path.c_str());
-		if (!module)
-			return x;
+	if (g_winrt_loaded.load(std::memory_order_acquire))
+		return &g_winrt;
+	std::lock_guard<std::mutex> lock(g_winrt_mutex);
+	if (g_winrt_loaded.load(std::memory_order_relaxed))
+		return &g_winrt;
+	WinrtExports x;
+	std::wstring path = L"libobs-winrt.dll";
+	wchar_t obs_path[MAX_PATH] = {};
+	HMODULE obs = GetModuleHandleW(L"obs.dll");
+	const DWORD length = obs ? GetModuleFileNameW(obs, obs_path, MAX_PATH) : 0;
+	if (length > 0 && length < MAX_PATH) {
+		std::wstring folder(obs_path, length);
+		folder.resize(folder.find_last_of(L'\\') + 1);
+		path = folder + path;
+	}
+	HMODULE module = LoadLibraryW(path.c_str());
+	if (module) {
 		x.supported = reinterpret_cast<decltype(x.supported)>(GetProcAddress(module, "winrt_capture_supported"));
 		x.init_window = reinterpret_cast<decltype(x.init_window)>(GetProcAddress(module, "winrt_capture_init_window"));
 		x.init_monitor = reinterpret_cast<decltype(x.init_monitor)>(GetProcAddress(module, "winrt_capture_init_monitor"));
@@ -65,9 +77,11 @@ const WinrtExports *Winrt()
 		x.render = reinterpret_cast<decltype(x.render)>(GetProcAddress(module, "winrt_capture_render"));
 		x.width = reinterpret_cast<decltype(x.width)>(GetProcAddress(module, "winrt_capture_width"));
 		x.height = reinterpret_cast<decltype(x.height)>(GetProcAddress(module, "winrt_capture_height"));
-		return x;
-	}();
-	return &exports;
+	}
+	g_winrt_module = module;
+	g_winrt = x;
+	g_winrt_loaded.store(true, std::memory_order_release);
+	return &g_winrt;
 }
 
 bool Complete(const WinrtExports *x)
@@ -236,6 +250,16 @@ bool WindowCaptureAvailable()
 {
 	const WinrtExports *x = Winrt();
 	return Complete(x) && x->supported();
+}
+
+void ReleaseWindowCapture()
+{
+	std::lock_guard<std::mutex> lock(g_winrt_mutex);
+	g_winrt_loaded.store(false, std::memory_order_release);
+	g_winrt = WinrtExports{};
+	if (g_winrt_module)
+		FreeLibrary(g_winrt_module);
+	g_winrt_module = nullptr;
 }
 
 void RegisterWindowCapture()

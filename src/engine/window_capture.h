@@ -12,5 +12,8 @@ void RegisterWindowCapture();
 // True when libobs-winrt.dll has every function the source uses and Windows has Windows Graphics Capture (Windows 10 1903 or
 // later).
 bool WindowCaptureAvailable();
+// Plan 23: drops the program's reference to libobs-winrt.dll; after obs_shutdown (no window capture and no graphics thread
+// left), so a later start of the engine in the same process loads it fresh. The next use loads it again.
+void ReleaseWindowCapture();
 
 } // namespace yavcu

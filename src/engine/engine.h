@@ -102,6 +102,19 @@ public:
 	bool start(const std::string &log_path, const std::string &plugin_config_dir, std::string *error,
 		   const PluginLoadOptions *plugins = nullptr);
 	void stop();
+	// Plan 23: the DXGI adapter libobs renders on (ovi.adapter, also at every canvas change), set before start and kept across
+	// stop and start; kFirstAdapter (0, today's adapter) by default. The windows give the same index to their output stage.
+	void setAdapter(uint32_t dxgi_index);
+	uint32_t adapterIndex() const;
+	// After a start: the written name (core/gpu_choice.h) of the adapter libobs's Direct3D 11 device is on, found by its LUID in
+	// ListAdapters() (the device's own description when it is not listed); empty before the first start.
+	std::string adapterName() const;
+	// After a failed start: why libobs could not start its graphics (as "the graphics card does not support Direct3D 11"); empty
+	// when the start failed elsewhere or did not fail.
+	std::string videoErrorReason() const;
+	// Checks: start's obs_reset_video on this DXGI index reports OBS_VIDEO_NOT_SUPPORTED without libobs being asked; UINT32_MAX
+	// (the default) for none.
+	void failAdapterForCheck(uint32_t dxgi_index);
 	bool running() const;
 	// Every plugin found at start: OBS's own (the folders of dist\core) first, then the third-party ones in loading order.
 	const std::vector<PluginRow> &plugins() const;

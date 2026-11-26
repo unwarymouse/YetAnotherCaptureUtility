@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "engine/engine.h"
+#include "engine/adapters.h"
 #include "engine/filter_chain.h"
 #include "engine/frame_tap.h"
 #include "engine/obs_log.h"
@@ -17,11 +18,14 @@
 #include <util/bmem.h>
 #include <util/platform.h>
 #include <shlobj.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <wrl/client.h>
 
 namespace yavcu {
 namespace {
 
-int ResetVideo(uint32_t width, uint32_t height)
+int ResetVideo(uint32_t width, uint32_t height, uint32_t adapter)
 {
 	obs_video_info ovi = {};
 	ovi.graphics_module = "libobs-d3d11";
@@ -32,7 +36,7 @@ int ResetVideo(uint32_t width, uint32_t height)
 	ovi.output_width = width;
 	ovi.output_height = height;
 	ovi.output_format = VIDEO_FORMAT_BGRA;
-	ovi.adapter = 0;
+	ovi.adapter = adapter;
 	ovi.gpu_conversion = true;
 	ovi.colorspace = VIDEO_CS_SRGB;
 	ovi.range = VIDEO_RANGE_FULL;
@@ -54,6 +58,34 @@ const char *VideoErrorText(int code)
 	default:
 		return "the renderer failed to start";
 	}
+}
+
+// The written name of the adapter libobs's Direct3D 11 device is on (plan decision 6): its LUID found in ListAdapters(), else the
+// device's own description; empty when the device or its adapter cannot be read.
+std::string ObsAdapterName()
+{
+	obs_enter_graphics();
+	ID3D11Device *device = static_cast<ID3D11Device *>(gs_get_device_obj());
+	obs_leave_graphics();
+	if (!device)
+		return std::string();
+	Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+	Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+	DXGI_ADAPTER_DESC desc = {};
+	if (FAILED(device->QueryInterface(IID_PPV_ARGS(dxgi_device.GetAddressOf()))) ||
+	    FAILED(dxgi_device->GetAdapter(adapter.GetAddressOf())) || FAILED(adapter->GetDesc(&desc)))
+		return std::string();
+	const uint64_t luid = ((uint64_t)(uint32_t)desc.AdapterLuid.HighPart << 32) | desc.AdapterLuid.LowPart;
+	for (const DxgiAdapter &a : ListAdapters())
+		if (a.luid == luid)
+			return a.written_name;
+	const int size = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
+	if (size <= 1)
+		return std::string();
+	std::string name((size_t)size, '\0');
+	WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name.data(), size, nullptr, nullptr);
+	name.resize((size_t)size - 1);
+	return name;
 }
 
 // libobs appends "/<module>/<file>" to the module config path, so it gets forward slashes and no
@@ -221,6 +253,12 @@ struct Engine::Impl {
 	std::string own_window_class_for_check; // with own_windows_for_check: only own windows of this class (empty: all)
 	uint32_t canvas_w = 1920;
 	uint32_t canvas_h = 1080;
+	// Plan 23: the DXGI adapter of start's and every canvas change's obs_reset_video; the check's adapter that fails on purpose;
+	// the adapter libobs's device is on (after a start); why the last start could not start the graphics.
+	uint32_t adapter = 0;
+	uint32_t fail_adapter = UINT32_MAX;
+	std::string adapter_name;
+	std::string video_error_reason;
 	int volume = 100;
 	bool muted = false;
 	int audio_delay_ms = 0;
@@ -436,10 +474,12 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 {
 	if (d->running)
 		return true;
+	d->video_error_reason.clear();
 	OpenLog(log_path);
 	auto fail = [&](const std::string &message, bool shutdown) {
 		if (shutdown)
 			obs_shutdown();
+		ReleaseWindowCapture(); // plan 23: libobs-winrt.dll fresh at the next start
 		CloseLog();
 		d->plugin_rows.clear();
 		d->game_module = nullptr; // freed by obs_shutdown
@@ -461,9 +501,13 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	if (!obs_reset_audio2(&ai))
 		return fail("The OBS engine could not start audio.", true);
 
-	const int video = ResetVideo(d->canvas_w, d->canvas_h);
-	if (video != OBS_VIDEO_SUCCESS)
+	const int video = d->adapter == d->fail_adapter ? OBS_VIDEO_NOT_SUPPORTED : ResetVideo(d->canvas_w, d->canvas_h, d->adapter);
+	if (video != OBS_VIDEO_SUCCESS) {
+		d->video_error_reason = VideoErrorText(video);
 		return fail(std::string("The OBS engine could not start video: ") + VideoErrorText(video) + ".", true);
+	}
+	d->adapter_name = ObsAdapterName();
+	blog(LOG_INFO, "graphics adapter: %s (DXGI %u)", d->adapter_name.c_str(), d->adapter);
 
 	// obs_load_core_modules() would otherwise try all 28 bundled plugins: frontend-tools crashes the
 	// process without the OBS main window, win-capture rewrites the machine-wide OBS hook folder, and
@@ -512,11 +556,37 @@ void Engine::stop()
 	d->filters.uninstall();
 	d->tap.uninstall();
 	obs_shutdown();
+	ReleaseWindowCapture(); // plan 23: libobs-winrt.dll fresh at the next start
 	blog(LOG_INFO, "Number of memory leaks: %ld", bnum_allocs());
 	CloseLog();
 	d->plugin_rows.clear();
 	d->game_module = nullptr; // freed by obs_shutdown
 	d->running = false;
+}
+
+void Engine::setAdapter(uint32_t dxgi_index)
+{
+	d->adapter = dxgi_index;
+}
+
+uint32_t Engine::adapterIndex() const
+{
+	return d->adapter;
+}
+
+std::string Engine::adapterName() const
+{
+	return d->adapter_name;
+}
+
+std::string Engine::videoErrorReason() const
+{
+	return d->video_error_reason;
+}
+
+void Engine::failAdapterForCheck(uint32_t dxgi_index)
+{
+	d->fail_adapter = dxgi_index;
 }
 
 bool Engine::running() const
@@ -904,7 +974,7 @@ CanvasChange Engine::setCanvasSize(uint32_t width, uint32_t height)
 		return CanvasChange::Failed;
 	if (width == d->canvas_w && height == d->canvas_h && !d->video_failed)
 		return CanvasChange::Unchanged;
-	const int result = ResetVideo(width, height);
+	const int result = ResetVideo(width, height, d->adapter);
 	if (result == OBS_VIDEO_SUCCESS) {
 		d->canvas_w = width;
 		d->canvas_h = height;
@@ -912,7 +982,7 @@ CanvasChange Engine::setCanvasSize(uint32_t width, uint32_t height)
 		return CanvasChange::Changed;
 	}
 	blog(LOG_WARNING, "Could not change the canvas to %ux%u: %s", width, height, VideoErrorText(result));
-	const int restored = ResetVideo(d->canvas_w, d->canvas_h);
+	const int restored = ResetVideo(d->canvas_w, d->canvas_h, d->adapter);
 	if (restored == OBS_VIDEO_SUCCESS) {
 		d->video_failed = false;
 		blog(LOG_WARNING, "The canvas stays at %ux%u", d->canvas_w, d->canvas_h);

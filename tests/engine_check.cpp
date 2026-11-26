@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Starts the engine from dist\bin\64bit and checks it without a capture card.
 #include <windows.h>
+#include <d3d11_1.h>
+#include <dxgi.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <share.h>
 #include <cctype>
@@ -11,6 +14,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "engine/adapters.h"
 #include "engine/check_silence.h"
 #include "engine/engine.h"
 #include "engine/filter_file.h"
@@ -19,6 +23,7 @@
 #include "engine/win_file.h"
 #include "core/clock.h"
 #include "core/filter_rules.h"
+#include "core/gpu_choice.h"
 #include "core/plugin_list.h"
 #include "core/window_match.h"
 
@@ -278,6 +283,159 @@ static void EndGameTarget(PROCESS_INFORMATION *process)
 	CloseHandle(process->hThread);
 	CloseHandle(process->hProcess);
 	*process = {};
+}
+
+// Plan 23: the log's "Number of memory leaks:" line, its line end taken off, and whether a line holds `needle` (empty: none
+// asked).
+static std::string LeakLine(const std::string &path, const std::string &needle, bool *found)
+{
+	std::string leak_line;
+	if (found)
+		*found = false;
+	FILE *log = nullptr;
+	if (fopen_s(&log, path.c_str(), "r") == 0 && log) {
+		char text[4096];
+		while (std::fgets(text, sizeof(text), log)) {
+			if (std::strstr(text, "Number of memory leaks:"))
+				leak_line = text;
+			if (found && !needle.empty() && std::strstr(text, needle.c_str()))
+				*found = true;
+		}
+		std::fclose(log);
+	}
+	while (!leak_line.empty() && (leak_line.back() == '\n' || leak_line.back() == '\r'))
+		leak_line.pop_back();
+	return leak_line;
+}
+
+static bool NoLeak(const std::string &leak_line)
+{
+	return leak_line.size() > 3 && leak_line.compare(leak_line.size() - 3, 3, ": 0") == 0;
+}
+
+// Plan 23: the engine on each graphics adapter DXGI lists (software ones left out), the fallback to the first adapter when the
+// chosen one cannot start its graphics, and the start decision from a saved [video] gpu. Its own log and plugin settings folder,
+// so the lines before it read the main log as before.
+static void CheckEngineOnEachAdapter(const std::string &temp)
+{
+	const ULONGLONG section_start = GetTickCount64();
+	const std::string log_path = temp + "yavcu-engine-check-gpu.log";
+	const std::string config_dir = temp + "yavcu-engine-check\\plugin_config";
+
+	const std::vector<yavcu::DxgiAdapter> list = yavcu::ListAdapters();
+	std::printf("adapters: %zu\n", list.size());
+	for (size_t i = 0; i < list.size(); ++i)
+		std::printf("  %zu %s (DXGI %u)\n", i + 1, list[i].written_name.c_str(), list[i].dxgi_index);
+	Check(!list.empty() && list[0].dxgi_index == 0, "DXGI lists the first adapter as a hardware adapter");
+	if (list.size() == 1)
+		std::printf("one adapter: the other adapter's lines below run on it alone\n");
+
+	for (size_t i = 0; i < list.size(); ++i) {
+		const yavcu::DxgiAdapter &row = list[i];
+		const std::string n = std::to_string(i + 1);
+		yavcu::Engine e;
+		e.setAdapter(row.dxgi_index);
+		std::string error;
+		const bool started = e.start(log_path, config_dir, &error);
+		if (!started)
+			std::printf("adapter %s: start error: %s\n", n.c_str(), error.c_str());
+		Check(started, ("the engine starts on adapter " + n + " (" + row.written_name + ")").c_str());
+		if (!started)
+			continue;
+		std::printf("adapter %s: the engine reports %s (DXGI %u)\n", n.c_str(), e.adapterName().c_str(), e.adapterIndex());
+		Check(e.adapterName() == row.written_name && e.adapterIndex() == row.dxgi_index,
+		      ("the engine reports adapter " + n + " as the one libobs runs on (" + e.adapterName() + ")").c_str());
+
+		e.setTestPattern(640, 360, 30);
+		e.setCanvasSize(640, 360);
+		yavcu::FrameTap &tap = e.tap();
+		yavcu::FrameMessage message;
+		uint64_t last_serial = 0;
+		bool ordered = true;
+		int popped = 0;
+		const uint64_t handoffs_before = tap.handoffs();
+		WaitFor([&] {
+			while (tap.pop(&message)) {
+				ordered = ordered && message.serial > last_serial;
+				last_serial = message.serial;
+				++popped;
+			}
+			return tap.handoffs() - handoffs_before >= 30;
+		}, 3000);
+		const uint64_t arrived = tap.handoffs() - handoffs_before;
+		std::printf("adapter %s: %llu frames handed off in 3 s, %d popped\n", n.c_str(), (unsigned long long)arrived, popped);
+		Check(arrived >= 30 && popped > 0 && ordered,
+		      ("on adapter " + n + " the test pattern's frames arrive through the frame tap (" + std::to_string(arrived) +
+		       " in 3 s, in order)")
+			      .c_str());
+
+		// A device of the same adapter opens the ring's first texture, as the output stage's device does.
+		void *handle = nullptr;
+		tap.withRing([&](const yavcu::RingInfo &ring) { handle = ring.handles[0]; });
+		HRESULT open_hr = E_FAIL;
+		Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+		if (handle && yavcu::OpenAdapter(row.dxgi_index, adapter.GetAddressOf())) {
+			Microsoft::WRL::ComPtr<ID3D11Device> device;
+			const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+			open_hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+						    levels, 2, D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr);
+			Microsoft::WRL::ComPtr<ID3D11Device1> device1;
+			if (SUCCEEDED(open_hr))
+				open_hr = device.As(&device1);
+			Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+			if (SUCCEEDED(open_hr))
+				open_hr = device1->OpenSharedResource1(handle, IID_PPV_ARGS(texture.GetAddressOf()));
+		}
+		std::printf("adapter %s: shared texture handle %p, opened 0x%08lX\n", n.c_str(), handle, (unsigned long)open_hr);
+		Check(handle && SUCCEEDED(open_hr),
+		      ("on adapter " + n + " a device of the same adapter opens the frame tap's shared texture").c_str());
+
+		e.clearCapture();
+		e.stop();
+		const std::string leak_line = LeakLine(log_path, std::string(), nullptr);
+		std::printf("adapter %s: log: %s\n", n.c_str(), leak_line.empty() ? "(no leak count found)" : leak_line.c_str());
+		Check(NoLeak(leak_line), ("the engine on adapter " + n + " stops with no memory leak").c_str());
+	}
+
+	if (list.size() >= 2) {
+		yavcu::Engine e;
+		e.failAdapterForCheck(list[1].dxgi_index);
+		const yavcu::GpuDecision decision = yavcu::ChooseGpu(list, list[1].written_name);
+		std::string error, notice;
+		const bool started = yavcu::StartEngineOnGpu(e, decision, log_path, config_dir, &error, nullptr, &notice);
+		std::printf("failed start on adapter 2: started %s (error \"%s\"), on %s (DXGI %u), notice \"%s\"\n",
+			    started ? "yes" : "no", error.c_str(), e.adapterName().c_str(), e.adapterIndex(), notice.c_str());
+		Check(started &&
+			      notice == yavcu::GpuStartFailedNotice(list[1].written_name, "the graphics card does not support Direct3D 11") &&
+			      e.adapterIndex() == 0 && e.adapterName() == list[0].written_name,
+		      "a chosen adapter whose graphics cannot start: the engine starts again on the first adapter with its notice");
+		e.stop();
+		bool named = false;
+		const std::string needle = "preferred GPU " + list[1].written_name + ": libobs could not start its graphics on it";
+		const std::string leak_line = LeakLine(log_path, needle, &named);
+		Check(named, ("the log has the line \"" + needle + "\"").c_str());
+	} else {
+		std::printf("failed start skipped: one adapter\n");
+	}
+
+	{
+		bool ok = true;
+		const yavcu::GpuDecision automatic = yavcu::ChooseGpu(list, "");
+		ok = ok && automatic.dxgi_index == 0 && !list.empty() && automatic.name == list[0].written_name &&
+		     automatic.notice.empty();
+		const std::string missing_name = "YAVCU check: a GPU that is not there";
+		const yavcu::GpuDecision missing = yavcu::ChooseGpu(list, missing_name);
+		ok = ok && missing.dxgi_index == 0 && missing.notice == yavcu::GpuMissingNotice(missing_name);
+		for (const yavcu::DxgiAdapter &row : list) {
+			const yavcu::GpuDecision listed = yavcu::ChooseGpu(list, row.written_name);
+			std::printf("decision for \"%s\": DXGI %u, notice \"%s\"\n", row.written_name.c_str(), listed.dxgi_index,
+				    listed.notice.c_str());
+			ok = ok && listed.dxgi_index == row.dxgi_index && listed.name == row.written_name && listed.notice.empty();
+		}
+		Check(ok, "the start decision: Automatic and a missing name give the first adapter (the missing one with its notice), a "
+			  "listed name gives that adapter");
+	}
+	std::printf("the engine on each adapter: %.1f s\n", (double)(GetTickCount64() - section_start) / 1000.0);
 }
 
 int wmain(int argc, wchar_t **argv)
@@ -1608,6 +1766,8 @@ int wmain(int argc, wchar_t **argv)
 	std::printf("log: %s\n", leak_line.empty() ? "(no leak count found)" : leak_line.c_str());
 	Check(leak_line.size() > 3 && leak_line.compare(leak_line.size() - 3, 3, ": 0") == 0,
 	      "the engine stops with no memory leak");
+
+	CheckEngineOnEachAdapter(temp);
 
 	const int folders_after = CountSubdirectories();
 	std::printf("folders in the program folder: %d before, %d after\n", folders_before, folders_after);
