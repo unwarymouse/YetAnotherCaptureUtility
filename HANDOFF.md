@@ -154,7 +154,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 22 (game capture) was built on the branch `plan-22-game-capture` (from `master` at af357fc; not merged). Design
+Plan 22 (game capture) was built on the branch `plan-22-game-capture` (from `master` at a88789b; not merged). Design
 `docs/superpowers/specs/2026-11-22-game-capture-design.md`, plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`
 (constraints and decisions in `.superpowers\sdd\p22-constraints.md`, one report per task in `.superpowers\sdd\task-N-report.md`: tasks 1,
 2 with its fixes 2b and 2c, 3 and 4). Commits: ed52a47 (task 1: the plugin, the names and the settings), b01f567 and ca35040 (task 2:
@@ -206,7 +206,7 @@ hooked within 10 s of `setCapture`, the tap's newest frame's centre pixel within
 window text, the log's `[yavcu-game-capture] hook:` line naming the installed hook first and, after
 `Engine::forceOwnHookForCheck(true)` (the plugin's exported `yavcu_game_capture_force_own_hook`), the data folder's own hook; the
 game ended: not hooked and waiting within 5 s, the sound kept; the snapshot unchanged); the `ui` check's section "game capture source
-(plan 22)" (`ui_check_game_capture.cpp`, 30 lines: the Game page by keyboard and in its texts, names, tab order and access keys unique
+(plan 22)" (`ui_check_game_capture.cpp`: the Game page by keyboard and in its texts, names, tab order and access keys unique
 over the four pages, the modes and the list switching, the hook line against the PC, `apply` for Any and a window, the greyed choice
 through `Engine::forceGameUnavailableForCheck`, then the check's game captured in window mode: its colour in the window within 10 s,
 the capture field `YAVCU game target, 200p`, the settings, the sound source, the waiting message after it ends, the saved game as a
@@ -231,7 +231,7 @@ is not used by a game but is still needed with `-FrameGen`. The first-run check 
 tried: `--game` itself (a live run needs a game), only the script's refusals (`-Game` outside the live mode, with `-Window`, with
 `-Device`: all exit 4) and that the program builds. Findings: a game window with `WS_EX_NOACTIVATE` hooked and drew (the test program
 has the style); OBS's hook took 8 s on a game started after the capture (the check's timer was changed to start when `setCapture`
-is called, with the window already shown); the dialog's access-key clash above. Final build figures: the task 4 `.uild.bat` (2026-11-26, log `build\p22-t4-build.log`, not kept in git; the nine entries 826.9 s of tests): no compiler warning; `unit` (0.4 s), `selftest` (174.1 s), `selftest-d3d12` (170.5 s), `selftest-d3d10` (170.3 s), `ui` (257.5 s), `plugins` (1.9 s), `filters` (2.8 s) and `frc` (0.3 s) passed; `engine` (49.1 s) failed on its one known flaky line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, from the test-pattern part of the check, not the game sections) and failed the same way on two reruns (49.1 s each); every game capture line passed in all three runs, the game hooked 2047 to 2062 ms after `setCapture` (installed hook first, then the own hook), and the snapshot of `C:\ProgramData\obs-studio-hook` and the Vulkan layer keys was unchanged.
+is called, with the window already shown); the dialog's access-key clash above. Final build figures: the task 4 `.\build.bat` (2026-11-26, log `build\p22-t4-build.log`, not kept in git; the nine entries 826.9 s of tests): no compiler warning; `unit` (0.4 s), `selftest` (174.1 s), `selftest-d3d12` (170.5 s), `selftest-d3d10` (170.3 s), `ui` (257.5 s), `plugins` (1.9 s), `filters` (2.8 s) and `frc` (0.3 s) passed; `engine` (49.1 s) failed on its one known flaky line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, from the test-pattern part of the check, not the game sections) and failed the same way on two reruns (49.1 s each); every game capture line passed in all three runs, the game hooked 2047 to 2062 ms after `setCapture` (installed hook first, then the own hook), and the snapshot of `C:\ProgramData\obs-studio-hook` and the Vulkan layer keys was unchanged.
 
 Plan 21 (window and display capture) was built on the branch `plan-21-window-capture` and merged into `master` on 2026-11-22 at af357fc. Design
 `docs/superpowers/specs/2026-11-22-window-and-display-capture-design.md`, plan
