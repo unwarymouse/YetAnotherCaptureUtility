@@ -181,7 +181,7 @@ instead of twice (a slight change to the cut judgement). `IPresenter::setGenerat
 (`generatorQuality()` gives the last asked value). The checks: `unit` (the values, parse, names, messages, the settings' round trip and
 warnings); the generator bench's `CheckQualitySettings` (the bench's six settings: the bar placed exactly at every one, 615.00 and 679.00,
 within 1, 2 and 4 pixels at 100, 50 and 25 %; times in "The program's own frame generator: what the bench measured": the bar 1.71 to
-1.73 ms at 100 %, 1.62 with Performance Mode, 1.44 to 1.46 at 50 %, 1.33 to 1.36 at 25 %; the pan 1.72 at 100 %, 1.53 to 1.57 at 50 %,
+1.73 ms at 100 %, 1.62 to 1.63 with Performance Mode, 1.44 to 1.46 at 50 %, 1.33 to 1.35 at 25 %; the pan 1.72 at 100 %, 1.53 to 1.57 at 50 %,
 1.48 to 1.51 at 25 %; Performance Mode at 100 % judged faster on the moving bar only, by the owner's decision of 2026-11-26, and its pan
 time printed); the `ui` section `src/app/ui_check_quality.cpp` (the entries, messages, settings, ticks, the stage's value, Adaptive with 25 %
 and Performance Mode running, the preview's entries and Copy Settings, the restored window; `CheckAdaptive`'s list of the Frame Generation
@@ -1907,8 +1907,8 @@ plan's tasks measured the same things within the ranges named in the paragraphs 
   106 presents (93 made), 4 screenshots, 0 textures made by the scaling chain in the 2 seconds.
 - Flow Scale and Performance Mode (plan 20; the bench's `CheckQualitySettings` section, about 266 ms; Task 2's three self-test runs,
   least ms of graphics-card time per made frame that computes its pair's fields, the 1080p test scenes on the owner's RX 7900 XTX, the
-  best and worst of the runs): the moving bar at 100 % 1.71 to 1.73, at 100 % with Performance Mode 1.62, at 50 % 1.44 to 1.46, at 50 %
-  with Performance Mode 1.44, at 25 % 1.33 to 1.36, at 25 % with Performance Mode 1.32 to 1.36; the pan at 100 % 1.72, at 100 % with
+  best and worst of the runs): the moving bar at 100 % 1.71 to 1.73, at 100 % with Performance Mode 1.62 to 1.63, at 50 % 1.44 to 1.46, at 50 %
+  with Performance Mode 1.44, at 25 % 1.33 to 1.35, at 25 % with Performance Mode 1.32 to 1.36; the pan at 100 % 1.72, at 100 % with
   Performance Mode 1.71 to 1.76, at 50 % 1.53 to 1.57, at 50 % with Performance Mode 1.52 to 1.54, at 25 % 1.48 to 1.51, at 25 % with
   Performance Mode 1.45 to 1.49. The bar is placed exactly (615.00 and 679.00 for 615 and 679) at every one of the six settings, within
   the limit of its flow scale (1 pixel at 100 %, 2 at 50 %, 4 at 25 %); the pan's difference is a mean of 0.000 (largest 0) at all six
