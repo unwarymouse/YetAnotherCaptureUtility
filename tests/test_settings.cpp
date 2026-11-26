@@ -113,6 +113,8 @@ TEST(settings_round_trip)
 	a.window_sound = false;
 	a.display_sound_window = "Music Player:MusicWnd:player.exe";
 	a.window_sound_notice_shown = true;
+	a.game_mode = yavcu::GameMode::Window;
+	a.game_anticheat = false;
 	CHECK(SaveSettings(path, a));
 	Settings b;
 	QStringList warnings;
@@ -1189,6 +1191,8 @@ TEST(settings_capture_source_defaults)
 	CHECK_EQ(s.window_sound, true);
 	CHECK(s.display_sound_window.isEmpty());
 	CHECK_EQ(s.window_sound_notice_shown, false);
+	CHECK(s.game_mode == yavcu::GameMode::Any);
+	CHECK_EQ(s.game_anticheat, true);
 }
 
 TEST(settings_capture_source_keys_are_written_and_read)
@@ -1208,7 +1212,9 @@ TEST(settings_capture_source_keys_are_written_and_read)
 	CHECK(text.contains("\ncursor=true\n"));
 	CHECK(text.contains("\nwindow_sound=true\n"));
 	CHECK(text.contains("\nwindow_sound_notice_shown=false\n"));
-	CHECK(text.contains("[capture] kind: card, window or display"));
+	CHECK(text.contains("\ngame_mode=any\n"));
+	CHECK(text.contains("\ngame_anticheat=true\n"));
+	CHECK(text.contains("[capture] kind: card, window, display or game"));
 	Settings back;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
@@ -1230,7 +1236,53 @@ TEST(settings_bad_capture_kind_reads_as_card_with_a_warning)
 		CHECK(s.window_exe == QStringLiteral("game.exe")); // the rest of the section is kept
 		CHECK_EQ(warnings.size(), 1);
 		CHECK(!warnings.isEmpty() &&
-		      warnings.first() == QStringLiteral("capture.kind=%1: expected card, window or display; the default is used")
+		      warnings.first() == QStringLiteral("capture.kind=%1: expected card, window, display or game; the default is used")
+						  .arg(QString::fromLatin1(value)));
+	}
+}
+
+TEST(settings_game_capture_keys_round_trip)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.capture_kind = yavcu::CaptureKind::Game;
+	s.game_mode = yavcu::GameMode::Window;
+	s.game_anticheat = false;
+	s.window_title = "Level 1";
+	s.window_exe = "game.exe";
+	CHECK(SaveSettings(path, s));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\nkind=game\n"));
+	CHECK(text.contains("\ngame_mode=window\n"));
+	CHECK(text.contains("\ngame_anticheat=false\n"));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back == s);
+	CHECK(back.capture_kind == yavcu::CaptureKind::Game);
+	CHECK(back.game_mode == yavcu::GameMode::Window);
+	CHECK_EQ(back.game_anticheat, false);
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_bad_game_mode_reads_as_any_with_a_warning)
+{
+	for (const char *value : {"Window", "fullscreen", "", "1"}) {
+		QTemporaryDir dir;
+		CHECK(dir.isValid());
+		const QString path = dir.filePath("yavcu.ini");
+		CHECK(WriteBytes(path, QByteArray("[capture]\nkind=game\ngame_mode=") + value + "\ngame_anticheat=false\n"));
+		Settings s;
+		QStringList warnings;
+		CHECK(LoadSettings(path, &s, &warnings) == LoadResult::Loaded);
+		CHECK(s.game_mode == yavcu::GameMode::Any);
+		CHECK(s.capture_kind == yavcu::CaptureKind::Game); // the rest of the section is kept
+		CHECK_EQ(s.game_anticheat, false);
+		CHECK_EQ(warnings.size(), 1);
+		CHECK(!warnings.isEmpty() &&
+		      warnings.first() == QStringLiteral("capture.game_mode=%1: expected any or window; the default is used")
 						  .arg(QString::fromLatin1(value)));
 	}
 }

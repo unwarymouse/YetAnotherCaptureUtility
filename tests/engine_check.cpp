@@ -1239,6 +1239,30 @@ int main()
 		PumpMessages();
 	}
 
+	// Plan 22: the program's game capture plugin (yavcu-game-capture.dll, OBS's game capture compiled in place) is opened beside
+	// yavcu.exe and registers game_capture. The installed hook is OBS Studio's pair in %ProgramData%\obs-studio-hook (decision 4),
+	// which the check looks for itself.
+	{
+		std::printf("game capture plugin (plan 22)\n");
+		const std::string game_error = engine.gameCaptureError();
+		std::printf("game capture: available %s, error \"%s\"\n", engine.gameCaptureAvailable() ? "yes" : "no",
+			    game_error.c_str());
+		Check(engine.gameCaptureAvailable() && game_error.empty(), "game capture is available (yavcu-game-capture.dll loaded)");
+		Check(engine.hasSourceType("game_capture"), "OBS's game capture is registered (game_capture)");
+		wchar_t program_data[MAX_PATH] = {};
+		const DWORD length = GetEnvironmentVariableW(L"ProgramData", program_data, MAX_PATH);
+		bool both = false;
+		if (length > 0 && length < MAX_PATH) {
+			const std::wstring folder = std::wstring(program_data) + L"\\obs-studio-hook\\";
+			both = GetFileAttributesW((folder + L"graphics-hook32.dll").c_str()) != INVALID_FILE_ATTRIBUTES &&
+			       GetFileAttributesW((folder + L"graphics-hook64.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
+		}
+		std::printf("installed hook: both files %s; the engine says %s\n", both ? "present" : "not both present",
+			    engine.installedHookPresent() ? "present" : "not present");
+		Check(engine.installedHookPresent() == both,
+		      "the installed hook is present exactly when both of OBS Studio's hook files exist");
+	}
+
 	engine.clearCapture();
 	Check(!engine.hasSource(), "no source after clearCapture");
 	uint32_t generation_before_stop = 0;

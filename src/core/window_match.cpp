@@ -10,6 +10,8 @@ const char *CaptureKindIniValue(CaptureKind kind)
 		return "window";
 	case CaptureKind::Display:
 		return "display";
+	case CaptureKind::Game:
+		return "game";
 	case CaptureKind::Card:
 		break;
 	}
@@ -18,13 +20,35 @@ const char *CaptureKindIniValue(CaptureKind kind)
 
 bool ParseCaptureKind(const std::string &text, CaptureKind *kind)
 {
-	for (CaptureKind k : {CaptureKind::Card, CaptureKind::Window, CaptureKind::Display}) {
+	for (CaptureKind k : {CaptureKind::Card, CaptureKind::Window, CaptureKind::Display, CaptureKind::Game}) {
 		if (text == CaptureKindIniValue(k)) {
 			*kind = k;
 			return true;
 		}
 	}
 	return false;
+}
+
+const char *GameModeIniValue(GameMode mode)
+{
+	return mode == GameMode::Window ? "window" : "any";
+}
+
+bool ParseGameMode(const std::string &text, GameMode *mode)
+{
+	for (GameMode m : {GameMode::Any, GameMode::Window}) {
+		if (text == GameModeIniValue(m)) {
+			*mode = m;
+			return true;
+		}
+	}
+	return false;
+}
+
+std::string HookLineText(bool installed)
+{
+	return installed ? "Hook: OBS Studio's signed hook (installed)"
+			 : "Hook: this program's own hook (unsigned; anti-cheat in online games may block it)";
 }
 
 // ASCII letters only, as OBS's dstr_cmpi (astrcmpi) compares: a program's name differs in case between the saved target and

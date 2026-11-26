@@ -31,6 +31,7 @@ endfunction()
 
 enable_testing()
 add_subdirectory(src)
+add_subdirectory(src/game_capture)
 add_subdirectory(tests)
 add_subdirectory(tools/d3d12_probe)
 add_subdirectory(tools/fullscreen_probe)

@@ -127,6 +127,14 @@ public:
 	std::vector<std::string> displays() const; // "Display N (WxH)", display 1 first
 	// The programs win-wasapi's application audio capture lists (label: the window's row; value: OBS's window text).
 	std::vector<ListItem> soundPrograms() const;
+	// Game capture (plan 22): OBS's game capture from the program's own plugin, yavcu-game-capture.dll beside the program, opened at
+	// start with the data folder dist\core\win-capture\data. Available when the plugin loaded and registered game_capture; else
+	// gameCaptureError() says why (empty while it is available or before the first start).
+	bool gameCaptureAvailable() const;
+	std::string gameCaptureError() const;
+	// Decision 4: OBS Studio's installed hook, both C:\ProgramData\obs-studio-hook\graphics-hook32.dll and graphics-hook64.dll
+	// exist (read only; the engine need not be running).
+	bool installedHookPresent() const;
 	// The window watch (decision 4): call it often (the main window's poll); it acts at most once a second. For a window capture
 	// whose window is gone it matches the saved window again among the open windows and gives the source the new window, or
 	// reports waiting when none matches; while the window is open it takes the window's current title for captureName.

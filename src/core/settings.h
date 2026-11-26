@@ -69,6 +69,10 @@ struct Settings {
 	bool window_sound = true;
 	QString display_sound_window;
 	bool window_sound_notice_shown = false;
+	// Game capture (plan 22): any fullscreen game or the saved window's game (window_title, window_class, window_exe, with cursor
+	// and window_sound for the page's ticks), and OBS's anti-cheat compatibility hook (OBS's default, on).
+	GameMode game_mode = GameMode::Any;
+	bool game_anticheat = true;
 	// sound output
 	QString monitor_id = QStringLiteral("default");
 	QString monitor_name = QStringLiteral("Default");

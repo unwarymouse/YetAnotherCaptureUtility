@@ -6,6 +6,7 @@
 #include "engine/plugin_loader.h"
 #include "engine/test_pattern.h"
 #include "engine/window_capture.h"
+#include "engine/win_file.h"
 #include "engine/window_list.h"
 #include "core/clock.h"
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <obs.h>
 #include <util/bmem.h>
 #include <util/platform.h>
+#include <shlobj.h>
 
 namespace yavcu {
 namespace {
@@ -136,6 +138,47 @@ int64_t HandleNumber(HWND hwnd)
 	return (int64_t)(intptr_t)hwnd;
 }
 
+// A path relative to the program's folder (dist\bin\64bit) as a full path, with forward slashes as libobs wants them (see
+// LoadThirdPartyPlugins).
+std::string ProgramPath(const std::wstring &relative)
+{
+	wchar_t exe[MAX_PATH];
+	const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+	if (length == 0 || length >= MAX_PATH)
+		return std::string();
+	std::wstring path(exe, length);
+	path.resize(path.find_last_of(L'\\') + 1);
+	path += relative;
+	wchar_t full[MAX_PATH];
+	const DWORD full_length = GetFullPathNameW(path.c_str(), MAX_PATH, full, nullptr);
+	if (full_length > 0 && full_length < MAX_PATH)
+		path.assign(full, full_length);
+	std::string utf8 = Utf8(path);
+	std::replace(utf8.begin(), utf8.end(), '\\', '/');
+	return utf8;
+}
+
+// Plan 22: opens and starts yavcu-game-capture.dll (decision 1). Returns the module, or null with *error set.
+obs_module_t *OpenGameCapture(std::string *error)
+{
+	const std::string bin_path = ProgramPath(L"yavcu-game-capture.dll");
+	const std::string data_path = ProgramPath(L"..\\..\\core\\win-capture\\data");
+	obs_module_t *module = nullptr;
+	const int code = bin_path.empty() ? MODULE_ERROR : obs_open_module(&module, bin_path.c_str(), data_path.c_str());
+	if (code != MODULE_SUCCESS) {
+		*error = "The game capture plugin (yavcu-game-capture.dll) could not be opened (libobs code " + std::to_string(code) +
+			 ").";
+	} else if (!obs_init_module(module)) {
+		*error = "The game capture plugin (yavcu-game-capture.dll) failed to start.";
+	} else {
+		error->clear();
+		blog(LOG_INFO, "game capture: %s loaded, data %s", bin_path.c_str(), data_path.c_str());
+		return module;
+	}
+	blog(LOG_WARNING, "game capture: %s (%s, data %s)", error->c_str(), bin_path.c_str(), data_path.c_str());
+	return nullptr;
+}
+
 } // namespace
 
 struct Engine::Impl {
@@ -164,6 +207,9 @@ struct Engine::Impl {
 	int audio_delay_ms = 0;
 	bool video_failed = false; // the canvas could neither be changed nor restored
 	std::vector<PluginRow> plugin_rows;
+	// Plan 22: yavcu-game-capture.dll, opened at start (libobs frees it at obs_shutdown); why it is not available, empty when it is.
+	obs_module_t *game_module = nullptr;
+	std::string game_capture_error;
 	FrameTap tap;
 	FilterChain filters; // the user's filters (plan 15)
 
@@ -271,6 +317,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 			obs_shutdown();
 		CloseLog();
 		d->plugin_rows.clear();
+		d->game_module = nullptr; // freed by obs_shutdown
 		if (error)
 			*error = message;
 		return false;
@@ -304,6 +351,9 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	if (!obs_load_core_modules())
 		blog(LOG_WARNING, "One or more OBS plugins failed to load.");
 	d->plugin_rows = ObsPluginRows(FindObsCorePlugins());
+	// Plan 22: the program's own game capture plugin, after OBS's plugins and before the third-party ones. A failure is logged and
+	// kept for the dialog (gameCaptureError); the rest of the engine works without it.
+	d->game_module = OpenGameCapture(&d->game_capture_error);
 	// Third-party plugins (plan 14) after OBS's own and before the post-load calls, as OBS itself does.
 	if (plugins) {
 		std::vector<PluginRow> third = DecidePlugins(FindThirdPartyPlugins(*plugins), plugins->off, plugins->crashed);
@@ -340,6 +390,7 @@ void Engine::stop()
 	blog(LOG_INFO, "Number of memory leaks: %ld", bnum_allocs());
 	CloseLog();
 	d->plugin_rows.clear();
+	d->game_module = nullptr; // freed by obs_shutdown
 	d->running = false;
 }
 
@@ -450,6 +501,34 @@ void Engine::setCapture(const CaptureConfig &config)
 bool Engine::windowCaptureAvailable() const
 {
 	return d->running && hasSourceType(kWindowCaptureId) && WindowCaptureAvailable();
+}
+
+bool Engine::gameCaptureAvailable() const
+{
+	return d->running && d->game_module && hasSourceType("game_capture");
+}
+
+std::string Engine::gameCaptureError() const
+{
+	if (d->running && d->game_module && !hasSourceType("game_capture"))
+		return "The game capture plugin (yavcu-game-capture.dll) did not register game capture.";
+	return d->game_capture_error;
+}
+
+bool Engine::installedHookPresent() const
+{
+	PWSTR program_data = nullptr;
+	if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &program_data))) {
+		CoTaskMemFree(program_data); // the caller frees it even on failure
+		return false;
+	}
+	const std::wstring folder = std::wstring(program_data) + L"\\obs-studio-hook\\";
+	CoTaskMemFree(program_data);
+	auto exists = [&](const wchar_t *name) {
+		const DWORD attributes = GetFileAttributesW((folder + name).c_str());
+		return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+	};
+	return exists(L"graphics-hook32.dll") && exists(L"graphics-hook64.dll");
 }
 
 std::vector<WindowInfo> Engine::windows() const

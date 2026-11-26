@@ -7,8 +7,12 @@
 using yavcu::BestWindow;
 using yavcu::CaptureKind;
 using yavcu::CaptureKindIniValue;
+using yavcu::GameMode;
+using yavcu::GameModeIniValue;
+using yavcu::HookLineText;
 using yavcu::ObsWindowText;
 using yavcu::ParseCaptureKind;
+using yavcu::ParseGameMode;
 using yavcu::ParseObsWindowText;
 using yavcu::WindowInfo;
 using yavcu::WindowRowText;
@@ -19,7 +23,8 @@ TEST(window_match_capture_kind_values_and_parse)
 	CHECK(std::string(CaptureKindIniValue(CaptureKind::Card)) == "card");
 	CHECK(std::string(CaptureKindIniValue(CaptureKind::Window)) == "window");
 	CHECK(std::string(CaptureKindIniValue(CaptureKind::Display)) == "display");
-	for (CaptureKind k : {CaptureKind::Card, CaptureKind::Window, CaptureKind::Display}) {
+	CHECK(std::string(CaptureKindIniValue(CaptureKind::Game)) == "game");
+	for (CaptureKind k : {CaptureKind::Card, CaptureKind::Window, CaptureKind::Display, CaptureKind::Game}) {
 		CaptureKind back = CaptureKind::Card;
 		if (k == CaptureKind::Card)
 			back = CaptureKind::Display; // so that a parse that does nothing is seen
@@ -27,10 +32,32 @@ TEST(window_match_capture_kind_values_and_parse)
 		CHECK(back == k);
 	}
 	CaptureKind kind = CaptureKind::Window;
-	for (const char *bad : {"", "Card", "WINDOW", "display ", "screen", "1"}) {
+	for (const char *bad : {"", "Card", "WINDOW", "display ", "screen", "1", "Game", "games"}) {
 		CHECK(!ParseCaptureKind(bad, &kind));
 		CHECK(kind == CaptureKind::Window); // unchanged
 	}
+}
+
+TEST(window_match_game_mode_values_and_parse)
+{
+	CHECK(std::string(GameModeIniValue(GameMode::Any)) == "any");
+	CHECK(std::string(GameModeIniValue(GameMode::Window)) == "window");
+	for (GameMode m : {GameMode::Any, GameMode::Window}) {
+		GameMode back = m == GameMode::Any ? GameMode::Window : GameMode::Any; // so that a parse that does nothing is seen
+		CHECK(ParseGameMode(GameModeIniValue(m), &back));
+		CHECK(back == m);
+	}
+	GameMode mode = GameMode::Window;
+	for (const char *bad : {"", "Any", "WINDOW", "any ", "fullscreen", "any_fullscreen", "1"}) {
+		CHECK(!ParseGameMode(bad, &mode));
+		CHECK(mode == GameMode::Window); // unchanged
+	}
+}
+
+TEST(window_match_hook_line_text)
+{
+	CHECK(HookLineText(true) == "Hook: OBS Studio's signed hook (installed)");
+	CHECK(HookLineText(false) == "Hook: this program's own hook (unsigned; anti-cheat in online games may block it)");
 }
 
 namespace {
