@@ -3171,7 +3171,7 @@ or first-run check. The window's text is part of its title.
 
 ## Live runs of plan 22 (for the controller)
 A game in exclusive fullscreen with its picture moving (and, if possible, one in a window), the sound on, the saved pictures looked
-at. Plan 22 is merged (cb40e25); the implementers did not run the live or first-run check. The game is started before
+at. Plan 22 is merged (cb40e25); the owner ran the live check with a game on 2026-11-26 and reported it good. The game is started before
 the check (hooking takes about 2 s for a window that exists; at most 30 s are waited). OBS Studio must not be capturing the same game
 at that moment (Known limits).
 - `scripts\run-check.ps1 -Mode live -Seconds 30 -Game '' -Fps 60 -FrameGen off -Display 1 -Report build\plan22\live-game-off.txt` and
@@ -3251,8 +3251,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
 4. Plan 21, window and display capture with Windows Graphics Capture and the window's application audio, is merged into `master`
    (2026-11-22, af357fc; see its paragraph at the top; owner step 61; live runs asked for in "Live runs of plan 21"). Plan 22, game
    capture (OBS's own game capture with the installed signed hook first and the build's own as the fallback, Any fullscreen game and
-   A specific window), is built on `plan-22-game-capture` (see its paragraph at the top; owner step 62; live runs asked for in "Live
-   runs of plan 22"; the owner chooses how to finish the branch). Plan 20 (the generator's Flow Scale and Performance Mode: spec
+   A specific window), is merged into `master` (2026-11-26, cb40e25; see its paragraph at the top; owner step 62); the owner ran the live
+   check with a game on 2026-11-26 and reported it good. Plan 20 (the generator's Flow Scale and Performance Mode: spec
    `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, d56503a, design approved, spec review pending) and the
    preferred GPU are on hold; HDR is skipped (the owner's displays cannot show it). Live runs and owner steps still open: plans 16 (57),
    18 (58), 19 (59), 21 (61) and 22 (62).
