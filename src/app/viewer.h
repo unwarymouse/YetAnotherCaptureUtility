@@ -58,9 +58,11 @@ struct ViewerReport {
 	quint64 capture_interval_ns = 0;
 	std::string monitor;
 	double refresh_hz = 0.0;
+	QString gpu_notice; // the GPU notice given to the window (plan 23); empty: none
 };
 
 // Loads the settings, starts the engine, shows the window, runs until it is closed, stops the
 // engine. Returns the process exit code. *window_report, when not null, receives what a check
-// needs to know (see ViewerReport).
-int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report);
+// needs to know (see ViewerReport). *restart, when not null, is set to whether the owner asked to restart the program (plan 23;
+// false until task 4).
+int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report, bool *restart = nullptr);

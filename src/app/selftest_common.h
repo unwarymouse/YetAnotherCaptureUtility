@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "core/frame_message.h"
+#include "core/frame_stats.h"
 
 namespace yavcu {
 class OutputStage;
@@ -29,6 +31,14 @@ bool IsBackground(const uint8_t *p); // the test pattern's background B 64, G 12
 bool IsWhite(const uint8_t *p);
 bool IsBlack(const uint8_t *p);
 std::string PixelText(const Picture &picture, uint32_t x, uint32_t y); // "(x,y) B=.. G=.. R=.."
+
+// One line with every loss counter of a measuring period, and one with its display figures (OutputStage::setDisplayTiming).
+void LossLine(const char *period, uint64_t handed_off, uint64_t presented, uint64_t dropped,
+	      const IFrameSource::SourceLoss &before, const IFrameSource::SourceLoss &after);
+void DisplayLine(const char *period, const StatsSnapshot &stats);
+// The presented picture at the window's 640x360 (the 30 fps pattern's background and white bar), then with keep-aspect on and
+// off in a 400x300 back buffer; the stage is left at 400x300 with keep-aspect off.
+void CheckPresentedPicture(OutputStage &stage);
 
 } // namespace selftest
 } // namespace yavcu

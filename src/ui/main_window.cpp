@@ -230,7 +230,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 			    preferred_screen->name().toStdString());
 	}
 
-	stage_ = std::make_unique<OutputStage>(engine_.frames(), std::make_unique<D3D11Presenter>());
+	stage_ = std::make_unique<OutputStage>(engine_.frames(), std::make_unique<D3D11Presenter>(engine_.adapterIndex()));
 	stage_->setLog([&engine](const std::string &text) { engine.log(text); });
 	std::string error;
 	stage_->setRenderer(settings_.renderer);

@@ -63,7 +63,7 @@ PreviewWindow::PreviewWindow(MainWindow &owner, Engine &engine, bool show_withou
 
 	engine_.setPreviewFrames(true);
 	frames_on_ = true;
-	stage_ = std::make_unique<OutputStage>(engine_.previewFrames(), std::make_unique<D3D11Presenter>());
+	stage_ = std::make_unique<OutputStage>(engine_.previewFrames(), std::make_unique<D3D11Presenter>(engine_.adapterIndex()));
 	stage_->setLog([this](const std::string &text) { engine_.log("preview: " + text); });
 	std::string error;
 	stage_->setRenderer(main.renderer); // the preview follows the main window (plan 16)

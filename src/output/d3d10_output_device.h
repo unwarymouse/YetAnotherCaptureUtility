@@ -11,6 +11,7 @@ namespace yavcu {
 // into its flip-model swap chain's buffer and presents. One copy per present; everything the presenter does runs on Direct3D 11.
 class D3D10OutputDevice final : public IOutputDevice {
 public:
+	explicit D3D10OutputDevice(uint32_t adapter = 0) : adapter_(adapter) {}
 	~D3D10OutputDevice() override { release(); }
 	bool create(HWND hwnd, std::string *error) override;
 	void release() override;
@@ -33,6 +34,7 @@ public:
 	HANDLE waitable() const override { return waitable_; }
 
 private:
+	uint32_t adapter_ = 0; // the DXGI index (plan 23): libobs's adapter, which the shared textures need
 	bool makeShared(uint32_t width, uint32_t height); // the shared texture, its view, the Direct3D 10 view of it, both mutexes
 	void releaseShared();
 	void setupPacing();

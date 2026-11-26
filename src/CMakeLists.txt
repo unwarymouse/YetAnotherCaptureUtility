@@ -162,6 +162,7 @@ add_executable(yavcu
   app/selftest_shader_cache.h app/selftest_shader_cache.cpp
   app/selftest_renderer.h app/selftest_renderer.cpp
   app/selftest_driver.h app/selftest_driver.cpp
+  app/selftest_gpu.h app/selftest_gpu.cpp
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_window_capture.cpp app/ui_check_game_capture.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp

@@ -5,6 +5,7 @@
 #include <QMessageBox>
 #include "core/renderer.h"
 #include "core/status_text.h"
+#include "engine/engine.h"
 
 using namespace yavcu;
 
@@ -162,6 +163,18 @@ void MainWindow::notePluginCrash(const QString &name)
 	// Posted like the other notices: RunViewer calls this before the event loop runs.
 	plugin_crash_pending_ = name;
 	queueOlderNotices();
+}
+
+void MainWindow::noteGpuNotice(const QString &text)
+{
+	// Task 3 of plan 23: recorded for a check, written to the log otherwise; the pop-up comes with task 4.
+	if (text.isEmpty())
+		return;
+	if (checks_only_) {
+		notices_for_check_ << text;
+		return;
+	}
+	engine_.log(text.toStdString());
 }
 
 void MainWindow::noteFilterCrash(const FilterMarker &marker, const QString &type_name)

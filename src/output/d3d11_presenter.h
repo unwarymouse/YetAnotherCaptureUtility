@@ -20,6 +20,7 @@ namespace yavcu {
 
 class D3D11Presenter final : public IPresenter {
 public:
+	explicit D3D11Presenter(uint32_t adapter = 0) : adapter_(adapter) {}
 	~D3D11Presenter() override { releaseAll(); } // the generators go before the device members
 	bool init(void *hwnd, std::string *error) override;
 	bool openRing(const RingInfo &ring, std::string *error) override;
@@ -172,6 +173,7 @@ private:
 	void noteScalingFailure(ScalingFilter filter, const std::string &text);
 
 	// The device and the swap chain (plan 16); the three interfaces below are the presenter's own references to its device.
+	uint32_t adapter_ = 0; // the DXGI index every output device is made on (plan 23)
 	std::unique_ptr<IOutputDevice> out_;
 	std::atomic<bool> tearing_allowed_{false}; // out_->tearing() of the device adopted, for tearingAllowed()
 	Renderer wanted_ = Renderer::D3D11;              // the renderer the next init builds (setRenderer)

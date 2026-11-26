@@ -20,11 +20,11 @@ bool D3D12OutputDevice::create(HWND hwnd, std::string *error)
 	HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
 	if (FAILED(hr))
 		return fail("Could not create the DXGI factory", hr);
-	// libobs renders on adapter 0; shared textures need the same adapter.
+	// libobs renders on the engine's adapter (Engine::adapterIndex, plan 23); shared textures need the same adapter.
 	ComPtr<IDXGIAdapter1> adapter;
-	hr = factory->EnumAdapters1(0, &adapter);
+	hr = factory->EnumAdapters1(adapter_, &adapter);
 	if (FAILED(hr))
-		return fail("No graphics adapter was found", hr);
+		return fail("No graphics adapter was found at that index", hr);
 	hr = D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device12_));
 	if (FAILED(hr))
 		return fail("Could not create the Direct3D 12 device", hr);

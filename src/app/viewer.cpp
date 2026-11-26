@@ -10,16 +10,20 @@
 #include <QTimer>
 #include <algorithm>
 #include <string>
+#include <vector>
 #include "app/filter_start.h"
 #include "app/plugin_start.h"
+#include "engine/adapters.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/shader_cache.h"
 #include "ui/main_window.h"
 #include "ui/theme.h"
 
-int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report)
+int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report, bool *restart)
 {
+	if (restart)
+		*restart = false; // plan 23: set from the window by task 4
 	const QDir folder(options.data_folder);
 	const QDir settings_folder(options.settings_folder.isEmpty() ? options.data_folder : options.settings_folder);
 	const QString settings_path = settings_folder.filePath(QStringLiteral("yavcu.ini"));
@@ -57,8 +61,14 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 
 	yavcu::Engine engine;
 	std::string error;
-	if (!engine.start(log_path.toStdString(), folder.filePath(QStringLiteral("plugin_config")).toStdString(), &error,
-			  &plugin_options)) {
+	// Plan 23: the adapter is decided once, before the engine starts and before any window exists; the windows take it from the
+	// engine. A missing or failing preferred GPU falls back to the first one, with a notice shown once after the window.
+	const std::vector<yavcu::DxgiAdapter> adapters = yavcu::ListAdapters();
+	const yavcu::GpuDecision gpu = yavcu::ChooseGpu(adapters, settings.gpu.toStdString());
+	std::string gpu_notice;
+	if (!yavcu::StartEngineOnGpu(engine, gpu, log_path.toStdString(),
+				     folder.filePath(QStringLiteral("plugin_config")).toStdString(), &error, &plugin_options,
+				     &gpu_notice)) {
 		if (window_report) {
 			window_report->engine_error = QString::fromStdString(error);
 			return 1;
@@ -111,12 +121,15 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 			window.noteFilterCrash(filter_marker, QString::fromStdString(engine.filterTypeName(filter_marker.type_id)));
 		if (filters_status == yavcu::FilterFileStatus::Unreadable)
 			window.noteFilterFileUnreadable(filters_kept);
+		if (!gpu_notice.empty())
+			window.noteGpuNotice(QString::fromStdString(gpu_notice));
 		window.warmShaders();
 		if (window_report) {
 			window_report->settings_existed = existed;
 			window_report->load = loaded;
 			window_report->migrated = migrated;
 			window_report->device_name = window.settings().device_name; // chosen or restored at start
+			window_report->gpu_notice = QString::fromStdString(gpu_notice);
 		} else if (unreadable) {
 			QMessageBox::warning(&window, QApplication::applicationName(),
 					     QStringLiteral("The settings file yavcu.ini could not be read. Defaults are in use, "

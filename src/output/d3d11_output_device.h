@@ -12,10 +12,12 @@ bool MakeD3D11Device(IDXGIAdapter1 *adapter, Microsoft::WRL::ComPtr<ID3D11Device
 		     Microsoft::WRL::ComPtr<ID3D11Device1> *device1, Microsoft::WRL::ComPtr<ID3D11DeviceContext> *context,
 		     std::string *error);
 
-// Direct3D 11 output (plan 1's device and swap chain, moved here in plan 16): a Direct3D 11.1 device on adapter 0 (libobs's;
-// shared textures need the same adapter) and a flip-discard swap chain whose buffer 0 is always the one drawn.
+// Direct3D 11 output (plan 1's device and swap chain, moved here in plan 16): a Direct3D 11.1 device on the given adapter (libobs
+// renders on the engine's adapter (Engine::adapterIndex, plan 23); shared textures need the same adapter) and a flip-discard swap
+// chain whose buffer 0 is always the one drawn.
 class D3D11OutputDevice final : public IOutputDevice {
 public:
+	explicit D3D11OutputDevice(uint32_t adapter = 0) : adapter_(adapter) {}
 	~D3D11OutputDevice() override { release(); }
 	bool create(HWND hwnd, std::string *error) override;
 	void release() override;
@@ -38,6 +40,7 @@ public:
 	HANDLE waitable() const override { return waitable_; }
 
 private:
+	uint32_t adapter_ = 0; // the DXGI index (plan 23): libobs's adapter, which the shared textures need
 	bool createTarget();
 	void setupPacing(); // latency 1 and the waitable handle; after creating or resizing the swap chain
 

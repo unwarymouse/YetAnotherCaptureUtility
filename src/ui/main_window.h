@@ -86,6 +86,8 @@ public:
 	// Tells the owner that a plugin closed the program while it loaded at the last start: posted like the other notices,
 	// recorded in a check's window. RunViewer calls it once at such a start.
 	void notePluginCrash(const QString &name);
+	// Plan 23: the preferred GPU's notice (missing or failed at start), given by RunViewer after show(); empty: none.
+	void noteGpuNotice(const QString &text);
 	static QString pluginCrashNoticeText(const QString &name);
 	// The texts feedback() put on the status bar since the last clear; kept only in a check's window.
 	QStringList messagesForCheck() const { return messages_for_check_; }

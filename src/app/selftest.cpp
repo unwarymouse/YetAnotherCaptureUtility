@@ -18,6 +18,7 @@
 #include "app/selftest_shader_cache.h"
 #include "app/selftest_renderer.h"
 #include "app/selftest_driver.h"
+#include "app/selftest_gpu.h"
 #include "app/selftest_limit.h"
 #include "app/selftest_filters.h"
 #include "app/selftest_preview.h"
@@ -172,6 +173,10 @@ private:
 	std::thread thread_;
 };
 
+} // namespace
+
+namespace selftest {
+
 // One line with every loss counter of a measuring period.
 void LossLine(const char *period, uint64_t handed_off, uint64_t presented, uint64_t dropped,
 	      const IFrameSource::SourceLoss &before, const IFrameSource::SourceLoss &after)
@@ -199,6 +204,10 @@ void DisplayLine(const char *period, const StatsSnapshot &stats)
 	Line(line);
 }
 
+} // namespace selftest
+
+namespace {
+
 bool RowIs(const Picture &picture, uint32_t y, bool (*test)(const uint8_t *))
 {
 	for (uint32_t x = 0; x < picture.width; ++x)
@@ -206,6 +215,10 @@ bool RowIs(const Picture &picture, uint32_t y, bool (*test)(const uint8_t *))
 			return false;
 	return true;
 }
+
+} // namespace
+
+namespace selftest {
 
 // What the window shows: the presented back buffer, not the presenter's private copy.
 void CheckPresentedPicture(OutputStage &stage)
@@ -296,6 +309,10 @@ void CheckPresentedPicture(OutputStage &stage)
 	Check(filled_captured && RowIs(filled, 0, IsBackground),
 	      "in a 400x300 back buffer with keep-aspect off, the top row has the background colour");
 }
+
+} // namespace selftest
+
+namespace {
 
 // Pixels of a row that are white.
 uint32_t WhiteInRow(const Picture &picture, uint32_t y)
@@ -1048,6 +1065,11 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 
 	engine.clearCapture();
 	engine.stop();
+	// Plan 23: the run on the other adapter, after the main engine has stopped (one libobs per process); Direct3D 11 only.
+	if (renderer == Renderer::D3D11)
+		CheckOtherAdapter(wc.hInstance);
+	else
+		Line("the run on the other adapter is left out of this run");
 	DestroyWindow(hwnd);
 	PumpFor(100); // deliver the last foreground events
 	const std::vector<std::string> activations = foreground_watch.activations();

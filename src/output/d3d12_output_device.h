@@ -8,13 +8,14 @@
 
 namespace yavcu {
 
-// Direct3D 12 output (plan 16): a Direct3D 12 device on adapter 0, its direct command queue and a flip-model swap chain on that
-// queue, with a Direct3D 11 device on top through Microsoft's 11-on-12 layer, so the presenter's Direct3D 11 code draws into
-// Direct3D 12 back buffers. Each back buffer is wrapped once; beginFrame acquires the current one, and present() releases it,
-// hands the Direct3D 11 work to the queue (Flush) and presents. The capture's frames are opened one of two ways (plan decision 1).
+// Direct3D 12 output (plan 16): a Direct3D 12 device on the engine's adapter, its direct command queue and a flip-model swap
+// chain on that queue, with a Direct3D 11 device on top through Microsoft's 11-on-12 layer, so the presenter's Direct3D 11 code
+// draws into Direct3D 12 back buffers. Each back buffer is wrapped once; beginFrame acquires the current one, and present()
+// releases it, hands the Direct3D 11 work to the queue (Flush) and presents. The capture's frames are opened one of two ways (plan decision 1).
 // Output thread only, like the presenter.
 class D3D12OutputDevice final : public IOutputDevice {
 public:
+	explicit D3D12OutputDevice(uint32_t adapter = 0) : adapter_(adapter) {}
 	~D3D12OutputDevice() override { release(); }
 	bool create(HWND hwnd, std::string *error) override;
 	void release() override;
@@ -37,6 +38,7 @@ public:
 	HANDLE waitable() const override { return waitable_; }
 
 private:
+	uint32_t adapter_ = 0; // the DXGI index (plan 23): libobs's adapter, which the shared textures need
 	static constexpr UINT kBuffers = 3;
 	bool wrapBuffers();    // wraps the swap chain's buffers and makes their views; takes the size
 	void releaseBuffers(); // the wrapped buffers and their views (the render targets unbound first)

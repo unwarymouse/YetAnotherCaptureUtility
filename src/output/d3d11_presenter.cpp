@@ -80,10 +80,10 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 	std::unique_ptr<IOutputDevice> other;
 	const char *fail_text = nullptr;
 	if (wanted_ == Renderer::D3D10) {
-		other = std::make_unique<D3D10OutputDevice>();
+		other = std::make_unique<D3D10OutputDevice>(adapter_);
 		fail_text = "Direct3D 10 was made to fail by a check";
 	} else if (wanted_ == Renderer::D3D12 && !frames_failed_on_d3d12_) {
-		other = std::make_unique<D3D12OutputDevice>();
+		other = std::make_unique<D3D12OutputDevice>(adapter_);
 		fail_text = "Direct3D 12 was made to fail by a check";
 	}
 	if (other) {
@@ -93,7 +93,7 @@ bool D3D11Presenter::init(void *hwnd_ptr, std::string *error)
 			return true;
 		fell_back = true; // a failed adoptDevice has released everything: Direct3D 11 is built afresh below
 	}
-	auto d3d11 = std::make_unique<D3D11OutputDevice>();
+	auto d3d11 = std::make_unique<D3D11OutputDevice>(adapter_);
 	if (!d3d11->create(hwnd, error)) {
 		releaseAll();
 		return false;

@@ -159,11 +159,13 @@ struct BenchFrame {
 // started and sized for 1920x1080, and the graphics card's time of any work.
 class GenBench {
 public:
-	bool init(std::string *error)
+	// adapter: the graphics adapter to make the device on (plan 23); null: the system's default, as before.
+	bool init(std::string *error, IDXGIAdapter1 *adapter = nullptr)
 	{
 		const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-		if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
-					     D3D11_SDK_VERSION, &device_, nullptr, &context_))) {
+		if (FAILED(D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
+					     D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2, D3D11_SDK_VERSION, &device_, nullptr,
+					     &context_))) {
 			*error = "D3D11CreateDevice failed";
 			return false;
 		}
@@ -2614,6 +2616,47 @@ void CheckRepeatBench(OutputStage &stage)
 		Check(times.size() >= 60, on ? "the cost of acquire() with the comparison on is measured over at least 60 pictures"
 					     : "the cost of acquire() with the comparison off is measured over at least 60 pictures");
 	}
+}
+
+// Plan 23: the generator on another adapter (the self-test's run there): the bench on that adapter's device, the bar at
+// t = 0.5 as CheckQualitySettings' 100 % line judges it, and the time of a made frame with its pair's fields (printed).
+void CheckGeneratorBenchOn(IDXGIAdapter1 *adapter, const std::string &name)
+{
+	GenBench bench;
+	std::string error;
+	const bool ready = bench.init(&error, adapter);
+	if (!ready)
+		Line("generator bench on the other adapter (" + name + "): " + error);
+	Check(ready, "on the other adapter the frame generator's shaders are compiled ahead and its textures made for 1920x1080");
+	if (!ready)
+		return;
+	char line[320];
+	std::snprintf(line, sizeof(line), "generator bench on the other adapter (%s): the shaders were compiled ahead in %llu ms",
+		      name.c_str(), (unsigned long long)bench.compileMs());
+	Line(line);
+	Scenes s;
+	const bool made = MakeScenes(bench, &s);
+	Check(made, "on the other adapter the generator bench's pictures are made");
+	if (!made)
+		return;
+	FrameGenerator &gen = bench.generator();
+	gen.setQuality(GeneratorQuality{100, false});
+	std::vector<uint8_t> out;
+	const bool bar_made = gen.makeFrame(s.bar_a.srv.Get(), s.bar_b.srv.Get(), 0, 0.5f) && ReadOutput(bench, &out);
+	double left = -1.0, right = -1.0;
+	if (bar_made)
+		BarEdges(out, &left, &right);
+	const double want_left = kBarX + kBarStep * 0.5;
+	const double want_right = want_left + kBarW;
+	std::snprintf(line, sizeof(line), "generator bench on the other adapter (%s): the bar at t = 0.5 has its edges at %.2f and "
+		      "%.2f, its place %.2f and %.2f", name.c_str(), left, right, want_left, want_right);
+	Line(line);
+	Check(bar_made && std::fabs(left - want_left) <= 1.0 && std::fabs(right - want_right) <= 1.0,
+	      "on the other adapter the moving bar is at its place at t = 0.5 within 1 pixel at both edges");
+	const GenBench::Timing ms = bench.timedRuns([&] { gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 0, 0.5f); }, 4.0);
+	std::snprintf(line, sizeof(line), "generator bench on the other adapter (%s): a made frame with its pair's fields takes min "
+		      "%.3f ms (median %.3f, max %.3f of %zu) (printed, not judged)", name.c_str(), ms.min, ms.median, ms.max, ms.runs);
+	Line(line);
 }
 
 } // namespace yavcu
