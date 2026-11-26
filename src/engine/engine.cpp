@@ -11,6 +11,7 @@
 #include "core/clock.h"
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <string>
 #include <obs.h>
 #include <util/bmem.h>
@@ -179,6 +180,23 @@ obs_module_t *OpenGameCapture(std::string *error)
 	return nullptr;
 }
 
+// OBS's game capture (plan 22) and its settings, as obs-studio/plugins/win-capture/game-capture.c names them.
+constexpr const char *kGameCaptureId = "game_capture";
+
+// The picture page's text while a game capture is not hooked (the spec's texts).
+std::string GameWaiting(GameMode mode, const std::string &title)
+{
+	if (mode == GameMode::Window)
+		return "Waiting for " + title + ".";
+	return "Waiting for a game to go fullscreen.";
+}
+
+std::string CalldataText(calldata_t *data, const char *name)
+{
+	const char *text = calldata_string(data, name);
+	return text ? text : "";
+}
+
 } // namespace
 
 struct Engine::Impl {
@@ -210,6 +228,20 @@ struct Engine::Impl {
 	// Plan 22: yavcu-game-capture.dll, opened at start (libobs frees it at obs_shutdown); why it is not available, empty when it is.
 	obs_module_t *game_module = nullptr;
 	std::string game_capture_error;
+	// A game capture's state (plan 22). The hooked and unhooked signals arrive on libobs's video thread (game capture's tick), so
+	// the fields they set are guarded by game_mutex; the owner thread makes the sound source at its next updateWindowCapture.
+	// The signal handlers never call into libobs while they hold the mutex, and the owner thread never holds it while it
+	// disconnects them (signal_handler_disconnect waits for a handler that is running).
+	mutable std::mutex game_mutex;
+	bool game_hooked = false;
+	WindowTarget game_hooked_window; // the window the hook reported last (title, class, executable)
+	bool game_hook_pending = false;  // a hooked signal the owner thread has not acted on yet
+	std::string game_waiting;        // GameWaiting for the capture's mode and window
+	std::string game_name;           // captureName: the hooked window's title, else game_waiting's subject
+	// Owner thread only.
+	bool game_connected = false; // the handlers are connected to `source`'s signals
+	bool game_sound_on = false;  // config.window_sound of the game capture
+	std::string game_sound_exe;  // the executable whose sound the current sound source follows
 	FrameTap tap;
 	FilterChain filters; // the user's filters (plan 15)
 
@@ -255,10 +287,100 @@ struct Engine::Impl {
 		applyAudio();
 	}
 
+	static void OnGameHooked(void *param, calldata_t *data)
+	{
+		Impl *d = static_cast<Impl *>(param);
+		WindowTarget window{CalldataText(data, "title"), CalldataText(data, "class"), CalldataText(data, "executable")};
+		blog(LOG_INFO, "game capture: hooked %s", ObsWindowText(window).c_str());
+		std::lock_guard<std::mutex> lock(d->game_mutex);
+		d->game_hooked = true;
+		if (!window.title.empty())
+			d->game_name = window.title;
+		d->game_hooked_window = std::move(window);
+		d->game_hook_pending = true;
+	}
+
+	static void OnGameUnhooked(void *param, calldata_t *)
+	{
+		Impl *d = static_cast<Impl *>(param);
+		blog(LOG_INFO, "game capture: unhooked");
+		std::lock_guard<std::mutex> lock(d->game_mutex);
+		d->game_hooked = false;
+		d->game_hook_pending = false;
+	}
+
+	void connectGame()
+	{
+		signal_handler_t *handler = obs_source_get_signal_handler(source);
+		signal_handler_connect(handler, "hooked", OnGameHooked, this);
+		signal_handler_connect(handler, "unhooked", OnGameUnhooked, this);
+		game_connected = true;
+	}
+
+	// Before the game capture is released: once this returns no handler runs or will run.
+	void disconnectGame()
+	{
+		if (!game_connected)
+			return;
+		signal_handler_t *handler = obs_source_get_signal_handler(source);
+		signal_handler_disconnect(handler, "hooked", OnGameHooked, this);
+		signal_handler_disconnect(handler, "unhooked", OnGameUnhooked, this);
+		game_connected = false;
+		std::lock_guard<std::mutex> lock(game_mutex);
+		game_hooked = false;
+		game_hook_pending = false;
+		game_hooked_window = WindowTarget();
+		game_waiting.clear();
+		game_name.clear();
+	}
+
+	// Decision 5: after a hooked signal, the sound source for the hooked window's program, when the sound is on and the current
+	// sound source does not already follow that program (it is kept across unhooked). Owner thread.
+	void updateGameSound()
+	{
+		WindowTarget window;
+		{
+			std::lock_guard<std::mutex> lock(game_mutex);
+			if (!game_hook_pending)
+				return;
+			game_hook_pending = false;
+			window = game_hooked_window;
+		}
+		if (!game_sound_on || (sound && window.exe == game_sound_exe))
+			return;
+		obs_source_t *new_sound = CreateProcessSound(ObsWindowText(window));
+		if (!new_sound)
+			return;
+		blog(LOG_INFO, "game capture: the sound of %s", window.exe.c_str());
+		replaceSound(new_sound);
+		game_sound_exe = window.exe;
+	}
+
+	// Puts new_sound in output channel 1 in place of the current sound source (or of the video source's own sound), with the
+	// tap's sync beep and the user's audio filters moved onto it, in clearSource's order.
+	void replaceSound(obs_source_t *new_sound)
+	{
+		filters.detach();
+		tap.detach();
+		if (carrierHasAudio())
+			obs_source_set_monitoring_enabled(carrier(), false);
+		if (sound) {
+			obs_set_output_source(1, nullptr);
+			obs_source_release(sound);
+		}
+		sound = new_sound;
+		obs_set_output_source(1, sound);
+		tap.attachTo(source, carrier());
+		filters.attachTo(source, carrier());
+		applyAudio();
+	}
+
 	void clearSource()
 	{
 		if (!source && !sound)
 			return;
+		disconnectGame(); // plan 22: no hooked or unhooked handler runs while the source goes
+		game_sound_exe.clear();
 		// The tap is detached before the source leaves output channel 0, so it never copies a canvas
 		// without the source; when detach returns nothing of the source can be published any more.
 		// It is also detached before the release, so libobs never destroys a source the tap's
@@ -459,6 +581,33 @@ void Engine::setCapture(const CaptureConfig &config)
 			d->setSource(source); // the card's own source carries its sound
 		return;
 	}
+	if (config.kind == CaptureKind::Game) {
+		// Plan 22: OBS's game capture, which draws itself (decision 6); its sound source is made once it hooks (decision 5).
+		obs_data_t *settings = obs_data_create();
+		obs_data_set_string(settings, "capture_mode", config.game_mode == GameMode::Window ? "window" : "any_fullscreen");
+		obs_data_set_string(settings, "window", ObsWindowText(config.window).c_str());
+		obs_data_set_int(settings, "priority", kWindowPriorityExe);
+		obs_data_set_bool(settings, "capture_cursor", config.cursor);
+		obs_data_set_bool(settings, "anti_cheat_hook", config.game_anticheat);
+		obs_source_t *source = obs_source_create(kGameCaptureId, "game capture", settings, nullptr);
+		obs_data_release(settings);
+		if (!source) {
+			blog(LOG_WARNING, "game capture: the source could not be created");
+			return;
+		}
+		d->setSource(source);
+		{
+			std::lock_guard<std::mutex> lock(d->game_mutex);
+			d->game_waiting = GameWaiting(config.game_mode, config.window.title);
+			d->game_name = config.game_mode == GameMode::Window && !config.window.title.empty() ? config.window.title
+													 : "Game capture";
+		}
+		d->game_sound_on = config.window_sound;
+		d->connectGame();
+		blog(LOG_INFO, "game capture: %s, %s", config.game_mode == GameMode::Window ? "window" : "any fullscreen game",
+		     config.game_mode == GameMode::Window ? ObsWindowText(config.window).c_str() : "");
+		return;
+	}
 	// Window and display capture (plan 21).
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_bool(settings, "cursor", config.cursor);
@@ -515,6 +664,34 @@ std::string Engine::gameCaptureError() const
 	return d->game_capture_error;
 }
 
+bool Engine::gameHooked() const
+{
+	std::lock_guard<std::mutex> lock(d->game_mutex);
+	return d->game_hooked;
+}
+
+std::string Engine::gameWaitingText() const
+{
+	std::lock_guard<std::mutex> lock(d->game_mutex);
+	return d->game_hooked ? std::string() : d->game_waiting;
+}
+
+void Engine::forceOwnHookForCheck(bool on)
+{
+	if (!d->running || !d->game_module)
+		return;
+	HMODULE module = static_cast<HMODULE>(obs_get_module_lib(d->game_module));
+	using ForceOwnHook = void (*)(bool);
+	const auto force = module ? reinterpret_cast<ForceOwnHook>(GetProcAddress(module, "yavcu_game_capture_force_own_hook"))
+				  : nullptr;
+	if (!force) {
+		blog(LOG_WARNING, "game capture: yavcu_game_capture_force_own_hook was not found in the plugin");
+		return;
+	}
+	force(on);
+	blog(LOG_INFO, "game capture (check): the plugin's own hook %s", on ? "forced" : "no longer forced");
+}
+
 bool Engine::installedHookPresent() const
 {
 	PWSTR program_data = nullptr;
@@ -556,6 +733,10 @@ std::vector<ListItem> Engine::soundPrograms() const
 
 void Engine::updateWindowCapture()
 {
+	if (d->running && d->source && d->kind == CaptureKind::Game) {
+		d->updateGameSound(); // plan 22: at each call, so the sound follows a hook at once
+		return;
+	}
 	if (!d->running || !d->source || d->kind != CaptureKind::Window)
 		return;
 	const uint64_t now = NowNs();
@@ -605,6 +786,10 @@ std::string Engine::captureName() const
 		return d->window_title;
 	case CaptureKind::Display:
 		return "Display " + std::to_string(d->display);
+	case CaptureKind::Game: {
+		std::lock_guard<std::mutex> lock(d->game_mutex);
+		return d->game_name;
+	}
 	case CaptureKind::Card:
 		break;
 	}

@@ -31,8 +31,12 @@ struct CaptureConfig {
 	WindowTarget window;               // Window: the saved window, found again among the open windows (BestWindow)
 	int display = 1;                   // Display: 1 the primary display, 2 the next one (engine/window_list.h's order)
 	bool cursor = true;                // Window and Display: the mouse pointer is drawn
-	bool window_sound = true;          // Window: the window's program's sound (an application audio source)
+	bool window_sound = true;          // Window and Game: the window's program's sound (an application audio source)
 	std::string display_sound_window;  // Display: OBS's window text of the program whose sound is played; empty for none
+	// Game (plan 22): any fullscreen game, or the saved `window` (A specific window); OBS's anti-cheat compatibility hook. A game
+	// capture also uses `cursor` and `window_sound`.
+	GameMode game_mode = GameMode::Any;
+	bool game_anticheat = true;
 };
 
 struct CaptureOptions {
@@ -135,12 +139,24 @@ public:
 	// Decision 4: OBS Studio's installed hook, both C:\ProgramData\obs-studio-hook\graphics-hook32.dll and graphics-hook64.dll
 	// exist (read only; the engine need not be running).
 	bool installedHookPresent() const;
+	// A game capture's state (plan 22), from game capture's hooked and unhooked signals: hooked while the hook reports a game's
+	// frames. gameWaitingText is "Waiting for a game to go fullscreen." (any fullscreen game) or "Waiting for <title>." (a specific
+	// window) while a game capture is not hooked, and empty when it is hooked or the capture is not a game capture. Any thread.
+	bool gameHooked() const;
+	std::string gameWaitingText() const;
+	// Checks (decision 3): makes the plugin's get_hook_path take its own hook even when OBS Studio's installed hook exists. Applies
+	// to the next hook attempt. Does nothing when the plugin is not loaded.
+	void forceOwnHookForCheck(bool on);
 	// The window watch (decision 4): call it often (the main window's poll); it acts at most once a second. For a window capture
 	// whose window is gone it matches the saved window again among the open windows and gives the source the new window, or
 	// reports waiting when none matches; while the window is open it takes the window's current title for captureName.
+	// For a game capture (plan 22) it acts at each call: after a hooked signal it makes the game's sound source (when the sound is
+	// on and the game's program is not the one the current sound source follows).
 	void updateWindowCapture();
 	bool windowWaiting() const; // a window capture's window is not open
-	// The window's title, "Display N", the capture card's name or "YAVCU test pattern"; empty without a source.
+	// The window's title, "Display N", the capture card's name or "YAVCU test pattern"; empty without a source. For a game capture
+	// the hooked window's title (the last one hooked while waiting; before the first, the saved window's title, or "Game capture"
+	// for any fullscreen game).
 	std::string captureName() const;
 	// Checks: list this process's own windows too (the checks capture windows they make); the separate sound source's type id
 	// (empty when the sound is the video source's own or there is none) and its "window" setting.

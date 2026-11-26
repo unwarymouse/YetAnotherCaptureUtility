@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Starts the engine from dist\bin\64bit and checks it without a capture card.
 #include <windows.h>
+#include <algorithm>
+#include <share.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <functional>
 #include <string>
 #include <vector>
@@ -11,6 +14,7 @@
 #include "engine/filter_file.h"
 #include "engine/frame_tap.h"
 #include "engine/loopback_capture.h"
+#include "engine/win_file.h"
 #include "core/clock.h"
 #include "core/filter_rules.h"
 #include "core/plugin_list.h"
@@ -127,7 +131,154 @@ static void PumpMessages()
 	}
 }
 
-int main()
+// Plan 22: what the game capture section must leave as it found it (the Global Constraints: nothing is written under
+// C:\ProgramData or the Vulkan layer keys). Read only.
+// The files under folder (names, sizes, write times), each as a line; sub-folders too.
+static void SnapshotFolder(const std::wstring &folder, const std::wstring &relative, std::string *out)
+{
+	WIN32_FIND_DATAW entry;
+	HANDLE find = FindFirstFileW((folder + L"\\*").c_str(), &entry);
+	if (find == INVALID_HANDLE_VALUE)
+		return;
+	do {
+		const std::wstring name(entry.cFileName);
+		if (name == L"." || name == L"..")
+			continue;
+		const std::wstring path = relative.empty() ? name : relative + L"\\" + name;
+		char line[256];
+		std::snprintf(line, sizeof(line), " %s size %llu written %08lx%08lx\n",
+			      (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? "folder" : "file",
+			      ((unsigned long long)entry.nFileSizeHigh << 32) | entry.nFileSizeLow,
+			      (unsigned long)entry.ftLastWriteTime.dwHighDateTime, (unsigned long)entry.ftLastWriteTime.dwLowDateTime);
+		*out += yavcu::Utf8(path) + line;
+		if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+			SnapshotFolder(folder + L"\\" + name, path, out);
+	} while (FindNextFileW(find, &entry));
+	FindClose(find);
+}
+
+// The values under root\SOFTWARE\Khronos\Vulkan\ImplicitLayers in the given registry view (names, types, data), opened to read.
+static std::string SnapshotLayers(HKEY root, REGSAM view, const char *label)
+{
+	std::string out = std::string(label) + ":\n";
+	HKEY key = nullptr;
+	if (RegOpenKeyExW(root, L"SOFTWARE\\Khronos\\Vulkan\\ImplicitLayers", 0, KEY_READ | view, &key) != ERROR_SUCCESS)
+		return out + " (no key)\n";
+	for (DWORD i = 0;; ++i) {
+		wchar_t name[1024];
+		DWORD name_length = 1024;
+		BYTE data[4096];
+		DWORD data_size = sizeof(data);
+		DWORD type = 0;
+		const LONG result = RegEnumValueW(key, i, name, &name_length, nullptr, &type, data, &data_size);
+		if (result == ERROR_NO_MORE_ITEMS)
+			break;
+		if (result != ERROR_SUCCESS && result != ERROR_MORE_DATA) {
+			out += " (read error)\n";
+			break;
+		}
+		char line[64];
+		std::snprintf(line, sizeof(line), " type %lu data", (unsigned long)type);
+		out += " " + yavcu::Utf8(std::wstring(name, name_length)) + line;
+		for (DWORD b = 0; result == ERROR_SUCCESS && b < data_size; ++b) {
+			char hex[4];
+			std::snprintf(hex, sizeof(hex), "%02x", data[b]);
+			out += hex;
+		}
+		out += result == ERROR_MORE_DATA ? " (long)\n" : "\n";
+	}
+	RegCloseKey(key);
+	return out;
+}
+
+static std::string GameCaptureSnapshot()
+{
+	std::string out = "obs-studio-hook:\n";
+	wchar_t program_data[MAX_PATH] = {};
+	const DWORD length = GetEnvironmentVariableW(L"ProgramData", program_data, MAX_PATH);
+	if (length > 0 && length < MAX_PATH)
+		SnapshotFolder(std::wstring(program_data) + L"\\obs-studio-hook", std::wstring(), &out);
+	out += SnapshotLayers(HKEY_CURRENT_USER, 0, "HKCU");
+	out += SnapshotLayers(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "HKLM");
+	out += SnapshotLayers(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "HKLM (32-bit view)");
+	return out;
+}
+
+// The log's text from byte `from` on, read while the engine writes it (the engine's log denies writing only).
+static std::string ReadLogFrom(const std::string &path, long long from)
+{
+	std::string text;
+	FILE *file = _fsopen(path.c_str(), "rb", _SH_DENYNO);
+	if (!file)
+		return text;
+	if (_fseeki64(file, from, SEEK_SET) == 0) {
+		char buffer[4096];
+		size_t n;
+		while ((n = std::fread(buffer, 1, sizeof(buffer), file)) > 0)
+			text.append(buffer, n);
+	}
+	std::fclose(file);
+	return text;
+}
+
+static long long LogSize(const std::string &path)
+{
+	WIN32_FILE_ATTRIBUTE_DATA data;
+	if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &data))
+		return 0;
+	return ((long long)data.nFileSizeHigh << 32) | data.nFileSizeLow;
+}
+
+// The "[yavcu-game-capture] hook: <path>" lines of a log text.
+static std::vector<std::string> HookLines(const std::string &text)
+{
+	std::vector<std::string> lines;
+	const std::string mark = "[yavcu-game-capture] hook: ";
+	for (size_t at = text.find(mark); at != std::string::npos; at = text.find(mark, at + 1)) {
+		const size_t end = text.find_first_of("\r\n", at);
+		lines.push_back(text.substr(at + mark.size(), end == std::string::npos ? std::string::npos : end - at - mark.size()));
+	}
+	return lines;
+}
+
+// Plan 22: the check's game (tests/game_capture_target.cpp), shown without activation; --seconds bounds its life should the check
+// stop before it ends it.
+static bool StartGameTarget(const std::wstring &path, PROCESS_INFORMATION *process)
+{
+	*process = {};
+	std::wstring command = L"\"" + path + L"\" --seconds 90";
+	STARTUPINFOW startup = {};
+	startup.cb = sizeof(startup);
+	startup.dwFlags = STARTF_USESHOWWINDOW;
+	startup.wShowWindow = SW_SHOWNOACTIVATE;
+	return CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, process) != 0;
+}
+
+// Closes the target's window (WM_CLOSE), and ends the process if it has not ended within 3 s.
+static void EndGameTarget(PROCESS_INFORMATION *process)
+{
+	if (!process->hProcess)
+		return;
+	EnumWindows(
+		[](HWND hwnd, LPARAM param) -> BOOL {
+			DWORD pid = 0;
+			GetWindowThreadProcessId(hwnd, &pid);
+			if (pid == (DWORD)param)
+				PostMessageW(hwnd, WM_CLOSE, 0, 0);
+			return TRUE;
+		},
+		(LPARAM)process->dwProcessId);
+	if (WaitForSingleObject(process->hProcess, 3000) != WAIT_OBJECT_0) {
+		std::printf("game target: no end within 3 s of WM_CLOSE; terminated\n");
+		TerminateProcess(process->hProcess, 1);
+		WaitForSingleObject(process->hProcess, 3000);
+	}
+	CloseHandle(process->hThread);
+	CloseHandle(process->hProcess);
+	*process = {};
+}
+
+int wmain(int argc, wchar_t **argv)
 {
 	// Plan 21: sizes in pixels, as Windows Graphics Capture gives them (the check window's client area, the display's size).
 	const BOOL dpi_aware = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -139,6 +290,12 @@ int main()
 	std::wstring dir(exe);
 	dir.resize(dir.find_last_of(L'\\'));
 	SetCurrentDirectoryW(dir.c_str());
+	// Plan 22: the check's game, from the build tree (--game-target, as ctest passes it), else beside the check.
+	std::wstring game_target_path = dir + L"\\yavcu_game_target.exe";
+	for (int i = 1; i + 1 < argc; ++i)
+		if (std::wcscmp(argv[i], L"--game-target") == 0)
+			game_target_path = argv[i + 1];
+	std::replace(game_target_path.begin(), game_target_path.end(), L'/', L'\\');
 
 	char temp[MAX_PATH];
 	GetTempPathA(MAX_PATH, temp);
@@ -1261,6 +1418,123 @@ int main()
 			    engine.installedHookPresent() ? "present" : "not present");
 		Check(engine.installedHookPresent() == both,
 		      "the installed hook is present exactly when both of OBS Studio's hook files exist");
+	}
+
+	// Plan 22: game capture of the check's own game (yavcu_game_target, a Direct3D 11 window cleared to RGB(255, 128, 0)), in
+	// window mode: hooked, its frames and its sound, with OBS Studio's installed hook (when present) and then with the plugin's own
+	// hook (the check-only switch), and the waiting text once it ends. The hook folder and the Vulkan layer keys are compared before
+	// and after: neither the engine nor the plugin may write there.
+	{
+		std::printf("game capture (plan 22)\n");
+		const std::string snapshot_before = GameCaptureSnapshot();
+		std::printf("snapshot before:\n%s", snapshot_before.c_str());
+		const bool target_exists = GetFileAttributesW(game_target_path.c_str()) != INVALID_FILE_ATTRIBUTES;
+		std::printf("game target: %s (%s)\n", yavcu::Utf8(game_target_path).c_str(), target_exists ? "found" : "not found");
+		Check(target_exists, "the check's game (yavcu_game_target.exe) is found");
+		const bool installed = engine.installedHookPresent();
+		auto wait_taking = [&](const std::function<bool()> &done, DWORD timeout_ms) {
+			return WaitFor([&] {
+				engine.updateWindowCapture();
+				yavcu::FrameMessage m;
+				while (tap.pop(&m)) {
+				}
+				return done();
+			}, timeout_ms);
+		};
+		uint8_t centre[4] = {};
+		auto game_colour = [&] {
+			if (!engine.canvasPixelForCheck(160, 100, centre))
+				return false;
+			return std::abs((int)centre[0] - 0) <= 8 && std::abs((int)centre[1] - 128) <= 8 && std::abs((int)centre[2] - 255) <= 8;
+		};
+		const yavcu::WindowTarget game_window{"YAVCU game target", "YavcuGameTarget", "yavcu_game_target.exe"};
+		yavcu::CaptureConfig game_config;
+		game_config.kind = yavcu::CaptureKind::Game;
+		game_config.game_mode = yavcu::GameMode::Window;
+		game_config.window = game_window;
+		game_config.cursor = false; // the pointer passing over the window would change its pictures
+		game_config.window_sound = true;
+		engine.setCapture(game_config);
+		const std::string first_waiting = engine.gameWaitingText();
+		std::printf("game capture set: hooked %s, waiting \"%s\", name \"%s\", sound \"%s\"\n", engine.gameHooked() ? "yes" : "no",
+			    first_waiting.c_str(), engine.captureName().c_str(), engine.soundSourceIdForCheck().c_str());
+		Check(engine.hasSource() && !engine.gameHooked() && first_waiting == "Waiting for YAVCU game target." &&
+			      engine.soundSourceIdForCheck().empty(),
+		      "a game capture before its game runs: not hooked, \"Waiting for YAVCU game target.\", no sound source yet");
+
+		// One run of the game: started, hooked within 10 s with its colour in the newest frame, the hook named in the log; then
+		// ended, and unhooked and waiting again within 5 s.
+		auto run_game = [&](const char *which, bool expect_installed) {
+			const long long log_from = LogSize(log_path);
+			PROCESS_INFORMATION process;
+			const bool started_game = target_exists && StartGameTarget(game_target_path, &process);
+			const uint64_t handoffs_at_start = tap.handoffs();
+			// OBS's game capture looks for the window every 2 s, waits 3 s for a new process to start up, and with the
+			// anti-cheat hook retries 3 to 4 s later when the hook has not loaded at its first look: about 8 s in all.
+			const DWORD started_at = GetTickCount();
+			const bool hooked = started_game && wait_taking([&] {
+				return engine.gameHooked() && tap.handoffs() > handoffs_at_start && game_colour();
+			}, 10000);
+			std::printf("%s: %s after %lu ms\n", which, hooked ? "hooked with the game's colour" : "not hooked",
+				    (unsigned long)(GetTickCount() - started_at));
+			uint32_t gw = 0, gh = 0;
+			engine.sourceSize(&gw, &gh);
+			const std::string name = engine.captureName();
+			const std::string hooked_waiting = engine.gameWaitingText();
+			std::printf("%s: started %s, hooked %s, size %ux%u, centre B=%d G=%d R=%d, name \"%s\", waiting \"%s\"\n", which,
+				    started_game ? "yes" : "no", engine.gameHooked() ? "yes" : "no", gw, gh, centre[0], centre[1], centre[2],
+				    name.c_str(), hooked_waiting.c_str());
+			Check(hooked && name == "YAVCU game target" && hooked_waiting.empty(),
+			      expect_installed ? "game capture with the installed hook: hooked within 10 s, the frames show the game's colour, "
+						 "the capture is named after the game's window"
+					       : "game capture with the plugin's own hook: hooked within 10 s, the frames show the game's colour, "
+						 "the capture is named after the game's window");
+			// Decision 5: the sound source is made at the poll after hooked, for the hooked window's program.
+			const bool sound_made = wait_taking([&] { return !engine.soundSourceIdForCheck().empty(); }, 2000);
+			const std::string sound_window = engine.soundSourceWindowForCheck();
+			std::printf("%s: sound \"%s\" with window \"%s\"\n", which, engine.soundSourceIdForCheck().c_str(), sound_window.c_str());
+			Check(sound_made && engine.soundSourceIdForCheck() == "wasapi_process_output_capture" &&
+				      sound_window == yavcu::ObsWindowText(game_window),
+			      "once hooked, the game's sound is an application audio source for the hooked window");
+			const std::vector<std::string> hook_lines = HookLines(ReadLogFrom(log_path, log_from));
+			std::string last_hook = hook_lines.empty() ? std::string() : hook_lines.back();
+			std::string lowered = last_hook;
+			std::replace(lowered.begin(), lowered.end(), '\\', '/');
+			std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](char c) { return (char)std::tolower((unsigned char)c); });
+			std::printf("%s: %zu hook lines in the log, the last \"%s\"\n", which, hook_lines.size(), last_hook.c_str());
+			if (expect_installed) {
+				Check(lowered.find("/obs-studio-hook/graphics-hook64.dll") != std::string::npos,
+				      "the log names OBS Studio's installed hook (obs-studio-hook\\graphics-hook64.dll)");
+			} else {
+				Check(lowered.find("/core/win-capture/data/graphics-hook64.dll") != std::string::npos &&
+					      lowered.find("obs-studio-hook") == std::string::npos,
+				      "the log names the plugin's own hook (dist\\core\\win-capture\\data\\graphics-hook64.dll)");
+			}
+			EndGameTarget(&process);
+			const bool waiting = wait_taking([&] {
+				return !engine.gameHooked() && engine.gameWaitingText() == "Waiting for YAVCU game target.";
+			}, 5000);
+			std::printf("%s ended: hooked %s, waiting \"%s\", sound \"%s\"\n", which, engine.gameHooked() ? "yes" : "no",
+				    engine.gameWaitingText().c_str(), engine.soundSourceIdForCheck().c_str());
+			Check(waiting, "with the game ended, the capture is not hooked and says \"Waiting for YAVCU game target.\" within 5 s");
+			Check(engine.soundSourceIdForCheck() == "wasapi_process_output_capture",
+			      "the game's sound source is kept across unhooked (decision 5)");
+		};
+		// The first run takes OBS Studio's installed hook when it is present, else the plugin's own.
+		if (!installed)
+			std::printf("OBS Studio's hook is not installed on this PC: the first run takes the plugin's own hook too\n");
+		run_game("first run", installed);
+		engine.forceOwnHookForCheck(true);
+		run_game("second run (own hook)", false);
+		engine.forceOwnHookForCheck(false);
+		engine.setTestPattern(640, 360, 30, true);
+		const std::string snapshot_after = GameCaptureSnapshot();
+		if (snapshot_after != snapshot_before)
+			std::printf("snapshot after:\n%s", snapshot_after.c_str());
+		Check(snapshot_after == snapshot_before,
+		      "the hook folder (C:\\ProgramData\\obs-studio-hook) and the Vulkan layer keys are unchanged by game capture");
+		Check(engine.gameWaitingText().empty() && !engine.gameHooked() && engine.captureName() == "YAVCU test pattern",
+		      "back to the test pattern: no game state");
 	}
 
 	engine.clearCapture();
