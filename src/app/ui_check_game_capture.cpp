@@ -5,17 +5,23 @@
 #include "app/ui_check_sections.h"
 #include <windows.h>
 #include <QAbstractButton>
+#include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <cstdlib>
+#include <optional>
+#include <utility>
 #include <vector>
 #include "app/check_harness.h"
 #include "app/ui_check_capture_helpers.h"
@@ -133,6 +139,52 @@ bool WaitForMessage(const MainWindow &window, const QString &text, int timeout_m
 	return uicheck::CurrentPage(window) == QStringLiteral("captureMessage") && MessageText(window) == text;
 }
 
+// The keyboard as the active window gets it. A check's dialog is shown without activation, so Qt gives it no key events and its
+// focus widget is not the application's: Qt's handling of access keys (its shortcut map, which matches only in the active window)
+// and of the arrow keys between radio buttons (which follow the application's focus widget) would not run. For the keyboard part
+// the application is told that the dialog is its active window (QApplication::setActiveWindow: Qt's own state only; Windows is not
+// asked to activate anything, which the check's foreground watch confirms at the end), and the keys are sent to the focus widget as
+// a key press that is not the system's, which QApplication passes through the shortcut map first.
+class KeysToDialog {
+public:
+	explicit KeysToDialog(QWidget *dialog) : before_(QApplication::activeWindow()) { SetActive(dialog); }
+	~KeysToDialog() { SetActive(before_); }
+	KeysToDialog(const KeysToDialog &) = delete;
+	KeysToDialog &operator=(const KeysToDialog &) = delete;
+
+private:
+	static void SetActive(QWidget *window)
+	{
+		// Deprecated for programs (they should ask Windows with activateWindow), which is the point here.
+		QT_WARNING_PUSH
+		QT_WARNING_DISABLE_DEPRECATED
+		QApplication::setActiveWindow(window);
+		QT_WARNING_POP
+	}
+	QPointer<QWidget> before_;
+};
+
+// A key press and release sent to the application's focus widget, then 200 ms of the event loop (an access key clicks its button
+// after 100 ms). A letter key carries its letter as the text.
+void Key(int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+	QWidget *target = QApplication::focusWidget();
+	if (target) {
+		const QString text = key >= Qt::Key_A && key <= Qt::Key_Z ? QString(QChar(u'a' + (key - Qt::Key_A))) : QString();
+		QKeyEvent press(QEvent::KeyPress, key, modifiers, text);
+		QCoreApplication::sendEvent(target, &press);
+		QKeyEvent release(QEvent::KeyRelease, key, modifiers, text);
+		QCoreApplication::sendEvent(target, &release);
+	}
+	RunFor(200);
+}
+
+QString AppFocusName()
+{
+	const QWidget *focus = QApplication::focusWidget();
+	return focus ? focus->objectName() : QStringLiteral("(none)");
+}
+
 } // namespace
 
 namespace uicheck {
@@ -185,9 +237,17 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 	auto *game_unavailable = dialog->findChild<QLabel *>(QStringLiteral("gameUnavailableMessage"));
 	Check(!game_unavailable || !game_unavailable->isVisible(), "with game capture available no \"unavailable\" line is shown for the Game choice");
 
-	// The page.
-	game_choice->setChecked(true);
-	RunFor(100);
+	// --- The Game page by keyboard: the access keys, Tab and Shift+Tab, the arrow keys between the two modes (KeysToDialog says how
+	// the keys reach the dialog).
+	std::optional<KeysToDialog> keyboard;
+	keyboard.emplace(dialog);
+	Line(QStringLiteral("keyboard: the application's active window is the dialog %1, the focus at first %2")
+		     .arg(check::YesNo(QApplication::activeWindow() == dialog), AppFocusName()));
+	Key(Qt::Key_G, Qt::AltModifier);
+	Line(QStringLiteral("Alt+G: kind %1, focus %2").arg(dialog->kind() == CaptureKind::Game ? QStringLiteral("game") : QStringLiteral("not game"),
+								  AppFocusName()));
+	Check(game_choice->isChecked() && dialog->kind() == CaptureKind::Game && QApplication::focusWidget() == game_choice,
+	      "Alt+G chooses Game and the keyboard focus is on the Game choice");
 	Check(dialog->kind() == CaptureKind::Game && game_list->isVisibleTo(dialog) && game_any->isVisibleTo(dialog) &&
 		      !window_list->isVisibleTo(dialog) && !display_list->isVisibleTo(dialog) && !device->isVisibleTo(dialog),
 	      "choosing Game shows the game page (and only it)");
@@ -212,68 +272,119 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 	Check(hook_line->isVisibleTo(dialog) && hook_line->text() == expected_hook,
 	      "the hook line (hookLine) reads the installed hook's text when OBS Studio's hook files exist on this PC, else the program's own");
 
+	// The two modes are one exclusive group: choosing one unchooses the other.
+	{
+		QButtonGroup *group = game_any->group();
+		const bool one_group = group && group == game_window->group() && group->exclusive() && group->buttons().size() == 2;
+		game_window->setChecked(true);
+		const bool any_off = !game_any->isChecked();
+		game_any->setChecked(true);
+		Check(one_group && any_off && !game_window->isChecked(),
+		      "the two modes are one exclusive button group of their own: choosing one unchooses the other");
+	}
+
 	const QStringList game_keys = AccessKeys(*dialog);
 	Line(QStringLiteral("access keys with the game page: %1").arg(game_keys.join(QStringLiteral(", "))));
 	Check(AllDifferent(game_keys) && game_keys.contains(QStringLiteral("g")) && game_keys.contains(QStringLiteral("f")) &&
 		      game_keys.contains(QStringLiteral("i")) && game_keys.contains(QStringLiteral("a")),
 	      "no two shown entries of the dialog share an access key with the game page shown (the four choices C, W, D, G; F, I, R, P, A, S)");
-	// The other pages, with the four choices shown.
-	for (QRadioButton *choice : {card_choice, window_choice, display_choice}) {
-		choice->setChecked(true);
-		RunFor(50);
+	// The other pages by their choices' access keys, with the four choices shown.
+	const std::pair<QRadioButton *, int> other_choices[] = {{card_choice, Qt::Key_C}, {window_choice, Qt::Key_W}, {display_choice, Qt::Key_D}};
+	for (const auto &[choice, letter] : other_choices) {
+		Key(letter, Qt::AltModifier);
+		const QString name = choice->objectName().left(choice->objectName().size() - 6);
+		Check(choice->isChecked() && QApplication::focusWidget() == choice,
+		      QStringLiteral("Alt+%1 chooses the %2 page and the focus is on its choice").arg(QString(QChar(letter)), name));
 		const QStringList keys = AccessKeys(*dialog);
-		Check(AllDifferent(keys) && keys.contains(QStringLiteral("g")), QStringLiteral("access keys are different on the %1 page too, with G among them")
-										.arg(choice->objectName().left(choice->objectName().size() - 6)));
+		Check(AllDifferent(keys) && keys.contains(QStringLiteral("g")),
+		      QStringLiteral("access keys are different on the %1 page too, with G among them").arg(name));
 	}
-	game_choice->setChecked(true);
-	RunFor(50);
+	Key(Qt::Key_G, Qt::AltModifier);
+	Check(game_choice->isChecked() && game_any->isChecked() && QApplication::focusWidget() == game_choice,
+	      "Alt+G goes back to the game page, Any fullscreen game still chosen");
 
-	// Tab order: the four choices, then the page's controls; the real Tab skips what is disabled and the radio that is not chosen.
+	// Tab order: the four choices, then the page's controls.
 	Check(ChainFrom(card_choice, {card_choice, window_choice, display_choice, game_choice, device}) ==
 		      QList<QWidget *>({card_choice, window_choice, display_choice, game_choice, device}),
 	      "the tab order is the four choices, then the controls of the page");
 	Check(ChainFrom(game_any, {game_any, game_window, game_list, game_refresh, game_cursor, game_anticheat, game_sound, ok, cancel}) ==
 		      QList<QWidget *>({game_any, game_window, game_list, game_refresh, game_cursor, game_anticheat, game_sound, ok, cancel}),
 	      "the game page's tab order is the two modes, the list, Refresh, the three ticks, OK and Cancel");
-	// The dialog of a check is shown without activation, so the radio buttons' own Tab and arrow handling (which follows the active
-	// window) is not what this walk sees: it may stop on the other mode's button. The list and the other controls are what it is
-	// about, the mode buttons are left out of it.
-	game_any->setFocus();
-	QList<QWidget *> walked;
-	for (int i = 0; i < 6; ++i) {
-		PressKey(dialog->focusWidget() ? dialog->focusWidget() : dialog, Qt::Key_Tab);
-		if (dialog->focusWidget() != game_window && dialog->focusWidget() != game_any)
-			walked << dialog->focusWidget();
-	}
-	{
-		QStringList names;
-		for (QWidget *w : walked)
-			names << (w ? w->objectName() : QStringLiteral("(none)"));
-		Line(QStringLiteral("Tab from Any fullscreen game reached: %1").arg(names.join(QStringLiteral(", "))));
-	}
-	Check(walked == QList<QWidget *>({game_refresh, game_cursor, game_anticheat, game_sound, ok}),
-	      "Tab on the game page with Any chosen goes Refresh, the pointer tick, the anti-cheat tick, the sound tick, then OK (the disabled "
-	      "list is skipped)");
+	// The real Tab from the Game choice: Qt's radio group rule enters the modes at the chosen one (the other mode is skipped), the
+	// disabled list is skipped; Shift+Tab goes back the same way.
+	const auto walk = [](int key, Qt::KeyboardModifiers modifiers, int count) {
+		QList<QWidget *> reached;
+		for (int i = 0; i < count; ++i) {
+			Key(key, modifiers);
+			reached << QApplication::focusWidget();
+		}
+		return reached;
+	};
+	const auto names = [](const QList<QWidget *> &widgets) {
+		QStringList list;
+		for (QWidget *w : widgets)
+			list << (w ? w->objectName() : QStringLiteral("(none)"));
+		return list.join(QStringLiteral(", "));
+	};
+	QList<QWidget *> walked = walk(Qt::Key_Tab, Qt::NoModifier, 6);
+	Line(QStringLiteral("Tab from the Game choice with Any fullscreen game chosen reached: %1").arg(names(walked)));
+	Check(walked == QList<QWidget *>({game_any, game_refresh, game_cursor, game_anticheat, game_sound, ok}),
+	      "Tab from the Game choice with Any chosen goes Any fullscreen game, Refresh, the pointer tick, the anti-cheat tick, the sound "
+	      "tick, then OK (the other mode and the disabled list are skipped)");
+	walked = walk(Qt::Key_Backtab, Qt::ShiftModifier, 6);
+	Line(QStringLiteral("Shift+Tab from OK reached: %1").arg(names(walked)));
+	Check(walked == QList<QWidget *>({game_sound, game_anticheat, game_cursor, game_refresh, game_any, game_choice}),
+	      "Shift+Tab from OK goes back the same way to Any fullscreen game, then to the Game choice");
 
-	// Choosing the modes (by their buttons; the arrow keys between radio buttons follow the active window, which a check's dialog is not).
-	game_window->click();
-	RunFor(50);
-	Check(game_window->isChecked() && game_list->isEnabled(), "choosing \"A specific window\" enables the window list");
-	Check(game_list->accessibleDescription().isEmpty() == (game_list->count() > 0),
-	      "the enabled window list has no description unless it lists no window");
-	game_window->setFocus();
-	walked.clear();
-	for (int i = 0; i < 3; ++i) {
-		PressKey(dialog->focusWidget() ? dialog->focusWidget() : dialog, Qt::Key_Tab);
-		walked << dialog->focusWidget();
-	}
+	// The arrow keys between the two modes choose the mode they move to.
+	Key(Qt::Key_Tab);
+	Check(QApplication::focusWidget() == game_any, "Tab from the Game choice is on Any fullscreen game again");
+	Key(Qt::Key_Down);
+	Line(QStringLiteral("Down from Any fullscreen game: focus %1, Any %2, specific window %3, list enabled %4")
+		     .arg(AppFocusName(), check::YesNo(game_any->isChecked()), check::YesNo(game_window->isChecked()),
+			  check::YesNo(game_list->isEnabled())));
+	Check(QApplication::focusWidget() == game_window && game_window->isChecked() && !game_any->isChecked() && game_list->isEnabled(),
+	      "Down from Any fullscreen game moves to \"A specific window\" and chooses it, and the window list is enabled");
+	Check(game_list->accessibleDescription().isEmpty() == !engine.windows().empty(),
+	      "the enabled window list has no description unless no window is open");
+	Check(ok->isEnabled() == (game_list->currentRow() >= 0), "with a specific window OK is enabled when a row is chosen");
+	walked = walk(Qt::Key_Tab, Qt::NoModifier, 3);
+	Line(QStringLiteral("Tab from \"A specific window\" reached: %1").arg(names(walked)));
 	Check(walked == QList<QWidget *>({game_list, game_refresh, game_cursor}),
 	      "Tab with \"A specific window\" chosen goes the window list, Refresh, the pointer tick");
-	Check(ok->isEnabled() == (game_list->currentRow() >= 0), "with a specific window OK is enabled when a row is chosen");
-	game_any->click();
-	RunFor(50);
-	Check(game_any->isChecked() && !game_list->isEnabled() && ok->isEnabled(),
-	      "choosing Any fullscreen game again disables the list, and OK is enabled");
+	walked = walk(Qt::Key_Backtab, Qt::ShiftModifier, 4);
+	Line(QStringLiteral("Shift+Tab from the pointer tick reached: %1").arg(names(walked)));
+	Check(walked == QList<QWidget *>({game_refresh, game_list, game_window, game_choice}),
+	      "Shift+Tab goes back Refresh, the window list, \"A specific window\" (the chosen mode; Any is skipped), the Game choice");
+	Key(Qt::Key_Tab);
+	Key(Qt::Key_Up);
+	Check(QApplication::focusWidget() == game_any && game_any->isChecked() && !game_window->isChecked() && !game_list->isEnabled() &&
+		      ok->isEnabled(),
+	      "Tab enters the modes at \"A specific window\", and Up moves to Any fullscreen game and chooses it: the list is disabled, OK "
+	      "enabled");
+
+	// The modes' access keys, from another control of the page.
+	game_sound->setFocus();
+	Key(Qt::Key_I, Qt::AltModifier);
+	Line(QStringLiteral("Alt+I: focus %1, specific window %2, list enabled %3")
+		     .arg(AppFocusName(), check::YesNo(game_window->isChecked()), check::YesNo(game_list->isEnabled())));
+	Check(QApplication::focusWidget() == game_window && game_window->isChecked() && !game_any->isChecked() && game_list->isEnabled(),
+	      "Alt+I chooses \"A specific window\", with the focus on it, and enables the window list");
+	Key(Qt::Key_F, Qt::AltModifier);
+	Line(QStringLiteral("Alt+F: focus %1, Any %2, list enabled %3")
+		     .arg(AppFocusName(), check::YesNo(game_any->isChecked()), check::YesNo(game_list->isEnabled())));
+	Check(QApplication::focusWidget() == game_any && game_any->isChecked() && !game_window->isChecked() && !game_list->isEnabled() &&
+		      ok->isEnabled(),
+	      "Alt+F chooses Any fullscreen game again, with the focus on it: the list is disabled and OK is enabled");
+	// Refresh's access key presses it (a push button's access key leaves the focus where it is).
+	int refreshed = 0;
+	const QMetaObject::Connection counting = QObject::connect(game_refresh, &QPushButton::clicked, dialog, [&refreshed] { ++refreshed; });
+	Key(Qt::Key_R, Qt::AltModifier);
+	QObject::disconnect(counting);
+	Check(refreshed == 1 && QApplication::focusWidget() == game_any && game_any->isChecked(),
+	      "Alt+R presses Refresh once, and the focus and the mode stay as they were");
+	keyboard.reset();
+	Check(QApplication::activeWindow() != dialog, "after the keys the application's active window is what it was before");
 
 	// The list is the engine's windows, as on the Window page, after Refresh.
 	game_window->setChecked(true);
@@ -357,6 +468,11 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 		delete window.captureSourceDialogForCheck();
 		return;
 	}
+	// The window section before has shown the window sound notice (one flag for window and game capture); it is cleared here so
+	// that this is a first capture with sound, which must show the notice once.
+	Line(QStringLiteral("window sound notice already shown (by the window capture section): %1")
+		     .arg(check::YesNo(window.settings().window_sound_notice_shown)));
+	window.setWindowSoundNoticeShownForCheck(false);
 	const int notices_before = window.noticesForCheck().size();
 	{
 		CaptureSourceDialog *chosen = window.captureSourceDialogForCheck();
@@ -415,11 +531,11 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 	}
 	Check(engine.captureName() == "YAVCU game target" && engine.soundSourceIdForCheck() == "wasapi_process_output_capture",
 	      "the engine names the capture after the hooked window and has the program's sound source for the game");
-	int sound_notices = 0;
-	for (const QString &notice : window.noticesForCheck())
-		sound_notices += notice.contains(QStringLiteral("Include the window's sound")) ? 1 : 0;
-	Check(sound_notices <= 1 && window.settings().window_sound_notice_shown && window.noticesForCheck().size() - notices_before <= 1,
-	      "the window sound notice is recorded once in all (shared with window capture) and its flag is set");
+	const QStringList new_notices = window.noticesForCheck().mid(notices_before);
+	Line(QStringLiteral("notices on the first capture of a game with its sound: %1").arg(new_notices.size()));
+	Check(new_notices.size() == 1 && new_notices.value(0).contains(QStringLiteral("Include the window's sound")) &&
+		      window.settings().window_sound_notice_shown,
+	      "the first capture of a game with its sound shows the window sound notice exactly once, and its flag is set");
 
 	// --- The game ends: the message page waits for it again
 	EndGame(&process);

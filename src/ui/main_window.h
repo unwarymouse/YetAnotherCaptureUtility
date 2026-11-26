@@ -99,6 +99,8 @@ public:
 	void setFrameGenVsyncNoticeShownForCheck(bool shown) { settings_.framegen_vsync_notice_shown = shown; }
 	// Checks: the same for the Adaptive notice's flag.
 	void setAdaptiveNoticeShownForCheck(bool shown) { settings_.framegen_adaptive_notice_shown = shown; }
+	// Checks: the same for the window sound notice's flag (shared by window and game capture).
+	void setWindowSoundNoticeShownForCheck(bool shown) { settings_.window_sound_notice_shown = shown; }
 	// Checks: the status bar's volume control; the keyboard focus to the page (message or picture) and whether it or a child of it
 	// has the focus.
 	VolumeControl *volumeControlForCheck() const { return volume_control_; }

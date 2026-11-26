@@ -60,6 +60,8 @@ private:
 	void fillWindows(QListWidget *list, WindowRows &rows, const yavcu::WindowTarget &select);
 	// The chosen row's window; empty without one.
 	static yavcu::WindowTarget currentWindow(const QListWidget *list, const WindowRows &rows);
+	// The enabled window list's accessible description (the Window page's and the Game page's): why it lists no open window, or none.
+	static QString windowListDescription(const WindowRows &rows);
 	void gameModeChanged(); // the Game page's window list is available only with "A specific window"
 	void fillSoundPrograms(const std::string &select);    // the display page's sound list: "(none)", then the programs
 	void kindChanged();                                   // the page, the description and OK follow the choice

@@ -218,7 +218,6 @@ void PressKey(QWidget *target, int key)
 	QApplication::sendEvent(target, &release);
 }
 
-
 void CheckWindowCaptureSource(Engine &engine, MainWindow &window)
 {
 	Line(QStringLiteral("window capture source (plan 21)"));

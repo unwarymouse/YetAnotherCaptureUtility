@@ -191,8 +191,8 @@ int main(int argc, char **argv)
 		}
 		argc -= 2;
 	}
-	// --game-target <path> (plan 22): only with --ui-check, after the test plugin folder: the check's game (yavcu_game_target.exe,
-	// which ctest gives from the build tree); taken off here.
+	// --game-target <path> (plan 22): only with --ui-check, last (after the test plugin folder when one is given): the check's game
+	// (yavcu_game_target.exe, which ctest gives from the build tree); taken off here.
 	std::string game_target_arg;
 	if (argc >= 5 && std::string(argv[1]) == "--ui-check" && std::string(argv[argc - 2]) == "--game-target") {
 		game_target_arg = argv[argc - 1];

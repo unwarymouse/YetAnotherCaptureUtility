@@ -420,9 +420,13 @@ void CaptureSourceDialog::gameModeChanged()
 	if (!specific)
 		game_list_->setAccessibleDescription(tr("Choose \"A specific window\" first"));
 	else
-		game_list_->setAccessibleDescription(game_rows_.windows.empty() && !game_rows_.missing_shown
-							     ? tr("No window that can be captured is open")
-							     : QString());
+		game_list_->setAccessibleDescription(windowListDescription(game_rows_));
+}
+
+QString CaptureSourceDialog::windowListDescription(const WindowRows &rows)
+{
+	// Said also when the saved window that is not open is the list's one row: no window that can be captured is open.
+	return rows.windows.empty() ? tr("No window that can be captured is open") : QString();
 }
 
 void CaptureSourceDialog::fillWindows(QListWidget *list, WindowRows &rows, const WindowTarget &select)
@@ -443,7 +447,7 @@ void CaptureSourceDialog::fillWindows(QListWidget *list, WindowRows &rows, const
 			list->addItem(QString::fromStdString(WindowRowText(w.target)));
 		list->setCurrentRow(rows.missing_shown ? 0 : best >= 0 ? best : (rows.windows.empty() ? -1 : 0));
 	}
-	list->setAccessibleDescription(rows.windows.empty() ? tr("No window that can be captured is open") : QString());
+	list->setAccessibleDescription(windowListDescription(rows));
 	updateOk();
 }
 
