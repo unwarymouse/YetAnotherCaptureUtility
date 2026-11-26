@@ -1320,3 +1320,61 @@ TEST(settings_capture_display_outside_1_to_9_reads_as_1_with_a_warning)
 						  .arg(QString::fromLatin1(value)));
 	}
 }
+
+TEST(settings_generator_quality_defaults_and_round_trip)
+{
+	Settings d;
+	CHECK((d.framegen_quality == yavcu::GeneratorQuality{100, false}));
+	CHECK((d.preview.framegen_quality == yavcu::GeneratorQuality{100, false}));
+
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.framegen_quality = {50, true};
+	s.preview.framegen_quality = {25, false};
+	CHECK(SaveSettings(path, s));
+	const QByteArray bytes = ReadBytes(path);
+	CHECK(bytes.contains("[framegen]\n"));
+	CHECK(bytes.contains("flow_scale=50\n"));
+	CHECK(bytes.contains("performance=true\n"));
+	Settings loaded;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &loaded, &warnings) == LoadResult::Loaded);
+	CHECK(warnings.isEmpty());
+	CHECK(loaded.framegen_quality == s.framegen_quality);
+	CHECK(loaded.preview.framegen_quality == s.preview.framegen_quality);
+}
+
+TEST(settings_flow_scale_bad_value_warns)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(WriteBytes(path, "[framegen]\nflow_scale=75\nperformance=true\n[preview]\nflow_scale=abc\n"));
+	Settings loaded;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &loaded, &warnings) == LoadResult::Loaded);
+	CHECK((loaded.framegen_quality == yavcu::GeneratorQuality{100, true}));
+	CHECK_EQ(loaded.preview.framegen_quality.flow_scale, 100);
+	CHECK_EQ(warnings.size(), 2);
+	CHECK(warnings.contains(QStringLiteral("framegen.flow_scale=75: expected 100, 50 or 25; the default is used")));
+	CHECK(warnings.contains(QStringLiteral("preview.flow_scale=abc: expected 100, 50 or 25; the default is used")));
+}
+
+TEST(settings_preview_copies_generator_quality)
+{
+	Settings main;
+	main.framegen_quality = {25, true};
+	main.preview.framegen_quality = {50, false};
+	Settings view = yavcu::PreviewView(main);
+	CHECK((view.framegen_quality == yavcu::GeneratorQuality{50, false}));
+	view.framegen_quality = {100, true};
+	yavcu::StorePreviewVideo(&main, view);
+	CHECK((main.preview.framegen_quality == yavcu::GeneratorQuality{100, true}));
+	CHECK((main.framegen_quality == yavcu::GeneratorQuality{25, true})); // the main window's own value is untouched
+	main.preview.initialized = false;
+	yavcu::CopyMainVideoToPreview(&main);
+	CHECK(main.preview.framegen_quality == main.framegen_quality);
+	CHECK(main.preview.initialized);
+}

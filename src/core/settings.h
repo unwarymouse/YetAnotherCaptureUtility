@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 #include "core/framegen.h"
+#include "core/generator_quality.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/screenshot.h"
@@ -19,6 +20,7 @@ struct PreviewSettings {
 	bool fullscreen = false;
 	FrameGenMode framegen_mode = FrameGenMode::Off;
 	int framegen_target_fps = 0;
+	GeneratorQuality framegen_quality; // the preview's own (plan 20)
 	bool vsync = true;
 	int frame_rate_limit = 0;
 	ScalingFilter scaling = ScalingFilter::Bilinear;
@@ -97,6 +99,8 @@ struct Settings {
 	int framegen_target_fps = 0;
 	bool framegen_adaptive_notice_shown = false;
 	bool framegen_driver_notice_shown = false; // the one-time notice of Driver (plan 18)
+	// Video > Frame Generation > Flow Scale and Performance Mode (plan 20): the program's own generator's quality.
+	GeneratorQuality framegen_quality;
 	int audio_sync_offset_ms = 0;
 	// Video: presenting with VSync (off: at once, may tear), and the pixels trimmed from each edge of the
 	// captured picture (core/crop.h), 0 to 8192 each.

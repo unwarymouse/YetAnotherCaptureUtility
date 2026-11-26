@@ -12,6 +12,7 @@ add_library(yavcu_core STATIC
   core/settings.h core/settings.cpp
   core/display_choice.h core/display_choice.cpp
   core/framegen.h core/framegen.cpp
+  core/generator_quality.h core/generator_quality.cpp
   core/adaptive.h core/adaptive.cpp
   core/crop.h core/crop.cpp
   core/scaling.h core/scaling.cpp

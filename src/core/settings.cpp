@@ -37,7 +37,7 @@ static QByteArray ToIni(const Settings &s)
 				     "most the monitor's refresh rate), adaptive (to the target frame rate) or driver (real frames in "
 				     "fullscreen with VSync off, for AMD Fluid Motion Frames). target_fps (adaptive only): 0 "
 				     "(the monitor's refresh rate) or 30 to 240. vsync_notice_shown, adaptive_notice_shown, "
-				     "driver_notice_shown: true or false.\n"
+				     "driver_notice_shown: true or false. flow_scale (the program's own generator: adaptive, x3 and x4): 100, 50 or 25. performance: true or false.\n"
 				     "; [video] vsync: true or false. renderer: d3d10, d3d11 or d3d12 (Video > Renderer). frame_rate_limit: 0 (off) or 1 to 240 frames a second; frame generation is off while it is set. crop_top, crop_bottom, crop_left, crop_right: pixels trimmed from each edge, 0 to 8192.\n"
 				     "; [video] scaling: bilinear, nearest, integer, sharp_bilinear, lanczos, bilinear_cas, fsr1, nis, sgsr, anime4k or xbr. "
 				     "scale_mode: fit or custom. scale_percent: 25 to 800. limit_framegen_off_notice_shown, "
@@ -46,7 +46,7 @@ static QByteArray ToIni(const Settings &s)
 				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test, video_filters, audio_filters: the key of "
 				     "each screenshot action, of Audio > Sync Test and of Video > Filters Enabled and Audio > Filters Enabled, in Qt's "
 				     "text such as F11 or Ctrl+Shift+F5; empty = no key.\n"
-				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n"
+				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, flow_scale, performance, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n"
 				     "; [plugins] off, crashed: comma-separated plugin names that are turned off (Help > Plugins...) and that closed the program while loading; neither is loaded.\n"
 				     "; [filters] video_window_geometry, audio_window_geometry: the places of Video > Filters... and Audio > Filters.... crashed: comma-separated video:<name> and audio:<name> of filters that closed the program while they were set up; they are not used until Try Again in their window.\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
@@ -95,6 +95,8 @@ static QByteArray ToIni(const Settings &s)
 	put("target_fps", QString::number(s.framegen_target_fps));
 	put("adaptive_notice_shown", yes(s.framegen_adaptive_notice_shown));
 	put("driver_notice_shown", yes(s.framegen_driver_notice_shown));
+	put("flow_scale", QString::number(s.framegen_quality.flow_scale));
+	put("performance", yes(s.framegen_quality.performance));
 	section("video");
 	put("vsync", yes(s.vsync));
 	put("renderer", QString::fromLatin1(RendererIniValue(s.renderer)));
@@ -129,6 +131,8 @@ static QByteArray ToIni(const Settings &s)
 	put("fullscreen", yes(p.fullscreen));
 	put("framegen_mode", QString::fromLatin1(FrameGenModeName(p.framegen_mode)));
 	put("target_fps", QString::number(p.framegen_target_fps));
+	put("flow_scale", QString::number(p.framegen_quality.flow_scale));
+	put("performance", yes(p.framegen_quality.performance));
 	put("vsync", yes(p.vsync));
 	put("frame_rate_limit", QString::number(p.frame_rate_limit));
 	put("scaling", QString::fromLatin1(FilterInfo(p.scaling).ini_value));
@@ -202,11 +206,12 @@ ScalingChoice ScalingChoiceOf(const Settings &s)
 	return c;
 }
 
-// The eleven video fields, once per direction between Settings and PreviewSettings.
+// The twelve video fields, once per direction between Settings and PreviewSettings.
 static void VideoFieldsToPreview(const Settings &from, PreviewSettings *to)
 {
 	to->framegen_mode = from.framegen_mode;
 	to->framegen_target_fps = from.framegen_target_fps;
+	to->framegen_quality = from.framegen_quality;
 	to->vsync = from.vsync;
 	to->frame_rate_limit = from.frame_rate_limit;
 	to->scaling = from.scaling;
@@ -222,6 +227,7 @@ static void VideoFieldsFromPreview(const PreviewSettings &from, Settings *to)
 {
 	to->framegen_mode = from.framegen_mode;
 	to->framegen_target_fps = from.framegen_target_fps;
+	to->framegen_quality = from.framegen_quality;
 	to->vsync = from.vsync;
 	to->frame_rate_limit = from.frame_rate_limit;
 	to->scaling = from.scaling;
@@ -427,6 +433,11 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.framegen_adaptive_notice_shown =
 		r.flag(QStringLiteral("framegen.adaptive_notice_shown"), s.framegen_adaptive_notice_shown);
 	s.framegen_driver_notice_shown = r.flag(QStringLiteral("framegen.driver_notice_shown"), s.framegen_driver_notice_shown);
+	// Plan 20: exactly 100, 50 or 25; anything else reads as 100 with a warning.
+	const QString flow_text = r.text(QStringLiteral("framegen.flow_scale"), QString::number(s.framegen_quality.flow_scale));
+	if (!ParseFlowScale(flow_text.toStdString(), &s.framegen_quality.flow_scale))
+		warnings->append(QStringLiteral("framegen.flow_scale=%1: expected 100, 50 or 25; the default is used").arg(flow_text));
+	s.framegen_quality.performance = r.flag(QStringLiteral("framegen.performance"), s.framegen_quality.performance);
 	s.vsync = r.flag(QStringLiteral("video.vsync"), s.vsync);
 	const QString renderer_text =
 		r.text(QStringLiteral("video.renderer"), QString::fromLatin1(RendererIniValue(s.renderer)));
@@ -496,6 +507,10 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 		warnings->append(QStringLiteral("preview.target_fps=%1: expected 0 (the monitor's refresh rate) or a whole number "
 						"from 30 to 240; the default is used")
 					 .arg(preview_target_text));
+	const QString preview_flow_text = r.text(QStringLiteral("preview.flow_scale"), QString::number(p.framegen_quality.flow_scale));
+	if (!ParseFlowScale(preview_flow_text.toStdString(), &p.framegen_quality.flow_scale))
+		warnings->append(QStringLiteral("preview.flow_scale=%1: expected 100, 50 or 25; the default is used").arg(preview_flow_text));
+	p.framegen_quality.performance = r.flag(QStringLiteral("preview.performance"), p.framegen_quality.performance);
 	p.vsync = r.flag(QStringLiteral("preview.vsync"), p.vsync);
 	p.frame_rate_limit = (int)r.integer(QStringLiteral("preview.frame_rate_limit"), p.frame_rate_limit, 0, kFrameLimitMax);
 	const QString preview_scaling_text =
