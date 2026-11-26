@@ -16,6 +16,7 @@
 #include "app/foreground_watch.h"
 #include "core/crop.h"
 #include "core/geometry.h"
+#include "engine/check_silence.h"
 #include "ui/main_window.h"
 
 namespace check {
@@ -80,6 +81,10 @@ void Check(bool ok, const QString &what)
 
 int Finish()
 {
+	// Plan 22: whether the check's sound was silent, and how many buffers were made silent; nothing in the live check.
+	const std::string sound = yavcu::CheckSoundLine();
+	if (!sound.empty())
+		Line(QString::fromStdString(sound));
 	Line(g_failures ? QStringLiteral("RESULT: FAIL") : QStringLiteral("RESULT: PASS"));
 	delete g_report;
 	g_report = nullptr;

@@ -36,6 +36,7 @@ add_library(yavcu_engine STATIC
   engine/engine.h engine/engine.cpp
   engine/frame_tap.h engine/frame_tap.cpp
   engine/loopback_capture.h engine/loopback_capture.cpp
+  engine/check_silence.h engine/check_silence.cpp
   engine/win_file.h engine/win_file.cpp
   engine/plugin_loader.h engine/plugin_loader.cpp
   engine/filter_file.h engine/filter_file.cpp

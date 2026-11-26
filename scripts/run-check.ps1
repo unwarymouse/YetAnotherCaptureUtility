@@ -39,7 +39,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a -Window outside the live mode or with -Device, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a -Window outside the live mode or with -Device, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -58,6 +58,7 @@ param(
     [switch]$Preview,
     [switch]$Fullscreen,
     [switch]$SyncTest,
+    [switch]$Sound,
     [string]$Report = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -151,6 +152,11 @@ if ($SyncTest -and $Mode -ne 'live') {
     exit 4
 }
 
+if ($Sound -and $Mode -ne 'selftest' -and $Mode -ne 'ui') {
+    Write-Host "-Sound applies to the selftest and ui modes only (the live and first-run checks always have real sound). The check was not started."
+    exit 4
+}
+
 # Card runs only: a live check of a window (-Window) opens no capture card.
 if (($Mode -eq 'live' -and -not $windowGiven) -or $Mode -eq 'first-run') {
     $obs = Get-Process -Name 'obs64' -ErrorAction SilentlyContinue
@@ -234,7 +240,14 @@ $commandLine = ($arguments | ForEach-Object { Quote $_ }) -join ' '
 
 Write-Host "Running: yavcu.exe $commandLine"
 Write-Host "Time limit: $timeLimit seconds"
-$process = Start-Process -FilePath $exe -ArgumentList $commandLine -WorkingDirectory $bin -PassThru
+# Plan 22: -Sound gives the check real sound through YAVCU_CHECK_SOUND=1, for this process only; the variable is put back at once.
+$soundBefore = $env:YAVCU_CHECK_SOUND
+if ($Sound) { $env:YAVCU_CHECK_SOUND = '1' }
+try {
+    $process = Start-Process -FilePath $exe -ArgumentList $commandLine -WorkingDirectory $bin -PassThru
+} finally {
+    $env:YAVCU_CHECK_SOUND = $soundBefore
+}
 $null = $process.Handle # keeps the handle, so the exit code can be read after the process ends
 if ($process.WaitForExit($timeLimit * 1000)) {
     $code = $process.ExitCode

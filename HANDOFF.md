@@ -1438,6 +1438,14 @@ fail with it. Find the cause before the next plan relies on these checks.
     run 1 is a first start, run 2 must restore what run 1 saved; runs 3 to 5 check the preferred
     display (from the file, and from the menu action) and a read-only `yavcu.ini`.
   The check modes use temporary settings folders, stay muted and must not take the keyboard focus.
+  The checks are silent by default (plan 22, task 2c): the engine check, the self-tests, the ui, plugin and filter checks (and
+  their child processes) mark every render buffer of their own process silent (`src/engine/check_silence.{h,cpp}`: the
+  ReleaseBuffer entry of AudioSes.dll's render client, in that process's memory only), so their monitor and the sync beep are
+  played but nothing is heard; nothing is muted, no volume is changed and nothing persists, so a crash leaves nothing behind.
+  Each prints a `check sound:` line before its result (the engine check also judges that the beep reached the silent buffers).
+  For real sound set `YAVCU_CHECK_SOUND=1` before `.\build.bat` or ctest, or give `scripts\run-check.ps1 -Mode selftest|ui
+  -Sound`. The live check, the first-run check and the viewer are never silenced. No check line is skipped: no entry of
+  build.bat records the played sound back (the engine check's loopback line judges packet times, which still come).
 - Spec: `docs/superpowers/specs/2026-11-14-yavcu-design.md`. Plan 1:
   `docs/superpowers/plans/2026-11-14-yavcu-plan-1-foundations-viewer.md`.
 - Notes: `docs/notes/obs-build.md` (engine build, plugin rules, the folders shared with the

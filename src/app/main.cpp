@@ -21,6 +21,7 @@
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/settings.h"
+#include "engine/check_silence.h"
 #include "engine/engine.h"
 #include "output/shader_cache.h"
 #include "ui/theme.h"
@@ -151,12 +152,14 @@ int main(int argc, char **argv)
 	// The plugin check's child (plan 14): no window and no QApplication; the working directory must be the program's folder
 	// for libobs to find OBS's own plugins.
 	if (argc == 5 && std::string(argv[1]) == "--plugin-child") {
+		yavcu::SilenceChecks(nullptr); // plan 22: the checks are silent (the parent prints the line)
 		SetWorkingDirectoryToExe();
 		return RunPluginChild(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]),
 				      QString::fromLocal8Bit(argv[4]));
 	}
 	// The filter check's child (plan 15), like the plugin check's.
 	if (argc == 6 && std::string(argv[1]) == "--filter-child") {
+		yavcu::SilenceChecks(nullptr);
 		SetWorkingDirectoryToExe();
 		return RunFilterChild(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), QString::fromLocal8Bit(argv[4]),
 				      QString::fromLocal8Bit(argv[5]));
@@ -331,6 +334,11 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	SetWorkingDirectoryToExe();
+
+	// Plan 22: the checks that build.bat runs are silent unless YAVCU_CHECK_SOUND=1 (engine/check_silence.h); each prints its
+	// "check sound:" line before its result. The live check, the first-run check and the viewer keep their real sound.
+	if (selftest || ui_check || plugin_check || filter_check)
+		yavcu::SilenceChecks(nullptr);
 
 	if (selftest)
 		return yavcu::RunSelfTest(report, renderer);

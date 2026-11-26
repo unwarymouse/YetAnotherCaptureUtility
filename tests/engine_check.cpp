@@ -10,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "engine/check_silence.h"
 #include "engine/engine.h"
 #include "engine/filter_file.h"
 #include "engine/frame_tap.h"
@@ -290,6 +291,12 @@ int wmain(int argc, wchar_t **argv)
 	std::wstring dir(exe);
 	dir.resize(dir.find_last_of(L'\\'));
 	SetCurrentDirectoryW(dir.c_str());
+	// Plan 22: the check is silent unless YAVCU_CHECK_SOUND=1: its sound (the monitor of the test pattern's audio, the sync beep)
+	// goes into render buffers that Windows mixes as silence (engine/check_silence.h).
+	std::string sound_detail;
+	const bool sound_ok = yavcu::SilenceChecks(&sound_detail);
+	std::printf("%s\n", sound_detail.c_str());
+	Check(sound_ok || yavcu::CheckSoundWanted(), "the check's sound is silent, or real sound was asked for");
 	// Plan 22: the check's game, from the build tree (--game-target, as ctest passes it), else beside the check.
 	std::wstring game_target_path = dir + L"\\yavcu_game_target.exe";
 	for (int i = 1; i + 1 < argc; ++i)
@@ -908,6 +915,11 @@ int wmain(int argc, wchar_t **argv)
 	tap.cancelSyncMark();
 	Check(tap.armSyncMark(), "a cancelled mark can be armed again at once");
 	tap.cancelSyncMark();
+	// Plan 22: with the checks silent, the monitor's sound and the beep above reached the silencer, so nothing was heard.
+	if (yavcu::ChecksSilent()) {
+		std::printf("%s\n", yavcu::CheckSoundLine().c_str());
+		Check(yavcu::SilencedBuffers() > 0, "the monitor's sound and the beep were played into silent render buffers");
+	}
 
 	// Plan 10: the loopback recorder on the default output device. On a PC whose device cannot be recorded it must say why.
 	{
@@ -1584,6 +1596,8 @@ int wmain(int argc, wchar_t **argv)
 	const int folders_after = CountSubdirectories();
 	std::printf("folders in the program folder: %d before, %d after\n", folders_before, folders_after);
 	Check(folders_before >= 0 && folders_before == folders_after, "the engine creates no folders in the program folder");
+	if (!yavcu::CheckSoundLine().empty())
+		std::printf("%s\n", yavcu::CheckSoundLine().c_str());
 
 	std::printf(g_failures ? "RESULT: FAIL\n" : "RESULT: PASS\n");
 	return g_failures ? 1 : 0;

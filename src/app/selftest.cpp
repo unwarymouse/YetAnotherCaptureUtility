@@ -28,6 +28,7 @@
 #include "core/pace_catch_up.h"
 #include "core/pace_trace.h"
 #include "core/renderer.h"
+#include "engine/check_silence.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/d3d11_presenter.h"
@@ -132,6 +133,9 @@ using namespace selftest;
 
 int Finish()
 {
+	const std::string sound = yavcu::CheckSoundLine(); // plan 22: whether the self-test's sound was silent, and how many buffers
+	if (!sound.empty())
+		Line(sound);
 	Line(g_failures ? "RESULT: FAIL" : "RESULT: PASS");
 	std::lock_guard<std::mutex> lock(g_line_mutex);
 	if (g_report)
