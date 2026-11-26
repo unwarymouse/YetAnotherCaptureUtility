@@ -16,8 +16,8 @@ capture)" below) was merged on 2026-11-22 at af357fc (fast-forward); its live ru
 Plan 22 (game capture; see the paragraph "Plan 22 (game capture)" below) was merged on 2026-11-26 at cb40e25 (fast-forward;
 spec `docs/superpowers/specs/2026-11-22-game-capture-design.md`, plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`);
 its live runs and the owner's step 62 are not done.
-Plan 20 (the generator's Flow Scale and Performance Mode; see the paragraph "Plan 20 (generator quality)" below) is built on the branch
-`plan-20-generator-quality` (from `master` at 227132a, which holds plan 22 and the plan 20 documents; not merged; spec
+Plan 20 (the generator's Flow Scale and Performance Mode; see the paragraph "Plan 20 (generator quality)" below) was merged into
+`master` on 2026-11-26 at f396788 (fast-forward; built on `plan-20-generator-quality` from 227132a; spec
 `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, approved by the owner on 2026-11-26); its live runs and the
 owner's step 60 are not done. The preferred GPU is next; HDR is skipped (the owner's e-ink displays cannot show it).
 
@@ -3343,8 +3343,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    capture (OBS's own game capture with the installed signed hook first and the build's own as the fallback, Any fullscreen game and
    A specific window), is merged into `master` (2026-11-26, cb40e25; see its paragraph at the top; owner step 62); the owner ran the live
    check with a game on 2026-11-26 and reported it good. Plan 20 (the generator's Flow Scale and Performance Mode: spec
-   `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`) is built on the branch `plan-20-generator-quality`
-   (awaiting merge; its live runs in "Live runs of plan 20" and owner step 60 are open); next the preferred GPU; HDR is skipped (the
+   `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`) is merged into `master`
+   (2026-11-26, f396788; its live runs in "Live runs of plan 20" and owner step 60 are open); next the preferred GPU; HDR is skipped (the
    owner's displays cannot show it). Live runs and owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61) and 22 (62).
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
