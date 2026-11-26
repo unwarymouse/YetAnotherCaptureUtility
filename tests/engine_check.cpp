@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <share.h>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1474,20 +1475,35 @@ int wmain(int argc, wchar_t **argv)
 			      engine.soundSourceIdForCheck().empty(),
 		      "a game capture before its game runs: not hooked, \"Waiting for YAVCU game target.\", no sound source yet");
 
-		// One run of the game: started, hooked within 10 s with its colour in the newest frame, the hook named in the log; then
-		// ended, and unhooked and waiting again within 5 s.
+		// One run of the game: started with no game capture set and its window shown within 5 s; then the game capture set on
+		// it and hooked within 10 s of that with its colour in the newest frame, the hook named in the log; then ended, and
+		// unhooked and waiting again within 5 s.
 		auto run_game = [&](const char *which, bool expect_installed) {
+			// No game capture while the game starts, so the 10 s are timed from setCapture with the game's window there.
+			engine.setTestPattern(640, 360, 30, true);
 			const long long log_from = LogSize(log_path);
-			PROCESS_INFORMATION process;
+			PROCESS_INFORMATION process = {};
 			const bool started_game = target_exists && StartGameTarget(game_target_path, &process);
+			const DWORD launched_at = GetTickCount();
+			const bool window_shown = started_game && WaitFor([&] {
+				HWND hwnd = FindWindowW(L"YavcuGameTarget", L"YAVCU game target");
+				DWORD pid = 0;
+				if (hwnd)
+					GetWindowThreadProcessId(hwnd, &pid);
+				return hwnd && pid == process.dwProcessId && IsWindowVisible(hwnd);
+			}, 5000);
+			std::printf("%s: started %s, window %s after %lu ms\n", which, started_game ? "yes" : "no",
+				    window_shown ? "shown" : "not shown", (unsigned long)(GetTickCount() - launched_at));
+			Check(window_shown, "the check's game is started and its window is shown within 5 s");
+			engine.setCapture(game_config);
 			const uint64_t handoffs_at_start = tap.handoffs();
 			// OBS's game capture looks for the window every 2 s, waits 3 s for a new process to start up, and with the
-			// anti-cheat hook retries 3 to 4 s later when the hook has not loaded at its first look: about 8 s in all.
+			// anti-cheat hook retries 3 to 4 s later when the hook has not loaded at its first look.
 			const DWORD started_at = GetTickCount();
-			const bool hooked = started_game && wait_taking([&] {
+			const bool hooked = window_shown && wait_taking([&] {
 				return engine.gameHooked() && tap.handoffs() > handoffs_at_start && game_colour();
 			}, 10000);
-			std::printf("%s: %s after %lu ms\n", which, hooked ? "hooked with the game's colour" : "not hooked",
+			std::printf("%s: %s after %lu ms from setCapture\n", which, hooked ? "hooked with the game's colour" : "not hooked",
 				    (unsigned long)(GetTickCount() - started_at));
 			uint32_t gw = 0, gh = 0;
 			engine.sourceSize(&gw, &gh);

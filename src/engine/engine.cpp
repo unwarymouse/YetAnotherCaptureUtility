@@ -304,14 +304,16 @@ struct Engine::Impl {
 	{
 		Impl *d = static_cast<Impl *>(param);
 		blog(LOG_INFO, "game capture: unhooked");
+		// A hooked and then an unhooked between two polls clears the pending flag, so no sound source is made (decision 5).
 		std::lock_guard<std::mutex> lock(d->game_mutex);
 		d->game_hooked = false;
 		d->game_hook_pending = false;
 	}
 
-	void connectGame()
+	// Connects the handlers to a new game capture before it goes into output channel 0, so a hooked it fires then is not missed.
+	void connectGame(obs_source_t *game_source)
 	{
-		signal_handler_t *handler = obs_source_get_signal_handler(source);
+		signal_handler_t *handler = obs_source_get_signal_handler(game_source);
 		signal_handler_connect(handler, "hooked", OnGameHooked, this);
 		signal_handler_connect(handler, "unhooked", OnGameUnhooked, this);
 		game_connected = true;
@@ -595,7 +597,8 @@ void Engine::setCapture(const CaptureConfig &config)
 			blog(LOG_WARNING, "game capture: the source could not be created");
 			return;
 		}
-		d->setSource(source);
+		// The game state and the handlers first, so a hooked fired as soon as the source is in output channel 0 is not missed
+		// and its name is not overwritten. setSource's own clearSource does nothing here (the old source is already gone).
 		{
 			std::lock_guard<std::mutex> lock(d->game_mutex);
 			d->game_waiting = GameWaiting(config.game_mode, config.window.title);
@@ -603,7 +606,8 @@ void Engine::setCapture(const CaptureConfig &config)
 													 : "Game capture";
 		}
 		d->game_sound_on = config.window_sound;
-		d->connectGame();
+		d->connectGame(source);
+		d->setSource(source);
 		blog(LOG_INFO, "game capture: %s, %s", config.game_mode == GameMode::Window ? "window" : "any fullscreen game",
 		     config.game_mode == GameMode::Window ? ObsWindowText(config.window).c_str() : "");
 		return;

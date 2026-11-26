@@ -22,6 +22,10 @@ LRESULT CALLBACK TargetWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 		return 1;
 	case WM_MOUSEACTIVATE:
 		return MA_NOACTIVATE;
+	case WM_CLOSE:
+		// Not destroyed here: wmain releases the swap chain and the device first, then destroys the window.
+		PostQuitMessage(0);
+		return 0;
 	case WM_DESTROY:
 		PostQuitMessage(0);
 		return 0;
@@ -128,11 +132,8 @@ int wmain(int argc, wchar_t **argv)
 			if (quit)
 				break;
 			QueryPerformanceCounter(&now);
-			if (seconds > 0.0 && (double)(now.QuadPart - start.QuadPart) / (double)frequency.QuadPart >= seconds) {
-				DestroyWindow(hwnd);
-				hwnd = nullptr;
-				continue; // WM_QUIT follows
-			}
+			if (seconds > 0.0 && (double)(now.QuadPart - start.QuadPart) / (double)frequency.QuadPart >= seconds)
+				break; // as on WM_CLOSE, the window is destroyed after the swap chain and the device are released
 			// 60 pictures a second: a display faster than 60 Hz would otherwise take more with VSync on.
 			if (now.QuadPart < next) {
 				const DWORD wait_ms = (DWORD)((next - now.QuadPart) * 1000 / frequency.QuadPart);
