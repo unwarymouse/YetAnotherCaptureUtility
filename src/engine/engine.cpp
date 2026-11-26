@@ -586,6 +586,11 @@ void Engine::setCapture(const CaptureConfig &config)
 	}
 	if (config.kind == CaptureKind::Game) {
 		// Plan 22: OBS's game capture, which draws itself (decision 6); its sound source is made once it hooks (decision 5).
+		if (d->game_unavailable_for_check) {
+			// As when the plugin did not load and the source cannot be created: no source, no waiting text.
+			blog(LOG_WARNING, "game capture: switched off for a check");
+			return;
+		}
 		obs_data_t *settings = obs_data_create();
 		obs_data_set_string(settings, "capture_mode", config.game_mode == GameMode::Window ? "window" : "any_fullscreen");
 		obs_data_set_string(settings, "window", ObsWindowText(config.window).c_str());

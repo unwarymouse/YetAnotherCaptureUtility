@@ -717,6 +717,9 @@ void MainWindow::poll()
 					      "The device may be missing, in use by another program (such as OBS), "
 					      "or have no signal.\nChoose File > Capture Source to try again.")
 						   .arg(settings_.device_name));
+		else if (settings_.capture_kind == CaptureKind::Game && !engine_.gameCaptureAvailable())
+			// The saved Game choice cannot run: the plugin did not load, and the engine says why.
+			showPicture(false, tr("%1\nChoose File > Capture Source.").arg(QString::fromStdString(engine_.gameCaptureError())));
 		else
 			showPicture(false, tr("No picture from %1.\n"
 					      "The source may have closed, or be protected from capture.\n"

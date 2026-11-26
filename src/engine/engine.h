@@ -148,7 +148,8 @@ public:
 	// to the next hook attempt. Does nothing when the plugin is not loaded.
 	void forceOwnHookForCheck(bool on);
 	// Checks: gameCaptureAvailable reports false, with a reason in gameCaptureError, as when the plugin did not load (the dialog's
-	// greyed Game choice); the plugin itself is untouched.
+	// greyed Game choice); the plugin itself is untouched, but a Game capture started meanwhile creates no source (the main window
+	// then shows the reason on its message page).
 	void forceGameUnavailableForCheck(bool on);
 	// The window watch (decision 4): call it often (the main window's poll); it acts at most once a second. For a window capture
 	// whose window is gone it matches the saved window again among the open windows and gives the source the new window, or

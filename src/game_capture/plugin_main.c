@@ -36,14 +36,11 @@ static DWORD WINAPI init_hooks(LPVOID param)
 /* Called by game-capture.c's game_capture_create, so a source never starts before the offsets are known. */
 void wait_for_hook_initialization(void)
 {
-	static bool initialized = false;
-	if (!initialized) {
-		if (init_hooks_thread) {
-			WaitForSingleObject(init_hooks_thread, INFINITE);
-			CloseHandle(init_hooks_thread);
-			init_hooks_thread = NULL;
-		}
-		initialized = true;
+	/* Whenever a thread is pending: a second start of the engine in one process loads the module again and waits for its own. */
+	if (init_hooks_thread) {
+		WaitForSingleObject(init_hooks_thread, INFINITE);
+		CloseHandle(init_hooks_thread);
+		init_hooks_thread = NULL;
 	}
 }
 

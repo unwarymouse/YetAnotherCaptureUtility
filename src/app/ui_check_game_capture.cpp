@@ -454,6 +454,33 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 	}
 	engine.forceGameUnavailableForCheck(false);
 
+	// --- A saved Game choice with the plugin not loaded: the message page gives the engine's reason (no source is made while the
+	// check-only switch is on, as when the plugin did not load; Any fullscreen game is safe because nothing is created).
+	{
+		CaptureSourceDialog *unavailable = window.captureSourceDialogForCheck();
+		unavailable->show();
+		RunFor(100);
+		unavailable->findChild<QRadioButton *>(QStringLiteral("gameChoice"))->setChecked(true);
+		unavailable->findChild<QRadioButton *>(QStringLiteral("gameAny"))->setChecked(true);
+		unavailable->findChild<QCheckBox *>(QStringLiteral("gameSound"))->setChecked(false);
+		engine.forceGameUnavailableForCheck(true);
+		const QString expected = QString::fromStdString(engine.gameCaptureError()) + QStringLiteral("\nChoose File > Capture Source.");
+		unavailable->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+		// The message page says the reason once the capture has run 3 s without a picture.
+		const bool said = WaitForMessage(window, expected, 8000);
+		Line(QStringLiteral("saved Game kind with the plugin not loaded: page %1, message \"%2\"").arg(CurrentPage(window), MessageText(window)));
+		Check(said && window.settings().capture_kind == CaptureKind::Game && engine.gameWaitingText().empty(),
+		      "with a saved Game choice and the plugin not loaded the message page gives the engine's reason and \"Choose File > Capture "
+		      "Source.\" (not \"No picture from ...\")");
+		engine.forceGameUnavailableForCheck(false);
+		window.useTestPatternForCheck();
+		QElapsedTimer clock;
+		clock.start();
+		while (clock.elapsed() < 5000 && window.statusTexts().value(0) != QStringLiteral("YAVCU test pattern, 360p 30"))
+			RunFor(100);
+		window.clearMessagesForCheck();
+	}
+
 	// --- Capturing the check's game in window mode
 	QFileInfo target_info(game_target_path);
 	const bool target_exists = !game_target_path.isEmpty() && target_info.exists();
@@ -488,6 +515,8 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 		Check(row >= 0, "the check's game is in the game window list of the new dialog");
 		if (row >= 0)
 			list->setCurrentRow(row);
+		// The section before left the sound unticked in the saved settings: ticked again for this capture.
+		chosen->findChild<QCheckBox *>(QStringLiteral("gameSound"))->setChecked(true);
 		// The pointer passing over the game's window would change its pictures.
 		chosen->findChild<QCheckBox *>(QStringLiteral("gameCursor"))->setChecked(false);
 		window.clearMessagesForCheck();

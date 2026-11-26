@@ -159,8 +159,9 @@ Plan 22 (game capture) was built on the branch `plan-22-game-capture` (from `mas
 (constraints and decisions in `.superpowers\sdd\p22-constraints.md`, one report per task in `.superpowers\sdd\task-N-report.md`: tasks 1,
 2 with its fixes 2b and 2c, 3 and 4). Commits: ed52a47 (task 1: the plugin, the names and the settings), b01f567 and ca35040 (task 2:
 the game source, its signals and sound, the test program and the engine check; fixes), 2a7cbec (the checks are silent by default,
-asked for by the owner on 2026-11-25; see "Check modes" below), 516facd (task 3: the Game page) and the task 4 commit (the live
-check's game, this file). What the owner gets: File > Capture Source... has a fourth choice, `&Game` (access keys of the choices C, W,
+asked for by the owner on 2026-11-25; see "Check modes" below), 516facd (task 3: the Game page), 5f46ac8 (task 3b: the Game page by keyboard), c084e09 (task 4: the live
+check's game, this file), 26ef2ae (HANDOFF fixes) and the commit "Plan 22: final review fixes" (the hook wait per module load, the
+reason on the message page when the plugin did not load, these notes). What the owner gets: File > Capture Source... has a fourth choice, `&Game` (access keys of the choices C, W,
 D, G), whose page has `Any &fullscreen game` (default) and `A specific w&indow:` (the spec's `A specific &window:` clashed with the
 Window choice's W, so its key is I), the window list (`gameWindowList`, accessible name `Game windows`, rows as the Window page's,
 off while Any is chosen) with `&Refresh`, `Capture the mouse &pointer`, `Use the &anti-cheat compatibility hook` (ticked, OBS's
@@ -211,10 +212,17 @@ over the four pages, the modes and the list switching, the hook line against the
 through `Engine::forceGameUnavailableForCheck`, then the check's game captured in window mode: its colour in the window within 10 s,
 the capture field `YAVCU game target, 200p`, the settings, the sound source, the waiting message after it ends, the saved game as a
 `(not open)` first row, back to the test pattern; Any fullscreen game is never captured in the check, since it could hook a real
-program, and the mode radios' arrow-key behaviour is not exercised, since the dialog is shown without activation); `ui` takes the
-game from ctest's `--ui-check <report> [plugin folder] --game-target <path>`. The checks are silent by default (plan 22 task 2c, owner request
+program. The keyboard part walks the Game page with real key events: the dialog is made Qt's active window with
+`QApplication::setActiveWindow` (Windows is never asked to activate it, which the foreground watch confirms) and each key is sent to
+the application's focus widget; it checks the access keys Alt+G, C, W and D (each chooses its page with the focus on its choice), Alt+I,
+Alt+F and Alt+R from another control, Tab and Shift+Tab chains (from the Game choice into the chosen mode and on to OK and back, the
+other mode and the disabled list skipped), Down and Up between the two modes (the key moves the focus and chooses the mode), and that
+the two modes are one exclusive group. Also a saved Game choice with the plugin not
+loaded: `Engine::forceGameUnavailableForCheck` then makes no game source, and the message page says the engine's reason and `Choose
+File > Capture Source.`); `ui` takes the game from ctest's `--ui-check <report> [plugin folder] --game-target <path>`. The checks are silent by default (plan 22 task 2c, owner request
 2026-11-25; the paragraph under "Check modes" in "What exists"): `YAVCU_CHECK_SOUND=1` or `run-check.ps1 -Mode selftest|ui -Sound`
-gives real sound. The live check's game (task 4): `yavcu --live-check <report> <seconds> --game [title text] [fps] ...`
+gives real sound. The `engine` entry's `audio_monitor_init_wasapi 8889000A` line fails in every run on this PC (the 16-channel
+VB-Cable monitor device), so `engine` keeps showing it; it is environmental, not from this branch. The live check's game (task 4): `yavcu --live-check <report> <seconds> --game [title text] [fps] ...`
 (`run-check.ps1 -Mode live -Game <text>`, live only, exclusive with `-Device` and `-Window`; refusals exit 4: "-Game applies to the
 live mode only and cannot be used with -Device or -Window. The check was not started.") takes the device text's place and is taken
 off in `main.cpp` after `--window`'s: without text (the next argument is another option, or none) or with an empty text any
@@ -1592,7 +1600,7 @@ fail with it. Find the cause before the next plan relies on these checks.
   check was run by the controller (section "Live runs of plan 7").
 - `run.bat` starts the viewer (`dist\bin\64bit\yavcu.exe`); arguments are passed on.
 - `scripts\run-check.ps1 -Mode <selftest|ui|live|first-run> [-Seconds n] [-Device text] [-Fps n]
-  [-FrameGen off|auto|always|adaptive|x3|x4] [-Display 0|1|2] [-Filter <filter>] [-Target <fps>] [-Renderer d3d11|d3d12] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
+  [-FrameGen off|auto|always|adaptive|x3|x4] [-Display 0|1|2] [-Filter <filter>] [-Target <fps>] [-Renderer d3d11|d3d12] [-Sound] [-Report path]` starts a check, waits for it (yavcu.exe is a GUI program and returns at once
   otherwise), prints the report and returns its exit code (0 passed, 1 failed, 2 wrong arguments,
   3 a stop() watchdog fired, 4 refused, 5 time limit). It refuses the card modes while OBS Studio
   runs and keeps the report's companion files (`.png`, `.log`, `.run1.*`, `.run2.*`,
@@ -1918,8 +1926,12 @@ How frames are returned:
   reads `Game capture`. (7) A short gap in the frames after the hook reports in: the game's sound source is attached then (the tap
   and the filters are detached and attached once). (8) With sound off the game's source itself is the audio carrier and the monitor is
   switched on for a source that never has sound; harmless in the runs. (9) The check's `ui` section cannot capture "any fullscreen game"
-  (it could hook a real program) and the Game page's mode radios were clicked, not walked with the arrow keys, because the check's
-  dialog is shown without activation. (10) The access key of `A specific w&indow:` is I because W is the Window choice's.
+  (it could hook a real program). The Game page's keys (access keys, Tab, Shift+Tab and the arrow keys between the modes) are walked
+  by the check with key events sent to Qt's focus widget while the dialog is Qt's active window; a real Windows activation of the
+  dialog is not part of it. (10) The access key of `A specific w&indow:` is I because W is the Window choice's. (11) Store (UWP,
+  sandboxed) games likely cannot load this build's own hook: OBS grants them access to the hook files only in the
+  `game-capture-file-init.c` this build replaces. With OBS Studio installed its installed hook is used; whether that works for a
+  UWP game depends on OBS's own install having set the access.
 - Direct3D 10 (plan 19), as seen by the implementers, not yet on the live card. (1) Adaptive paces a little worse than on Direct3D 12:
   in the self-test's scenario "Adaptive, a 30 fps game in the 60 fps pattern: one frame is shown per monitor refresh" Direct3D 10 had 6,
   2 and 1 intervals of two refreshes or more over three runs (53.9, 59.0 and 60.0 fps shown; the line failed once and passed twice),
