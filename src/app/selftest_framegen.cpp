@@ -1793,7 +1793,8 @@ void CheckEdgeDenseTiming(GenBench &bench, const Scenes &s)
 // order. Each places the bar at t = 0.5 within its flow scale's limit (1 pixel at 100 %, today's; 2 at 50 %; 4 at 25 %) and
 // prints the pan's difference (judged at 100 % without Performance Mode by CheckFramesAtT); each of the five settings after
 // the first makes a frame with its pair's fields (pair key 0) in less graphics-card time than 100 % without Performance Mode,
-// in each scene (the least of the runs). Then a changed setting computes the same pair's fields again and an unchanged one
+// in each scene (the least of the runs), except 100 % with Performance Mode on the pan: its time is printed, not judged
+// (owner's decision, 2026-11-26). Then a changed setting computes the same pair's fields again and an unchanged one
 // reuses them. The section ends at the default setting, so the sections after it measure what they measured.
 void CheckQualitySettings(GenBench &bench, const Scenes &s)
 {
@@ -1855,6 +1856,15 @@ void CheckQualitySettings(GenBench &bench, const Scenes &s)
 		for (int scene = 0; scene < 2; ++scene) {
 			const GenBench::Timing &full = scene == 0 ? first.bar_ms : first.pan_ms;
 			const GenBench::Timing &row = scene == 0 ? rows[i].bar_ms : rows[i].pan_ms;
+			if (scene == 1 && rows[i].quality.flow_scale == 100 && rows[i].quality.performance) {
+				// The owner's decision (2026-11-26): printed, not judged.
+				std::snprintf(line, sizeof(line), "generator bench, quality flow scale 100 %%, performance mode on: a made frame "
+					      "on the pan takes min %.3f ms against %.3f ms with it off (printed, not judged: on a uniform pan there "
+					      "are almost no edge blocks, so the half-pixel skip never runs and the dropped small-level passes save "
+					      "only microseconds)", row.min, full.min);
+				Line(line);
+				continue;
+			}
 			std::snprintf(what, sizeof(what), "at flow scale %d %%, performance mode %s, a made frame on the %s takes less "
 				      "graphics-card time than at 100 %% without performance mode (%.3f against %.3f ms, the least of the runs)",
 				      rows[i].quality.flow_scale, rows[i].quality.performance ? "on" : "off", scene == 0 ? "bar" : "pan",

@@ -192,7 +192,8 @@ public:
 	void forgetPair();
 	// Flow Scale and Performance Mode (plan 20). Applied to the next pair whose fields are computed; a change forgets the last
 	// pair (as forgetPair) and its cached fields, so the next makeFrame computes them anew, also for the same pair key. An
-	// unchanged value does nothing. Kept across release() and resize(), as the timing switch.
+	// unchanged value does nothing. Kept across release() and resize(), as the timing switch. Called on the thread that
+	// calls makeFrame (the output thread), as the other members' rules say.
 	void setQuality(const GeneratorQuality &quality);
 	const GeneratorQuality &quality() const { return quality_; }
 	// Checks: the last forward field, finished (one vector per block of the frame, row by row), and its figures at the

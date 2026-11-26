@@ -581,6 +581,8 @@ void FrameGenerator::motionField(const Levels &from, const Levels &to, const Lev
 	// the check's answer, once the pair's noise is known), the smaller levels small_level_passes_ times (kSmallLevelPasses,
 	// or kPerformanceSmallLevelPasses in Performance Mode; through the scratch field, the last pass into `smoothed`; at the
 	// smallest level the last pass counts the scene-cut rule's figures at cut_offset).
+	// In Performance Mode the level-3 scene-cut counts come from a field smoothed once instead of twice (a slight change to
+	// the cut judgement, part of the design).
 	const int passes = small_level_passes_;
 	auto smooth = [&](size_t k) {
 		if (k == 0) {
