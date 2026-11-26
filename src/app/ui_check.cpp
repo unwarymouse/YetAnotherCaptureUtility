@@ -246,32 +246,60 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		settings.monitor_name = QStringLiteral("Made-up sound device");
 	}
 
-	if (options.live && !options.window_text.isEmpty()) {
-		// Plan 21: a window in the place of the device, the first (topmost) whose title contains the text, with its program's sound.
-		// The frame figures below are judged as for a card; a window has no chosen size or rate, so the capture's own timestamps give
-		// the rate. Console windows are passed over: the title of the one the check was started from often holds its command
-		// line, the text included, and it is usually the topmost.
+	// Plan 21 and 22: the first (topmost) open window whose title contains the text; console windows are passed over, because the
+	// title of the one the check was started from often holds its command line, the text included, and it is usually the topmost.
+	const auto find_window_by_text = [&engine](const QString &text, WindowInfo *out) {
 		const std::vector<WindowInfo> open_windows = engine.windows();
-		const WindowInfo *found = nullptr;
 		for (const WindowInfo &w : open_windows) {
 			if (w.target.window_class == "ConsoleWindowClass" || w.target.window_class == "CASCADIA_HOSTING_WINDOW_CLASS")
 				continue;
-			if (QString::fromStdString(w.target.title).contains(options.window_text, Qt::CaseInsensitive)) {
-				found = &w;
-				break;
+			if (QString::fromStdString(w.target.title).contains(text, Qt::CaseInsensitive)) {
+				*out = w;
+				return true;
 			}
 		}
+		return false;
+	};
+	if (options.live && options.game) {
+		// Plan 22: a game in the place of the device: any fullscreen game, or the first window whose title contains the text, with
+		// the game's sound. The capture starts when the hook reports in (the measuring period below waits for it).
+		settings.capture_kind = CaptureKind::Game;
+		settings.window_sound = true;
+		if (options.game_text.isEmpty()) {
+			Line(QStringLiteral("game: any fullscreen"));
+			settings.game_mode = GameMode::Any;
+		} else {
+			WindowInfo found;
+			const bool ok = find_window_by_text(options.game_text, &found);
+			if (ok)
+				Line(QStringLiteral("game: %1").arg(QString::fromStdString(WindowRowText(found.target))));
+			else
+				Line(QStringLiteral("game: none matches \"%1\"").arg(options.game_text));
+			Check(ok, QStringLiteral("a window whose title contains \"%1\" is open").arg(options.game_text));
+			if (!ok)
+				return check::Finish();
+			settings.game_mode = GameMode::Window;
+			settings.window_title = QString::fromStdString(found.target.title);
+			settings.window_class = QString::fromStdString(found.target.window_class);
+			settings.window_exe = QString::fromStdString(found.target.exe);
+		}
+	} else if (options.live && !options.window_text.isEmpty()) {
+		// Plan 21: a window in the place of the device, the first (topmost) whose title contains the text, with its program's sound.
+		// The frame figures below are judged as for a card; a window has no chosen size or rate, so the capture's own timestamps give
+		// the rate.
+		WindowInfo found_window;
+		const bool found = find_window_by_text(options.window_text, &found_window);
 		if (found)
-			Line(QStringLiteral("window: %1").arg(QString::fromStdString(WindowRowText(found->target))));
+			Line(QStringLiteral("window: %1").arg(QString::fromStdString(WindowRowText(found_window.target))));
 		else
 			Line(QStringLiteral("window: none matches \"%1\"").arg(options.window_text));
-		Check(found != nullptr, QStringLiteral("a window whose title contains \"%1\" is open").arg(options.window_text));
+		Check(found, QStringLiteral("a window whose title contains \"%1\" is open").arg(options.window_text));
 		if (!found)
 			return check::Finish();
 		settings.capture_kind = CaptureKind::Window;
-		settings.window_title = QString::fromStdString(found->target.title);
-		settings.window_class = QString::fromStdString(found->target.window_class);
-		settings.window_exe = QString::fromStdString(found->target.exe);
+		settings.window_title = QString::fromStdString(found_window.target.title);
+		settings.window_class = QString::fromStdString(found_window.target.window_class);
+		settings.window_exe = QString::fromStdString(found_window.target.exe);
 		settings.window_sound = true;
 	} else if (options.live) {
 		// The first-start choice the window itself makes, for the device asked for.
@@ -321,6 +349,18 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			fullscreen_action->trigger();
 	}
 	RunFor(2000); // warm up
+	// A game (plan 22) is captured once its hook reports in: about 2 s after the start for a game that is already running, about
+	// 8 s for one started afterwards (OBS's own timings). The measuring period starts when it has (at most 30 seconds are waited);
+	// a game that never hooks is reported below.
+	if (options.live && options.game) {
+		const uint64_t hook_wait_start_ns = NowNs();
+		while (!engine.gameHooked() && NowNs() - hook_wait_start_ns < 30'000'000'000ull)
+			RunFor(100);
+		Line(QStringLiteral("the game was hooked %1 s after the warm-up (hooked: %2)")
+			     .arg((double)(NowNs() - hook_wait_start_ns) / 1e9, 0, 'f', 1)
+			     .arg(check::YesNo(engine.gameHooked())));
+		RunFor(1000);
+	}
 	// Adaptive, x3 and x4 start about 7 seconds after they are asked for (their shaders compile on a worker thread; real frames are shown
 	// meanwhile): the measuring period starts when the generator runs (at most 30 seconds are waited), then 2 seconds more for D
 	// to settle. A generator that never starts is reported by the frame generation check below.
@@ -356,6 +396,9 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const uint64_t period_end_ns = NowNs();
 	const StatsSnapshot after = window.stats();
 	const bool fullscreen_at_end = window.isFullScreen();
+	// A game (plan 22): whether it was hooked at the end of the period, and the title the capture field names.
+	const bool game_hooked_at_end = options.live && options.game && engine.gameHooked();
+	const QString game_title_at_end = options.live && options.game ? QString::fromStdString(engine.captureName()) : QString();
 	// Driver presents at the end of the period (plan 18): on, and the last present without VSync.
 	const bool driver_at_end = window.stageForCheck() && window.stageForCheck()->driverPresentForCheck();
 	const bool vsync_at_end = window.stageForCheck() && window.stageForCheck()->lastPresentVsyncForCheck();
@@ -408,6 +451,11 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	Line(QStringLiteral("title: %1").arg(window.windowTitle()));
 	Line(QStringLiteral("menus: %1").arg(window.menuTitles().join(", ")));
 	Line(QStringLiteral("status: %1").arg(status.join(" | ")));
+	if (options.live && options.game) {
+		Line(QStringLiteral("game hooked at the end of the period: %1, title: %2")
+			     .arg(check::YesNo(game_hooked_at_end), game_title_at_end));
+		Check(game_hooked_at_end, "a game was hooked during the measuring period");
+	}
 	Line(QStringLiteral("%1 seconds: %2 handed off, %3 presented, %4 dropped%9, jitter %5 ms, delay %6 ms, "
 			    "frame tap: %7 skipped, %8 late")
 		     .arg(options.seconds)

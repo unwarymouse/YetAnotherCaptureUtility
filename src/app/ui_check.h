@@ -17,6 +17,10 @@ struct UiCheckOptions {
 	// Live only (plan 21): part of a window's title; when it is not empty the first window whose title contains it (without
 	// regard to case) is captured with its sound, in the place of a device.
 	QString window_text;
+	// Live only (plan 22): a game in the place of a device (exclusive with window_text). game_text empty: any fullscreen game; else
+	// the first window whose title contains the text (console windows skipped), captured by game capture with the game's sound.
+	bool game = false;
+	QString game_text;
 	// Live only: the rate to capture at, 1 to 240 fps: the enabled rate of the chosen resolution
 	// closest to it. 0 = the first-start choice's rate.
 	int fps = 0;

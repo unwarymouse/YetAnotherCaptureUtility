@@ -27,11 +27,17 @@
 #       (case-insensitive; the first one, topmost first) with its program's sound, in place of a capture card (plan 21). It takes
 #       the place of -Device and cannot be given with it. -Fps is not used by a window (it has no chosen rate) but is still needed
 #       with -FrameGen, which the program reads after it. The report prints "window: <row text>".
+#   ... -Mode live -Game <text> [-Seconds n] [other live options] [-Report path]: captures a game with game capture (plan 22), with
+#       the game's sound, in place of a capture card; it takes the place of -Device and cannot be given with it or with -Window.
+#       With text the first window whose title contains it (case-insensitive; console windows skipped); with an empty text
+#       (-Game '') any fullscreen game. The game must be running (hooking takes about 2 s for a window that already exists; a
+#       game started after the check takes about 8 s, and at most 30 s are waited). The report prints "game: any fullscreen" or
+#       "game: <row text>" and, at the end, whether a game was hooked and its title. Like -Window it needs -Fps with -FrameGen.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
 # script starts it and waits. The live and first-run checks open the capture card; they are refused
-# while OBS Studio (obs64) is running, which would hold the card. A live check of a window (-Window)
+# while OBS Studio (obs64) is running, which would hold the card. A live check of a window (-Window) or a game (-Game)
 # opens no card, so it is not refused. This script never starts or stops OBS Studio.
 #
 # The report path is made a full path here (relative to the current PowerShell location) and its
@@ -39,7 +45,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a -Window outside the live mode or with -Device, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a -Window or -Game outside the live mode, or -Window, -Game and -Device together, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -48,6 +54,7 @@ param(
     [int]$Seconds = 60,
     [string]$Device = '',
     [string]$Window = '',
+    [string]$Game = '',
     [int]$Fps = 0,
     [string]$FrameGen = '',
     [int]$Display = 0,
@@ -76,6 +83,11 @@ if ($windowGiven -and ($Mode -ne 'live' -or $PSBoundParameters.ContainsKey('Devi
 }
 if ($windowGiven -and -not $Window) {
     Write-Host "-Window needs part of a window's title. The check was not started."
+    exit 4
+}
+$gameGiven = $PSBoundParameters.ContainsKey('Game')
+if ($gameGiven -and ($Mode -ne 'live' -or $PSBoundParameters.ContainsKey('Device') -or $windowGiven)) {
+    Write-Host "-Game applies to the live mode only and cannot be used with -Device or -Window. The check was not started."
     exit 4
 }
 $fpsGiven = $PSBoundParameters.ContainsKey('Fps')
@@ -157,8 +169,8 @@ if ($Sound -and $Mode -ne 'selftest' -and $Mode -ne 'ui') {
     exit 4
 }
 
-# Card runs only: a live check of a window (-Window) opens no capture card.
-if (($Mode -eq 'live' -and -not $windowGiven) -or $Mode -eq 'first-run') {
+# Card runs only: a live check of a window (-Window) or a game (-Game) opens no capture card.
+if (($Mode -eq 'live' -and -not $windowGiven -and -not $gameGiven) -or $Mode -eq 'first-run') {
     $obs = Get-Process -Name 'obs64' -ErrorAction SilentlyContinue
     if ($obs) {
         Write-Host "OBS Studio (obs64) is running and would hold the capture card. Close OBS Studio, then run this check again. The check was not started."
@@ -216,6 +228,7 @@ switch ($Mode) {
     'live' {
         $arguments = @('--live-check', $Report, [string]$Seconds)
         if ($windowGiven) { $arguments += '--window'; $arguments += $Window } # in the place of the device text (plan 21)
+        elseif ($gameGiven) { $arguments += '--game'; $arguments += $Game } # an empty text: any fullscreen game (plan 22)
         elseif ($Device -or $fpsGiven) { $arguments += $Device } # an empty device text: the first device
         if ($fpsGiven) { $arguments += [string]$Fps }
         if ($frameGenGiven) { $arguments += $FrameGen.ToLower() }

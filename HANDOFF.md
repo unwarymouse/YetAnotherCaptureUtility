@@ -13,8 +13,9 @@ same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 
 10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) was merged on 2026-11-21 at cb8f1b7 (fast-forward); its
 live runs and the owner's step 59 are not done. Plan 21 (window and display capture; see the paragraph "Plan 21 (window and display
 capture)" below) was merged on 2026-11-22 at af357fc (fast-forward); its live runs and the owner's step 61 are not done.
-Plan 22 (game capture) is designed and planned but not started (spec `docs/superpowers/specs/2026-11-22-game-capture-design.md`,
-plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`, 54ec711); the owner asked to wait before it is built.
+Plan 22 (game capture; see the paragraph "Plan 22 (game capture)" below) is built on the branch `plan-22-game-capture` (not merged;
+spec `docs/superpowers/specs/2026-11-22-game-capture-design.md`, plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`);
+its live runs and the owner's step 62 are not done.
 Plan 20 (the generator's Flow Scale and Performance Mode; spec `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`,
 d56503a, design approved, the owner's spec review pending) and the preferred GPU are on hold by the owner's choice; HDR is skipped (the
 owner's e-ink displays cannot show it).
@@ -152,6 +153,85 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 22 (game capture) was built on the branch `plan-22-game-capture` (from `master` at af357fc; not merged). Design
+`docs/superpowers/specs/2026-11-22-game-capture-design.md`, plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`
+(constraints and decisions in `.superpowers\sdd\p22-constraints.md`, one report per task in `.superpowers\sdd\task-N-report.md`: tasks 1,
+2 with its fixes 2b and 2c, 3 and 4). Commits: ed52a47 (task 1: the plugin, the names and the settings), b01f567 and ca35040 (task 2:
+the game source, its signals and sound, the test program and the engine check; fixes), 2a7cbec (the checks are silent by default,
+asked for by the owner on 2026-11-25; see "Check modes" below), 516facd (task 3: the Game page) and the task 4 commit (the live
+check's game, this file). What the owner gets: File > Capture Source... has a fourth choice, `&Game` (access keys of the choices C, W,
+D, G), whose page has `Any &fullscreen game` (default) and `A specific w&indow:` (the spec's `A specific &window:` clashed with the
+Window choice's W, so its key is I), the window list (`gameWindowList`, accessible name `Game windows`, rows as the Window page's,
+off while Any is chosen) with `&Refresh`, `Capture the mouse &pointer`, `Use the &anti-cheat compatibility hook` (ticked, OBS's
+default) and `Include the game's &sound`, and a line (`hookLine`) `Hook: OBS Studio's signed hook (installed)` or `Hook: this
+program's own hook (unsigned; anti-cheat in online games may block it)`. A game in exclusive fullscreen, windowed or borderless is
+captured (Direct3D 9, 10, 11, 12 and OpenGL; Vulkan only with OBS Studio installed). Until a game is hooked the picture page says
+`Waiting for a game to go fullscreen.` or `Waiting for <title>.`; when the game ends it waits again. The capture field names the
+hooked game's window title; before the first hook in Any mode it reads `Game capture`. The game's sound is that program's sound
+(`wasapi_process_output_capture`, "same executable" priority), made when the hook reports in and kept when the game ends (a new
+hook of another program replaces it); plan 21's once-only sound box (its text says "window") is shown for a game too. Settings:
+`[capture] kind=game`, `game_mode=any|window`, `game_anticheat`, and plan 21's `window_title`, `window_class`, `window_exe`, `cursor`
+and `window_sound` for the Game page's window and ticks (a bad `game_mode` warns `capture.game_mode=<value>: expected any or window;
+the default is used`; the kind warning lists `card, window, display or game`). If the plugin did not load the Game choice is greyed
+with the reason. How it works: OBS's `win-capture` is still never loaded. The program builds `yavcu-game-capture.dll`
+(`src/game_capture/`, in `dist\bin\64bit` beside `yavcu.exe`), a libobs plugin that compiles OBS's `game-capture.c`,
+`load-graphics-offsets.c`, `app-helpers.c`, `audio-helpers.c`, `cursor-capture.c`, `nt-stuff.c`, `compat-helpers.c`, the ipc-util pipe
+code, the inject library and `obfuscate.c` in place (OBS's options, `/W3`; nothing under `obs-studio/` changed) with two files of the
+program's own (`/W4`): `plugin_main.c` (registers only `game_capture`, loads the graphics offsets) and `hook_files.c` (replaces
+`game-capture-file-init.c`; no copy, registry write or download). The engine opens it from the exe's folder with the data path
+`dist\core\win-capture\data` (read only: the helpers, the fallback hooks, `compatibility.json`), creates `game_capture` for the Game
+kind (`capture_mode` `any_fullscreen` or `window`, `window` = the window text, `priority` 2, `capture_cursor`, `anti_cheat_hook`) and
+follows its `hooked` and `unhooked` signals (the handlers only set fields under a mutex; the sound source is made on the owner
+thread in `updateWindowCapture`, which for a game acts at every call). `game_capture` draws itself, so plan 21's tap rule applies
+unchanged (pickup in the rendered callback, changed frames only, 400 ms keep-alive). The hook choice and why: OBS Studio's installed,
+signed hook first, read only from `C:\ProgramData\obs-studio-hook` (`get_hook_path` takes `graphics-hook32.dll` or
+`graphics-hook64.dll` there when the file exists; the dialog's line says which, and counts the hook as installed when both files
+exist); the build's own unsigned hook from the data folder is the fallback when OBS Studio is not installed. Why: anti-cheat in
+online games trusts OBS's signed hook and may block an unsigned one, and the program must not replace the signed files OBS Studio
+uses (in plan 1 loading `win-capture` did exactly that). A hook of a newer major version than the build's is refused by
+`game-capture.c` (the log says why). What is never written: nothing under `C:\ProgramData\obs-studio-hook`, no Vulkan layer key under
+`HKCU` or `HKLM\SOFTWARE\Khronos`, no compatibility-list download; the engine check snapshots both (names, sizes and times of the
+hook folder's files, the layer keys' values) before and after its game section and fails if they differ. The plugin creates its own
+config folder `<plugin config>\yavcu-game-capture` as OBS's win-capture does for its own. Timings: with the check's game already
+running, the hook reports in about 2 s after `setCapture` (2046 to 2062 ms in the runs); a game started after the capture takes about
+8 s (OBS's own: the window search runs every 2 s, a new process is waited 3 s, and the anti-cheat helper's first look finds the hook
+not loaded yet and retries 3 to 4 s later). Check modes: the unit tests (the kind and mode values and parse, the settings round trip
+and warnings, the hook line texts); `tests/game_capture_target.cpp`, the check's own program `yavcu_game_target` (a 320x200
+`WS_EX_NOACTIVATE` window, class `YavcuGameTarget`, title `YAVCU game target`, a Direct3D 11 flip swap chain cleared to
+RGB(255,128,0) and presented 60 times a second; built into `build\app\tests\RelWithDebInfo`, never into `dist`); the engine check's
+"game capture plugin" and "game capture" sections (the plugin is available, `game_capture` registered, the installed-hook test
+matches the folder; the game started twice with game capture already set up in window mode and sound on: waiting text before it,
+hooked within 10 s of `setCapture`, the tap's newest frame's centre pixel within 8 of the colour, the name, the sound source and its
+window text, the log's `[yavcu-game-capture] hook:` line naming the installed hook first and, after
+`Engine::forceOwnHookForCheck(true)` (the plugin's exported `yavcu_game_capture_force_own_hook`), the data folder's own hook; the
+game ended: not hooked and waiting within 5 s, the sound kept; the snapshot unchanged); the `ui` check's section "game capture source
+(plan 22)" (`ui_check_game_capture.cpp`, 30 lines: the Game page by keyboard and in its texts, names, tab order and access keys unique
+over the four pages, the modes and the list switching, the hook line against the PC, `apply` for Any and a window, the greyed choice
+through `Engine::forceGameUnavailableForCheck`, then the check's game captured in window mode: its colour in the window within 10 s,
+the capture field `YAVCU game target, 200p`, the settings, the sound source, the waiting message after it ends, the saved game as a
+`(not open)` first row, back to the test pattern; Any fullscreen game is never captured in the check, since it could hook a real
+program, and the mode radios' arrow-key behaviour is not exercised, since the dialog is shown without activation); `ui` takes the
+game from ctest's `--ui-check <report> [plugin folder] --game-target <path>`. The checks are silent by default (plan 22 task 2c, owner request
+2026-11-25; the paragraph under "Check modes" in "What exists"): `YAVCU_CHECK_SOUND=1` or `run-check.ps1 -Mode selftest|ui -Sound`
+gives real sound. The live check's game (task 4): `yavcu --live-check <report> <seconds> --game [title text] [fps] ...`
+(`run-check.ps1 -Mode live -Game <text>`, live only, exclusive with `-Device` and `-Window`; refusals exit 4: "-Game applies to the
+live mode only and cannot be used with -Device or -Window. The check was not started.") takes the device text's place and is taken
+off in `main.cpp` after `--window`'s: without text (the next argument is another option, or none) or with an empty text any
+fullscreen game is captured; with text, the first window whose title contains it (case-insensitive, topmost first, console windows
+skipped, read from the wide command line) by game capture, with the game's sound. Because the text is the argument after `--game`
+unless it begins with `--`, the positional arguments that follow need it before them; `run-check.ps1` always passes it, empty for
+any: `-Game ''` is any fullscreen game (PowerShell gives no value-less `-Game`). The report prints `game: any fullscreen` or
+`game: <row text>` (`game: none matches "<text>"` fails the check), waits up to 30 s after the warm-up for the hook (`the game was
+hooked N s after the warm-up (hooked: yes|no)`, then 1 s more) so the measuring period covers the game, and prints at the end `game
+hooked at the end of the period: yes|no, title: <the capture field's name>`, a check line ("a game was hooked during the measuring
+period") that fails when none was. The frame figures are judged as for a window (the capture's own timestamps give the rate); `-Fps`
+is not used by a game but is still needed with `-FrameGen`. The first-run check is unchanged. The live and first-run checks of plan
+22 were not run by the implementers; the controller's runs are asked for in "Live runs of plan 22" and owner step 62 is below. Not
+tried: `--game` itself (a live run needs a game), only the script's refusals (`-Game` outside the live mode, with `-Window`, with
+`-Device`: all exit 4) and that the program builds. Findings: a game window with `WS_EX_NOACTIVATE` hooked and drew (the test program
+has the style); OBS's hook took 8 s on a game started after the capture (the check's timer was changed to start when `setCapture`
+is called, with the window already shown); the dialog's access-key clash above. Final build figures: the task 4 `.uild.bat` (2026-11-26, log `build\p22-t4-build.log`, not kept in git; the nine entries 826.9 s of tests): no compiler warning; `unit` (0.4 s), `selftest` (174.1 s), `selftest-d3d12` (170.5 s), `selftest-d3d10` (170.3 s), `ui` (257.5 s), `plugins` (1.9 s), `filters` (2.8 s) and `frc` (0.3 s) passed; `engine` (49.1 s) failed on its one known flaky line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, from the test-pattern part of the check, not the game sections) and failed the same way on two reruns (49.1 s each); every game capture line passed in all three runs, the game hooked 2047 to 2062 ms after `setCapture` (installed hook first, then the own hook), and the snapshot of `C:\ProgramData\obs-studio-hook` and the Vulkan layer keys was unchanged.
 
 Plan 21 (window and display capture) was built on the branch `plan-21-window-capture` and merged into `master` on 2026-11-22 at af357fc. Design
 `docs/superpowers/specs/2026-11-22-window-and-display-capture-design.md`, plan
@@ -1826,6 +1906,20 @@ How frames are returned:
   sound is the program's sound: on the same output device it is heard twice (the notice says so once). Its timing against the picture
   is not measured (the card's sound sync figures, Known limits, do not apply). (9) Capturing the display that shows YAVCU itself
   makes a recursive picture (the program's window shows itself, smaller each time), as in OBS; choose the other display or a window.
+- Game capture (plan 22), as seen by the implementers, not yet in a live run. (1) OBS Studio and this program cannot game-capture
+  the same game at the same moment (the hook's shared objects are per process; not tried live). (2) A future OBS Studio whose installed hook has a newer major version than the
+  one this build's `game-capture.c` knows is refused (the log says why; the dialog's hook line still says "installed"); rebuilding
+  the program from a newer OBS would be needed. (3) Without OBS Studio installed, Vulkan games are not captured (OBS Studio
+  registers the Vulkan layer, and this program never writes the registry) and the build's own unsigned hook may be blocked by
+  anti-cheat in online games. (4) Nothing is written under `C:\ProgramData` or the registry by the program or its checks (the engine
+  check proves it for the hook folder and the Vulkan layer keys). (5) Hooking takes about 2 s for a game whose window already exists
+  and about 8 s for one started after the capture (OBS's own timings: a window search every 2 s, a 3 s wait for a new process, the
+  anti-cheat helper's retry); until then the picture page says it is waiting. (6) Before the first hook in Any mode the capture field
+  reads `Game capture`. (7) A short gap in the frames after the hook reports in: the game's sound source is attached then (the tap
+  and the filters are detached and attached once). (8) With sound off the game's source itself is the audio carrier and the monitor is
+  switched on for a source that never has sound; harmless in the runs. (9) The check's `ui` section cannot capture "any fullscreen game"
+  (it could hook a real program) and the Game page's mode radios were clicked, not walked with the arrow keys, because the check's
+  dialog is shown without activation. (10) The access key of `A specific w&indow:` is I because W is the Window choice's.
 - Direct3D 10 (plan 19), as seen by the implementers, not yet on the live card. (1) Adaptive paces a little worse than on Direct3D 12:
   in the self-test's scenario "Adaptive, a 30 fps game in the 60 fps pattern: one frame is shown per monitor refresh" Direct3D 10 had 6,
   2 and 1 intervals of two refreshes or more over three runs (53.9, 59.0 and 60.0 fps shown; the line failed once and passed twice),
@@ -2633,6 +2727,17 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     no picture at all (programs with an overlay or launcher style, which may be the `WS_EX_NOACTIVATE` window style: say which
     program), the pointer tick, and what the screen reader said for the dialog's lists.
 
+62. Game capture (plan 22): start a game in exclusive fullscreen and choose File > Capture Source... (Ctrl+D), then Game (access key
+    G) with `Any fullscreen game`; the hook line reads `Hook: OBS Studio's signed hook (installed)` on this PC. Choose OK: the picture
+    page says `Waiting for a game to go fullscreen.`, and when the game's picture is hooked it shows in the program and the status bar's
+    capture field names the game's window. Try a Video filter and Video > Frame Generation > Adaptive, and listen to the game's sound
+    through the program (a box `Window sound` appears once). Close the game: the page waits again; start it again and the picture
+    returns (a game started after the capture takes about 8 s to hook). Then choose `A specific window:` (access key I), pick the
+    game's row and choose OK: the same with a game in a window or in borderless fullscreen. Once in an online game with anti-cheat:
+    check that OBS's hook is the one in use (the dialog's hook line) and that the game is not blocked or kicked. Report which games
+    and which Direct3D, OpenGL or Vulkan version each used, whether any showed nothing (and whether `Use the anti-cheat
+    compatibility hook` changed it), the pointer tick, the sound, and what the screen reader said for the page.
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -3052,6 +3157,26 @@ or first-run check. The window's text is part of its title.
   draws should not be in it; say if it is). A window of a program that uses `WS_EX_NOACTIVATE` may give nothing: note which.
 - `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan21\first-run.txt` (unchanged by plan 21).
 
+## Live runs of plan 22 (for the controller)
+A game in exclusive fullscreen with its picture moving (and, if possible, one in a window), the sound on, the saved pictures looked
+at. Plan 22 is built on `plan-22-game-capture`; the implementers did not run the live or first-run check. The game is started before
+the check (hooking takes about 2 s for a window that exists; at most 30 s are waited). OBS Studio must not be capturing the same game
+at that moment (Known limits).
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Game '' -Fps 60 -FrameGen off -Display 1 -Report build\plan22\live-game-off.txt` and
+  the same with `-FrameGen adaptive` (`live-game-adaptive.txt`). `-Game ''` is any fullscreen game; `-Game <title text>` takes the first
+  window whose title contains the text. `-Fps` is needed with `-FrameGen` and is not used by a game. The report prints `game: any
+  fullscreen` (or `game: <row text>`), `the game was hooked N s after the warm-up`, and at the end `game hooked at the end of the
+  period: yes, title: <the game's window title>`; the frame figures are judged as for a window, with the rate taken from the
+  capture's timestamps. A game drawn at its own rate gives about that many frames a second.
+- Read the log's hook path: the check's log (`<report>.log`) holds `[yavcu-game-capture] hook: C:/ProgramData/obs-studio-hook/graphics-hook64.dll`
+  (OBS Studio's signed hook, as installed on this PC) for a 64-bit game, and then the compatibility-hook lines of OBS's
+  game-capture (`using helper (compatibility hook)`, then the capture type, for example `d3d11 shared texture capture successful`);
+  say which Direct3D, OpenGL or Vulkan path the game used and whether the hook was refused (a newer major version) or the helper failed.
+- Look at the saved picture beside each report: the game's picture at the window's size; and run the sync test (`-SyncTest`) with the
+  sound on, as in "Live runs of plan 21" (the beep goes on the game's sound source once it is hooked; compare Off and Adaptive).
+- A run of the same check with a game in a window, `-Game <title text>`, for the window mode.
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan22\first-run.txt` (unchanged by plan 22).
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -3113,16 +3238,12 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    detecting AFMF (AMD's ADLX SDK).
 4. Plan 21, window and display capture with Windows Graphics Capture and the window's application audio, is merged into `master`
    (2026-11-22, af357fc; see its paragraph at the top; owner step 61; live runs asked for in "Live runs of plan 21"). Plan 22, game
-   capture (OBS's hook, for exclusive fullscreen games), is designed and planned (spec
-   `docs/superpowers/specs/2026-11-22-game-capture-design.md`, d2e0177; plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`,
-   54ec711), not started: the owner asked to wait. Its decisions (2026-11-22): the installed OBS Studio's signed hook first, read-only from
-   `C:\ProgramData\obs-studio-hook` (OBS 32.0.4's hooks, 1.8.7.0, signatures valid when checked), the build's unsigned hook from
-   `dist\core\win-capture\data` as the fallback; game capture built from OBS's `game-capture.c` in place as a plugin of the program's own
-   (`yavcu-game-capture.dll`), with its own start-up and hook-path files so nothing is copied, registered or downloaded; Any fullscreen
-   game (default) and A specific window. Plan 20 (the generator's Flow Scale and Performance Mode: spec
+   capture (OBS's own game capture with the installed signed hook first and the build's own as the fallback, Any fullscreen game and
+   A specific window), is built on `plan-22-game-capture` (see its paragraph at the top; owner step 62; live runs asked for in "Live
+   runs of plan 22"; the owner chooses how to finish the branch). Plan 20 (the generator's Flow Scale and Performance Mode: spec
    `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, d56503a, design approved, spec review pending) and the
    preferred GPU are on hold; HDR is skipped (the owner's displays cannot show it). Live runs and owner steps still open: plans 16 (57),
-   18 (58), 19 (59) and 21 (61).
+   18 (58), 19 (59), 21 (61) and 22 (62).
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

@@ -10,6 +10,7 @@
 #include <QString>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include "app/filter_check.h"
 #include "app/first_run_check.h"
@@ -57,7 +58,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report> [--renderer d3d10|d3d11|d3d12]\n"
 			     "       yavcu --ui-check <report> [test plugin folder] [--game-target <path>]\n"
-			     "       yavcu --live-check <report> <seconds> [device text | --window <title text>] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--limit <fps>] [--preview] [--sync-test]\n"
+			     "       yavcu --live-check <report> <seconds> [device text | --window <title text> | --game [title text]] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
 			     "       yavcu --plugin-check <report> <test plugin folder>\n"
 			     "       yavcu --filter-check <report> <test plugin folder>\n");
@@ -224,6 +225,33 @@ int main(int argc, char **argv)
 		for (int i = 5; i < argc; ++i) // includes the terminating null pointer
 			argv[i] = argv[i + 1];
 		--argc;
+	}
+	// --game [text] (plan 22): only with --live-check, in the place of the device text, as --window. Without text (the next
+	// argument is another option, or none) or with an empty one, any fullscreen game is captured; with text, the first window
+	// whose title contains it, by game capture. The text is read from the wide command line as --window's is. The text is the
+	// argument after --game unless it begins with "--", so the positional arguments that follow (fps and the rest) need the text
+	// before them, empty for any fullscreen game.
+	bool game_given = false;
+	QString game_text;
+	if (argc >= 5 && std::string(argv[1]) == "--live-check" && std::string(argv[4]) == "--game") {
+		game_given = true;
+		static char no_device_text[] = "";
+		if (argc >= 6 && std::strncmp(argv[5], "--", 2) != 0) {
+			int wide_count = 0;
+			LPWSTR *wide = CommandLineToArgvW(GetCommandLineW(), &wide_count);
+			if (wide && wide_count > 5)
+				game_text = QString::fromWCharArray(wide[5]);
+			else
+				game_text = QString::fromLocal8Bit(argv[5]);
+			if (wide)
+				LocalFree(wide);
+			argv[4] = no_device_text;
+			for (int i = 5; i < argc; ++i) // includes the terminating null pointer
+				argv[i] = argv[i + 1];
+			--argc;
+		} else {
+			argv[4] = no_device_text; // an empty device text, so nothing else changes
+		}
 	}
 	// --fullscreen (plan 18): only with --live-check, after --renderer and before --limit; a flag without a type, taken off
 	// here, after --limit and before --renderer.
@@ -430,6 +458,8 @@ int main(int argc, char **argv)
 		options.device_text = QString::fromLocal8Bit(argv[4]);
 	if (window_given)
 		options.window_text = window_text;
+	options.game = game_given;
+	options.game_text = game_text;
 	options.fps = fps;
 	options.framegen = framegen;
 	options.display = display;
