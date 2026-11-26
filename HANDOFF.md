@@ -13,7 +13,7 @@ same commit. Plan 16's live runs and the owner's step 57 are not done yet. Plan 
 10 renderer; see the paragraph "Plan 19 (Direct3D 10 renderer)" below) was merged on 2026-11-21 at cb8f1b7 (fast-forward); its
 live runs and the owner's step 59 are not done. Plan 21 (window and display capture; see the paragraph "Plan 21 (window and display
 capture)" below) was merged on 2026-11-22 at af357fc (fast-forward); its live runs and the owner's step 61 are not done.
-Plan 22 (game capture; see the paragraph "Plan 22 (game capture)" below) is built on the branch `plan-22-game-capture` (not merged;
+Plan 22 (game capture; see the paragraph "Plan 22 (game capture)" below) was merged on 2026-11-26 at cb40e25 (fast-forward;
 spec `docs/superpowers/specs/2026-11-22-game-capture-design.md`, plan `docs/superpowers/plans/2026-11-22-yavcu-plan-22-game-capture.md`);
 its live runs and the owner's step 62 are not done.
 Plan 20 (the generator's Flow Scale and Performance Mode; spec `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`,
@@ -3171,7 +3171,7 @@ or first-run check. The window's text is part of its title.
 
 ## Live runs of plan 22 (for the controller)
 A game in exclusive fullscreen with its picture moving (and, if possible, one in a window), the sound on, the saved pictures looked
-at. Plan 22 is built on `plan-22-game-capture`; the implementers did not run the live or first-run check. The game is started before
+at. Plan 22 is merged (cb40e25); the implementers did not run the live or first-run check. The game is started before
 the check (hooking takes about 2 s for a window that exists; at most 30 s are waited). OBS Studio must not be capturing the same game
 at that moment (Known limits).
 - `scripts\run-check.ps1 -Mode live -Seconds 30 -Game '' -Fps 60 -FrameGen off -Display 1 -Report build\plan22\live-game-off.txt` and
