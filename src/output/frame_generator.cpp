@@ -135,7 +135,9 @@ struct FrameGenerator::Constants {
 	float temporal_scale;
 	uint32_t noise_least_variation;
 	float flat_share;
-	uint32_t row_end; // not in GenData: the buffer is a whole number of 16 byte rows
+	uint32_t half_pixel;    // layers: 1 tries the nine half-pixel offsets of a pixel's window, 0 the plain one (Performance Mode)
+	uint32_t refine_expand; // refine: 1 takes the parent's doubled vector as it is (a level below the flow scale's), 0 refines
+	uint32_t row_end[3];    // not in GenData: the buffer is a whole number of 16 byte rows
 };
 
 void FrameGenerator::start(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -334,6 +336,17 @@ void FrameGenerator::forgetPair()
 	previous_key_ = 0;
 }
 
+void FrameGenerator::setQuality(const GeneratorQuality &quality)
+{
+	if (quality == quality_)
+		return;
+	quality_ = quality;
+	small_level_passes_ =
+		quality.performance ? GeneratorSetting::kPerformanceSmallLevelPasses : GeneratorSetting::kSmallLevelPasses;
+	motion_key_ = 0; // the cached fields were made with the old setting
+	forgetPair();    // and the next pair takes no prediction from them
+}
+
 bool FrameGenerator::makeTexture(Texture *t, uint32_t width, uint32_t height, DXGI_FORMAT format, std::string *error)
 {
 	*t = Texture{};
@@ -407,7 +420,7 @@ bool FrameGenerator::resize(uint32_t width, uint32_t height, std::string *error)
 
 FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 {
-	static_assert(sizeof(Constants) == 144, "the shaders' GenData is 140 bytes, in 9 rows of 16");
+	static_assert(sizeof(Constants) == 160, "the shaders' GenData is 148 bytes, in 10 rows of 16");
 	Constants c = {};
 	const size_t k = (size_t)level;
 	c.size[0] = sizes_[k].w;
@@ -447,6 +460,8 @@ FrameGenerator::Constants FrameGenerator::levelConstants(int level) const
 	c.temporal_scale = 0.0f; // the search's own (computeMotion)
 	c.noise_least_variation = GeneratorSetting::kNoiseLeastVariation;
 	c.flat_share = GeneratorSetting::kFlatShare;
+	c.half_pixel = quality_.performance ? 0u : 1u;
+	c.refine_expand = 0u;
 	return c;
 }
 
@@ -557,33 +572,44 @@ void FrameGenerator::motionField(const Levels &from, const Levels &to, const Lev
 {
 	// The smallest level's matched field (searchField), smoothed.
 	const size_t top = GeneratorSetting::kLevels - 1;
+	// Flow Scale (plan 20): the search stops at this level; each level below it is the expansion of the one above (cs_refine
+	// with refine_expand: the parent's doubled vector as it is, with this level's mean-removed sum and brightness change).
+	// The smallest level is searched and smoothed whatever the flow scale (the scene-cut rule's counts are unchanged), and
+	// the frame's size is always smoothed once, so its fields and all that follows them keep their meaning.
+	const size_t stop = (size_t)FlowScaleStopLevel(quality_.flow_scale);
 	// Each level is smoothed into `smoothed`: the frame-size level once (its blocks that match badly are counted later, by
-	// the check's answer, once the pair's noise is known), the smaller levels kSmallLevelPasses times (through the scratch
-	// field, the last pass into `smoothed`; at the smallest level the last pass counts the scene-cut rule's figures at
-	// cut_offset).
+	// the check's answer, once the pair's noise is known), the smaller levels small_level_passes_ times (kSmallLevelPasses,
+	// or kPerformanceSmallLevelPasses in Performance Mode; through the scratch field, the last pass into `smoothed`; at the
+	// smallest level the last pass counts the scene-cut rule's figures at cut_offset).
+	const int passes = small_level_passes_;
 	auto smooth = [&](size_t k) {
 		if (k == 0) {
 			smoothLevel(0, from[0], to[0], matched[0], smoothed[0], kNoCount);
 			return;
 		}
 		const Texture *source = &matched[k];
-		for (int pass = 0; pass < GeneratorSetting::kSmallLevelPasses; ++pass) {
-			const bool last = pass == GeneratorSetting::kSmallLevelPasses - 1;
-			const Texture *target = (GeneratorSetting::kSmallLevelPasses - 1 - pass) % 2 == 0 ? &smoothed[k] : &field_scratch_[k];
+		for (int pass = 0; pass < passes; ++pass) {
+			const bool last = pass == passes - 1;
+			const Texture *target = (passes - 1 - pass) % 2 == 0 ? &smoothed[k] : &field_scratch_[k];
 			smoothLevel((int)k, from[k], to[k], *source, *target, last && k == top ? cut_offset : kNoCount);
 			source = target;
 		}
 	};
 	smooth(top);
-	// Refined at each larger level from the smoothed smaller one, and smoothed.
+	// Refined (or, below the flow scale's level, expanded) at each larger level from the smoothed smaller one, and smoothed.
 	for (size_t k = top; k-- > 0;) {
+		const bool expand = k < stop;
+		Constants c = levelConstants((int)k);
+		c.refine_expand = expand ? 1u : 0u;
 		Bind bind;
 		bind.srv[2] = from[k].srv.Get();
 		bind.srv[3] = to[k].srv.Get();
 		bind.srv[4] = smoothed[k + 1].srv.Get();
-		bind.uav[1] = matched[k].uav.Get();
-		dispatch(refine_cs_.Get(), levelConstants((int)k), bind, blocks_[k].w, blocks_[k].h);
-		smooth(k);
+		// A skipped smaller level is its expansion, smoothed already; the frame's size is always smoothed once.
+		bind.uav[1] = expand && k > 0 ? smoothed[k].uav.Get() : matched[k].uav.Get();
+		dispatch(refine_cs_.Get(), c, bind, blocks_[k].w, blocks_[k].h);
+		if (!expand || k == 0)
+			smooth(k);
 	}
 }
 

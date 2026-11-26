@@ -1789,6 +1789,115 @@ void CheckEdgeDenseTiming(GenBench &bench, const Scenes &s)
 					     "pair take at most 8 ms of graphics-card time (the least of the runs)");
 }
 
+// The generator's quality settings (plan 20): Flow Scale (100, 50 and 25 %) and Performance Mode, the six settings in menu
+// order. Each places the bar at t = 0.5 within its flow scale's limit (1 pixel at 100 %, today's; 2 at 50 %; 4 at 25 %) and
+// prints the pan's difference (judged at 100 % without Performance Mode by CheckFramesAtT); each of the five settings after
+// the first makes a frame with its pair's fields (pair key 0) in less graphics-card time than 100 % without Performance Mode,
+// in each scene (the least of the runs). Then a changed setting computes the same pair's fields again and an unchanged one
+// reuses them. The section ends at the default setting, so the sections after it measure what they measured.
+void CheckQualitySettings(GenBench &bench, const Scenes &s)
+{
+	const ULONGLONG section_start = GetTickCount64();
+	FrameGenerator &gen = bench.generator();
+	const int no_skip[4] = {0, 0, 0, 0};
+	std::vector<uint8_t> out;
+	char line[640];
+	char what[320];
+	struct Row {
+		GeneratorQuality quality;
+		GenBench::Timing bar_ms, pan_ms;
+	};
+	std::vector<Row> rows;
+	for (const int percent : kFlowScales)
+		for (const bool performance : {false, true}) {
+			const GeneratorQuality quality{percent, performance};
+			const char *mode = performance ? "on" : "off";
+			gen.setQuality(quality);
+			// The bar at t = 0.5.
+			const bool bar_made = gen.makeFrame(s.bar_a.srv.Get(), s.bar_b.srv.Get(), 0, 0.5f) && ReadOutput(bench, &out);
+			double left = -1.0, right = -1.0;
+			if (bar_made)
+				BarEdges(out, &left, &right);
+			const double want_left = kBarX + kBarStep * 0.5;
+			const double want_right = want_left + kBarW;
+			const double limit = percent == 100 ? 1.0 : percent == 50 ? 2.0 : 4.0;
+			std::snprintf(line, sizeof(line), "generator bench, quality flow scale %d %%, performance mode %s: the bar at t = "
+				      "0.5 has its edges at %.2f and %.2f, its place %.2f and %.2f", percent, mode, left, right, want_left,
+				      want_right);
+			Line(line);
+			std::snprintf(what, sizeof(what), "at flow scale %d %%, performance mode %s, the moving bar is at its place at t = "
+				      "0.5 within %.0f pixel(s) at both edges", percent, mode, limit);
+			Check(bar_made && std::fabs(left - want_left) <= limit && std::fabs(right - want_right) <= limit, what);
+			// The pan at t = 0.5, printed.
+			const bool pan_made = gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 0, 0.5f) && ReadOutput(bench, &out);
+			double mean = 256.0;
+			int largest = 256;
+			if (pan_made)
+				Difference(out, PanFrame(s.pan_canvas, 12, 6), 64, (int)kW - 64, 64, (int)kH - 64, no_skip, &mean, &largest);
+			std::snprintf(line, sizeof(line), "generator bench, quality flow scale %d %%, performance mode %s: the pan at t = "
+				      "0.500 against the background moved by (12, 6), away from the edges: mean difference %.3f, largest %d of "
+				      "255", percent, mode, mean, largest);
+			Line(line);
+			// The time of a made frame with its pair's fields, in each scene.
+			Row row{quality, {}, {}};
+			row.bar_ms = bench.timedRuns([&] { gen.makeFrame(s.bar_a.srv.Get(), s.bar_b.srv.Get(), 0, 0.5f); }, 4.0);
+			row.pan_ms = bench.timedRuns([&] { gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), 0, 0.5f); }, 4.0);
+			std::snprintf(line, sizeof(line), "generator bench, quality flow scale %d %%, performance mode %s: a made frame with "
+				      "its pair's fields takes min %.3f ms (median %.3f, max %.3f of %zu) on the bar, min %.3f ms (median %.3f, "
+				      "max %.3f of %zu) on the pan", percent, mode, row.bar_ms.min, row.bar_ms.median, row.bar_ms.max,
+				      row.bar_ms.runs, row.pan_ms.min, row.pan_ms.median, row.pan_ms.max, row.pan_ms.runs);
+			Line(line);
+			rows.push_back(row);
+		}
+	// Each lower setting is faster than 100 % without Performance Mode, in each scene.
+	const Row &first = rows.front();
+	for (size_t i = 1; i < rows.size(); ++i)
+		for (int scene = 0; scene < 2; ++scene) {
+			const GenBench::Timing &full = scene == 0 ? first.bar_ms : first.pan_ms;
+			const GenBench::Timing &row = scene == 0 ? rows[i].bar_ms : rows[i].pan_ms;
+			std::snprintf(what, sizeof(what), "at flow scale %d %%, performance mode %s, a made frame on the %s takes less "
+				      "graphics-card time than at 100 %% without performance mode (%.3f against %.3f ms, the least of the runs)",
+				      rows[i].quality.flow_scale, rows[i].quality.performance ? "on" : "off", scene == 0 ? "bar" : "pan",
+				      row.min, full.min);
+			Check(full.min >= 0.0 && row.min >= 0.0 && row.min < full.min, what);
+		}
+	// The change rule: one frame of the pan with the same key under each setting; 1 computed its fields, 0 reused them, -1 no
+	// time came back.
+	gen.setQuality(GeneratorQuality{});
+	gen.setTiming(true);
+	const uint64_t key = FrameGenerator::PairKey(41, 42);
+	auto frame = [&]() {
+		if (!gen.makeFrame(s.pan_a.srv.Get(), s.pan_b.srv.Get(), key, 0.5f))
+			return -1;
+		bench.context()->Flush();
+		double ms = -1.0;
+		bool new_pair = false;
+		for (int i = 0; i < 2000; ++i) {
+			if (gen.takeGpuTime(&ms, &new_pair))
+				return new_pair ? 1 : 0;
+			Sleep(1);
+		}
+		return -1;
+	};
+	int seen[5];
+	seen[0] = frame();
+	seen[1] = frame();
+	gen.setQuality(GeneratorQuality{50, false});
+	seen[2] = frame();
+	gen.setQuality(GeneratorQuality{50, false});
+	seen[3] = frame();
+	gen.setQuality(GeneratorQuality{});
+	seen[4] = frame();
+	gen.setTiming(false);
+	std::snprintf(what, sizeof(what), "a changed generator quality computes the same pair's motion fields again, and an unchanged "
+		      "one reuses them (1 0 1 0 1: %d %d %d %d %d)", seen[0], seen[1], seen[2], seen[3], seen[4]);
+	Check(seen[0] == 1 && seen[1] == 0 && seen[2] == 1 && seen[3] == 0 && seen[4] == 1, what);
+	gen.setQuality(GeneratorQuality{});
+	std::snprintf(line, sizeof(line), "generator bench, quality settings (plan 20): the section took %llu ms",
+		      (unsigned long long)(GetTickCount64() - section_start));
+	Line(line);
+}
+
 // Periodic content (a tile map): a tile of 8 by 8 pixels of four flat colours drawn larger (nearest), so that the picture
 // repeats every `period` pixels each way, scrolling right for kPeriodicPairs pairs. Scrolled by more than half the period,
 // the alias of the motion nearest zero matches as well as the motion itself, and the previous pair's vector (the temporal
@@ -2285,6 +2394,7 @@ void CheckGeneratorBench()
 	MeasurePanMargins(bench, scenes);
 	CheckFrameTiming(bench, scenes);
 	CheckEdgeDenseTiming(bench, scenes);
+	CheckQualitySettings(bench, scenes);
 	CompareWithAmd(bench, scenes);
 	CheckOddHeight(bench, scenes);
 	char setting[4096];

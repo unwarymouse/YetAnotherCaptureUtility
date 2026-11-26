@@ -10,12 +10,15 @@
 #include <string>
 #include <vector>
 
+#include "core/generator_quality.h"
+
 namespace yavcu {
 
 // The one fixed setting of the program's own frame generator (plan 8; not a user setting). Starting values, kept as long
 // as the self-test's bench passes with them (HANDOFF.md, "The program's own frame generator"); changing one is the
 // controller's decision, never an implementer's. A block is 8 by 8 pixels at every level (the design): the shaders, the
-// fields' sizes (resize) and the dispatches are written for that size, so it is no value here.
+// fields' sizes (resize) and the dispatches are written for that size, so it is no value here. The owner's two quality
+// settings, Flow Scale and Performance Mode, are GeneratorQuality (plan 20, core/generator_quality.h), not values here.
 struct GeneratorSetting {
 	static constexpr int kLevels = 4;                 // the brightness pyramid: the frame and three halvings
 	static constexpr int kSearch = 8;                 // the full search at the smallest level: up to 8 of its pixels each way
@@ -108,8 +111,11 @@ struct GeneratorSetting {
 	// around its noise than a block of 64, hence twice the share.
 	static constexpr float kWindowFactor = 2.0f;
 	// Every level's field is smoothed before the next larger level refines it; the smaller levels (all but the frame's
-	// size) twice, so that a flat area is filled from its border two blocks deep.
+	// size) twice, so that a flat area is filled from its border two blocks deep (at full quality; Performance Mode, plan 20,
+	// uses kPerformanceSmallLevelPasses).
 	static constexpr int kSmallLevelPasses = 2;
+	// Performance Mode (plan 20, core/generator_quality.h): one pass at the smaller levels.
+	static constexpr int kPerformanceSmallLevelPasses = 1;
 	// A block with no true match takes the motion most of the area around it shows (two frames cannot tell which layer is in
 	// front at an occlusion, so the background is taken to be what surrounds it): of a square of 9 by 9 positions 4 blocks
 	// apart (33 by 33 blocks, about 260 pixels: larger than a moving object, so that a block beside one still sees mostly the
@@ -184,6 +190,11 @@ public:
 	static constexpr uint64_t PairKey(uint64_t a_id, uint64_t b_id) { return (a_id << 32) | (b_id & 0xffffffffull); }
 	// Forgets the last pair (its B is let go and the next pair follows none): when Adaptive stops.
 	void forgetPair();
+	// Flow Scale and Performance Mode (plan 20). Applied to the next pair whose fields are computed; a change forgets the last
+	// pair (as forgetPair) and its cached fields, so the next makeFrame computes them anew, also for the same pair key. An
+	// unchanged value does nothing. Kept across release() and resize(), as the timing switch.
+	void setQuality(const GeneratorQuality &quality);
+	const GeneratorQuality &quality() const { return quality_; }
 	// Checks: the last forward field, finished (one vector per block of the frame, row by row), and its figures at the
 	// frame's size (the blocks that match badly, GeneratorSetting, and all blocks; the scene-cut rule's own figures are in
 	// CheckFigures). Both wait for the graphics card.
@@ -365,6 +376,8 @@ private:
 	Texture keys_back_t_; // the same for B's blocks
 	Texture output_;      // R8G8B8A8_UNORM, the frame's size
 	bool timing_on_ = false;
+	GeneratorQuality quality_;
+	int small_level_passes_ = GeneratorSetting::kSmallLevelPasses; // the smaller levels' smoothing passes (setQuality)
 	bool timing_made_ = false; // the queries were made since the last release()
 	std::array<Timing, 4> timing_;
 	std::size_t timing_next_ = 0;

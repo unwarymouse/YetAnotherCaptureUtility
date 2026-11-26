@@ -14,7 +14,9 @@
 //   cs_smooth       blocks, each     luma_a, luma_b; field_in: the level's matched      field_out: the level smoothed;
 //                   level            (or once smoothed) field                           stats_out: level 3's cut counts
 //   cs_refine       blocks, levels   luma_a, luma_b; field_in: the smaller level        field_out: the level's matched field
-//                   2 to 0           smoothed                                           (cs_smooth, cs_refine alternate)
+//                   2 to 0           smoothed                                           (cs_smooth, cs_refine alternate);
+//                                                                                       or, below the flow scale's level, the
+//                                                                                       parent's doubled vector (plan 20)
 //   cs_noise_vote   every 2nd block  luma_a, luma_b; field_in, field_other: both        noise_bins: the histograms
 //                                    fields smoothed
 //   cs_noise_pick   one group        noise_bins                                         stats_out: the pair's noise cost
@@ -75,6 +77,8 @@ cbuffer GenData : register(b0) // "Pass" is a reserved word of HLSL; this buffer
 				// the pair does not follow one (no temporal prediction)
 	uint noise_least_variation; // noise_vote: a block counts for the pair's noise only with at least this own variation
 	float flat_share;           // noise_pick: the noise is the median cost of the flattest blocks, at least this share of them
+	uint half_pixel;    // layers: 1 tries the nine half-pixel offsets of a pixel's window, 0 the plain one (Performance Mode)
+	uint refine_expand; // refine: 1 takes the parent's doubled vector as it is (a level below the flow scale's), 0 refines
 };
 // A field (forward: A's blocks, vectors from A to B; backward: B's blocks, vectors from B to A) holds per block: xy the
 // vector, z its mean-removed sum (bits 0 to 15) and, in a checked or finished field, the forward-backward check (bits 16 and
@@ -334,6 +338,15 @@ void cs_refine(uint3 id : SV_DispatchThreadID)
 	int2 origin = int2(id.xy) * 8;
 	int2 parent = min(int2(id.xy) / 2, int2(coarse_blocks) - 1);
 	int2 predicted = field_in.Load(int3(parent, 0)).xy * 2;
+	// Flow Scale below 100 % (plan 20): a level below the one the motion search stops at takes its parent's doubled vector as
+	// it is, without candidates; its mean-removed sum and brightness change are this level's (the frame-size smoothing, the
+	// check and the layers read them).
+	if (refine_expand != 0u) {
+		float expanded_change;
+		uint expanded_sad = BlockCost(origin, predicted, expanded_change);
+		field_out[id.xy] = int4(predicted, (int)expanded_sad, asint(expanded_change));
+		return;
+	}
 	int2 best_v = int2(0, 0);
 	uint best_sad = 0;
 	float best_change = 0.0;
@@ -865,7 +878,7 @@ static const int kAlternates = kCandidateVectors + 1;   // alternate entries a b
 // How badly the 3 by 3 window around `pixel` of luma_a matches luma_b moved by the vector v, the brightness change `change`
 // taken off: the sum of the absolute differences of its 9 brightnesses from luma_b sampled bilinearly at the places v takes them
 // to, moved together by the best of nine offsets (a half pixel or none, across and down), so that content whose motion is
-// within half a pixel of v matches too. `plain` gets the sum with no offset.
+// within half a pixel of v matches too (Performance Mode, plan 20: the plain offset only). `plain` gets the sum with no offset.
 float WindowMismatch(int2 pixel, int2 v, float change, out float plain)
 {
 	int2 last = int2(full_size) - 1;
@@ -878,23 +891,27 @@ float WindowMismatch(int2 pixel, int2 v, float change, out float plain)
 	float best = 1e30;
 	plain = 0.0;
 	[unroll] for (int s = 0; s < 9; ++s) {
-		// The offset in half pixels, -1 to 1 each way; a sample at window position k lies between b's columns c0 and c0 + 1
-		// (rows r0 and r0 + 1), each weighted a half for an offset, or at c0 (r0) alone for none.
-		int ox = s % 3 - 1;
-		int oy = s / 3 - 1;
-		float sum = 0.0;
-		[unroll] for (int k = 0; k < 9; ++k) {
-			int c0 = 2 + k % 3 - 1 + (ox < 0 ? -1 : 0);
-			int r0 = 2 + k / 3 - 1 + (oy < 0 ? -1 : 0);
-			float wx = ox != 0 ? 0.5 : 0.0;
-			float wy = oy != 0 ? 0.5 : 0.0;
-			float top = lerp(b[r0 * 5 + c0], b[r0 * 5 + min(c0 + 1, 4)], wx);
-			float bottom = lerp(b[min(r0 + 1, 4) * 5 + c0], b[min(r0 + 1, 4) * 5 + min(c0 + 1, 4)], wx);
-			sum += abs(a[k] - lerp(top, bottom, wy));
+		// In Performance Mode (plan 20) only the plain offset (s = 4); s is known in each unrolled pass, so the test folds
+		// away for s = 4.
+		if (half_pixel != 0u || s == 4) {
+			// The offset in half pixels, -1 to 1 each way; a sample at window position k lies between b's columns c0 and
+			// c0 + 1 (rows r0 and r0 + 1), each weighted a half for an offset, or at c0 (r0) alone for none.
+			int ox = s % 3 - 1;
+			int oy = s / 3 - 1;
+			float sum = 0.0;
+			[unroll] for (int k = 0; k < 9; ++k) {
+				int c0 = 2 + k % 3 - 1 + (ox < 0 ? -1 : 0);
+				int r0 = 2 + k / 3 - 1 + (oy < 0 ? -1 : 0);
+				float wx = ox != 0 ? 0.5 : 0.0;
+				float wy = oy != 0 ? 0.5 : 0.0;
+				float top = lerp(b[r0 * 5 + c0], b[r0 * 5 + min(c0 + 1, 4)], wx);
+				float bottom = lerp(b[min(r0 + 1, 4) * 5 + c0], b[min(r0 + 1, 4) * 5 + min(c0 + 1, 4)], wx);
+				sum += abs(a[k] - lerp(top, bottom, wy));
+			}
+			best = min(best, sum);
+			if (s == 4)
+				plain = sum;
 		}
-		best = min(best, sum);
-		if (s == 4)
-			plain = sum;
 	}
 	return best;
 }
@@ -916,9 +933,10 @@ groupshared uint gs_quarter_exact[kCandidateVectors * 4];   // whether it matche
 // four of its quarters well (PartlyMatches' rule) offers each of its pixels its own vector and every other vector of its 8
 // neighbours (each vector once, from the entry that the check found most consistent: consistent, then inconsistent, then
 // filled; then the one whose match costs least); a pixel takes the one under which the 3 by 3 window around it matches best
-// (WindowMismatch; on a tie the least plain sum, then the first), if that is at most window_factor times the window's share of
-// BadFloor (9 of its 64 pixels); when none matches that well, the block's fill vector (LocalFill) marked filled: content the
-// other frame does not show there (cs_layer_check then checks each pixel's vector against the other frame). A vector's
+// (WindowMismatch, Performance Mode, plan 20: the plain offset only; on a tie the least plain sum, then the first), if that is
+// at most window_factor times the window's share of BadFloor (9 of its 64 pixels); when none matches that well, the block's
+// fill vector (LocalFill) marked filled: content the other frame does not show there (cs_layer_check then checks each pixel's
+// vector against the other frame). A vector's
 // brightness change is that of the neighbour of the same motion whose match costs least (a block of one motion, as a rule; a
 // block straddling an edge has a brightness change of neither part); for the block's own vector when no neighbour has its
 // motion, that of the block's quarters it matches exactly (ExactParts' rule: quarters with detail, within exact_fraction of the
