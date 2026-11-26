@@ -453,7 +453,7 @@ TEST(settings_video_round_trips)
 	a.crop_right = 12;
 	CHECK(SaveSettings(path, a));
 	const QByteArray text = ReadBytes(path);
-	CHECK(text.contains("[video]\nvsync=false\nrenderer=d3d11\nframe_rate_limit=0\ncrop_top=140\ncrop_bottom=150\ncrop_left=8\ncrop_right=12\n"));
+	CHECK(text.contains("[video]\nvsync=false\nrenderer=d3d11\ngpu=\nframe_rate_limit=0\ncrop_top=140\ncrop_bottom=150\ncrop_left=8\ncrop_right=12\n"));
 	Settings b;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
@@ -1377,4 +1377,52 @@ TEST(settings_preview_copies_generator_quality)
 	yavcu::CopyMainVideoToPreview(&main);
 	CHECK(main.preview.framegen_quality == main.framegen_quality);
 	CHECK(main.preview.initialized);
+}
+
+TEST(settings_gpu_default_and_round_trip)
+{
+	CHECK(Settings{}.gpu.isEmpty());
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings a;
+	a.gpu = QStringLiteral("AMD Radeon(TM) Graphics #2");
+	CHECK(SaveSettings(path, a));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("gpu=AMD Radeon(TM) Graphics #2\n"));
+	CHECK(text.indexOf("gpu=") > text.indexOf("[video]\n"));
+	Settings b;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &b, &warnings) == LoadResult::Loaded);
+	CHECK(a == b);
+	CHECK(b.gpu == QStringLiteral("AMD Radeon(TM) Graphics #2"));
+	CHECK(warnings.isEmpty());
+
+	CHECK(WriteBytes(path, "[video]\nvsync=true\n"));
+	Settings c;
+	c.gpu = QStringLiteral("stale");
+	warnings.clear();
+	CHECK(LoadSettings(path, &c, &warnings) == LoadResult::Loaded);
+	CHECK(c.gpu.isEmpty()); // no key: Automatic
+	CHECK(warnings.isEmpty());
+
+	CHECK(WriteBytes(path, "[video]\ngpu=A GPU that is not here\n"));
+	Settings d;
+	warnings.clear();
+	CHECK(LoadSettings(path, &d, &warnings) == LoadResult::Loaded);
+	CHECK(d.gpu == QStringLiteral("A GPU that is not here")); // an unknown value is kept
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_header_comment_names_the_gpu_key)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, Settings{}));
+	const QByteArray text = ReadBytes(path);
+	const qsizetype video_line = text.indexOf("; [video] vsync:");
+	CHECK(video_line >= 0);
+	const QByteArray line = text.mid(video_line, text.indexOf('\n', video_line) - video_line);
+	CHECK(line.contains("gpu:"));
 }

@@ -107,6 +107,9 @@ struct Settings {
 	bool vsync = true;
 	// Video > Renderer (plan 16): the graphics interface of both windows' outputs; the preview follows the main window.
 	Renderer renderer = Renderer::D3D11;
+	// Video > Preferred GPU (plan 23): the written name of the adapter the whole program uses (core/gpu_choice.h), taken at the
+	// next start; empty: Automatic, the first adapter. A name that is not found is kept (the adapter may come back).
+	QString gpu;
 	int frame_rate_limit = 0; // Video > Frame Rate Limit (core/frame_limit.h): 0 off, else 1 to 240 fps
 	// The one-time notices that a frame rate limit turned frame generation off, and that frame generation turned a limit off.
 	bool limit_framegen_off_notice_shown = false;

@@ -27,7 +27,8 @@ add_library(yavcu_core STATIC
   core/frame_limit.h core/frame_limit.cpp
   core/plugin_list.h core/plugin_list.cpp
   core/filter_rules.h core/filter_rules.cpp
-  core/renderer.h core/renderer.cpp)
+  core/renderer.h core/renderer.cpp
+  core/gpu_choice.h core/gpu_choice.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)
