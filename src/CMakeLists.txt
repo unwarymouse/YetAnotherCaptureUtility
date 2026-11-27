@@ -67,7 +67,8 @@ set_target_properties(reshadefx PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED
 # The program's ReShade code (plan 24) without libobs: the effect compiler, the settings mapping and the runtime on a Direct3D 11
 # device. The libobs filter (reshade/reshade_filter.cpp) is in yavcu_engine.
 add_library(yavcu_reshade STATIC
-  reshade/effect_compiler.h reshade/effect_compiler.cpp)
+  reshade/effect_compiler.h reshade/effect_compiler.cpp
+  reshade/effect_settings.h reshade/effect_settings.cpp)
 target_link_libraries(yavcu_reshade PUBLIC yavcu_core reshadefx Qt6::Gui PRIVATE d3d11 d3dcompiler dxgi)
 yavcu_common(yavcu_reshade)
 set(AMF_ROOT "${CMAKE_SOURCE_DIR}/third_party/amf/amf" CACHE PATH "The 'amf' folder of the AMF SDK")
