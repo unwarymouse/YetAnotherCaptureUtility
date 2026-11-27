@@ -4,6 +4,7 @@
 #include "ui/main_window.h"
 #include <QMessageBox>
 #include "core/gpu_choice.h"
+#include "core/profiles.h"
 #include "core/renderer.h"
 #include "core/status_text.h"
 #include "engine/engine.h"
@@ -225,7 +226,7 @@ void MainWindow::queueOlderNotices()
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
 				     !driver_notice_pending_ && !window_sound_notice_pending_ && !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
 				     plugin_crash_pending_.isEmpty() && renderer_fallback_pending_.isEmpty() && gpu_notice_pending_.isEmpty() &&
-				     filter_notices_pending_.isEmpty()))
+				     filter_notices_pending_.isEmpty() && profile_notices_pending_.isEmpty()))
 		return;
 	older_notice_queued_ = true;
 	QTimer::singleShot(0, this, [this] {
@@ -295,6 +296,8 @@ void MainWindow::showOlderNotice()
 	} else if (!filter_notices_pending_.isEmpty()) {
 		const QPair<QString, QString> notice = filter_notices_pending_.takeFirst();
 		QMessageBox::information(this, notice.first, notice.second);
+	} else if (!profile_notices_pending_.isEmpty()) {
+		QMessageBox::warning(this, ProfileQuestionTitle(), profile_notices_pending_.takeFirst());
 	}
 	queueOlderNotices(); // the other one, if it waits, in a box of its own
 }

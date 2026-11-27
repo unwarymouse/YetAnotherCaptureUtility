@@ -135,6 +135,9 @@ void CheckPreferredGpu(yavcu::Engine &engine, MainWindow &window);
 // A window started with a listed GPU ticks its entry and shows no notice; one started with a GPU that is not there ticks Automatic,
 // keeps the saved name, and records the missing-GPU notice once.
 void CheckGpuRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+// File > Profile (plan 25), after the restored-window sections: its own windows in <folder>\profiles-check. Leaves no filter, no
+// window and no profile folder outside that folder.
+void CheckProfiles(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
 
 // Video > Scaling on the test pattern: the submenu's place, order, ticks and unique access keys; each filter's
 // message, setting and Sharpness... state; the Filter figure; a filter that cannot be built (made to fail by the

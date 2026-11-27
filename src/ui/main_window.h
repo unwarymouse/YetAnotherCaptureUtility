@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 #include "core/crop.h"
@@ -17,6 +18,7 @@
 #include "core/frame_stats.h"
 #include "core/framegen.h"
 #include "core/pace_trace.h"
+#include "core/profiles.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/screenshot.h"
@@ -34,6 +36,8 @@ class QFrame;
 class QLabel;
 class QMenu;
 class PreviewWindow;
+class ProfileNameDialog;
+class QActionGroup;
 class QScreen;
 class QStackedWidget;
 class VideoWidget;
@@ -240,6 +244,18 @@ public:
 	void noteFilterFileUnreadable(bool kept);
 	// Checks: [filters] as a start would have it (the crashed items of a check's held-back filter).
 	void setFilterSettingsForCheck(const yavcu::FilterSettings &filters) { settings_.filters = filters; }
+	// File > Profile (plan 25): the folder of yavcu.ini (the program's folder). The profiles are in its "profiles" folder; a window
+	// without it has no profiles (the submenu shows No profiles and its four entries are disabled). RunViewer and the ui check's
+	// profile section set it, before show().
+	void setSettingsFolder(const QString &folder);
+	// Checks (plan 25): the answer a check's window gives the unsaved-changes question (default Cancel) and the delete question
+	// (default No); the questions it was asked ("<title>: <text>"); the open Save As or Rename dialog (null when none); whether the
+	// profile in use has unsaved changes.
+	void setProfileAnswerForCheck(yavcu::ProfileAnswer answer) { profile_answer_for_check_ = answer; }
+	void setProfileDeleteAnswerForCheck(bool yes) { profile_delete_yes_for_check_ = yes; }
+	QStringList profileQuestionsForCheck() const { return profile_questions_for_check_; }
+	ProfileNameDialog *profileDialogForCheck() const;
+	bool profileUnsaved() const { return profile_unsaved_; }
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -249,6 +265,39 @@ protected:
 	bool nativeEvent(const QByteArray &event_type, void *message, qintptr *result) override;
 
 private:
+	// File > Profile (plan 25, main_window_profiles.cpp).
+	void buildProfileMenu(QMenu *file);
+	void rebuildProfileMenu();  // the entries made again: on the File menu's aboutToShow and after a profile action
+	void updateProfileState();  // the unsaved mark: the ticked entry's text and the title, in place
+	void postProfileAction(std::function<void()> action); // plan decision 10
+	// The unsaved-changes question when the profile in use has unsaved changes; DontSave when nothing had to be asked.
+	yavcu::ProfileAnswer profileChangesAnswer();
+	bool writeProfile(const QString &name); // the working state into the profile's folder; false with its notice
+	void saveProfile();
+	void saveProfileAs();
+	void renameProfile();
+	void deleteProfile();
+	void chooseProfile(const QString &name); // a profile's entry: loads it (Task 4)
+	void openProfileNameDialog(const QString &title, const QString &name, const QStringList &existing,
+				   std::function<void(const QString &)> on_ok);
+	void noteProfileNotice(const QString &text); // a box titled Profile, posted like the other notices; recorded in a check
+	bool writeSettingsAndFilters(); // the save itself (saveNow writes, then updates the profile's state)
+	QString settings_folder_;           // empty: no profiles
+	QMenu *profile_menu_ = nullptr;
+	QActionGroup *profile_group_ = nullptr;
+	QAction *profile_separator_ = nullptr;
+	QAction *profile_save_ = nullptr;
+	QAction *profile_save_as_ = nullptr;
+	QAction *profile_rename_ = nullptr;
+	QAction *profile_delete_ = nullptr;
+	QList<QAction *> profile_entries_;  // the entries before the separator ("No profiles" or one per profile)
+	bool profile_unsaved_ = false;
+	QPointer<ProfileNameDialog> profile_dialog_;
+	yavcu::ProfileAnswer profile_answer_for_check_ = yavcu::ProfileAnswer::Cancel;
+	bool profile_delete_yes_for_check_ = false;
+	QStringList profile_questions_for_check_;
+	QStringList profile_notices_pending_; // the profile notices that wait for a moment when a box may open
+
 	// Video > Preferred GPU (plan 23): another entry is saved and the restart question follows; the ticked one does nothing.
 	void applyPreferredGpu(int number);
 	bool saveGpuChoiceNow();

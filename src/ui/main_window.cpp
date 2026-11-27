@@ -30,6 +30,7 @@
 #include "core/display_choice.h"
 #include "core/frame_message.h"
 #include "core/geometry.h"
+#include "core/profiles.h"
 #include "core/window_match.h"
 #include "core/sound_device.h"
 #include "engine/engine.h"
@@ -38,6 +39,7 @@
 #include "output/output_stage.h"
 #include "reshade/reshade_filter.h"
 #include "ui/capture_source_dialog.h"
+#include "ui/profile_name_dialog.h"
 #include "ui/filters_window.h"
 #include "ui/key_capture_dialog.h"
 #include "ui/preview_window.h"
@@ -1030,6 +1032,13 @@ void MainWindow::scheduleSave()
 
 bool MainWindow::saveNow()
 {
+	const bool saved = writeSettingsAndFilters();
+	updateProfileState(); // plan 25: the unsaved mark after each settings and filters save
+	return saved;
+}
+
+bool MainWindow::writeSettingsAndFilters()
+{
 	// filters.json (plan 15) first: it is saved also in a check's window and in test-pattern mode, to the file it was given.
 	if (filters_dirty_ && !filters_path_.isEmpty()) {
 		// The flag stays set when the write failed, so the next save (the close-time one) tries again.
@@ -1119,11 +1128,24 @@ void MainWindow::previewClosed()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+	// Plan 25: the unsaved changes of the profile in use are asked about before anything closes. Not when Windows ends the session
+	// (the working state is saved as before). Cancel keeps the window open, and a Preferred GPU restart that asked for the close
+	// is cancelled with it.
+	if (!closing_ && !session_ending_) {
+		const ProfileAnswer answer = profileChangesAnswer();
+		if (answer == ProfileAnswer::Cancel || (answer == ProfileAnswer::Save && !writeProfile(settings_.profile))) {
+			restart_requested_ = false;
+			event->ignore();
+			return;
+		}
+	}
 	closing_ = true;
 	// The preview stops before this window's output stage does; Settings::preview.open stays as it was, so it reopens at the
 	// next start, and its geometry is in the settings saved below.
 	shutDownPreview();
 	closeFilterWindows(); // their geometry goes into the settings saved below (plan 15)
+	if (profile_dialog_)
+		profile_dialog_->close();
 	poll_timer_.stop();
 	save_timer_.stop();
 	advanced_timer_.stop();

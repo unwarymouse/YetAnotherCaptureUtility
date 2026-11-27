@@ -931,6 +931,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckGeneratorQualityRestored(engine, settings, temp.path());
 		uicheck::CheckRendererRestored(engine, settings, temp.path());
 		uicheck::CheckGpuRestored(engine, settings, temp.path());
+		uicheck::CheckProfiles(engine, settings, temp.path());
 	}
 
 	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")

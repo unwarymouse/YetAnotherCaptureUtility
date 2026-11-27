@@ -42,6 +42,7 @@ void MainWindow::buildMenus()
 			return;
 		applyScreenshotKeys(dialog.keys());
 	});
+	buildProfileMenu(file); // plan 25: File > Profile, before the separator above Exit
 	file->addSeparator();
 	QAction *exit_action = file->addAction(tr("E&xit"));
 	exit_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));

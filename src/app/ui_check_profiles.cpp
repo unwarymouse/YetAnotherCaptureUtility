@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The ui check's File > Profile section (plan 25). Its windows work in <the check's folder>\profiles-check only; a check's window
+// answers the questions with the answers the check sets, its dialog is filled and closed by the check, and a load only counts the
+// restart.
+#include <QAction>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPointer>
+#include <QPushButton>
+#include <QString>
+#include <QStringList>
+#include <cstdint>
+#include "app/check_harness.h"
+#include "app/ui_check_sections.h"
+#include "core/filter_rules.h"
+#include "core/profile_files.h"
+#include "core/profiles.h"
+#include "core/settings.h"
+#include "engine/engine.h"
+#include "ui/main_window.h"
+#include "ui/profile_name_dialog.h"
+
+using namespace yavcu;
+using check::Check;
+using check::Line;
+using check::RunFor;
+
+namespace uicheck {
+namespace {
+
+const QString kProgram = QStringLiteral("Yet Another Video Capture Utility");
+
+QAction *Find(const MainWindow &window, const QString &object_name)
+{
+	return window.findChild<QAction *>(object_name);
+}
+
+// The menu bar's first menu.
+QMenu *FileMenu(MainWindow &window)
+{
+	const QList<QAction *> actions = window.menuBar()->actions();
+	return actions.isEmpty() ? nullptr : actions.first()->menu();
+}
+
+QMenu *ProfileMenu(MainWindow &window)
+{
+	return window.findChild<QMenu *>(QStringLiteral("profileMenu"));
+}
+
+// The texts of the entries before the submenu's first separator.
+QStringList ProfileEntries(const QMenu &menu)
+{
+	QStringList texts;
+	for (const QAction *action : menu.actions()) {
+		if (action->isSeparator())
+			break;
+		texts << action->text();
+	}
+	return texts;
+}
+
+// The profile entries that are ticked (their texts).
+QStringList Ticked(const QMenu &menu)
+{
+	QStringList texts;
+	for (const QAction *action : menu.actions()) {
+		if (action->isSeparator())
+			break;
+		if (action->isChecked())
+			texts << action->text();
+	}
+	return texts;
+}
+
+// Sets the field's text and clicks OK; true when the dialog is still visible 50 ms later.
+bool Fill(ProfileNameDialog *dialog, const QString &text)
+{
+	if (!dialog)
+		return false;
+	QPointer<ProfileNameDialog> guard(dialog);
+	dialog->nameEdit()->setText(text);
+	dialog->okButton()->click();
+	RunFor(50);
+	return guard && guard->isVisible();
+}
+
+QPushButton *CancelButton(ProfileNameDialog *dialog)
+{
+	QDialogButtonBox *buttons = dialog ? dialog->findChild<QDialogButtonBox *>() : nullptr;
+	return buttons ? buttons->button(QDialogButtonBox::Cancel) : nullptr;
+}
+
+QByteArray Bytes(const QString &path)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly))
+		return QByteArray();
+	return file.readAll();
+}
+
+QString ProfileFile(const QString &sub, const QString &name, const char *file)
+{
+	return QDir(ProfilesFolder(sub)).filePath(name + QStringLiteral("/") + QString::fromLatin1(file));
+}
+
+// The PC's own keys found in a settings text (section and key lines only; the header's comments do not count).
+QStringList PcKeysIn(const QByteArray &text)
+{
+	QStringList found;
+	for (const QString &raw : QString::fromUtf8(text).split(QLatin1Char('\n'))) {
+		const QString line = raw.trimmed();
+		if (line.isEmpty() || line.startsWith(QLatin1Char(';')) || line.startsWith(QLatin1Char('#')))
+			continue;
+		if (line.startsWith(QLatin1Char('['))) {
+			if (line.compare(QStringLiteral("[profiles]"), Qt::CaseInsensitive) == 0)
+				found << line;
+			continue;
+		}
+		const int equals = line.indexOf(QLatin1Char('='));
+		if (equals < 0)
+			continue;
+		const QString key = line.left(equals).trimmed();
+		static const QStringList pc = {QStringLiteral("window_geometry"), QStringLiteral("initialized"),
+					       QStringLiteral("crashed"), QStringLiteral("off"), QStringLiteral("last_folder"),
+					       QStringLiteral("video_window_geometry"), QStringLiteral("audio_window_geometry")};
+		if (pc.contains(key, Qt::CaseInsensitive) || key.endsWith(QStringLiteral("_notice_shown"), Qt::CaseInsensitive))
+			found << key;
+	}
+	return found;
+}
+
+bool HasLine(const QByteArray &text, const QByteArray &line)
+{
+	for (const QByteArray &raw : text.split('\n'))
+		if (raw.trimmed() == line)
+			return true;
+	return false;
+}
+
+QString Title(const QString &name, bool unsaved)
+{
+	return name.isEmpty() ? kProgram : kProgram + QStringLiteral(" - ") + name + (unsaved ? QStringLiteral(" *") : QString());
+}
+
+} // namespace
+
+void CheckProfiles(Engine &engine, const Settings &settings, const QString &folder)
+{
+	QElapsedTimer clock;
+	clock.start();
+	const QString sub = QDir(folder).filePath(QStringLiteral("profiles-check"));
+	QDir().mkpath(sub);
+	Settings with = settings;
+	with.window_geometry.clear();
+	// The PC's own values: none may reach a profile.
+	with.framegen_vsync_notice_shown = true;
+	with.plugins.off = {QStringLiteral("yavcu-check-off")};
+	with.filters.video_window_geometry = QByteArray("yavcu-check");
+	const QString ps5_ini = ProfileFile(sub, QStringLiteral("PS5"), "yavcu.ini");
+	const QString ps5_filters = ProfileFile(sub, QStringLiteral("PS5"), "filters.json");
+	{
+		MainWindow w1(engine, with, QDir(sub).filePath(QStringLiteral("yavcu.ini")), sub, true, true);
+		w1.setFiltersFile(QDir(sub).filePath(QStringLiteral("filters.json")));
+		w1.setSettingsFolder(sub);
+		w1.show();
+		RunFor(500);
+
+		// 1. The place.
+		QMenu *file = FileMenu(w1);
+		QMenu *menu = ProfileMenu(w1);
+		QAction *save = Find(w1, QStringLiteral("profileSave"));
+		QAction *save_as = Find(w1, QStringLiteral("profileSaveAs"));
+		QAction *rename = Find(w1, QStringLiteral("profileRename"));
+		QAction *remove = Find(w1, QStringLiteral("profileDelete"));
+		if (!file || !menu || !save || !save_as || !rename || !remove) {
+			Check(false, "File > Profile and its entries exist");
+			return;
+		}
+		const QList<QAction *> file_actions = file->actions();
+		const QList<QAction *> actions = menu->actions();
+		QAction *none = Find(w1, QStringLiteral("profileNone"));
+		Line(QStringLiteral("File > Profile: title %1, entries %2, status tip \"%3\"")
+			     .arg(menu->title(), ProfileEntries(*menu).join(QStringLiteral(", ")), menu->menuAction()->statusTip()));
+		Check(file_actions.size() == 5 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
+			      file_actions[1]->objectName() == QStringLiteral("settings") && file_actions[2] == menu->menuAction() &&
+			      file_actions[3]->isSeparator() && file_actions[4]->text() == QStringLiteral("E&xit") &&
+			      menu->title() == QStringLiteral("&Profile") &&
+			      menu->statusTip() ==
+				      QStringLiteral("Named sets of all the settings and filters. Loading a profile starts the program again.") &&
+			      menu->menuAction()->statusTip() == menu->statusTip() && actions.size() == 6 && actions[0] == none &&
+			      none->text() == QStringLiteral("No profiles") && !none->isEnabled() && actions[1]->isSeparator() &&
+			      actions[2] == save && save->text() == QStringLiteral("&Save") && actions[3] == save_as &&
+			      save_as->text() == QStringLiteral("Save &As...") && actions[4] == rename &&
+			      rename->text() == QStringLiteral("&Rename...") && actions[5] == remove &&
+			      remove->text() == QStringLiteral("&Delete...") && save->isEnabled() && save_as->isEnabled() &&
+			      !rename->isEnabled() && !remove->isEnabled() && w1.windowTitle() == kProgram,
+		      "File > Profile sits after Settings... with its texts, object names and status tip, and with no profile Rename and "
+		      "Delete are disabled");
+		QStringList keys;
+		Check(UniqueKeys(QStringList{save->text(), save_as->text(), rename->text(), remove->text()}, &keys),
+		      "File > Profile's Save, Save As..., Rename... and Delete... have an access key each, none shared");
+		Line(QStringLiteral("File > Profile access keys: %1").arg(keys.join(QStringLiteral(", "))));
+
+		// 2. Save As with bad names.
+		save_as->trigger();
+		RunFor(50);
+		QPointer<ProfileNameDialog> dialog = w1.profileDialogForCheck();
+		QLineEdit *field = dialog ? dialog->nameEdit() : nullptr;
+		bool labelled = false;
+		if (dialog)
+			for (const QLabel *label : dialog->findChildren<QLabel *>())
+				labelled = labelled || (label->buddy() == field && label->text() == QStringLiteral("Profile &name:"));
+		Check(dialog && dialog->isVisible() && !dialog->isModal() && dialog->windowTitle() == QStringLiteral("Save Profile As") &&
+			      field && field->objectName() == QStringLiteral("profileName") && field->text().isEmpty() && labelled &&
+			      field->accessibleName() == QStringLiteral("Profile name") && dialog->okButton() && CancelButton(dialog),
+		      "the Save As dialog has its title, its labelled field (access key N, accessible name Profile name) and OK and Cancel");
+		if (!dialog || !field) {
+			w1.close();
+			return;
+		}
+		for (const QString &bad : {QString(), QStringLiteral("a/b"), QStringLiteral("a|b"), QStringLiteral("con"),
+					   QStringLiteral("com1.txt"), QStringLiteral("PS5."), QStringLiteral("PS5 ")}) {
+			const QString reason = CheckProfileName(bad, {});
+			const bool open = Fill(dialog, bad);
+			Check(open && dialog && !reason.isEmpty() && dialog->reasonLabel()->text() == reason &&
+				      dialog->reasonLabel()->isVisible() && field->accessibleDescription() == reason,
+			      QStringLiteral("Save As with \"%1\" stays open and gives the reason \"%2\" as the field's accessible description")
+				      .arg(bad, reason));
+		}
+		const bool still_open = Fill(dialog, QStringLiteral("PS5"));
+		RunFor(100);
+		QAction *first = Find(w1, QStringLiteral("profile1"));
+		const QByteArray saved_ini = Bytes(ps5_ini);
+		const QStringList pc_keys = PcKeysIn(saved_ini);
+		Line(QStringLiteral("after Save As PS5: entries %1, title \"%2\", PC keys in the profile: %3")
+			     .arg(ProfileEntries(*menu).join(QStringLiteral(", ")), w1.windowTitle(),
+				  pc_keys.isEmpty() ? QStringLiteral("none") : pc_keys.join(QStringLiteral(", "))));
+		Check(!still_open && !w1.profileDialogForCheck() && QFile::exists(ps5_ini) && QFile::exists(ps5_filters) && first &&
+			      first->text() == QStringLiteral("&1 PS5") && first->isChecked() &&
+			      w1.settings().profile == QStringLiteral("PS5") && w1.windowTitle() == Title(QStringLiteral("PS5"), false) &&
+			      rename->isEnabled() && remove->isEnabled() && pc_keys.isEmpty() && saved_ini.contains("\ncrop_top="),
+		      "a good name saves the profile, ticks it and names it in the title, and its yavcu.ini holds none of the PC's keys");
+
+		// 3. A clash and Cancel.
+		save_as->trigger();
+		RunFor(50);
+		dialog = w1.profileDialogForCheck();
+		field = dialog ? dialog->nameEdit() : nullptr;
+		const QString clash = QStringLiteral("A profile named ps5 already exists.");
+		const bool start_ps5 = field && field->text() == QStringLiteral("PS5");
+		const bool clash_open = Fill(dialog, QStringLiteral("ps5"));
+		const bool clash_reason = dialog && dialog->reasonLabel()->text() == clash && field->accessibleDescription() == clash;
+		if (QPushButton *cancel = CancelButton(dialog))
+			cancel->click();
+		RunFor(100);
+		Check(start_ps5 && clash_open && clash_reason && !w1.profileDialogForCheck() && ListProfiles(sub) == QStringList{QStringLiteral("PS5")},
+		      "a name that differs only in capitals is refused, and Cancel saves nothing");
+
+		// 4. The unsaved mark.
+		w1.applyCropForCheck({0, 16, 0, 0});
+		w1.saveNowForCheck();
+		first = Find(w1, QStringLiteral("profile1"));
+		Line(QStringLiteral("after a crop change: title \"%1\", entry \"%2\"").arg(w1.windowTitle(), first ? first->text() : QString()));
+		Check(w1.windowTitle().endsWith(QStringLiteral(" - PS5 *")) && first && first->text() == QStringLiteral("&1 PS5 *") &&
+			      w1.profileUnsaved(),
+		      "a settings change gives \" *\" in the entry and the title");
+		save->trigger();
+		RunFor(50);
+		Check(w1.profileQuestionsForCheck().isEmpty() && w1.windowTitle() == Title(QStringLiteral("PS5"), false) &&
+			      !w1.profileUnsaved() && HasLine(Bytes(ps5_ini), "crop_top=16"),
+		      "Save writes the profile in use and clears the mark");
+		const uint64_t color = engine.addFilter(FilterKind::Video, "color_filter_v2");
+		w1.filtersChangedForCheck();
+		w1.saveNowForCheck();
+		Check(color != 0 && w1.windowTitle() == Title(QStringLiteral("PS5"), true) && w1.profileUnsaved(),
+		      "a filter change gives the mark");
+		save->trigger();
+		RunFor(50);
+		Check(w1.windowTitle() == Title(QStringLiteral("PS5"), false) && !w1.profileUnsaved() &&
+			      Bytes(ps5_filters).contains("\"Color Correction\""),
+		      "Save clears the mark and the profile's filters.json holds the filter");
+		w1.applyCropForCheck({0, 8, 0, 0});
+		emit FileMenu(w1)->aboutToShow();
+		first = Find(w1, QStringLiteral("profile1"));
+		Check(w1.windowTitle() == Title(QStringLiteral("PS5"), true) && first && first->text() == QStringLiteral("&1 PS5 *"),
+		      "opening the File menu finds an unsaved change");
+		w1.applyCropForCheck({0, 16, 0, 0});
+		save->trigger();
+		RunFor(50);
+		Check(w1.windowTitle() == Title(QStringLiteral("PS5"), false), "Save after the File menu's change clears the mark");
+
+		// 5. Save As with unsaved changes.
+		w1.applyCropForCheck({0, 8, 0, 0});
+		w1.setProfileAnswerForCheck(ProfileAnswer::Save);
+		save_as->trigger();
+		RunFor(50);
+		dialog = w1.profileDialogForCheck();
+		const QStringList asked = w1.profileQuestionsForCheck();
+		const bool asked_save = !asked.isEmpty() && asked.last() == QStringLiteral("Profile: Save the changes to profile PS5?");
+		const bool ps5_saved = HasLine(Bytes(ps5_ini), "crop_top=8");
+		const bool starts_ps5 = dialog && dialog->nameEdit()->text() == QStringLiteral("PS5");
+		const bool switch_open = Fill(dialog, QStringLiteral("Switch"));
+		RunFor(100);
+		QAction *second = Find(w1, QStringLiteral("profile2"));
+		const QString switch_ini = ProfileFile(sub, QStringLiteral("Switch"), "yavcu.ini");
+		const QString switch_filters = ProfileFile(sub, QStringLiteral("Switch"), "filters.json");
+		Check(asked_save && ps5_saved && starts_ps5 && !switch_open && second && second->text() == QStringLiteral("&2 Switch") &&
+			      second->isChecked() && w1.windowTitle() == Title(QStringLiteral("Switch"), false) &&
+			      !Bytes(switch_ini).isEmpty() && Bytes(switch_ini) == Bytes(ps5_ini),
+		      "Save As with unsaved changes asks first, Save writes the profile in use, and the new profile gets the same state");
+		w1.applyCropForCheck({0, 24, 0, 0});
+		engine.removeFilter(color);
+		w1.filtersChangedForCheck();
+		save->trigger();
+		RunFor(50);
+		Check(HasLine(Bytes(switch_ini), "crop_top=24") && !Bytes(switch_filters).contains("\"Color Correction\"") &&
+			      !w1.profileUnsaved(),
+		      "Switch saved with its own crop and no filter");
+		w1.setProfileAnswerForCheck(ProfileAnswer::Cancel);
+
+		// 6. Rename.
+		rename->trigger();
+		RunFor(50);
+		dialog = w1.profileDialogForCheck();
+		field = dialog ? dialog->nameEdit() : nullptr;
+		const bool rename_title = dialog && dialog->windowTitle() == QStringLiteral("Rename Profile") && field &&
+					  field->text() == QStringLiteral("Switch");
+		const QString taken = QStringLiteral("A profile named PS5 already exists.");
+		const bool taken_open = Fill(dialog, QStringLiteral("PS5"));
+		const bool taken_reason = dialog && dialog->reasonLabel()->text() == taken && field->accessibleDescription() == taken;
+		const bool renamed_open = Fill(dialog, QStringLiteral("Switch 2"));
+		RunFor(100);
+		second = Find(w1, QStringLiteral("profile2"));
+		Check(rename_title && taken_open && taken_reason && !renamed_open &&
+			      !QDir(QDir(ProfilesFolder(sub)).filePath(QStringLiteral("Switch"))).exists() &&
+			      QFile::exists(ProfileFile(sub, QStringLiteral("Switch 2"), "yavcu.ini")) && second &&
+			      second->text() == QStringLiteral("&2 Switch 2") && second->isChecked() &&
+			      w1.settings().profile == QStringLiteral("Switch 2") && w1.windowTitle() == Title(QStringLiteral("Switch 2"), false),
+		      "Rename renames the folder and keeps the profile in use");
+
+		// 7. Delete.
+		const int questions_before_spare = w1.profileQuestionsForCheck().size();
+		save_as->trigger();
+		RunFor(50);
+		const bool spare_open = Fill(w1.profileDialogForCheck(), QStringLiteral("Spare"));
+		RunFor(100);
+		const QString spare_folder = QDir(ProfilesFolder(sub)).filePath(QStringLiteral("Spare"));
+		Check(!spare_open && w1.profileQuestionsForCheck().size() == questions_before_spare &&
+			      Ticked(*menu) == QStringList{QStringLiteral("&2 Spare")} && w1.settings().profile == QStringLiteral("Spare"),
+		      "Save As Spare with no unsaved change asks nothing and ticks Spare");
+		w1.setProfileDeleteAnswerForCheck(false);
+		remove->trigger();
+		RunFor(50);
+		const QStringList delete_asked = w1.profileQuestionsForCheck();
+		Check(!delete_asked.isEmpty() &&
+			      delete_asked.last() ==
+				      QStringLiteral("Delete Profile: Delete the profile Spare? Its saved settings and filters are removed.") &&
+			      QDir(spare_folder).exists() && w1.settings().profile == QStringLiteral("Spare"),
+		      "Delete answered No keeps the profile");
+		w1.setProfileDeleteAnswerForCheck(true);
+		remove->trigger();
+		RunFor(50);
+		Line(QStringLiteral("after Delete: entries %1, title \"%2\"")
+			     .arg(ProfileEntries(*menu).join(QStringLiteral(", ")), w1.windowTitle()));
+		Check(!QDir(spare_folder).exists() && Ticked(*menu).isEmpty() && w1.settings().profile.isEmpty() &&
+			      w1.windowTitle() == kProgram && !rename->isEnabled() && !remove->isEnabled() &&
+			      ProfileEntries(*menu) == QStringList({QStringLiteral("&1 PS5"), QStringLiteral("&2 Switch 2")}),
+		      "Delete answered Yes removes the folder and leaves no profile in use");
+		w1.setProfileDeleteAnswerForCheck(false);
+		save_as->trigger();
+		RunFor(50);
+		const bool spare_again_open = Fill(w1.profileDialogForCheck(), QStringLiteral("Spare"));
+		RunFor(100);
+		const int questions_before_close = w1.profileQuestionsForCheck().size();
+		w1.close();
+		RunFor(200);
+		Check(!spare_again_open && QDir(spare_folder).exists() && w1.profileQuestionsForCheck().size() == questions_before_close &&
+			      !w1.isVisible(),
+		      "Spare saved again is the profile in use, and the window closes without a question");
+	}
+
+	// 8. The closing question.
+	const QByteArray ps5_ini_before = Bytes(ps5_ini);
+	const QByteArray ps5_filters_before = Bytes(ps5_filters);
+	auto make = [&](MainWindow &window) {
+		window.setFiltersFile(QDir(sub).filePath(QStringLiteral("filters.json")));
+		window.setSettingsFolder(sub);
+		window.show();
+		RunFor(500);
+	};
+	Settings at_ps5 = with;
+	at_ps5.profile = QStringLiteral("PS5");
+	at_ps5.crop_top = 0;
+	{
+		MainWindow w2(engine, at_ps5, QDir(sub).filePath(QStringLiteral("yavcu.ini")), sub, true, true);
+		make(w2);
+		QAction *first = Find(w2, QStringLiteral("profile1"));
+		Line(QStringLiteral("a window started with PS5: title \"%1\"").arg(w2.windowTitle()));
+		Check(first && first->isChecked() && w2.windowTitle() == Title(QStringLiteral("PS5"), true) && w2.profileUnsaved(),
+		      "a window started with a profile ticks it, and a state that is not the profile's is marked unsaved");
+		w2.setProfileAnswerForCheck(ProfileAnswer::Cancel);
+		w2.close();
+		RunFor(200);
+		Check(w2.isVisible() &&
+			      w2.profileQuestionsForCheck() == QStringList{QStringLiteral("Profile: Save the changes to profile PS5?")},
+		      "the closing question answered Cancel keeps the window open");
+		w2.setProfileAnswerForCheck(ProfileAnswer::DontSave);
+		w2.close();
+		RunFor(200);
+		Check(!w2.isVisible() && Bytes(ps5_ini) == ps5_ini_before && Bytes(ps5_filters) == ps5_filters_before,
+		      "Don't Save closes and leaves the profile unchanged");
+	}
+	{
+		MainWindow w3(engine, at_ps5, QDir(sub).filePath(QStringLiteral("yavcu.ini")), sub, true, true);
+		make(w3);
+		w3.setProfileAnswerForCheck(ProfileAnswer::Save);
+		w3.close();
+		RunFor(200);
+		Check(!w3.isVisible() && w3.profileQuestionsForCheck().size() == 1 && HasLine(Bytes(ps5_ini), "crop_top=0"),
+		      "Save saves the profile and closes");
+	}
+	{
+		Settings gone = with;
+		gone.profile = QStringLiteral("Gone");
+		MainWindow w4(engine, gone, QDir(sub).filePath(QStringLiteral("yavcu.ini")), sub, true, true);
+		make(w4);
+		QMenu *menu = ProfileMenu(w4);
+		Check(menu && Ticked(*menu).isEmpty() && w4.settings().profile.isEmpty() && w4.windowTitle() == kProgram,
+		      "a profile named in the settings that no longer exists is no profile in use");
+		w4.close();
+		RunFor(200);
+		Check(!w4.isVisible() && w4.profileQuestionsForCheck().isEmpty(), "a window with no profile in use closes without a question");
+	}
+
+	// 9. The end.
+	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
+		for (const FilterRow &row : engine.filters(kind))
+			engine.removeFilter(row.id);
+	Check(engine.filters(FilterKind::Video).empty() && engine.filters(FilterKind::Audio).empty() &&
+		      !QFile::exists(QDir(folder).filePath(QStringLiteral("yavcu.ini"))) &&
+		      !QDir(QDir(folder).filePath(QStringLiteral("profiles"))).exists(),
+	      "the profile section leaves no filter, and nothing outside its own folder was written");
+	Line(QStringLiteral("profiles section: %1 s").arg(clock.elapsed() / 1000.0, 0, 'f', 1));
+}
+
+} // namespace uicheck

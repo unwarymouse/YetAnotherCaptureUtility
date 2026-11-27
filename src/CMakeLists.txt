@@ -197,17 +197,19 @@ add_executable(yavcu
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp
   app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp app/ui_check_renderer.cpp app/ui_check_driver.cpp app/ui_check_quality.cpp app/ui_check_gpu.cpp
-  app/ui_check_reshade.cpp app/ui_check_filter_helpers.h
+  app/ui_check_reshade.cpp app/ui_check_profiles.cpp app/ui_check_filter_helpers.h
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/flow_layout.h ui/flow_layout.cpp
   ui/main_window.h ui/main_window.cpp ui/main_window_menus.cpp ui/main_window_status.cpp ui/main_window_video.cpp
   ui/main_window_screenshots.cpp ui/main_window_checks.cpp ui/main_window_notices.cpp ui/main_window_audio.cpp
+  ui/main_window_profiles.cpp
   ui/volume_control.h ui/volume_control.cpp
   ui/video_menu.h ui/video_menu.cpp ui/window_shared.h ui/window_shared.cpp
   ui/preview_window.h ui/preview_window.cpp
   ui/capture_source_dialog.h ui/capture_source_dialog.cpp
   ui/sync_offset_dialog.h ui/sync_offset_dialog.cpp
+  ui/profile_name_dialog.h ui/profile_name_dialog.cpp
   ui/crop_dialog.h ui/crop_dialog.cpp
   ui/sharpness_dialog.h ui/sharpness_dialog.cpp ui/scale_factor_dialog.h ui/scale_factor_dialog.cpp
   ui/target_frame_rate_dialog.h ui/target_frame_rate_dialog.cpp

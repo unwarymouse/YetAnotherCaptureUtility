@@ -263,9 +263,11 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		      "the three screenshot entries have an access key each and no two entries of View share one");
 	}
 	const QList<QAction *> file_actions = file_menu->actions();
-	Check(file_actions.size() == 4 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
-		      file_actions[1] == settings_entry && file_actions[2]->isSeparator() && file_actions[3]->text() == QStringLiteral("E&xit"),
-	      "File holds Capture Source..., Settings..., a separator and Exit");
+	Check(file_actions.size() == 5 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
+		      file_actions[1] == settings_entry && file_actions[2]->menu() &&
+		      file_actions[2]->menu()->objectName() == QStringLiteral("profileMenu") && file_actions[3]->isSeparator() &&
+		      file_actions[4]->text() == QStringLiteral("E&xit"),
+	      "File holds Capture Source..., Settings..., Profile, a separator and Exit");
 	QStringList file_keys;
 	Check(settings_entry->text() == QStringLiteral("Se&ttings...") && UniqueKeys(EntryTexts(*file_menu), &file_keys),
 	      "File > Settings... is titled \"Se&ttings...\" and every File entry has its own access key");

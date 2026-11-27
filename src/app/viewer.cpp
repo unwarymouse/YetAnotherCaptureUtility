@@ -114,6 +114,7 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		window.setFiltersFile(filters_status == yavcu::FilterFileStatus::Unreadable && !filters_kept
 					      ? QString()
 					      : FilterFilePath(settings_folder.path()));
+		window.setSettingsFolder(settings_folder.path()); // plan 25: the profiles beside yavcu.ini
 		window.show();
 		if (!crashed_plugin.isEmpty())
 			window.notePluginCrash(crashed_plugin);
