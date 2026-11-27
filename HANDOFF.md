@@ -22,8 +22,8 @@ Plan 20 (the generator's Flow Scale and Performance Mode; see the paragraph "Pla
 owner's step 60 are not done. Plan 23 (the preferred GPU; see the paragraph "Plan 23 (preferred GPU)" below) was merged into
 `master` on 2026-11-26 at dd3bbd7 (fast-forward; built on `plan-23-preferred-gpu` from c9dae36); its live runs and the owner's step 63 are not done. With it the
 Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and what is impossible.
-Plan 24 (ReShade effects as a video filter; see the paragraph "Plan 24 (ReShade effects)" below) is built on the branch
-`plan-24-reshade-filter` (from `master` at 58e8921), not merged; its live runs and the owner's step 64 are not done.
+Plan 24 (ReShade effects as a video filter; see the paragraph "Plan 24 (ReShade effects)" below) was built on the branch
+`plan-24-reshade-filter` (from `master` at 58e8921) and merged into `master` on 2026-11-27; its live runs and the owner's step 64 are not done.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -159,7 +159,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 24 (ReShade effects) was built on the branch `plan-24-reshade-filter` (from `master` at 58e8921; not merged). Spec
+Plan 24 (ReShade effects) was built on the branch `plan-24-reshade-filter` (from `master` at 58e8921; merged into `master` on 2026-11-27). Spec
 `docs/superpowers/specs/2026-11-26-reshade-filter-design.md` (approved by the owner on 2026-11-26), plan
 `docs/superpowers/plans/2026-11-26-yavcu-plan-24-reshade-filter.md` (decisions and constraints in `.superpowers\sdd\p24-constraints.md`,
 one report per task in `.superpowers\sdd\task-N-report.md`). Commits: ea5155e (task 1: ReShade's effect compiler and the program's
@@ -3646,7 +3646,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    `master` (2026-11-26, dd3bbd7; see its paragraph at the top; its live runs in "Live runs of plan 23" and owner step 63);
    with it the Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and
    what is impossible (LS1 and LSFG, proprietary). Plan 24, ReShade effects as a video filter (spec
-   `docs/superpowers/specs/2026-11-26-reshade-filter-design.md`), is built on `plan-24-reshade-filter` (awaiting merge; see its
+   `docs/superpowers/specs/2026-11-26-reshade-filter-design.md`), was merged into `master` on 2026-11-27 (see its
    paragraph at the top; its controller lines in "Live runs of plan 24" and owner step 64). Next: profiles (the owner's other request:
    named sets of the settings and filters, which will carry the ReShade filters through `filters.json`, as the spec says). Live runs
    and owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61), 22 (62), 23 (63) and 24 (64). Also open: the access
