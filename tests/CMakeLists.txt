@@ -40,8 +40,9 @@ add_test(NAME unit COMMAND yavcu_tests)
 set_tests_properties(unit PROPERTIES
   TIMEOUT 60
   ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${YAVCU_DIST}/bin/64bit")
-add_executable(yavcu_engine_check engine_check.cpp)
-target_link_libraries(yavcu_engine_check PRIVATE yavcu_engine)
+add_executable(yavcu_engine_check engine_check.cpp engine_check_common.h engine_check_reshade.h engine_check_reshade.cpp)
+target_link_libraries(yavcu_engine_check PRIVATE yavcu_engine Qt6::Gui d3d11 dxgi)
+target_compile_definitions(yavcu_engine_check PRIVATE YAVCU_RESHADE_TESTS="${CMAKE_SOURCE_DIR}/tests/reshade")
 yavcu_common(yavcu_engine_check)
 set_target_properties(yavcu_engine_check PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${YAVCU_DIST}/bin/64bit")

@@ -27,17 +27,19 @@
 #include "core/gpu_choice.h"
 #include "core/plugin_list.h"
 #include "core/window_match.h"
+#include "engine_check_common.h"
+#include "engine_check_reshade.h"
 
 static int g_failures = 0;
 
-static void Check(bool ok, const char *what)
+void Check(bool ok, const char *what)
 {
 	std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", what);
 	if (!ok)
 		++g_failures;
 }
 
-static bool WaitFor(const std::function<bool()> &done, DWORD timeout_ms)
+bool WaitFor(const std::function<bool()> &done, DWORD timeout_ms)
 {
 	const DWORD start = GetTickCount();
 	while (GetTickCount() - start < timeout_ms) {
@@ -1772,6 +1774,7 @@ int wmain(int argc, wchar_t **argv)
 	Check(leak_line.size() > 3 && leak_line.compare(leak_line.size() - 3, 3, ": 0") == 0,
 	      "the engine stops with no memory leak");
 
+	CheckReshadeRuntime(temp);
 	CheckEngineOnEachAdapter(temp);
 
 	const int folders_after = CountSubdirectories();
