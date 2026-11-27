@@ -46,8 +46,30 @@ add_library(yavcu_engine STATIC
   engine/filter_chain.h engine/filter_chain.cpp
   engine/window_list.h engine/window_list.cpp
   engine/window_capture.h engine/window_capture.cpp)
-target_link_libraries(yavcu_engine PUBLIC yavcu_core PRIVATE OBS::libobs d3d11 d3dcompiler dxgi ole32 advapi32 dwmapi shell32 uuid)
+target_link_libraries(yavcu_engine PUBLIC yavcu_core yavcu_reshade PRIVATE OBS::libobs d3d11 d3dcompiler dxgi ole32 advapi32 dwmapi shell32 uuid)
 yavcu_common(yavcu_engine)
+# ReShade's effect compiler (plan 24): third_party/reshadefx, ReShade v6.8.0's preprocessor, lexer, parser, symbol table and HLSL
+# code generator, compiled as they are (BSD-3-Clause) with ReShade's own language standard (C++17, as ReShadeFX.vcxproj builds
+# them) at warning level 3 (the program's /W4 is for its own code). SYSTEM: their headers raise no warning in the program's files.
+set(RESHADEFX_ROOT "${CMAKE_SOURCE_DIR}/third_party/reshadefx")
+add_library(reshadefx STATIC
+  "${RESHADEFX_ROOT}/effect_codegen_hlsl.cpp"
+  "${RESHADEFX_ROOT}/effect_expression.cpp"
+  "${RESHADEFX_ROOT}/effect_lexer.cpp"
+  "${RESHADEFX_ROOT}/effect_parser_exp.cpp"
+  "${RESHADEFX_ROOT}/effect_parser_stmt.cpp"
+  "${RESHADEFX_ROOT}/effect_preprocessor.cpp"
+  "${RESHADEFX_ROOT}/effect_symbol_table.cpp")
+target_include_directories(reshadefx SYSTEM PUBLIC "${RESHADEFX_ROOT}")
+target_compile_options(reshadefx PRIVATE /W3 /utf-8)
+target_compile_definitions(reshadefx PRIVATE NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(reshadefx PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+# The program's ReShade code (plan 24) without libobs: the effect compiler, the settings mapping and the runtime on a Direct3D 11
+# device. The libobs filter (reshade/reshade_filter.cpp) is in yavcu_engine.
+add_library(yavcu_reshade STATIC
+  reshade/effect_compiler.h reshade/effect_compiler.cpp)
+target_link_libraries(yavcu_reshade PUBLIC yavcu_core reshadefx Qt6::Gui PRIVATE d3d11 d3dcompiler dxgi)
+yavcu_common(yavcu_reshade)
 set(AMF_ROOT "${CMAKE_SOURCE_DIR}/third_party/amf/amf" CACHE PATH "The 'amf' folder of the AMF SDK")
 if(NOT EXISTS "${AMF_ROOT}/public/include/components/FRC.h")
   message(FATAL_ERROR "AMF headers not found under ${AMF_ROOT}. Run scripts/fetch-amf.ps1 first.")
@@ -226,6 +248,11 @@ add_custom_command(TARGET yavcu POST_BUILD
 add_custom_command(TARGET yavcu POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/xbr/xbr-lv2-standalone.slang"
           "${YAVCU_DIST}/bin/64bit/third-party-licences/xbr.txt"
+  VERBATIM)
+# ReShade's effect compiler (third_party/reshadefx, BSD-3-Clause) is compiled into yavcu.exe: its licence beside the program.
+add_custom_command(TARGET yavcu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/reshadefx/LICENSE.md"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/reshadefx.txt"
   VERBATIM)
 # OBS's properties panel (obs-studio/shared/properties-view and helpers) is compiled into yavcu.exe, GPL-2.0-or-later: the
 # licence text beside the program.

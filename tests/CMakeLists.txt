@@ -27,11 +27,14 @@ add_executable(yavcu_tests
   test_plugin_list.cpp
   test_filter_rules.cpp
   test_filter_file.cpp
+  test_effect_compiler.cpp
   test_renderer.cpp
   test_window_match.cpp)
 # yavcu_engine for the filters.json module (plan 15), which uses libobs's obs_data; the engine is not started.
 target_link_libraries(yavcu_tests PRIVATE yavcu_core yavcu_engine)
 yavcu_common(yavcu_tests)
+# Plan 24: the program's own ReShade test shaders (tests/reshade), compiled by the unit tests.
+target_compile_definitions(yavcu_tests PRIVATE YAVCU_RESHADE_TESTS="${CMAKE_SOURCE_DIR}/tests/reshade")
 add_test(NAME unit COMMAND yavcu_tests)
 set_tests_properties(unit PROPERTIES
   TIMEOUT 60
