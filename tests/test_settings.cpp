@@ -1426,3 +1426,38 @@ TEST(settings_header_comment_names_the_gpu_key)
 	const QByteArray line = text.mid(video_line, text.indexOf('\n', video_line) - video_line);
 	CHECK(line.contains("gpu:"));
 }
+
+TEST(settings_reshade_last_folder_default_and_round_trip)
+{
+	CHECK(Settings{}.reshade_last_folder.isEmpty());
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.reshade_last_folder = QStringLiteral("Q:\\Games\\reshade-shaders\\Shaders");
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("[reshade]\nlast_folder=Q:\\Games\\reshade-shaders\\Shaders\n"));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back.reshade_last_folder == s.reshade_last_folder);
+	CHECK(back == s);
+	CHECK(warnings.isEmpty());
+	// A file without a [reshade] section: empty, and no warning.
+	CHECK(WriteBytes(path, "[audio]\nvolume_percent=50\n"));
+	Settings none;
+	warnings.clear();
+	CHECK(LoadSettings(path, &none, &warnings) == LoadResult::Loaded);
+	CHECK(none.reshade_last_folder.isEmpty());
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_header_comment_names_the_reshade_folder)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, Settings{}));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\n; [reshade] last_folder:"));
+}

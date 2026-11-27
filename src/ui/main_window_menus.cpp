@@ -16,6 +16,7 @@
 #include "engine/adapters.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
+#include "reshade/reshade_filter.h"
 #include "ui/crop_dialog.h"
 #include "ui/filters_window.h"
 #include "ui/plugins_dialog.h"
@@ -312,9 +313,11 @@ void MainWindow::openFiltersWindow(FilterKind kind)
 	if (window->isMinimized())
 		window->setWindowState(window->windowState() & ~Qt::WindowMinimized); // show() alone leaves it minimized
 	window->show();
-	window->raise();
-	if (!checks_only_)
+	// A check's window never raises or activates its windows (they stay in the background).
+	if (!checks_only_) {
+		window->raise();
 		window->activateWindow();
+	}
 }
 
 FiltersWindow *MainWindow::filtersWindow(FilterKind kind) const
@@ -325,6 +328,10 @@ FiltersWindow *MainWindow::filtersWindow(FilterKind kind) const
 void MainWindow::filtersChanged()
 {
 	filters_dirty_ = true;
+	// Plan 24: the Shaders folder last used in a ReShade filter is kept in the settings ([reshade] last_folder).
+	const QString last = QString::fromStdString(yavcu::ReshadeLastFolder());
+	if (!last.isEmpty() && last != settings_.reshade_last_folder)
+		settings_.reshade_last_folder = last;
 	scheduleSave();
 }
 

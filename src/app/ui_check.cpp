@@ -881,6 +881,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckFilterPanel(engine, options.test_plugins);
 		uicheck::CheckFilters(engine, window, options.test_plugins, temp.path());
 		uicheck::CheckFilterToggles(engine, window);
+		uicheck::CheckReshadeFilter(engine, window, temp.path());
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckRenderer(window);
 		uicheck::CheckPreferredGpu(engine, window);

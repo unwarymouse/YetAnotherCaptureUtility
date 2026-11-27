@@ -81,6 +81,10 @@ public:
 	// The texts of the notices that a window made for a check would have shown in a message box; in that
 	// mode no box is opened (it would block the check and take the keyboard focus).
 	QStringList noticesForCheck() const { return notices_for_check_; }
+	// Plan 24: a filter changed (as a filter window reports it), and the save now (filters.json; a check's window writes no
+	// yavcu.ini).
+	void filtersChangedForCheck() { filtersChanged(); }
+	bool saveNowForCheck() { return saveNow(); }
 	// Help > Plugins... (plan 14): stores the [plugins] lists (they apply at the next start) and says so on the status bar.
 	void applyPluginSettings(const yavcu::PluginSettings &plugins);
 	// Tells the owner that a plugin closed the program while it loaded at the last start: posted like the other notices,

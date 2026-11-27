@@ -41,6 +41,7 @@
 #include "ui/key_capture_dialog.h"
 #include "ui/preview_window.h"
 #include "ui/theme.h"
+#include "reshade/reshade_filter.h"
 #include "ui/video_widget.h"
 #include "ui/volume_control.h"
 #include "ui/window_shared.h"
@@ -143,6 +144,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	  checks_only_(show_without_activating)
 {
 	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
+	yavcu::SetReshadeLastFolder(settings_.reshade_last_folder.toStdString()); // plan 24
 	// A screenshot key, the Sync Test key or a filter toggle's key that is not one key (a hand-edited file) reads as its default,
 	// and the log says so.
 	{

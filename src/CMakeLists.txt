@@ -195,6 +195,7 @@ add_executable(yavcu
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
   app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp
   app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp app/ui_check_renderer.cpp app/ui_check_driver.cpp app/ui_check_quality.cpp app/ui_check_gpu.cpp
+  app/ui_check_reshade.cpp app/ui_check_filter_helpers.h
   ui/theme.h ui/theme.cpp
   ui/video_widget.h ui/video_widget.cpp
   ui/flow_layout.h ui/flow_layout.cpp
@@ -214,6 +215,9 @@ add_executable(yavcu
   ui/filters_window.h ui/filters_window.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
+# Plan 24: the ui check's ReShade section copies the program's own test shaders from the source tree.
+set_source_files_properties(app/ui_check_reshade.cpp PROPERTIES
+  COMPILE_DEFINITIONS "YAVCU_RESHADE_TESTS=\"${CMAKE_SOURCE_DIR}/tests/reshade\"")
 # filter_panel.cpp includes OBS's panel (properties-view.hpp) and libobs; no other file of yavcu gets their include paths.
 set_source_files_properties(ui/filter_panel.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${OBS_PANEL_INCLUDES};$<TARGET_PROPERTY:OBS::libobs,INTERFACE_INCLUDE_DIRECTORIES>")

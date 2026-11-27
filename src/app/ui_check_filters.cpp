@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 #include "app/check_harness.h"
+#include "app/ui_check_filter_helpers.h"
 #include "app/ui_check_sections.h"
 #include "core/filter_rules.h"
 #include "engine/engine.h"
@@ -130,53 +131,6 @@ QStringList ItemTexts(const QListWidget &list)
 	for (int i = 0; i < list.count(); ++i)
 		texts << list.item(i)->text();
 	return texts;
-}
-
-bool IsTabStop(QWidget *widget, QWidget *window)
-{
-	return (widget->focusPolicy() & Qt::TabFocus) && widget->isVisibleTo(window) && widget->isEnabled() && !widget->focusProxy();
-}
-
-QWidget *NextTabStop(QWidget *from)
-{
-	for (QWidget *w = from->nextInFocusChain(); w && w != from; w = w->nextInFocusChain())
-		if (IsTabStop(w, from->window()))
-			return w;
-	return nullptr;
-}
-
-// The stops Tab should go through, from the list to Close: the list, the enabled buttons, Try Again when it shows, the panel's
-// note when it shows (instead of the settings), the panel's enabled controls top to bottom, Defaults when enabled, Close.
-QList<QWidget *> ExpectedTabStops(FiltersWindow &window)
-{
-	QList<QWidget *> stops;
-	auto add = [&](QWidget *w) {
-		if (w && IsTabStop(w, &window))
-			stops << w;
-	};
-	add(window.list());
-	for (const char *name : {"addFilter", "removeFilter", "moveFilterUp", "moveFilterDown", "retryFilter"})
-		add(window.findChild<QPushButton *>(QLatin1String(name)));
-	add(window.panel()->note());
-	for (QWidget *control : window.panel()->controls())
-		add(control);
-	add(window.findChild<QPushButton *>(QStringLiteral("filterDefaults")));
-	add(window.findChild<QPushButton *>(QStringLiteral("closeFilters")));
-	return stops;
-}
-
-bool TabOrderIs(const QList<QWidget *> &stops, QString *where)
-{
-	for (int i = 0; i + 1 < stops.size(); ++i) {
-		QWidget *next = NextTabStop(stops[i]);
-		if (next != stops[i + 1]) {
-			*where = QStringLiteral("after %1 (%2) comes %3")
-					 .arg(stops[i]->objectName(), stops[i]->accessibleName(),
-					      next ? QStringLiteral("%1 (%2)").arg(next->objectName(), next->accessibleName()) : QStringLiteral("nothing"));
-			return false;
-		}
-	}
-	return true;
 }
 
 QDoubleSpinBox *GammaSpin(FiltersWindow &window)
@@ -290,6 +244,53 @@ void RemoveAllFilters(Engine &engine)
 } // namespace
 
 namespace uicheck {
+
+bool IsTabStop(QWidget *widget, QWidget *window)
+{
+	return (widget->focusPolicy() & Qt::TabFocus) && widget->isVisibleTo(window) && widget->isEnabled() && !widget->focusProxy();
+}
+
+QWidget *NextTabStop(QWidget *from)
+{
+	for (QWidget *w = from->nextInFocusChain(); w && w != from; w = w->nextInFocusChain())
+		if (IsTabStop(w, from->window()))
+			return w;
+	return nullptr;
+}
+
+// The stops Tab should go through, from the list to Close: the list, the enabled buttons, Try Again when it shows, the panel's
+// note when it shows (instead of the settings), the panel's enabled controls top to bottom, Defaults when enabled, Close.
+QList<QWidget *> ExpectedTabStops(FiltersWindow &window)
+{
+	QList<QWidget *> stops;
+	auto add = [&](QWidget *w) {
+		if (w && IsTabStop(w, &window))
+			stops << w;
+	};
+	add(window.list());
+	for (const char *name : {"addFilter", "removeFilter", "moveFilterUp", "moveFilterDown", "retryFilter"})
+		add(window.findChild<QPushButton *>(QLatin1String(name)));
+	add(window.panel()->note());
+	for (QWidget *control : window.panel()->controls())
+		add(control);
+	add(window.findChild<QPushButton *>(QStringLiteral("filterDefaults")));
+	add(window.findChild<QPushButton *>(QStringLiteral("closeFilters")));
+	return stops;
+}
+
+bool TabOrderIs(const QList<QWidget *> &stops, QString *where)
+{
+	for (int i = 0; i + 1 < stops.size(); ++i) {
+		QWidget *next = NextTabStop(stops[i]);
+		if (next != stops[i + 1]) {
+			*where = QStringLiteral("after %1 (%2) comes %3")
+					 .arg(stops[i]->objectName(), stops[i]->accessibleName(),
+					      next ? QStringLiteral("%1 (%2)").arg(next->objectName(), next->accessibleName()) : QStringLiteral("nothing"));
+			return false;
+		}
+	}
+	return true;
+}
 
 void CheckFilterPanel(Engine &engine, bool test_plugins)
 {

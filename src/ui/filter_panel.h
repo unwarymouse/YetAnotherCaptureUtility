@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <QList>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 #include <cstdint>
@@ -8,6 +9,7 @@
 
 class OBSPropertiesView;
 class QLabel;
+class QTimer;
 class QVBoxLayout;
 
 namespace yavcu {
@@ -18,7 +20,9 @@ class Engine;
 // of the filter's settings, with this program's fixes: every control gets an accessible name from its property's description
 // (the label OBS shows beside it) and its long description as the accessible description; the mouse wheel never changes a value
 // (it scrolls the panel); the editable list's buttons, which OBS draws with theme icons this program does not have, get texts;
-// the panel itself is no tab stop. Every change goes at once to Engine::changeFilterSettings (the crash guard's step "change").
+// the panel itself is no tab stop; an info text (OBS_TEXT_INFO) is a tab stop named "<row label>: <text>" and a multi-line text
+// field passes Tab on (plan 24). A reload keeps the keyboard focus on the same control, and the cursor of a text field where it
+// was. A ReShade filter's Status follows the filter between rebuilds (plan 24: "Compiling..." comes without one). Every change goes at once to Engine::changeFilterSettings (the crash guard's step "change").
 class FilterPanel : public QWidget {
 	Q_OBJECT
 public:
@@ -54,6 +58,7 @@ private:
 	void disconnectSource();
 	void syncCopy();
 	void restoreFocus();
+	void updateStatus();
 
 	yavcu::Engine &engine_;
 	uint64_t id_ = 0;
@@ -63,5 +68,9 @@ private:
 	void *signal_source_ = nullptr; // obs_source_t * (one reference) whose update_properties signal is connected
 	std::string last_sent_;         // the copy's JSON as the filter last took it (or as the copy was made)
 	int pending_focus_ = -1;        // reload(): the index of the control that had the keyboard focus
-	QString pending_focus_name_;    // and its accessible name
+	QString pending_focus_key_;     // and its key (ControlKeys in filter_panel.cpp)
+	int pending_anchor_ = -1;       // and, for a text field, its cursor's anchor and position (-1: none)
+	int pending_position_ = -1;
+	QTimer *status_timer_ = nullptr;  // runs while a ReShade filter shows
+	QPointer<QLabel> status_label_;   // that filter's Status
 };

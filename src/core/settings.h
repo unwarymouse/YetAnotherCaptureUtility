@@ -141,6 +141,8 @@ struct Settings {
 	PreviewSettings preview;
 	PluginSettings plugins;
 	FilterSettings filters;
+	// Video > Filters...'s ReShade effect (plan 24): the Shaders folder last used in any ReShade filter, the default of a new one.
+	QString reshade_last_folder;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {

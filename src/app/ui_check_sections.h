@@ -87,6 +87,15 @@ void CheckFilters(yavcu::Engine &engine, MainWindow &window, bool test_plugins, 
 // filter and no filter window.
 void CheckFilterToggles(yavcu::Engine &engine, MainWindow &window);
 
+// Video > Filters...'s ReShade effect (plan 24) on the 30 fps test pattern: the program's own test shaders copied into
+// <folder>\reshade\Shaders (and a texture into <folder>\reshade\Textures); the Add menu's entry; a new filter's panel (the folder,
+// the effect list, the definitions and the Status, each named, a tab stop each); the folder becoming [reshade] last_folder; an
+// effect's settings in the file's order with their labels, descriptions, groups and values; the tab order; an edit reaching the
+// filter; the technique list; the Status following the filter in place; a broken effect's Status, the keyboard focus staying on
+// the Status through the rebuild; a text field's cursor kept through a rebuild; a second filter starting in the last folder;
+// filters.json. Runs after CheckFilterToggles. Leaves no filter and no filter window.
+void CheckReshadeFilter(yavcu::Engine &engine, MainWindow &window, const QString &folder);
+
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
 // "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.

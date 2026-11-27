@@ -12,14 +12,21 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextDocumentFragment>
+#include <QTimer>
 #include <QTranslator>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cstring>
 #include <utility>
 #include "engine/engine.h"
+#include "reshade/reshade_filter.h"
 // OBS's panel and libobs, at OBS's own warning level (the program's /W4 is for its own code).
 #pragma warning(push, 3)
 #include <obs.h>
@@ -86,6 +93,7 @@ void FillCopy(obs_source_t *source, obs_data_t *copy)
 	obs_data_clear(copy); // the user values only; the defaults stay
 	obs_data_t *live = obs_source_get_settings(source);
 	obs_data_apply(copy, live);
+	yavcu::ApplyReshadeDefaults(source, copy); // plan 24: an effect's settings default to the effect's values
 	obs_data_release(live);
 }
 
@@ -179,14 +187,24 @@ void CollectItem(QLayoutItem *item, QList<QWidget *> *out)
 		CollectLayout(item->layout(), out);
 }
 
+// A form row's spanning item (OBS's group, its "No properties available"), or null. QFormLayout::itemAt gives a spanning item
+// for the field role too, so a row with one has no label and no field of its own.
+QLayoutItem *SpanOf(QFormLayout *form, int row)
+{
+	return form->itemAt(row, QFormLayout::SpanningRole);
+}
+
 // In the order on the screen: a form row by row (label, field, or the spanning item), other layouts item by item.
 void CollectLayout(QLayout *layout, QList<QWidget *> *out)
 {
 	if (QFormLayout *form = qobject_cast<QFormLayout *>(layout)) {
 		for (int row = 0; row < form->rowCount(); ++row) {
+			if (QLayoutItem *span = SpanOf(form, row)) {
+				CollectItem(span, out);
+				continue;
+			}
 			CollectItem(form->itemAt(row, QFormLayout::LabelRole), out);
 			CollectItem(form->itemAt(row, QFormLayout::FieldRole), out);
-			CollectItem(form->itemAt(row, QFormLayout::SpanningRole), out);
 		}
 		return;
 	}
@@ -221,8 +239,8 @@ void NameRows(QFormLayout *form)
 	for (int row = 0; row < form->rowCount(); ++row) {
 		QLayoutItem *label = form->itemAt(row, QFormLayout::LabelRole);
 		QLayoutItem *field = form->itemAt(row, QFormLayout::FieldRole);
-		QLayoutItem *span = form->itemAt(row, QFormLayout::SpanningRole);
-		if (field) {
+		QLayoutItem *span = SpanOf(form, row);
+		if (field && !span) {
 			QList<QWidget *> controls;
 			CollectItem(field, &controls);
 			NameControls(controls, LabelText(label));
@@ -230,8 +248,9 @@ void NameRows(QFormLayout *form)
 		if (!span)
 			continue;
 		if (QGroupBox *group = qobject_cast<QGroupBox *>(span->widget())) {
-			// A group (OBS_PROPERTY_GROUP): its title names it, its rows name their own controls.
-			if (group->accessibleName().isEmpty())
+			// A group (OBS_PROPERTY_GROUP): its title names it (OBS names every group "group"), its rows name their own
+			// controls.
+			if (group->accessibleName().isEmpty() || group->accessibleName() == QStringLiteral("group"))
 				group->setAccessibleName(Plain(group->title()));
 			if (QFormLayout *inner = qobject_cast<QFormLayout *>(group->layout()))
 				NameRows(inner);
@@ -241,6 +260,57 @@ void NameRows(QFormLayout *form)
 		CollectItem(span, &controls);
 		NameControls(controls, QString());
 	}
+}
+
+// The dynamic property that holds an info text's row label (FixInfoTexts), and the one that keys a control for the focus kept
+// through a reload (FilterPanel::reload): the row label of an info text, whose name changes with its text, else its name.
+constexpr const char *kInfoLabelProperty = "yavcuInfoLabel";
+
+// An info text's accessible name: "<row label>: <text>", or the text alone in a row without a label.
+void NameInfoText(QLabel *info)
+{
+	const QString label = info->property(kInfoLabelProperty).toString();
+	const QString text = QTextDocumentFragment::fromHtml(info->text()).toPlainText().trimmed();
+	info->setAccessibleName(label.isEmpty() ? text : label + QStringLiteral(": ") + text);
+}
+
+// OBS's info text (OBS_TEXT_INFO) is a label in a row's field. Plan 24: a tab stop, selectable by keyboard and named
+// "<row label>: <text>", so Tab reaches it and a screen reader reads it there (the ReShade filter's Status).
+void FixInfoTexts(QFormLayout *form)
+{
+	for (int row = 0; row < form->rowCount(); ++row) {
+		QLayoutItem *span = SpanOf(form, row);
+		QLayoutItem *field = span ? nullptr : form->itemAt(row, QFormLayout::FieldRole);
+		if (QLabel *info = field ? qobject_cast<QLabel *>(field->widget()) : nullptr) {
+			// The flags first: QLabel sets its own focus policy from them (click focus for selectable text).
+			info->setTextInteractionFlags(info->textInteractionFlags() | Qt::TextSelectableByKeyboard);
+			info->setFocusPolicy(Qt::TabFocus);
+			info->setProperty(kInfoLabelProperty, LabelText(form->itemAt(row, QFormLayout::LabelRole)));
+			NameInfoText(info);
+		}
+		if (QGroupBox *group = span ? qobject_cast<QGroupBox *>(span->widget()) : nullptr)
+			if (QFormLayout *inner = qobject_cast<QFormLayout *>(group->layout()))
+				FixInfoTexts(inner);
+	}
+}
+
+// Keys that tell the controls apart across a reload, whatever their texts: an info text by its row label (its name holds its
+// text, which a reload may change: the ReShade filter's Status), any other control by its name; then its class, and a count
+// among the controls with the same name and class before it.
+QStringList ControlKeys(const QList<QWidget *> &controls)
+{
+	QStringList keys;
+	for (QWidget *control : controls) {
+		const QVariant label = control->property(kInfoLabelProperty);
+		const QString base = (label.isValid() ? QStringLiteral("info:") + label.toString() : control->accessibleName()) +
+				     QLatin1Char('|') + QString::fromLatin1(control->metaObject()->className());
+		int same = 0;
+		for (const QString &key : keys)
+			if (key.section(QLatin1Char('#'), 0, -2) == base)
+				++same;
+		keys << base + QLatin1Char('#') + QString::number(same);
+	}
+	return keys;
 }
 
 // The widget OBS's panel puts its rows in (QScrollArea::widget(); OBSPropertiesView hides it behind a private member of the
@@ -266,6 +336,9 @@ FilterPanel::FilterPanel(yavcu::Engine &engine, QWidget *parent) : QWidget(paren
 	note_->setTextInteractionFlags(Qt::TextSelectableByKeyboard);
 	note_->setFocusPolicy(Qt::TabFocus);
 	layout_->addWidget(note_, 1);
+	status_timer_ = new QTimer(this);
+	status_timer_->setInterval(200);
+	connect(status_timer_, &QTimer::timeout, this, &FilterPanel::updateStatus);
 }
 
 FilterPanel::~FilterPanel()
@@ -291,14 +364,26 @@ void FilterPanel::reload()
 	}
 	// As OBS's filters window does (OBSBasicFilters, ReloadProperties of the same view): the view stays, so the scroll position
 	// stays; the keyboard focus is put back on the control that had it once the controls are made again.
+	// The window's focus widget, not the application's: the focus is kept also while the window is not active (the owner is in
+	// a game while a compile ends, or a check's window, which is never active).
 	pending_focus_ = -1;
-	pending_focus_name_.clear();
-	if (QWidget *focus = QApplication::focusWidget()) {
+	pending_focus_key_.clear();
+	pending_anchor_ = pending_position_ = -1;
+	if (QWidget *focus = window()->focusWidget()) {
 		const QList<QWidget *> list = controls();
 		for (int i = 0; i < list.size(); ++i) {
 			if (list[i] == focus || list[i]->isAncestorOf(focus)) {
 				pending_focus_ = i;
-				pending_focus_name_ = list[i]->accessibleName();
+				pending_focus_key_ = ControlKeys(list)[i];
+				if (QPlainTextEdit *edit = qobject_cast<QPlainTextEdit *>(list[i])) {
+					pending_anchor_ = edit->textCursor().anchor();
+					pending_position_ = edit->textCursor().position();
+				} else if (QLineEdit *line = qobject_cast<QLineEdit *>(list[i])) {
+					pending_position_ = line->cursorPosition();
+					pending_anchor_ = !line->hasSelectedText()		    ? pending_position_
+							  : line->selectionStart() == pending_position_ ? line->selectionEnd()
+													: line->selectionStart();
+				}
 				break;
 			}
 		}
@@ -360,6 +445,8 @@ void FilterPanel::build()
 		view_->deleteLater();
 		view_ = nullptr;
 	}
+	status_label_.clear();
+	status_timer_->stop();
 	obs_source_t *source = id_ ? engine_.filterSource(id_) : nullptr;
 	note_->setVisible(source == nullptr);
 	if (!source) {
@@ -395,6 +482,9 @@ void FilterPanel::build()
 		restoreFocus();
 		emit rebuilt();
 	});
+	const char *type = obs_source_get_unversioned_id(source);
+	if (type && std::strcmp(type, yavcu::kReshadeFilterId) == 0)
+		status_timer_->start();
 	signal_source_ = obs_source_get_ref(source);
 	signal_handler_connect(obs_source_get_signal_handler(source), "update_properties", OnUpdateProperties, this);
 }
@@ -416,8 +506,15 @@ void FilterPanel::fixControls()
 			}
 		}
 	}
+	FixInfoTexts(form);
 	NameRows(form);
+	status_label_.clear();
 	for (QWidget *control : controls()) {
+		if (QPlainTextEdit *edit = qobject_cast<QPlainTextEdit *>(control))
+			edit->setTabChangesFocus(true); // plan 24: Tab leaves a multi-line field
+		if (QLabel *info = qobject_cast<QLabel *>(control))
+			if (status_timer_->isActive() && info->property(kInfoLabelProperty).toString() == QStringLiteral("Status"))
+				status_label_ = info;
 		if (qobject_cast<QAbstractSpinBox *>(control) || qobject_cast<QAbstractSlider *>(control) ||
 		    qobject_cast<QComboBox *>(control))
 			control->installEventFilter(this);
@@ -438,18 +535,45 @@ void FilterPanel::restoreFocus()
 	if (pending_focus_ < 0)
 		return;
 	const QList<QWidget *> list = controls();
-	QWidget *target = nullptr;
-	for (QWidget *control : list) {
-		if (control->accessibleName() == pending_focus_name_) {
-			target = control;
-			break;
-		}
-	}
-	if (!target && pending_focus_ < list.size())
-		target = list[pending_focus_];
+	const int found = ControlKeys(list).indexOf(pending_focus_key_);
+	QWidget *target = found >= 0 ? list[found] : pending_focus_ < list.size() ? list[pending_focus_] : nullptr;
 	pending_focus_ = -1;
-	if (target)
-		target->setFocus(Qt::OtherFocusReason);
+	if (!target)
+		return;
+	target->setFocus(Qt::OtherFocusReason);
+	// The same text field: its cursor (and selection) where it was, so typing goes on there.
+	if (found < 0 || pending_position_ < 0)
+		return;
+	if (QPlainTextEdit *edit = qobject_cast<QPlainTextEdit *>(target)) {
+		const int end = edit->document()->characterCount() - 1;
+		QTextCursor cursor = edit->textCursor();
+		cursor.setPosition(std::clamp(pending_anchor_, 0, end));
+		cursor.setPosition(std::clamp(pending_position_, 0, end), QTextCursor::KeepAnchor);
+		edit->setTextCursor(cursor);
+	} else if (QLineEdit *line = qobject_cast<QLineEdit *>(target)) {
+		const int end = (int)line->text().size();
+		const int anchor = std::clamp(pending_anchor_, 0, end);
+		const int position = std::clamp(pending_position_, 0, end);
+		if (anchor == position)
+			line->setCursorPosition(position);
+		else
+			line->setSelection(anchor, position - anchor); // a negative length selects backwards, the cursor at `position`
+	}
+}
+
+// The Status of the ReShade filter shown, as the filter has it now: a rebuild comes only when the panel's rows or the final status
+// change, so "Compiling..." (and the status after it, when it is the one shown before) is put into the label here. Its text and
+// name change in place; the keyboard focus stays where it is.
+void FilterPanel::updateStatus()
+{
+	obs_source_t *source = id_ ? engine_.filterSource(id_) : nullptr;
+	if (!status_label_ || !source || source != signal_source_)
+		return;
+	const QString status = QString::fromStdString(yavcu::ReshadeFilterStatus(source));
+	if (status.isEmpty() || status_label_->text() == status)
+		return;
+	status_label_->setText(status);
+	NameInfoText(status_label_);
 }
 
 bool FilterPanel::eventFilter(QObject *watched, QEvent *event)
