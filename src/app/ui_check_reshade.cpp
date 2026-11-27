@@ -22,6 +22,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTextCursor>
@@ -272,6 +273,41 @@ void CheckReshadeFilter(Engine &engine, MainWindow &window, const QString &folde
 		      "the folder lists its effects and becomes [reshade] last_folder");
 	}
 
+	// OBS's own refresh (Browse: the folder's modified callback returns true, and OBS's panel builds its rows again in a queued
+	// call, not through FilterPanel::reload): the focus goes back to the folder row's control that had it. Without a folder
+	// dialog: the path row's text set as Browse sets it, OBS's change signal (Changed, which every change in its panel emits
+	// before the modified callback), then its queued refresh.
+	{
+		QStringList seen;
+		bool kept = true;
+		for (const QString &name : {QStringLiteral("Shaders folder"), QStringLiteral("Shaders folder: Browse")}) {
+			QWidget *before = nullptr;
+			for (QWidget *control : panel->controls())
+				if (control->accessibleName() == name && !before)
+					before = control;
+			QLineEdit *path = Control<QLineEdit>(*panel, QStringLiteral("Shaders folder"));
+			if (!before || !path || !panel->view()) {
+				kept = false;
+				seen << name + QStringLiteral(": not found");
+				continue;
+			}
+			const QPointer<QWidget> old_control = before; // made again by the refresh
+			const QMetaObject *old_class = before->metaObject();
+			before->setFocus(Qt::OtherFocusReason);
+			path->setText(shaders);
+			QMetaObject::invokeMethod(panel->view(), "SignalChanged");
+			QMetaObject::invokeMethod(panel->view(), "RefreshProperties", Qt::QueuedConnection);
+			RunFor(300);
+			QWidget *focus = fw->focusWidget();
+			const bool back = !old_control && focus && panel->controls().contains(focus) && focus->accessibleName() == name &&
+					  focus->metaObject() == old_class;
+			kept = kept && back;
+			seen << QStringLiteral("%1: on %2").arg(name, focus ? focus->accessibleName() : QStringLiteral("nothing"));
+		}
+		Check(kept, QStringLiteral("after OBS's own refresh of the rows the focus is back on the folder row's control (%1)")
+				    .arg(seen.join(QStringLiteral("; "))));
+	}
+
 	// 4. An effect chosen: its settings.
 	Choose(Control<QComboBox>(*panel, QStringLiteral("Effect")), QStringLiteral("YavcuSettings.fx"));
 	const QString compiled_first = QStringLiteral("Status: Compiled: First look, 1 pass");
@@ -457,6 +493,7 @@ void CheckReshadeFilter(Engine &engine, MainWindow &window, const QString &folde
 	Check(engine.filters(FilterKind::Video).empty() && engine.sourceFilterNamesForCheck() == own &&
 		      !window.filtersWindow(FilterKind::Video),
 	      "with both removed and the window closed the source's filters are the program's own only");
+	SetReshadeLastFolder(std::string()); // the check's folder is not the last folder of the windows made after this section
 	Line(QStringLiteral("reshade filter section took %1 s").arg(clock.elapsed() / 1000.0, 0, 'f', 1));
 }
 

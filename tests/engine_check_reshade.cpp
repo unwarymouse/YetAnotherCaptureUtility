@@ -529,7 +529,8 @@ void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::
 		std::printf("  panel rebuilds %llu before, %llu after; the panel built then: %s\n", (unsigned long long)rebuilds,
 			    (unsigned long long)rebuilds_after, rebuilt.c_str());
 		Check(built == "Compiled: YavcuCheck, 2 passes" && rebuilds_after == rebuilds + 1 && rebuilt == text,
-		      "a changed result rebuilds an open panel once, and the panel then shows the new status");
+		      "a result with other rows (the broken effect has no settings) rebuilds an open panel once, and the panel then "
+		      "shows the new status");
 	}
 
 	// 9. Definitions.

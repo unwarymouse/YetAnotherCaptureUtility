@@ -366,33 +366,40 @@ void FilterPanel::reload()
 	// stays; the keyboard focus is put back on the control that had it once the controls are made again.
 	// The window's focus widget, not the application's: the focus is kept also while the window is not active (the owner is in
 	// a game while a compile ends, or a check's window, which is never active).
-	pending_focus_ = -1;
-	pending_focus_key_.clear();
-	pending_anchor_ = pending_position_ = -1;
-	if (QWidget *focus = window()->focusWidget()) {
-		const QList<QWidget *> list = controls();
-		for (int i = 0; i < list.size(); ++i) {
-			if (list[i] == focus || list[i]->isAncestorOf(focus)) {
-				pending_focus_ = i;
-				pending_focus_key_ = ControlKeys(list)[i];
-				if (QPlainTextEdit *edit = qobject_cast<QPlainTextEdit *>(list[i])) {
-					pending_anchor_ = edit->textCursor().anchor();
-					pending_position_ = edit->textCursor().position();
-				} else if (QLineEdit *line = qobject_cast<QLineEdit *>(list[i])) {
-					pending_position_ = line->cursorPosition();
-					pending_anchor_ = !line->hasSelectedText()		    ? pending_position_
-							  : line->selectionStart() == pending_position_ ? line->selectionEnd()
-													: line->selectionStart();
-				}
-				break;
-			}
-		}
-	}
+	pending_focus_ = focusSpot();
 	obs_data_t *copy = view_->GetSettings();
 	FillCopy(source, copy);
 	last_sent_ = JsonOf(copy);
+	reloading_ = true;
 	view_->ReloadProperties();
-	pending_focus_ = -1;
+	reloading_ = false;
+	pending_focus_ = FocusSpot();
+}
+
+FilterPanel::FocusSpot FilterPanel::focusSpot() const
+{
+	FocusSpot spot;
+	QWidget *focus = window()->focusWidget();
+	if (!focus)
+		return spot;
+	const QList<QWidget *> list = controls();
+	for (int i = 0; i < list.size(); ++i) {
+		if (list[i] != focus && !list[i]->isAncestorOf(focus))
+			continue;
+		spot.index = i;
+		spot.key = ControlKeys(list)[i];
+		if (QPlainTextEdit *edit = qobject_cast<QPlainTextEdit *>(list[i])) {
+			spot.anchor = edit->textCursor().anchor();
+			spot.position = edit->textCursor().position();
+		} else if (QLineEdit *line = qobject_cast<QLineEdit *>(list[i])) {
+			spot.position = line->cursorPosition();
+			spot.anchor = !line->hasSelectedText()		    ? spot.position
+				      : line->selectionStart() == spot.position ? line->selectionEnd()
+										: line->selectionStart();
+		}
+		break;
+	}
+	return spot;
 }
 
 QWidget *FilterPanel::view() const
@@ -447,6 +454,7 @@ void FilterPanel::build()
 	}
 	status_label_.clear();
 	status_timer_->stop();
+	changed_focus_ = FocusSpot();
 	obs_source_t *source = id_ ? engine_.filterSource(id_) : nullptr;
 	note_->setVisible(source == nullptr);
 	if (!source) {
@@ -479,8 +487,25 @@ void FilterPanel::build()
 		const std::string json = JsonOf(view_->GetSettings());
 		if (json != last_sent_)
 			takeSettings(json);
-		restoreFocus();
+		// A reload puts the focus back where it was then. OBS's own refresh (queued after a change whose modified callback
+		// returns true, such as the ReShade filter's folder after Browse) does so only for some controls (not a path's row): there
+		// the focus goes back to where it was at that change, unless OBS has put it into the new rows itself. (A reload does not
+		// use the change's: the focus may have left the rows since.)
+		const FocusSpot changed = std::exchange(changed_focus_, FocusSpot());
+		if (reloading_) {
+			restoreFocus(pending_focus_);
+		} else if (changed.index >= 0) {
+			QWidget *focus = window()->focusWidget();
+			QWidget *container = Container(view_);
+			if (!focus || !container || !container->isAncestorOf(focus))
+				restoreFocus(changed);
+		}
 		emit rebuilt();
+	});
+	// Every change in the panel (OBS's Changed, before a modified callback and the refresh it may queue): where the focus is.
+	connect(view_, &OBSPropertiesView::Changed, this, [this, v = view_] {
+		if (v == view_)
+			changed_focus_ = focusSpot();
 	});
 	const char *type = obs_source_get_unversioned_id(source);
 	if (type && std::strcmp(type, yavcu::kReshadeFilterId) == 0)
@@ -530,30 +555,29 @@ void FilterPanel::fixControls()
 	}
 }
 
-void FilterPanel::restoreFocus()
+void FilterPanel::restoreFocus(const FocusSpot &spot)
 {
-	if (pending_focus_ < 0)
+	if (spot.index < 0)
 		return;
 	const QList<QWidget *> list = controls();
-	const int found = ControlKeys(list).indexOf(pending_focus_key_);
-	QWidget *target = found >= 0 ? list[found] : pending_focus_ < list.size() ? list[pending_focus_] : nullptr;
-	pending_focus_ = -1;
+	const int found = ControlKeys(list).indexOf(spot.key);
+	QWidget *target = found >= 0 ? list[found] : spot.index < list.size() ? list[spot.index] : nullptr;
 	if (!target)
 		return;
 	target->setFocus(Qt::OtherFocusReason);
 	// The same text field: its cursor (and selection) where it was, so typing goes on there.
-	if (found < 0 || pending_position_ < 0)
+	if (found < 0 || spot.position < 0)
 		return;
 	if (QPlainTextEdit *edit = qobject_cast<QPlainTextEdit *>(target)) {
 		const int end = edit->document()->characterCount() - 1;
 		QTextCursor cursor = edit->textCursor();
-		cursor.setPosition(std::clamp(pending_anchor_, 0, end));
-		cursor.setPosition(std::clamp(pending_position_, 0, end), QTextCursor::KeepAnchor);
+		cursor.setPosition(std::clamp(spot.anchor, 0, end));
+		cursor.setPosition(std::clamp(spot.position, 0, end), QTextCursor::KeepAnchor);
 		edit->setTextCursor(cursor);
 	} else if (QLineEdit *line = qobject_cast<QLineEdit *>(target)) {
 		const int end = (int)line->text().size();
-		const int anchor = std::clamp(pending_anchor_, 0, end);
-		const int position = std::clamp(pending_position_, 0, end);
+		const int anchor = std::clamp(spot.anchor, 0, end);
+		const int position = std::clamp(spot.position, 0, end);
 		if (anchor == position)
 			line->setCursorPosition(position);
 		else

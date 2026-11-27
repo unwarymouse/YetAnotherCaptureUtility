@@ -24,9 +24,9 @@ void ApplyReshadeDefaults(obs_source *filter, obs_data *copy);
 // and 0.
 std::string ReshadeFilterStatus(obs_source *filter);
 uint64_t ReshadeFilterCompilesForCheck(obs_source *filter);
-// Checks: how many compile results the filter took from its worker (its cache's included); how many times it asked its panel to build itself again (obs_source_update_properties; only when the rows or the
-// final status of a panel built before would change), and the Status of a panel built now (obs_source_properties). Another
-// filter: 0 and empty.
+// Checks: how many compile results the filter took from its worker (its cache's included); how many times it asked its panel
+// to build itself again (obs_source_update_properties; only when the rows of a panel built before would change, not for the
+// status alone), and the Status of a panel built now (obs_source_properties). Another filter: 0 and empty.
 uint64_t ReshadeFilterResultsForCheck(obs_source *filter);
 uint64_t ReshadeFilterPanelRebuildsForCheck(obs_source *filter);
 std::string ReshadeFilterPanelStatusForCheck(obs_source *filter);

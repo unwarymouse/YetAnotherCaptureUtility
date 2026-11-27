@@ -81,8 +81,9 @@ public:
 	// The texts of the notices that a window made for a check would have shown in a message box; in that
 	// mode no box is opened (it would block the check and take the keyboard focus).
 	QStringList noticesForCheck() const { return notices_for_check_; }
-	// Plan 24: a filter changed (as a filter window reports it), and the save now (filters.json; a check's window writes no
-	// yavcu.ini).
+	// Plan 24: a filter changed (as a filter window reports it), and the save now: filters.json, and the settings file the window
+	// was given unless it shows the test pattern (the ui check gives its window the files of its temporary folder, never the
+	// user's).
 	void filtersChangedForCheck() { filtersChanged(); }
 	bool saveNowForCheck() { return saveNow(); }
 	// Help > Plugins... (plan 14): stores the [plugins] lists (they apply at the next start) and says so on the status bar.

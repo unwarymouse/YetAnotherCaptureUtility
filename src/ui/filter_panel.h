@@ -21,8 +21,10 @@ class Engine;
 // (the label OBS shows beside it) and its long description as the accessible description; the mouse wheel never changes a value
 // (it scrolls the panel); the editable list's buttons, which OBS draws with theme icons this program does not have, get texts;
 // the panel itself is no tab stop; an info text (OBS_TEXT_INFO) is a tab stop named "<row label>: <text>" and a multi-line text
-// field passes Tab on (plan 24). A reload keeps the keyboard focus on the same control, and the cursor of a text field where it
-// was. A ReShade filter's Status follows the filter between rebuilds (plan 24: "Compiling..." comes without one). Every change goes at once to Engine::changeFilterSettings (the crash guard's step "change").
+// field passes Tab on (plan 24). A rebuild of the rows (a reload, or OBS's own refresh after a property's modified callback)
+// keeps the keyboard focus on the same control, and the cursor of a text field where it was. A ReShade filter's Status follows
+// the filter between rebuilds (plan 24: "Compiling..." comes without one). Every change goes at once to
+// Engine::changeFilterSettings (the crash guard's step "change").
 class FilterPanel : public QWidget {
 	Q_OBJECT
 public:
@@ -57,7 +59,16 @@ private:
 	void fixControls();
 	void disconnectSource();
 	void syncCopy();
-	void restoreFocus();
+	// Where the keyboard focus is in the rows: the control's index, its key (ControlKeys in filter_panel.cpp) and, for a text
+	// field, its cursor's anchor and position (-1: none). index -1: the focus is not in the rows.
+	struct FocusSpot {
+		int index = -1;
+		QString key;
+		int anchor = -1;
+		int position = -1;
+	};
+	FocusSpot focusSpot() const;
+	void restoreFocus(const FocusSpot &spot);
 	void updateStatus();
 
 	yavcu::Engine &engine_;
@@ -67,10 +78,9 @@ private:
 	OBSPropertiesView *view_ = nullptr;
 	void *signal_source_ = nullptr; // obs_source_t * (one reference) whose update_properties signal is connected
 	std::string last_sent_;         // the copy's JSON as the filter last took it (or as the copy was made)
-	int pending_focus_ = -1;        // reload(): the index of the control that had the keyboard focus
-	QString pending_focus_key_;     // and its key (ControlKeys in filter_panel.cpp)
-	int pending_anchor_ = -1;       // and, for a text field, its cursor's anchor and position (-1: none)
-	int pending_position_ = -1;
+	FocusSpot pending_focus_; // reload(): where the focus was before the rows were made again
+	FocusSpot changed_focus_; // where it was at the last change in the panel (before OBS's own refresh, which may follow it)
+	bool reloading_ = false;  // inside reload()'s ReloadProperties
 	QTimer *status_timer_ = nullptr;  // runs while a ReShade filter shows
 	QPointer<QLabel> status_label_;   // that filter's Status
 };

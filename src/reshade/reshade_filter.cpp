@@ -273,11 +273,12 @@ bool SameSettings(const std::vector<EffectSetting> &a, const std::vector<EffectS
 }
 
 // The same panel: get_properties would build the same rows from both (the Effect list itself comes from the folder, which the
-// panel's own folder callback refreshes).
+// panel's own folder callback refreshes). The Status is left out: the program's panel shows it in place (FilterPanel's status
+// timer), so a change of the status alone needs no rebuild (which would make a screen reader read it a second time).
 bool SamePanel(const Description &a, const Description &b)
 {
 	return a.folder == b.folder && a.effect == b.effect && a.technique_names == b.technique_names &&
-	       a.technique_labels == b.technique_labels && a.status == b.status && SameSettings(a.settings, b.settings);
+	       a.technique_labels == b.technique_labels && SameSettings(a.settings, b.settings);
 }
 
 // The effect being drawn, with what it was made from.
@@ -331,9 +332,10 @@ struct ReshadeFilter {
 	uint64_t start_ns = 0, last_ns = 0;
 	uint32_t frame_count = 0;
 
-	// The new description; the panel is asked to build itself again (on its thread) only when its rows or its final status text
-	// would differ from the ones it was last built from, so a recompile with the same result, or a size change, leaves the panel
-	// (and the keyboard focus and the screen reader in it) alone. `rebuild` false: never (the passing "Compiling..." status).
+	// The new description; the panel is asked to build itself again (on its thread) only when its rows would differ from the
+	// ones it was last built from, so a recompile with the same rows, a status change alone (the panel shows the status in place)
+	// or a size change leaves the panel (and the keyboard focus and the screen reader in it) alone. `rebuild` false: never (the
+	// passing "Compiling..." status).
 	void publish(std::shared_ptr<const Description> d, bool rebuild = true)
 	{
 		bool rebuild_now = false;
