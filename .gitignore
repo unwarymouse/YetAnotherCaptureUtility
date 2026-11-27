@@ -17,3 +17,4 @@ CMakeUserPresets.json
 
 # Session tooling
 /.superpowers/
+/shaders/
