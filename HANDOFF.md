@@ -19,7 +19,9 @@ its live runs and the owner's step 62 are not done.
 Plan 20 (the generator's Flow Scale and Performance Mode; see the paragraph "Plan 20 (generator quality)" below) was merged into
 `master` on 2026-11-26 at f396788 (fast-forward; built on `plan-20-generator-quality` from 227132a; spec
 `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, approved by the owner on 2026-11-26); its live runs and the
-owner's step 60 are not done. The preferred GPU is next; HDR is skipped (the owner's e-ink displays cannot show it).
+owner's step 60 are not done. Plan 23 (the preferred GPU; see the paragraph "Plan 23 (preferred GPU)" below) is built on the branch
+`plan-23-preferred-gpu` (from `master` at 1c9e321) and not merged; its live runs and the owner's step 63 are not done. With it the
+Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and what is impossible.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -154,6 +156,51 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 23 (preferred GPU) was built on the branch `plan-23-preferred-gpu` (from `master` at 1c9e321; not merged). Spec
+`docs/superpowers/specs/2026-11-26-preferred-gpu-design.md` (approved by the owner on 2026-11-26), plan
+`docs/superpowers/plans/2026-11-26-yavcu-plan-23-preferred-gpu.md` (decisions and constraints in `.superpowers\sdd\p23-constraints.md`,
+one report per task in `.superpowers\sdd\task-N-report.md`). Commits: c2ec55b (task 1: the GPU names, texts and setting), 32423e6 (task 2:
+the adapter list, the start decision, the engine on a chosen adapter with its retry; it also releases `libobs-winrt.dll` after
+`obs_shutdown`, because a second libobs start in one process crashed while plan 21's window capture kept it loaded), 97f3a60 (task 3: the
+output devices follow the engine's adapter, the start decision in `RunViewer`, the self-test's second run on the other adapter), 8e90bd9
+(task 4: the menu, the restart, the notice, the renderer field) and the task 5 commit (the live check's `--gpu`, `run-check.ps1 -Gpu`,
+this file). What the owner gets: Video > `&Preferred GPU` (object name `preferredGpu`) after Renderer, with `&Automatic` (the first
+adapter, today's behaviour, the default) and one entry per adapter, `&1 <name>`, `&2 <name>`, ... (`gpuAutomatic`, `gpu1`, `gpu2`, exclusive
+ticks on the saved choice, Automatic when the saved adapter is missing) and the status tip `The graphics card the whole program uses:
+capture, scaling, frame generation and presenting. Takes effect when the program starts again.` The access key is P, not the spec's G
+(Frame Generation has G and the ui check's line that no two Video entries share a key may not be weakened; decision 2, flagged to the
+owner). Choosing another entry than the ticked one saves it and asks `Restart now to use <name>?` (Automatic: `Restart now to use the first
+GPU?`; title `Preferred GPU`, Yes default): Yes saves the settings, closes the window and starts the program again with the same command
+line once the instance lock is released; No shows `The preferred GPU is used at the next start.`; the same entry again does nothing. The
+notices, once per start as a pop-up and not saved: `The preferred GPU <name> was not found; the first GPU is used.` (the setting is kept)
+and `The preferred GPU <name> could not start (<reason>); the first GPU is used.` The status bar's renderer field (object name
+`rendererField`; the advanced status bar has no GPU field) has the tooltip `GPU: <name>` and the accessible description `Renderer, on the
+GPU <name>`, its text stays the renderer. The setting is `[video] gpu=<name>` (empty or missing: Automatic; unknown values kept; a second
+adapter of the same name is written `<name> #2`). How it works (the plan's decisions 3 to 8): the adapter is decided once in `RunViewer`
+after the settings are loaded and before the engine starts (`ChooseGpu`, `StartEngineOnGpu`; the windows decide nothing and take
+`engine_.adapterIndex()`); Automatic is DXGI adapter 0 and so is the fallback; when libobs cannot start its graphics on the chosen
+adapter the engine starts again on DXGI 0 in the same run, before any window (`Engine::videoErrorReason`); the engine reads the adapter of
+libobs's Direct3D 11 device back (its LUID, found in `ListAdapters()`), so the checks prove where libobs really runs; the three output
+devices call `EnumAdapters1(index, ...)` with the engine's index, and the frame tap, the scaling chain, the generator, AMF FRC and the
+preview follow the devices they are given; `MainWindow::requestRestart()` saves and closes, `RunViewer` reports `restart`, and `main`
+starts the program again after the block that holds the `InstanceLock`. The checks: `unit` (`tests/test_gpu_choice.cpp` and the settings'
+round trip); the engine check's section starts the engine on each adapter (both on this PC, 3.0 s: the name, the DXGI index, 30 frames in
+order through the frame tap, a device on that adapter opens the shared texture) and the failed start on the second adapter
+(`failAdapterForCheck`: started again on DXGI 0 with the notice); the self-test's run on the other adapter (`selftest_gpu.cpp`, Direct3D 11
+only; 7.0 s): on the integrated AMD Radeon(TM) Graphics 90 of 90 frames presented, 0 dropped, display 90 timed 0 missed, pickup to screen
+32.08 ms, the presented picture right, and the program's own generator 67.9 ms per made frame at 1080p (printed, not judged; 1.7 ms on
+the RX 7900 XTX); the `ui` sections `ui_check_gpu.cpp` (the place, texts, keys, ticks, the field, No and Yes answers by the check's own hooks
+so a check never restarts anything, the missing-name notice once) and the restored window; the live check's `--gpu` and `run-check.ps1
+-Gpu` (the `gpu:` line and two checks in every live run: the engine's adapter is the asked entry's written name, the first row's for 0,
+and the window's `preferredGpu` tick is the asked entry). The live and first-run checks were not run by the implementers; the controller's
+runs are asked for in "Live runs of plan 23" and owner step 63 is below. Not tried live: `--gpu` itself (a live run needs the console), only
+the script's refusals (`-Mode ui -Gpu 2`, `-Mode selftest -Gpu 1`, `-Mode live -Gpu ''`: all exit 4, nothing started); the restart's Yes
+path was run by no check, by rule. Final build figures: the task 5 `.\build.bat` (2026-11-26, log `build\p23-t5-build.log`, not kept in git;
+the nine entries 862.8 s of tests): no compiler warning; `unit` (0.35 s), `selftest` (183.2 s), `selftest-d3d12` (172.3 s),
+`selftest-d3d10` (171.5 s), `ui` (278.4 s), `plugins` (1.9 s), `filters` (2.8 s) and `frc` (0.3 s) passed; `engine` (52.1 s) failed on its
+one known line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed
+to initialize: 8889000A`, the VB-Cable monitor device on this PC, not from this branch).
 
 Plan 20 (generator quality) was built on the branch `plan-20-generator-quality` (from `master` at 227132a; not merged). Spec
 `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md` (approved by the owner on 2026-11-26), plan
@@ -1543,13 +1590,17 @@ fail with it. Find the cause before the next plan relies on these checks.
   - `--live-check`: the window on a real capture card (seconds to measure, part of the device
     name, optionally an fps, a frame generation mode (off, auto, always, adaptive, x3, x4 or driver), a display, a scaling filter by its
     `yavcu.ini` value and an Adaptive target frame rate, 0 or 30 to 240, in that order; then `--renderer d3d11|d3d12` (plan 16: the
-    window's renderer, printed as `renderer: asked ..., in use ...`, and a fallback fails the run), `--fullscreen` (plan 18: a flag
+    window's renderer, printed as `renderer: asked ..., in use ...`, and a fallback fails the run), `--gpu <number|name>` (plan 23:
+    the GPU the whole program uses, the menu's number, 0 Automatic, or a GPU's written name; first of the trailing flags, before
+    `--renderer`; an unknown one ends the program with exit code 2 before the engine starts, listing the adapters; every live run
+    prints `gpu: <name> (DXGI adapter <n>; asked: <the text or automatic>)` and judges that the engine runs on the GPU asked for and
+    that the window's Video > Preferred GPU has that entry ticked; `run-check.ps1 -Gpu <number|name>`), `--fullscreen` (plan 18: a flag
     without a type; the window is fullscreen for the warm-up and the measuring period and leaves it before the checks that read the
     status bar; `fullscreen: yes` is printed and judged, and with `-FrameGen driver` the Driver presents (VSync off) at the end of the
     period are judged too; the sync tests and the saved picture are taken after leaving fullscreen, in the window, and
     `--fullscreen --preview` puts the fullscreen main window over the preview), `--flow-scale 100|50|25` and `--performance` (plan 20:
     the window's Flow Scale and Performance Mode, after `--fullscreen` and before `--limit`, so the order on the command line is
-    `--renderer`, `--fullscreen`, `--flow-scale`, `--performance`, `--limit`, `--preview`, `--sync-test`; every live run prints
+    `--gpu`, `--renderer`, `--fullscreen`, `--flow-scale`, `--performance`, `--limit`, `--preview`, `--sync-test`; every live run prints
     `generator quality: flow scale N %, performance mode on|off (the stage's: ...)` and judges that the output stage has the quality
     asked for; `run-check.ps1 -FlowScale 100|50|25` and `-Performance`), `--limit`, `--preview`,
     `--sync-test`). It prints a `scaling:` line (the filter chosen,
@@ -1945,6 +1996,29 @@ How frames are returned:
   2.82 ms submit twice.
 
 ## Known limits
+- Preferred GPU (plan 23), as seen by the implementers, not yet in a live run or by the owner. The spec's three: (1) with the display
+  connected to the other adapter, Windows copies each presented frame across adapters (some delay), and Driver frame generation (AFMF)
+  and the driver's own fullscreen belong to the display's adapter. (2) Game capture of a game drawing on the other adapter uses OBS's
+  slower shared-memory capture. (3) AMD's frame rate conversion needs an AMD adapter (both are AMD on the owner's PC). This plan's:
+  (4) on the integrated AMD Radeon(TM) Graphics the program's own generator takes about 68 ms per made frame at 1080p (min 67.9 ms of 14
+  in the self-test's run on it; 1.7 ms on the RX 7900 XTX), so Adaptive, x3 and x4 cannot keep up on that card at 1080p; capture,
+  scaling and presenting work (the self-test's run: 90 of 90 frames presented, 0 dropped). Owner step 63 asks about it. (5) Entries from
+  10 on have no access key (`10 <name>`; no PC of the owner's has more than two). (6) The failed start's log is kept as
+  `yavcu.previous.log` (the run's own log replaces the previous run's). (7) Separate adapters for capture and for scaling and
+  generation (frames copied between adapters) and a change without a restart are not built. (8) The restart's Yes path (save, close,
+  start the program again after the instance lock is released) was run by no check, by rule (a check never restarts or closes anything
+  but its own window); owner step 63 is its first real run. (9) The menu entry is `&Preferred GPU` (key P), not the spec's `Preferred
+  &GPU`, because G belongs to Frame Generation (decision 2); if the owner wants G, Frame Generation's key moves in a later change.
+  (10) The advanced status bar has no GPU field, so the renderer field carries it (tooltip `GPU: <name>`, accessible description
+  `Renderer, on the GPU <name>`). (11) Latent, not reachable today: the game capture plugin (obs-studio `compat-helpers.c`) frees its
+  compatibility list `compat_entries` without clearing the pointer, so a second libobs start in one process would walk freed memory in
+  `check_compatibility`, which only a game capture properties panel reaches (`window_changed_callback`); the program builds no such
+  panel. Whoever adds one must clear it at unload (`plugin_main.c`). (12) A second libobs start in one process (the retry after a
+  failed start, the engine and self-test checks) needs `libobs-winrt.dll` unloaded between the starts: plan 21's window capture kept it
+  loaded, and C++/WinRT's cached factory from the first graphics thread's apartment crashed the second; `ReleaseWindowCapture()` now
+  drops the reference after `obs_shutdown`. Third-party plugins are never unloaded by libobs, so their statics persist; in the program
+  the second start happens only after a start that failed at its graphics, before any plugin loaded. (13) The engine entry's
+  `audio_monitor_init_wasapi: Failed to initialize: 8889000A` line fails every run on this PC; it is not from this branch.
 - Flow Scale and Performance Mode (plan 20), as seen by the implementers, not yet in a live run or by eye. (1) There is no 75 %: the
   pyramid halves, so only 100, 50 and 25 % fit without a resample (a finer scale would need one). (2) There are no settings for AMD's
   x2 engine (Always x2 and Driver keep the values and do not use them). (3) Performance Mode's half-pixel skip only touches blocks that
@@ -2829,6 +2903,17 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     and which Direct3D, OpenGL or Vulkan version each used, whether any showed nothing (and whether `Use the anti-cheat
     compatibility hook` changed it), the pointer tick, the sound, and what the screen reader said for the page.
 
+63. Preferred GPU (plan 23): choose the integrated card (Video > Preferred GPU > 2 AMD Radeon(TM) Graphics, Alt+D, P, 2), restart, check
+    the picture, the sound and frame generation; then choose Automatic (Alt+D, P, A) and restart. Listen for: the question box
+    `Restart now to use AMD Radeon(TM) Graphics?` (Yes restarts the program at once with the same command line, and this is the first
+    real run of that path; No gives the message `The preferred GPU is used at the next start.`), and, with the program on the integrated
+    card, the status bar's renderer field read by the screen reader with its description `Renderer, on the GPU AMD Radeon(TM) Graphics`
+    (the tooltip reads `GPU: AMD Radeon(TM) Graphics`). Expect on the integrated card at 1080p: the picture, the scaling and the
+    presenting work, but the program's own generator (Adaptive, x3, x4) takes about 68 ms per made frame there (1.7 ms on the RX 7900
+    XTX), so it cannot keep up; try Always x2 (AMD's engine) and say whether it works. Report whether the program restarted by
+    itself, the picture, the sound, the delay against Automatic, whether the display is connected to the other card (Known limits 1),
+    and whether the access key P is acceptable or you would rather have G (Frame Generation would then change its key).
+
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
 opened on Paperlike103, the primary monitor, 60.00 Hz; the picture area was 1148x646, smaller than the 1080p
@@ -3248,6 +3333,22 @@ or first-run check. The window's text is part of its title.
   draws should not be in it; say if it is). A window of a program that uses `WS_EX_NOACTIVATE` may give nothing: note which.
 - `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan21\first-run.txt` (unchanged by plan 21).
 
+## Live runs of plan 23 (for the controller)
+With the console on and its picture moving, the sound on, `-Display 1`. The plan's implementers did not run the live or first-run checks;
+only the script's refusals were tried (`-Mode ui -Gpu 2`, `-Mode selftest -Gpu 1`, `-Mode live -Gpu ''`: all exit 4, nothing started).
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen adaptive -Display 1 -Gpu 2 -Report build\plan23\live-gpu2-adaptive.txt`
+  and the same with `-Gpu 1` (`live-gpu1-adaptive.txt`) and `-Gpu 0` (`live-gpu0-adaptive.txt`): compare the `gpu:` line, the delay
+  to the screen, the generator time per made frame and the sound's offset across the three. Expect `-Gpu 2` to fail the generator's time
+  line (about 68 ms per made frame at 1080p on the integrated card against the 8 ms limit; Known limits 4): that is the card, report the
+  figures.
+- `-Gpu 2` with `-FrameGen always` (AMD's x2 on the integrated card, `live-gpu2-x2.txt`), with `-FrameGen off -Renderer d3d12` and
+  `-Renderer d3d10` (`live-gpu2-d3d12.txt`, `live-gpu2-d3d10.txt`), and once by name, `-Gpu 'AMD Radeon(TM) Graphics' -FrameGen off`
+  (`live-gpu-name.txt`); each with the same `-Mode live -Seconds 30 -Device GC573 -Fps 60 -Display 1` as above (the script needs `-Fps`
+  and `-Display` with `-FrameGen`).
+- Look at the saved picture beside each report.
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan23\first-run.txt` (its windows start on Automatic: no GPU notice
+  expected).
+
 ## Live runs of plan 22 (for the controller)
 A game in exclusive fullscreen with its picture moving (and, if possible, one in a window), the sound on, the saved pictures looked
 at. Plan 22 is merged (cb40e25); the owner ran the live check with a game on 2026-11-26 and reported it good. The game is started before
@@ -3344,8 +3445,13 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    A specific window), is merged into `master` (2026-11-26, cb40e25; see its paragraph at the top; owner step 62); the owner ran the live
    check with a game on 2026-11-26 and reported it good. Plan 20 (the generator's Flow Scale and Performance Mode: spec
    `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`) is merged into `master`
-   (2026-11-26, f396788; its live runs in "Live runs of plan 20" and owner step 60 are open); next the preferred GPU; HDR is skipped (the
-   owner's displays cannot show it). Live runs and owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61) and 22 (62).
+   (2026-11-26, f396788; its live runs in "Live runs of plan 20" and owner step 60 are open). Plan 23, the preferred GPU, is built on
+   `plan-23-preferred-gpu` (see its paragraph at the top; awaiting merge, its live runs in "Live runs of plan 23" and owner step 63);
+   with it the Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and
+   what is impossible (LS1 and LSFG, proprietary). Live runs and owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61),
+   22 (62) and 23 (63). Also open: the access key of Preferred GPU if the owner wants G (decision 2); a keyboard check of the whole menu
+   bar (raised in plan 20's review); a shared fence for Direct3D 11 to 12 and FRC on a native Direct3D 12 device; a fullscreen that
+   presents straight to the screen; the plan 8 follow-ups list as it stands.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

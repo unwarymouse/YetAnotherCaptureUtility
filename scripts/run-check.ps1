@@ -17,11 +17,15 @@
 #   ... -Mode selftest|live ... [-Renderer d3d10|d3d11|d3d12]: the output's renderer (plan 16); the self-test on Direct3D 12 and on Direct3D 10 are also the
 #       ctest entries selftest-d3d12 and selftest-d3d10. On the program's command line it comes after the positional arguments, before --limit.
 #   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
-#       beside the main window's (plan 13). The order on the program's command line: --renderer, --fullscreen, --flow-scale,
+#       beside the main window's (plan 13). The order on the program's command line: --gpu, --renderer, --fullscreen, --flow-scale,
 #       --performance, --limit, --preview, --sync-test.
+#   ... -Mode live ... [-Gpu <number|name>]: the GPU the whole program uses (plan 23), as Video > Preferred GPU's number (0 is
+#       Automatic, 1 and up the menu's entries) or a GPU's written name (a name with spaces is passed as -Window's text is); an
+#       unknown one ends the program (exit code 2) before anything starts. The report prints "gpu: ..." and checks that the engine
+#       runs on it. On the program's command line it comes after the positional arguments, before --renderer.
 #   ... -Mode live ... [-FlowScale 100|50|25] [-Performance]: the window's Flow Scale and Performance Mode (plan 20), the program's own
 #       frame generator's quality settings (Adaptive, x3, x4); the default is 100 % and Performance Mode off. The report prints
-#       "generator quality: ..." and the adaptive line carries both. The order on the program's command line: --renderer,
+#       "generator quality: ..." and the adaptive line carries both. The order on the program's command line: --gpu, --renderer,
 #       --fullscreen, --flow-scale, --performance, --limit, --preview, --sync-test.
 #   ... -Mode live ... [-Fullscreen]: the window is fullscreen (View > Fullscreen) during the warm-up and the measuring period and
 #       leaves it before the checks that read the status bar; the report prints "fullscreen: yes" (plan 18). For -FrameGen driver.
@@ -49,7 +53,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a -Window or -Game outside the live mode, or -Window, -Game and -Device together, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes, or -FlowScale outside the live mode or with a value other than 100, 50 or 25, or -Performance outside the live mode), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a -Window or -Game outside the live mode, or -Window, -Game and -Device together, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes, or -FlowScale outside the live mode or with a value other than 100, 50 or 25, or -Performance outside the live mode, or -Gpu outside the live mode or empty), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -66,6 +70,7 @@ param(
     [int]$Target = 0,
     [int]$Limit = 0,
     [string]$Renderer = '',
+    [string]$Gpu = '',
     [switch]$Preview,
     [switch]$Fullscreen,
     [int]$FlowScale = 100,
@@ -152,6 +157,12 @@ if ($limitGiven -and ($Mode -ne 'live' -or $Limit -lt 1 -or $Limit -gt 240 -or (
 $rendererGiven = $PSBoundParameters.ContainsKey('Renderer')
 if ($rendererGiven -and (($Mode -ne 'live' -and $Mode -ne 'selftest') -or @('d3d10', 'd3d11', 'd3d12') -notcontains $Renderer.ToLower())) {
     Write-Host "-Renderer applies to the selftest and live modes only and takes d3d10, d3d11 or d3d12. The check was not started."
+    exit 4
+}
+
+$gpuGiven = $PSBoundParameters.ContainsKey('Gpu')
+if ($gpuGiven -and ($Mode -ne 'live' -or -not $Gpu)) {
+    Write-Host "-Gpu applies to the live mode only and takes 0 (Automatic), a menu number or a GPU's name. The check was not started."
     exit 4
 }
 
@@ -253,6 +264,7 @@ switch ($Mode) {
         if ($filterGiven) { $arguments += $Filter.ToLower() } elseif ($targetGiven) { $arguments += 'bilinear' }
         if ($targetGiven) { $arguments += [string]$Target }
         $duration = $Seconds + 90
+        if ($gpuGiven) { $arguments += '--gpu'; $arguments += $Gpu } # before --renderer (plan 23)
         if ($rendererGiven) { $arguments += '--renderer'; $arguments += $Renderer.ToLower() }
         if ($Fullscreen) { $arguments += '--fullscreen' }
         if ($flowScaleGiven) { $arguments += '--flow-scale'; $arguments += [string]$FlowScale }

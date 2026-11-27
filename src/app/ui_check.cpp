@@ -28,6 +28,7 @@
 #include "core/scaling.h"
 #include "core/settings.h"
 #include "core/status_text.h"
+#include "engine/adapters.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/frame_generator.h"
@@ -331,6 +332,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		settings.framegen_target_fps = options.target_fps;
 		settings.frame_rate_limit = options.frame_rate_limit;
 		settings.renderer = options.renderer;
+		settings.gpu = options.gpu_name;
 		settings.framegen_quality = yavcu::GeneratorQuality{options.flow_scale, options.performance};
 	}
 	// The check's settings choose the theme before the window is constructed, as the normal start does.
@@ -629,6 +631,30 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 			Line(QStringLiteral("renderer: asked %1, in use %2").arg(asked_name, status[3]));
 		Check(status[3] == asked_name,
 		      QStringLiteral("the renderer field reads \"%1\" (the renderer asked for, no fallback)").arg(asked_name));
+	}
+	// Plan 23: the GPU the whole program runs on. main started the engine on the adapter asked for (--gpu); the engine reads back
+	// the adapter libobs's device is on, so this proves where it really runs.
+	if (options.live) {
+		const std::vector<DxgiAdapter> adapters = ListAdapters();
+		QString expected_name;
+		if (options.gpu_number == 0) {
+			for (const DxgiAdapter &a : adapters)
+				if (a.dxgi_index == kFirstAdapter) {
+					expected_name = QString::fromStdString(a.written_name);
+					break;
+				}
+		} else if (options.gpu_number <= (int)adapters.size()) {
+			expected_name = QString::fromStdString(adapters[(size_t)options.gpu_number - 1].written_name);
+		}
+		Line(QStringLiteral("gpu: %1 (DXGI adapter %2; asked: %3)")
+			     .arg(QString::fromStdString(engine.adapterName()))
+			     .arg(engine.adapterIndex())
+			     .arg(options.gpu_asked));
+		Check(!expected_name.isEmpty() && QString::fromStdString(engine.adapterName()) == expected_name,
+		      "the engine runs on the GPU asked for");
+		const QString tick_object = QString::fromStdString(GpuEntryObjectName(options.gpu_number));
+		const QAction *ticked = window.findChild<QAction *>(tick_object);
+		Check(ticked && ticked->isChecked(), QStringLiteral("Video > Preferred GPU has the asked entry (%1) ticked").arg(tick_object));
 	}
 
 	// The default size: the check's settings hold no window geometry.

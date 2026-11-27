@@ -38,6 +38,11 @@ struct UiCheckOptions {
 	int frame_rate_limit = 0;
 	// Live only: the window's renderer (Settings::renderer, plan 16); Direct3D 11, the default, when not given.
 	yavcu::Renderer renderer = yavcu::Renderer::D3D11;
+	// Live only: Video > Preferred GPU (Settings::gpu, plan 23); the engine was started on it by main. gpu_name is the adapter's
+	// written name (empty: Automatic), gpu_asked the --gpu text for the report, gpu_number the menu's number (0 Automatic).
+	QString gpu_name;
+	QString gpu_asked = QStringLiteral("automatic");
+	int gpu_number = 0;
 	// Live only: the window is fullscreen (the View > Fullscreen action) during the warm-up and the measuring period and leaves
 	// it before the checks that read the status bar (plan 18).
 	bool fullscreen = false;

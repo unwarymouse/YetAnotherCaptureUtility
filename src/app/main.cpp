@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "app/filter_check.h"
 #include "app/first_run_check.h"
 #include "app/plugin_check.h"
@@ -24,6 +25,7 @@
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/settings.h"
+#include "engine/adapters.h"
 #include "engine/check_silence.h"
 #include "engine/engine.h"
 #include "output/shader_cache.h"
@@ -60,7 +62,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report> [--renderer d3d10|d3d11|d3d12]\n"
 			     "       yavcu --ui-check <report> [test plugin folder] [--game-target <path>]\n"
-			     "       yavcu --live-check <report> <seconds> [device text | --window <title text> | --game [title text]] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--flow-scale 100|50|25] [--performance] [--limit <fps>] [--preview] [--sync-test]\n"
+			     "       yavcu --live-check <report> <seconds> [device text | --window <title text> | --game [title text]] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--gpu <number|name>] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--flow-scale 100|50|25] [--performance] [--limit <fps>] [--preview] [--sync-test]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
 			     "       yavcu --plugin-check <report> <test plugin folder>\n"
 			     "       yavcu --filter-check <report> <test plugin folder>\n");
@@ -291,6 +293,16 @@ int main(int argc, char **argv)
 		}
 		argc -= 2;
 	}
+	// --gpu <number|name> (plan 23): only with --live-check, after the positional arguments and before --renderer (the order on
+	// the command line: --gpu, --renderer, --fullscreen, --flow-scale, --performance, --limit, --preview, --sync-test); taken off
+	// here, after --renderer. The number is Video > Preferred GPU's (0 Automatic); anything else is a written name.
+	std::string gpu_text;
+	bool gpu_given = false;
+	if (argc >= 6 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 2]) == "--gpu") {
+		gpu_text = QString::fromLocal8Bit(argv[argc - 1]).toStdString();
+		gpu_given = true;
+		argc -= 2;
+	}
 	// Only no arguments at all starts the viewer; any other command line must be a complete check
 	// mode, or the program ends before it opens anything.
 	const std::string mode = argc >= 2 ? argv[1] : "";
@@ -461,6 +473,34 @@ int main(int argc, char **argv)
 
 	yavcu::Engine engine;
 	std::string error;
+	// Plan 23: a live check's --gpu. An unknown GPU ends the program before the engine starts (a live check must not quietly fall
+	// back). Number 0 is Automatic (the first adapter), 1 and up the menu's entries; a written name is found in the same list.
+	int gpu_number = 0;
+	QString gpu_name; // the written name of the adapter asked for; empty for Automatic
+	if (live_check && gpu_given) {
+		const std::vector<yavcu::DxgiAdapter> adapters = yavcu::ListAdapters();
+		std::vector<std::string> names;
+		for (const yavcu::DxgiAdapter &a : adapters)
+			names.push_back(a.written_name);
+		const bool digits = !gpu_text.empty() && gpu_text.size() <= 2 &&
+				    std::all_of(gpu_text.begin(), gpu_text.end(), [](char c) { return c >= '0' && c <= '9'; });
+		int number = -1;
+		if (digits)
+			number = std::stoi(gpu_text);
+		else if (const int found = yavcu::FindAdapter(names, gpu_text); found >= 0)
+			number = found + 1;
+		if (number < 0 || number > (int)adapters.size()) {
+			std::fprintf(stderr, "The GPU %s is not 0 (Automatic), a number from 1 to %zu or the name of a GPU.\n", gpu_text.c_str(),
+				     adapters.size());
+			for (size_t i = 0; i < names.size(); ++i)
+				std::fprintf(stderr, "  %zu %s\n", i + 1, names[i].c_str());
+			PrintUsage();
+			return 2;
+		}
+		engine.setAdapter(number == 0 ? yavcu::kFirstAdapter : adapters[(size_t)number - 1].dxgi_index);
+		gpu_number = number;
+		gpu_name = number == 0 ? QString() : QString::fromStdString(names[(size_t)number - 1]);
+	}
 	// The ui check loads the test plugins (plan 14), with yavcu-test-crash already held back: it would end the check.
 	yavcu::PluginLoadOptions plugin_options;
 	plugin_options.check_folder = test_plugin_folder;
@@ -497,6 +537,9 @@ int main(int argc, char **argv)
 	options.target_fps = target_fps;
 	options.frame_rate_limit = frame_rate_limit;
 	options.renderer = renderer;
+	options.gpu_name = gpu_name;
+	options.gpu_asked = gpu_given ? QString::fromStdString(gpu_text) : QStringLiteral("automatic");
+	options.gpu_number = gpu_number;
 	options.fullscreen = fullscreen;
 	options.flow_scale = flow_scale;
 	options.performance = performance;
