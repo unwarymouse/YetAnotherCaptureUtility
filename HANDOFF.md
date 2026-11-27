@@ -19,8 +19,8 @@ its live runs and the owner's step 62 are not done.
 Plan 20 (the generator's Flow Scale and Performance Mode; see the paragraph "Plan 20 (generator quality)" below) was merged into
 `master` on 2026-11-26 at f396788 (fast-forward; built on `plan-20-generator-quality` from 227132a; spec
 `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, approved by the owner on 2026-11-26); its live runs and the
-owner's step 60 are not done. Plan 23 (the preferred GPU; see the paragraph "Plan 23 (preferred GPU)" below) is built on the branch
-`plan-23-preferred-gpu` (from `master` at c9dae36) and not merged; its live runs and the owner's step 63 are not done. With it the
+owner's step 60 are not done. Plan 23 (the preferred GPU; see the paragraph "Plan 23 (preferred GPU)" below) was merged into
+`master` on 2026-11-26 at dd3bbd7 (fast-forward; built on `plan-23-preferred-gpu` from c9dae36); its live runs and the owner's step 63 are not done. With it the
 Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and what is impossible.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
@@ -3456,8 +3456,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    A specific window), is merged into `master` (2026-11-26, cb40e25; see its paragraph at the top; owner step 62); the owner ran the live
    check with a game on 2026-11-26 and reported it good. Plan 20 (the generator's Flow Scale and Performance Mode: spec
    `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`) is merged into `master`
-   (2026-11-26, f396788; its live runs in "Live runs of plan 20" and owner step 60 are open). Plan 23, the preferred GPU, is built on
-   `plan-23-preferred-gpu` (see its paragraph at the top; awaiting merge, its live runs in "Live runs of plan 23" and owner step 63);
+   (2026-11-26, f396788; its live runs in "Live runs of plan 20" and owner step 60 are open). Plan 23, the preferred GPU, is merged into
+   `master` (2026-11-26, dd3bbd7; see its paragraph at the top; its live runs in "Live runs of plan 23" and owner step 63);
    with it the Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and
    what is impossible (LS1 and LSFG, proprietary). Live runs and owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61),
    22 (62) and 23 (63). Also open: the access key of Preferred GPU if the owner wants G (decision 2); a keyboard check of the whole menu
