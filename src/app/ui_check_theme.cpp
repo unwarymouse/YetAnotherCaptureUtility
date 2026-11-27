@@ -536,7 +536,9 @@ QList<QLabel *> StatusFields(MainWindow &window)
 	for (const QString &description : descriptions) {
 		QLabel *found = nullptr;
 		for (QLabel *label : labels)
-			if (label->accessibleDescription() == description)
+			// The Renderer field's description goes on with the GPU in use (plan 23: "Renderer, on the GPU <name>").
+			if (label->accessibleDescription() == description ||
+			    label->accessibleDescription().startsWith(description + QStringLiteral(", on the GPU ")))
 				found = label;
 		fields << found;
 	}

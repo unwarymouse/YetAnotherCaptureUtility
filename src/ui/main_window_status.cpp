@@ -11,6 +11,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include "core/crop.h"
+#include "core/gpu_choice.h"
 #include "core/status_text.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
@@ -82,6 +83,10 @@ void MainWindow::buildStatusBar()
 	output_label_ = make(tr("Output rate"));
 	framegen_label_ = make(tr("Frame generation"));
 	api_label_ = make(tr("Renderer"));
+	// Plan 23: the adapter in use, on the renderer field (the advanced bar has no GPU field); its text stays the renderer.
+	api_label_->setObjectName(QStringLiteral("rendererField"));
+	api_label_->setToolTip(QString::fromStdString(GpuFieldTip(engine_.adapterName())));
+	api_label_->setAccessibleDescription(QString::fromStdString(GpuFieldDescription(engine_.adapterName())));
 	delay_label_ = make(tr("Delay from capture pickup to screen"));
 	dropped_label_ = make(tr("Dropped frames"));
 	framegen_label_->setText(QStringLiteral("Frame gen: off"));

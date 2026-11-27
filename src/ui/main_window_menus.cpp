@@ -11,7 +11,9 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QUrl>
+#include "core/gpu_choice.h"
 #include "core/renderer.h"
+#include "engine/adapters.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/crop_dialog.h"
@@ -207,6 +209,28 @@ void MainWindow::buildMenus()
 		renderer_group->addAction(choice);
 		const Renderer renderer = entry.renderer;
 		connect(choice, &QAction::triggered, this, [this, renderer] { applyRenderer(renderer); });
+	}
+
+	// Plan 23: Video > Preferred GPU, the main window's only (the preview uses the engine's adapter too). Taken at the next start.
+	QMenu *gpu_menu = video->addMenu(QString::fromStdString(PreferredGpuMenuText()));
+	gpu_menu->setObjectName(QStringLiteral("preferredGpu"));
+	gpu_menu->setStatusTip(QString::fromStdString(PreferredGpuStatusTip()));
+	QActionGroup *gpu_group = new QActionGroup(gpu_menu);
+	gpu_group->setExclusive(true);
+	gpu_names_.clear();
+	for (const DxgiAdapter &a : ListAdapters())
+		gpu_names_.push_back(a.written_name);
+	const int saved = FindAdapter(gpu_names_, settings_.gpu.toStdString());
+	gpu_ticked_ = saved + 1; // 0: Automatic, also for a saved name that is missing
+	for (int number = 0; number <= (int)gpu_names_.size(); ++number) {
+		const QString text = number == 0 ? QString::fromStdString(GpuAutomaticText())
+						 : QString::fromStdString(GpuEntryText(number, gpu_names_[(size_t)number - 1]));
+		QAction *choice = gpu_menu->addAction(text);
+		choice->setObjectName(QString::fromStdString(GpuEntryObjectName(number)));
+		choice->setCheckable(true);
+		choice->setChecked(number == gpu_ticked_);
+		gpu_group->addAction(choice);
+		connect(choice, &QAction::triggered, this, [this, number] { applyPreferredGpu(number); });
 	}
 
 	QAction *crop_action = video->addAction(tr("&Crop..."));

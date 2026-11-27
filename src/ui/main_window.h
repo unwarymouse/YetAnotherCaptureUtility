@@ -88,6 +88,15 @@ public:
 	void notePluginCrash(const QString &name);
 	// Plan 23: the preferred GPU's notice (missing or failed at start), given by RunViewer after show(); empty: none.
 	void noteGpuNotice(const QString &text);
+	// Plan 23: Video > Preferred GPU's Yes. Saves, then closes the window; RunViewer reports it and main starts the program again
+	// once the engine has stopped and the instance lock is released. In a check's window it only counts (restartRequestsForCheck).
+	void requestRestart();
+	bool restartRequested() const { return restart_requested_; }
+	// Checks (plan 23): the answer a check's window gives the restart question (default No), the questions it was asked ("<title>:
+	// <text>") and the restarts it was asked for.
+	void setGpuAnswerForCheck(bool yes) { gpu_answer_yes_for_check_ = yes; }
+	QStringList gpuQuestionsForCheck() const { return gpu_questions_for_check_; }
+	int restartRequestsForCheck() const { return restart_requests_for_check_; }
 	static QString pluginCrashNoticeText(const QString &name);
 	// The texts feedback() put on the status bar since the last clear; kept only in a check's window.
 	QStringList messagesForCheck() const { return messages_for_check_; }
@@ -234,6 +243,16 @@ protected:
 	bool nativeEvent(const QByteArray &event_type, void *message, qintptr *result) override;
 
 private:
+	// Video > Preferred GPU (plan 23): another entry is saved and the restart question follows; the ticked one does nothing.
+	void applyPreferredGpu(int number);
+	std::vector<std::string> gpu_names_; // the written names, menu order (plan 23)
+	int gpu_ticked_ = 0;                 // the ticked entry: 0 Automatic, else its number
+	bool gpu_answer_yes_for_check_ = false;
+	QStringList gpu_questions_for_check_;
+	int restart_requests_for_check_ = 0;
+	bool restart_requested_ = false;
+	bool gpu_notice_noted_ = false;
+	QString gpu_notice_pending_; // the preferred GPU's notice, while it waits for a moment when it may open
 	// Video > Renderer (plan 16).
 	void applyRenderer(yavcu::Renderer renderer);
 	void updateRendererMessage(); // the poll: the message of a choice, once the build has held still for a second

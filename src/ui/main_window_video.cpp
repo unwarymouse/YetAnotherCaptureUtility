@@ -5,19 +5,64 @@
 #include <QApplication>
 #include <QLabel>
 #include <QMessageBox>
+#include <QTimer>
 #include <algorithm>
 #include <cstdlib>
 #include "core/adaptive.h"
 #include "core/crop.h"
 #include "core/frame_limit.h"
+#include "core/gpu_choice.h"
 #include "core/status_text.h"
 #include "output/monitor.h"
+#include "engine/adapters.h"
 #include "engine/engine.h"
 #include "output/output_stage.h"
 #include "ui/preview_window.h"
 #include "ui/video_widget.h"
 
 using namespace yavcu;
+
+// Video > Preferred GPU (plan 23, plan decision 7): another entry is saved and the question follows; the ticked one does nothing.
+void MainWindow::applyPreferredGpu(int number)
+{
+	if (number < 0 || number > (int)gpu_names_.size() || number == gpu_ticked_)
+		return;
+	gpu_ticked_ = number;
+	const std::string name = number == 0 ? std::string() : gpu_names_[(size_t)number - 1];
+	settings_.gpu = QString::fromStdString(name);
+	scheduleSave();
+	const QString title = QString::fromStdString(GpuQuestionTitle());
+	const QString text = QString::fromStdString(GpuRestartQuestion(name));
+	auto answer = [this](bool yes) {
+		if (yes)
+			requestRestart();
+		else
+			feedback(QString::fromStdString(GpuNextStartMessage()));
+	};
+	if (checks_only_) {
+		gpu_questions_for_check_ << QStringLiteral("%1: %2").arg(title, text);
+		answer(gpu_answer_yes_for_check_);
+		return;
+	}
+	// Posted: a menu action's slot must not start the box's event loop.
+	QTimer::singleShot(0, this, [this, title, text, answer] {
+		if (closing_)
+			return;
+		answer(QMessageBox::question(this, title, text, QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) ==
+		       QMessageBox::Yes);
+	});
+}
+
+void MainWindow::requestRestart()
+{
+	if (checks_only_) {
+		++restart_requests_for_check_; // a check never restarts or closes anything
+		return;
+	}
+	restart_requested_ = true;
+	saveNow();
+	close(); // closeEvent saves again with the preview's and the filter windows' state; main starts the program again
+}
 
 // Video > Renderer (plan 16): a choice takes effect at once in both windows. The ticked entry chosen again builds the outputs again
 // only while the renderer in use in the main window or the open preview is not the one ticked (after a fallback).

@@ -3,6 +3,7 @@
 // (split out of main_window.cpp in plan 9).
 #include "ui/main_window.h"
 #include <QMessageBox>
+#include "core/gpu_choice.h"
 #include "core/renderer.h"
 #include "core/status_text.h"
 #include "engine/engine.h"
@@ -167,14 +168,17 @@ void MainWindow::notePluginCrash(const QString &name)
 
 void MainWindow::noteGpuNotice(const QString &text)
 {
-	// Task 3 of plan 23: recorded for a check, written to the log otherwise; the pop-up comes with task 4.
-	if (text.isEmpty())
+	// Plan 23: once per start, as a pop-up; not saved (a missing or failing GPU is told at every start).
+	if (text.isEmpty() || gpu_notice_noted_)
 		return;
+	gpu_notice_noted_ = true;
 	if (checks_only_) {
 		notices_for_check_ << text;
 		return;
 	}
-	engine_.log(text.toStdString());
+	// Posted like the other notices: RunViewer calls this before the event loop runs.
+	gpu_notice_pending_ = text;
+	queueOlderNotices();
 }
 
 void MainWindow::noteFilterCrash(const FilterMarker &marker, const QString &type_name)
@@ -220,7 +224,7 @@ void MainWindow::queueOlderNotices()
 {
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
 				     !driver_notice_pending_ && !window_sound_notice_pending_ && !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
-				     plugin_crash_pending_.isEmpty() && renderer_fallback_pending_.isEmpty() &&
+				     plugin_crash_pending_.isEmpty() && renderer_fallback_pending_.isEmpty() && gpu_notice_pending_.isEmpty() &&
 				     filter_notices_pending_.isEmpty()))
 		return;
 	older_notice_queued_ = true;
@@ -284,6 +288,10 @@ void MainWindow::showOlderNotice()
 		const QString text = renderer_fallback_pending_;
 		renderer_fallback_pending_.clear();
 		QMessageBox::warning(this, QString::fromLatin1(RendererFallbackNoticeTitle(renderer_fallback_failed_)), text);
+	} else if (!gpu_notice_pending_.isEmpty()) {
+		const QString text = gpu_notice_pending_;
+		gpu_notice_pending_.clear();
+		QMessageBox::warning(this, QString::fromStdString(GpuQuestionTitle()), text);
 	} else if (!filter_notices_pending_.isEmpty()) {
 		const QPair<QString, QString> notice = filter_notices_pending_.takeFirst();
 		QMessageBox::information(this, notice.first, notice.second);

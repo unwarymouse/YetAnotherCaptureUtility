@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QMessageBox>
+#include <QProcess>
 #include <QString>
 #include <algorithm>
 #include <cstdio>
@@ -413,27 +414,38 @@ int main(int argc, char **argv)
 		return RunFilterCheck(QString::fromStdString(report), QString::fromStdString(test_plugin_folder));
 
 	if (viewer) {
-		// Only the normal start takes the lock: the check modes use their own folders.
-		const InstanceLock lock(3000);
-		if (!lock.acquired()) {
-			QMessageBox::information(nullptr, QApplication::applicationName(),
-						 QStringLiteral("Yet Another Video Capture Utility is already running."));
-			return 1;
+		bool restart = false;
+		int code = 0;
+		{
+			// Only the normal start takes the lock: the check modes use their own folders.
+			const InstanceLock lock(3000);
+			if (!lock.acquired()) {
+				QMessageBox::information(nullptr, QApplication::applicationName(),
+							 QStringLiteral("Yet Another Video Capture Utility is already running."));
+				return 1;
+			}
+			// The shader cache (plan 11) beside the program. The viewer's engine sets the cache's log once it exists:
+			// what the cache tells before that (a folder that cannot be written) is kept and given to it then.
+			yavcu::SetShaderCacheFolder(ExeFolder() + L"\\shader-cache");
+			ViewerOptions options;
+			QString error;
+			if (!DataFolder(&options.data_folder, &error)) {
+				QMessageBox::critical(nullptr, QApplication::applicationName(), error);
+				return 1;
+			}
+			// The settings sit beside the program; the settings.json of the older versions is migrated once.
+			options.settings_folder = QCoreApplication::applicationDirPath();
+			options.system_plugins = true;
+			options.legacy_settings_path = QDir(options.data_folder).filePath(QStringLiteral("settings.json"));
+			code = RunViewer(app, options, nullptr, &restart);
 		}
-		// The shader cache (plan 11) beside the program. The viewer's engine sets the cache's log once it exists:
-		// what the cache tells before that (a folder that cannot be written) is kept and given to it then.
-		yavcu::SetShaderCacheFolder(ExeFolder() + L"\\shader-cache");
-		ViewerOptions options;
-		QString error;
-		if (!DataFolder(&options.data_folder, &error)) {
-			QMessageBox::critical(nullptr, QApplication::applicationName(), error);
-			return 1;
-		}
-		// The settings sit beside the program; the settings.json of the older versions is migrated once.
-		options.settings_folder = QCoreApplication::applicationDirPath();
-		options.system_plugins = true;
-		options.legacy_settings_path = QDir(options.data_folder).filePath(QStringLiteral("settings.json"));
-		return RunViewer(app, options, nullptr);
+		// Plan 23: Video > Preferred GPU's Yes. After the engine has stopped and the instance lock is released, so the new
+		// instance neither waits for nor meets this one.
+		if (restart && !QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1)))
+			QMessageBox::warning(nullptr, QApplication::applicationName(),
+					     QStringLiteral("The program could not be started again. Start it again yourself to use the "
+							    "preferred GPU."));
+		return code;
 	}
 
 	if (first_run_check) {

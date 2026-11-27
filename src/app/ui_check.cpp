@@ -835,6 +835,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckFilterToggles(engine, window);
 		uicheck::CheckVideoMenu(window);
 		uicheck::CheckRenderer(window);
+		uicheck::CheckPreferredGpu(engine, window);
 		uicheck::CheckScaling(window);
 		uicheck::CheckScreenshots(engine, window);
 		uicheck::CheckAdaptive(window);
@@ -880,6 +881,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckMultipliersRestored(engine, settings, temp.path());
 		uicheck::CheckGeneratorQualityRestored(engine, settings, temp.path());
 		uicheck::CheckRendererRestored(engine, settings, temp.path());
+		uicheck::CheckGpuRestored(engine, settings, temp.path());
 	}
 
 	Line(QStringLiteral("announcement events during the check: %1 (accessibility active: %2)")

@@ -150,6 +150,8 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 			QTimer::singleShot(options.close_after_ms, &window, &QWidget::close);
 		}
 		result = app.exec();
+		if (restart)
+			*restart = window.restartRequested();
 		if (window_report) {
 			window_report->frame_geometry = window.frameGeometry();
 			const QScreen *screen = window.screen();

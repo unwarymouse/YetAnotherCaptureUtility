@@ -116,6 +116,16 @@ void CheckRenderer(MainWindow &window);
 // use, no notice.
 void CheckRendererRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
 
+// Video > Preferred GPU (plan 23) on the test pattern: the submenu's place right after Renderer, status tip, the adapters, entries
+// (Automatic, then one for each listed adapter), ticks and access keys; the Renderer field naming the GPU in use; the preview
+// without an entry; a choice answered No (the question, the message, the setting, the tick, nothing restarted); the ticked entry
+// chosen again doing nothing; a Yes (counted, nothing restarted, frames still flowing); Automatic again. Leaves Automatic ticked and
+// the answer No. A check's window records the question and the restart and never restarts, closes or saves anything.
+void CheckPreferredGpu(yavcu::Engine &engine, MainWindow &window);
+// A window started with a listed GPU ticks its entry and shows no notice; one started with a GPU that is not there ticks Automatic,
+// keeps the saved name, and records the missing-GPU notice once.
+void CheckGpuRestored(yavcu::Engine &engine, const yavcu::Settings &settings, const QString &folder);
+
 // Video > Scaling on the test pattern: the submenu's place, order, ticks and unique access keys; each filter's
 // message, setting and Sharpness... state; the Filter figure; a filter that cannot be built (made to fail by the
 // check) and the fallback notice, each recorded once; the Sharpness and Scale Factor dialogs' controls, names,
