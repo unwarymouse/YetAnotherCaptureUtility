@@ -29,6 +29,7 @@ add_library(yavcu_core STATIC
   core/filter_rules.h core/filter_rules.cpp
   core/renderer.h core/renderer.cpp
   core/gpu_choice.h core/gpu_choice.cpp
+  core/profiles.h core/profiles.cpp
   core/foreground_guard.h core/foreground_guard.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)

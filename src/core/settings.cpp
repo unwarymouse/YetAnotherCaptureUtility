@@ -24,7 +24,7 @@ static QString OneLine(QString text)
 	return text.trimmed();
 }
 
-static QByteArray ToIni(const Settings &s)
+QByteArray SettingsText(const Settings &s)
 {
 	QString out = QStringLiteral("; Yet Another Video Capture Utility settings.\n"
 				     "; Edit only while the program is closed: it rewrites this file.\n"
@@ -49,7 +49,8 @@ static QByteArray ToIni(const Settings &s)
 				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, flow_scale, performance, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n"
 				     "; [plugins] off, crashed: comma-separated plugin names that are turned off (Help > Plugins...) and that closed the program while loading; neither is loaded.\n"
 				     "; [filters] video_window_geometry, audio_window_geometry: the places of Video > Filters... and Audio > Filters.... crashed: comma-separated video:<name> and audio:<name> of filters that closed the program while they were set up; they are not used until Try Again in their window.\n"
-				     "; [reshade] last_folder: the Shaders folder last used in a ReShade effect filter (Video > Filters...); the default of a new one.\n");
+				     "; [reshade] last_folder: the Shaders folder last used in a ReShade effect filter (Video > Filters...); the default of a new one.\n"
+				     "; [profiles] current: the profile in use (File > Profile), the name of a folder in the profiles folder beside this file; empty: none. A profile holds every key but this PC's own: the window positions, the *_notice_shown keys, [preview] initialized, [plugins] off and crashed, [filters] crashed, [reshade] last_folder and [profiles].\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
 		out += QStringLiteral("%1=%2\n").arg(QLatin1String(key), OneLine(value));
@@ -153,6 +154,8 @@ static QByteArray ToIni(const Settings &s)
 	put("crashed", s.filters.crashed.join(QLatin1Char(',')));
 	section("reshade");
 	put("last_folder", s.reshade_last_folder);
+	section("profiles");
+	put("current", s.profile);
 	return out.toUtf8();
 }
 
@@ -548,7 +551,15 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 		QByteArray::fromBase64(r.text(QStringLiteral("filters.audio_window_geometry"), QString()).toLatin1());
 	s.filters.crashed = r.names(QStringLiteral("filters.crashed"));
 	s.reshade_last_folder = r.text(QStringLiteral("reshade.last_folder"), s.reshade_last_folder); // plan 24: any text, kept as it is
+	s.profile = r.text(QStringLiteral("profiles.current"), s.profile); // plan 25: any text; the window checks that the folder exists
 	return s;
+}
+
+Settings SettingsFromText(const QByteArray &text, QStringList *warnings)
+{
+	QStringList local;
+	QStringList *collected = warnings ? warnings : &local;
+	return FromIni(ParseIni(text, collected), collected);
 }
 
 LoadResult LoadSettings(const QString &path, Settings *out, QStringList *warnings)
@@ -567,7 +578,7 @@ LoadResult LoadSettings(const QString &path, Settings *out, QStringList *warning
 
 	QStringList local;
 	QStringList *collected = warnings ? warnings : &local;
-	*out = FromIni(ParseIni(bytes, collected), collected);
+	*out = SettingsFromText(bytes, collected);
 	return LoadResult::Loaded;
 }
 
@@ -578,7 +589,7 @@ bool SaveSettings(const QString &path, const Settings &settings)
 	QSaveFile file(path);
 	if (!file.open(QIODevice::WriteOnly))
 		return false;
-	file.write(ToIni(settings));
+	file.write(SettingsText(settings));
 	return file.commit();
 }
 

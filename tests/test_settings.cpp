@@ -13,6 +13,8 @@ using yavcu::LoadResult;
 using yavcu::LoadSettings;
 using yavcu::SaveSettings;
 using yavcu::Settings;
+using yavcu::SettingsFromText;
+using yavcu::SettingsText;
 
 namespace {
 
@@ -1460,4 +1462,61 @@ TEST(settings_header_comment_names_the_reshade_folder)
 	CHECK(SaveSettings(path, Settings{}));
 	const QByteArray text = ReadBytes(path);
 	CHECK(text.contains("\n; [reshade] last_folder:"));
+}
+
+TEST(settings_profile_current_round_trip)
+{
+	CHECK(Settings{}.profile.isEmpty());
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.profile = QStringLiteral("PS5 (60 Hz)");
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("[profiles]\ncurrent=PS5 (60 Hz)\n"));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back.profile == s.profile);
+	CHECK(back == s);
+	CHECK(warnings.isEmpty());
+	// A file without a [profiles] section: empty, and no warning.
+	CHECK(WriteBytes(path, "[audio]\nvolume_percent=50\n"));
+	Settings none;
+	warnings.clear();
+	CHECK(LoadSettings(path, &none, &warnings) == LoadResult::Loaded);
+	CHECK(none.profile.isEmpty());
+	CHECK(warnings.isEmpty());
+}
+
+TEST(settings_header_comment_names_the_profile_key)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, Settings{}));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\n; [profiles] current:"));
+}
+
+TEST(settings_text_is_what_save_writes)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	Settings s;
+	s.crop_top = 16;
+	s.device_name = QStringLiteral("GC573");
+	s.profile = QStringLiteral("PS5");
+	CHECK(SaveSettings(path, s));
+	CHECK(SettingsText(s) == ReadBytes(path));
+	CHECK(SettingsFromText(SettingsText(s)) == s);
+	// A bad line: its setting keeps the default and is described once.
+	QStringList warnings;
+	const Settings bad = SettingsFromText("[video]\ncrop_top=oops\n", &warnings);
+	CHECK(bad.crop_top == 0);
+	CHECK(warnings.size() == 1);
+	// Without a list of warnings it does not crash.
+	const Settings quiet = SettingsFromText("[video]\ncrop_top=oops\n");
+	CHECK(quiet.crop_top == 0);
 }

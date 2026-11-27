@@ -143,6 +143,9 @@ struct Settings {
 	FilterSettings filters;
 	// Video > Filters...'s ReShade effect (plan 24): the Shaders folder last used in any ReShade filter, the default of a new one.
 	QString reshade_last_folder;
+	// File > Profile (plan 25, core/profiles.h): the profile in use, the name of a folder in <settings folder>\profiles; empty: none.
+	// A name whose folder has no yavcu.ini is no profile in use (the window clears it).
+	QString profile;
 	bool operator==(const Settings &) const = default;
 };
 enum class LoadResult {
@@ -157,6 +160,10 @@ enum class LoadResult {
 LoadResult LoadSettings(const QString &path, Settings *out, QStringList *warnings = nullptr);
 // Writes atomically (a temporary file renamed over the old one); creates the folder if needed.
 bool SaveSettings(const QString &path, const Settings &settings);
+// What SaveSettings writes (UTF-8), and the settings LoadSettings reads from such a text: each line that cannot be used is
+// described in *warnings (when given) and its setting keeps the default. Profiles (plan 25) work on this text.
+QByteArray SettingsText(const Settings &settings);
+Settings SettingsFromText(const QByteArray &text, QStringList *warnings = nullptr);
 // Reads the settings.json of the versions before yavcu.ini, for the one-time migration. True when the
 // file was read as settings; false (and *out the defaults) when it is missing or not settings JSON. Never
 // changes the file.
