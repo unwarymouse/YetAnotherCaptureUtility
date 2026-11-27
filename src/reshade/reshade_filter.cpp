@@ -378,7 +378,6 @@ struct ReshadeFilter {
 
 	// Read from any thread (ReshadeFilterBusy).
 	std::atomic<uint64_t> last_render_ns{0};
-	std::atomic<bool> requested_once{false}; // considerRequest ran (a compile, or no effect, was decided)
 	std::atomic<bool> working{false};        // Update or prepare decides a compile, or prepare makes a runtime
 
 	// The graphics thread only (Update runs there too, at libobs's tick; the one call from Create comes before any size is known).
@@ -527,10 +526,8 @@ void ReshadeFilter::considerRequest(uint32_t cx, uint32_t cy)
 {
 	readSettings();
 	const CompileInputs want{folder, effect, definitions_seen, cx, cy};
-	if (has_requested && want == requested) {
-		requested_once = true;
+	if (has_requested && want == requested)
 		return;
-	}
 	requested = want;
 	has_requested = true;
 	++request_id;
@@ -547,7 +544,6 @@ void ReshadeFilter::considerRequest(uint32_t cx, uint32_t cy)
 		publishStatus(kStatusCompiling, false);
 		worker->request(request_id, want, definitions_since_ns ? definitions_since_ns + kDefinitionsWaitNs : 0);
 	}
-	requested_once = true;
 }
 
 void ReshadeFilter::updateValues()
@@ -731,12 +727,6 @@ const char *Name(void *)
 void Update(void *data, obs_data_t *settings)
 {
 	ReshadeFilter *f = static_cast<ReshadeFilter *>(data);
-	// Plan decision 13, as in Create; also after Defaults cleared the user value (the final review's M3): libobs evaluated the
-	// default (the last folder) when the settings were made, but the panel's copy shows today's last folder, so the filter takes
-	// that one too.
-	const std::string last = ReshadeLastFolder();
-	if (!obs_data_has_user_value(settings, kFolderKey) && !last.empty())
-		obs_data_set_string(settings, kFolderKey, last.c_str());
 	const char *json = obs_data_get_json(settings);
 	const std::string folder = obs_data_get_string(settings, kFolderKey);
 	{
@@ -760,12 +750,23 @@ void Update(void *data, obs_data_t *settings)
 	}
 }
 
+// The last folder as the folder's user value when it has none.
+void SetFolderFromLast(obs_data_t *settings)
+{
+	const std::string last = ReshadeLastFolder();
+	if (!obs_data_has_user_value(settings, kFolderKey) && !last.empty())
+		obs_data_set_string(settings, kFolderKey, last.c_str());
+}
+
 void *Create(obs_data_t *settings, obs_source_t *source)
 {
 	ReshadeFilter *f = new ReshadeFilter();
 	f->source = source;
 	f->worker = std::make_unique<CompileWorker>([f](const CompileResult &r) { f->publishResult(r); });
-	// Plan decision 13: a new filter keeps the folder it was made with, also when the last folder changes later (Update sets it).
+	// Plan decision 13: a new filter keeps the folder it was made with, also when the last folder changes later. Defaults sets it
+	// again on the window's thread (ApplyReshadeLastFolder, the last review's R3): Update runs on the graphics thread and never
+	// writes the settings.
+	SetFolderFromLast(settings);
 	Update(f, settings);
 	return f;
 }
@@ -1015,6 +1016,12 @@ std::string ReshadeFilterStatus(obs_source *filter)
 	return f ? DescriptionOf(f)->status : std::string();
 }
 
+void ApplyReshadeLastFolder(obs_source *filter, obs_data *settings)
+{
+	if (FilterOf(filter) && settings)
+		SetFolderFromLast(settings);
+}
+
 bool ReshadeFilterBusy(obs_source *filter)
 {
 	ReshadeFilter *f = FilterOf(filter);
@@ -1029,10 +1036,9 @@ bool ReshadeFilterBusy(obs_source *filter)
 	const bool drawn = drawn_ns && (drawn_ns >= now || now - drawn_ns < kDrawnNs);
 	if (drawn && f->worker->hasResult())
 		return true; // its next frame makes the runtime
-	if (f->working.load())
-		return true;
-	// Enabled on a source but not drawn with a picture yet (a capture that has not started): its first frame asks for the compile.
-	return !f->requested_once.load() && obs_source_enabled(filter) && obs_filter_get_parent(filter);
+	// A filter with no picture yet (no size known: a capture with no signal) compiles nothing, so it is not busy: its first compile,
+	// when the picture comes, is unguarded, as a recompile for a new size is (the last review's R1).
+	return f->working.load();
 }
 
 void SetReshadeCompileDelayForCheck(uint32_t ms)

@@ -20,13 +20,15 @@ std::string ReshadeLastFolder();
 // Puts the defaults of a ReShade filter's effect settings (and its first technique) into the panel's copy of its settings (plan
 // decision 10). Nothing for another filter.
 void ApplyReshadeDefaults(obs_source *filter, obs_data *copy);
+// Defaults (FilterChain::resetSettings, on the window's thread, after the user values were cleared and before the update): the
+// last folder becomes the folder's user value again, as at Create, so filters.json keeps the folder. Nothing for another filter.
+void ApplyReshadeLastFolder(obs_source *filter, obs_data *settings);
 // A ReShade filter's Status text, and how many times it compiled an effect that was not in its cache (checks). Another filter: empty
 // and 0.
 std::string ReshadeFilterStatus(obs_source *filter);
 // Whether a ReShade filter has work pending that runs ReShade's compiler, D3DCompile, the image reader or the runtime's Direct3D
 // creation (the final review's I1): a compile asked for, waiting for its definitions or running; a result not yet made into its
-// runtime while the filter is drawn; or, enabled on a source, no compile asked for yet (it waits for its first picture). Any
-// thread; FilterChain keeps plan 15's crash marker while it is true. Another filter: false.
+// runtime while the filter is drawn. A filter with no picture yet compiles nothing and is not busy. Any thread; FilterChain keeps plan 15's crash marker while it is true. Another filter: false.
 bool ReshadeFilterBusy(obs_source *filter);
 // Checks: the worker waits this long before each compile, so a check sees the marker kept while it is pending. 0: no wait.
 void SetReshadeCompileDelayForCheck(uint32_t ms);

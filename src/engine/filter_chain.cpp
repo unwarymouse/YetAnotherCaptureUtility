@@ -264,8 +264,7 @@ struct FilterChain::Impl {
 				continue;
 			}
 			if (late)
-				blog(LOG_WARNING, "filters: %s still had a compile pending %llu s after its step (or its source has no picture "
-						  "yet); the crash guard's file is deleted",
+				blog(LOG_WARNING, "filters: %s still had a compile pending %llu s after its step; the crash guard's file is deleted",
 				     hold.name.c_str(), (unsigned long long)(kHoldNs / 1'000'000'000ull));
 			DeleteMarker(hold.path, hold.name);
 			dropHold(hold);
@@ -796,6 +795,7 @@ bool FilterChain::resetSettings(uint64_t id)
 	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), e->source, [&] {
 		obs_data_t *live = obs_source_get_settings(e->source);
 		obs_data_clear(live);
+		ApplyReshadeLastFolder(e->source, live); // plan 24's M3, here on the window's thread (the last review's R3)
 		obs_data_release(live);
 		obs_source_update(e->source, nullptr);
 	});

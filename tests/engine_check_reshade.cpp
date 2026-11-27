@@ -622,6 +622,17 @@ void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::
 		engine.setFilterEnabled(id, true);
 	}
 
+	// 10d. Defaults (the final review's M3, set on the window's thread: R3): the effect goes, the folder stays as a user value.
+	{
+		engine.resetFilterSettings(id);
+		const bool none_now = WaitFor([&] { drain(); return status() == "No effect chosen"; }, 5000);
+		const QJsonObject after = QJsonDocument::fromJson(QByteArray::fromStdString(engine.filterSettingsJsonForCheck(id))).object();
+		const std::string folder_after = after.value(QStringLiteral("shaders_folder")).toString().toStdString();
+		std::printf("  after Defaults: %s, folder %s\n", status().c_str(), folder_after.c_str());
+		Check(none_now && folder_after == yavcu::ReshadeLastFolder() && !folder_after.empty() && !after.contains(QStringLiteral("effect")),
+		      "Defaults clears the effect and keeps the last folder in the filter's settings (saved to filters.json)");
+	}
+
 	// 11. Removed.
 	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
 		for (const yavcu::FilterRow &row : engine.filters(kind))

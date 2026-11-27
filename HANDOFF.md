@@ -239,7 +239,8 @@ its section `reshade filter` on the test pattern through the frame tap (the type
 halfway to the texture's, a changed setting without a recompile, libobs's next filter still drawing, Filters Enabled, saved and loaded
 with its settings, a broken effect's status with the picture unchanged, the definitions reaching the preprocessor, the cache, a panel
 not rebuilt by a recompile with the same rows, the crash marker kept until a delayed compile and its runtime are done while the step
-returns at once, a change compiled while the filter is unticked, removal; 10.5 s), and `PrintOwnerShaders` (see below); the `ui` check's section
+returns at once, a change compiled while the filter is unticked, Defaults keeping the last folder, removal; 10.4 s), and
+`PrintOwnerShaders` (see below); the `ui` check's section
 `ui_check_reshade.cpp` in the real filter window (the type in the Add menu, the controls named, the folder's list and
 `[reshade] last_folder`, the settings in the file's order with labels, descriptions, groups and initial values, Tab order, a changed
 setting reaching the filter, the technique list, the Status in place and its focus, a broken effect's status, the focus and the cursor
@@ -253,15 +254,15 @@ imageformats plugins next to the program (not tried), and DDS is not supported. 
 once in a `ui` run while the plan was built; it has not happened again in the runs of the entries since. The live check and the first-run
 check were not run by the implementers (the live check has no ReShade filter of its own; "Live runs of plan 24" below), and neither
 were `run.bat` and the viewer; the user's settings and filters were not touched. Final build figures: the final review fix
-pass's `.\build.bat` (2026-11-27, log `build\p24-fix-build.log`, not kept in git; 876.6 s of tests): no compiler warning; `unit`
-(0.43 s), `selftest` (184.0 s), `selftest-d3d12` (171.1 s), `selftest-d3d10` (171.3 s), `ui` (282.2 s), `plugins` (2.0 s), `filters`
-(2.8 s) and `frc` (0.3 s) passed; `engine` (62.6 s) failed on its one known line only ("the log
+pass's last `.\build.bat` (2026-11-27, log `build\p24-last-build.log`, not kept in git; 881.0 s of tests): no compiler warning;
+`unit` (0.59 s), `selftest` (184.1 s), `selftest-d3d12` (173.1 s), `selftest-d3d10` (172.0 s), `ui` (283.5 s), `plugins` (1.9 s),
+`filters` (2.8 s) and `frc` (0.3 s) passed; `engine` (62.6 s) failed on its one known line only ("the log
 has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`,
 the VB-Cable monitor device on this PC, which fails on every run here; not from this branch); no other line of the engine check
 failed, the leak lines and the foreground guard line passed. The engine check's `owner's shaders` lines: 32 of 32 effects of the
-owner's folder compiled (through the preprocessor, the parser and `D3DCompile`, 103 ms for all of them on the threads), so no first
-error to report; the `reshade runtime` section took 0.1 s and the `reshade filter` section 10.5 s (the change on the guarded filter
-returned after 13 ms, with the worker held up 1.5 s by the check). The libobs crash in
+owner's folder compiled (through the preprocessor, the parser and `D3DCompile`, 108 ms for all of them on the threads), so no first
+error to report; the `reshade runtime` section took 0.1 s and the `reshade filter` section 10.4 s (the change on the guarded filter
+returned after 16 ms, with the worker held up 1.5 s by the check). The libobs crash in
 `obs_source_video_tick` did not show up.
 
 Plan 23 (preferred GPU) was built on the branch `plan-23-preferred-gpu` (from `master` at c9dae36; not merged). Spec
@@ -2166,7 +2167,9 @@ How frames are returned:
   picture through, as a failed compile does (the Status reads `Could not compile:` and the panel shows the new effect with no
   setting rows); (20) the crash guard keeps its marker after a step on a ReShade filter while the filter compiles or makes its
   runtime, for at most 5 s after the step (the window does not wait; the log tells when the 5 s ran out); a compile started by a
-  source's new size, with no step, is not guarded.
+  source's new size, with no step, is not guarded, and neither is a filter's first compile when its source had no picture at the
+  step (a capture with no signal yet); the marker names only the filter whose step came last, so while two ReShade filters compile
+  at once a crash of the earlier one holds back the later one first, and that innocent filter needs Try Again once.
 - Preferred GPU (plan 23), as seen by the implementers, not yet in a live run or by the owner. The spec's three: (1) with the display
   connected to the other adapter, Windows copies each presented frame across adapters (some delay), and Driver frame generation (AFMF)
   and the driver's own fullscreen belong to the display's adapter. (2) Game capture of a game drawing on the other adapter uses OBS's
