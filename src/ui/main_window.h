@@ -256,6 +256,9 @@ public:
 	QStringList profileQuestionsForCheck() const { return profile_questions_for_check_; }
 	ProfileNameDialog *profileDialogForCheck() const;
 	bool profileUnsaved() const { return profile_unsaved_; }
+	// Runs nobody answers (a ViewerReport is filled, or the window closes itself after a time): the closing question is never
+	// asked, so no modal box can hold the close. RunViewer sets it.
+	void setNoClosingQuestion() { no_closing_question_ = true; }
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -292,6 +295,7 @@ private:
 	QAction *profile_delete_ = nullptr;
 	QList<QAction *> profile_entries_;  // the entries before the separator ("No profiles" or one per profile)
 	bool profile_unsaved_ = false;
+	bool no_closing_question_ = false;
 	QPointer<ProfileNameDialog> profile_dialog_;
 	yavcu::ProfileAnswer profile_answer_for_check_ = yavcu::ProfileAnswer::Cancel;
 	bool profile_delete_yes_for_check_ = false;

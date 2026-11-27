@@ -1131,7 +1131,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	// Plan 25: the unsaved changes of the profile in use are asked about before anything closes. Not when Windows ends the session
 	// (the working state is saved as before). Cancel keeps the window open, and a Preferred GPU restart that asked for the close
 	// is cancelled with it.
-	if (!closing_ && !session_ending_) {
+	if (!closing_ && !session_ending_ && !no_closing_question_) {
 		const ProfileAnswer answer = profileChangesAnswer();
 		if (answer == ProfileAnswer::Cancel || (answer == ProfileAnswer::Save && !writeProfile(settings_.profile))) {
 			restart_requested_ = false;

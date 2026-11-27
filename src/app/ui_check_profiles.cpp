@@ -227,10 +227,16 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 		for (const QString &bad : {QString(), QStringLiteral("a/b"), QStringLiteral("a|b"), QStringLiteral("con"),
 					   QStringLiteral("com1.txt"), QStringLiteral("PS5."), QStringLiteral("PS5 ")}) {
 			const QString reason = CheckProfileName(bad, {});
+			const int warnings_before = dialog ? dialog->warningsForCheck().size() : 0;
 			const bool open = Fill(dialog, bad);
+			const QStringList warnings = dialog ? dialog->warningsForCheck() : QStringList();
+			const bool warned = warnings.size() == warnings_before + 1 &&
+					    warnings.last() == QStringLiteral("Save Profile As: ") + reason;
+			const bool focus_back = dialog && dialog->focusWidget() == field && field->selectedText() == field->text();
 			Check(open && dialog && !reason.isEmpty() && dialog->reasonLabel()->text() == reason &&
-				      dialog->reasonLabel()->isVisible() && field->accessibleDescription() == reason,
-			      QStringLiteral("Save As with \"%1\" stays open and gives the reason \"%2\" as the field's accessible description")
+				      dialog->reasonLabel()->isVisible() && field->accessibleDescription() == reason && warned && focus_back,
+			      QStringLiteral("Save As with \"%1\" stays open, gives the reason \"%2\" in a warning titled Save Profile As and as "
+					     "the field's accessible description, and puts the focus back in the field with its text selected")
 				      .arg(bad, reason));
 		}
 		const bool still_open = Fill(dialog, QStringLiteral("PS5"));
@@ -255,7 +261,9 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 		const QString clash = QStringLiteral("A profile named ps5 already exists.");
 		const bool start_ps5 = field && field->text() == QStringLiteral("PS5");
 		const bool clash_open = Fill(dialog, QStringLiteral("ps5"));
-		const bool clash_reason = dialog && dialog->reasonLabel()->text() == clash && field->accessibleDescription() == clash;
+		const bool clash_reason = dialog && dialog->reasonLabel()->text() == clash && field->accessibleDescription() == clash &&
+					  dialog->warningsForCheck() == QStringList{QStringLiteral("Save Profile As: ") + clash} &&
+					  dialog->focusWidget() == field && field->selectedText() == field->text();
 		if (QPushButton *cancel = CancelButton(dialog))
 			cancel->click();
 		RunFor(100);
@@ -333,7 +341,9 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 					  field->text() == QStringLiteral("Switch");
 		const QString taken = QStringLiteral("A profile named PS5 already exists.");
 		const bool taken_open = Fill(dialog, QStringLiteral("PS5"));
-		const bool taken_reason = dialog && dialog->reasonLabel()->text() == taken && field->accessibleDescription() == taken;
+		const bool taken_reason = dialog && dialog->reasonLabel()->text() == taken && field->accessibleDescription() == taken &&
+					  dialog->warningsForCheck() == QStringList{QStringLiteral("Rename Profile: ") + taken} &&
+					  dialog->focusWidget() == field && field->selectedText() == field->text();
 		const bool renamed_open = Fill(dialog, QStringLiteral("Switch 2"));
 		RunFor(100);
 		second = Find(w1, QStringLiteral("profile2"));

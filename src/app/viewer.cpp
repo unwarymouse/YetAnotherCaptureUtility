@@ -115,6 +115,9 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 					      ? QString()
 					      : FilterFilePath(settings_folder.path()));
 		window.setSettingsFolder(settings_folder.path()); // plan 25: the profiles beside yavcu.ini
+		// A check's run (a report is filled, or the window closes itself) is never held by the closing question's box.
+		if (window_report || options.close_after_ms > 0)
+			window.setNoClosingQuestion();
 		window.show();
 		if (!crashed_plugin.isEmpty())
 			window.notePluginCrash(crashed_plugin);

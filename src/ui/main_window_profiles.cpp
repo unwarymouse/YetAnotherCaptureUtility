@@ -266,6 +266,7 @@ void MainWindow::openProfileNameDialog(const QString &title, const QString &name
 	profile_dialog_ = dialog;
 	connect(dialog, &QDialog::accepted, this, [dialog, on_ok] { on_ok(dialog->name()); });
 	if (checks_only_) {
+		dialog->setRecordWarningsForCheck(true); // a refused name's box is recorded, never opened
 		// Not modal and never activated: the check fills it and presses OK or Cancel itself.
 		dialog->setAttribute(Qt::WA_ShowWithoutActivating);
 		dialog->show();

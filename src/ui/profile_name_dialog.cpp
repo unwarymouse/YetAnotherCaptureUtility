@@ -3,6 +3,7 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include "core/profiles.h"
@@ -51,6 +52,13 @@ void ProfileNameDialog::accept()
 	reason_->setVisible(!reason.isEmpty());
 	edit_->setAccessibleDescription(reason);
 	if (!reason.isEmpty()) {
+		// A screen reader does not read a description change of the field that has the focus: the reason is also given in a
+		// warning box titled as the dialog (the owner's preference: a box, no announcement). Then the focus is back in the
+		// field with its text selected, for typing another name.
+		if (record_warnings_)
+			warnings_for_check_ << QStringLiteral("%1: %2").arg(windowTitle(), reason);
+		else
+			QMessageBox::warning(this, windowTitle(), reason);
 		edit_->setFocus();
 		edit_->selectAll();
 		return;

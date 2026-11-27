@@ -20,9 +20,15 @@ public:
 	QLabel *reasonLabel() const { return reason_; }
 	QPushButton *okButton() const;
 	void accept() override;
+	// Checks (plan 25): the refusal's warning box is not opened but recorded ("<title>: <reason>"), so it never shows in front of
+	// the owner. MainWindow sets it for a check's window.
+	void setRecordWarningsForCheck(bool record) { record_warnings_ = record; }
+	QStringList warningsForCheck() const { return warnings_for_check_; }
 
 private:
 	QStringList existing_;
+	bool record_warnings_ = false;
+	QStringList warnings_for_check_;
 	QLineEdit *edit_ = nullptr;
 	QLabel *reason_ = nullptr;
 	QDialogButtonBox *buttons_ = nullptr;
