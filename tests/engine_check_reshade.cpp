@@ -415,6 +415,29 @@ void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::
 	Check(read_full && IsBgr(full, 255, 128, 0, 3) && compiles_before > 0 && compiles_after == compiles_before,
 	      "a changed setting takes effect at the next frame, without a recompile");
 
+	// 4b. A recompile whose result is the same leaves an open panel alone: a definition the effect does not use (twice, there and
+	// back) recompiles it, and a panel built before is not asked to build itself again.
+	{
+		const std::string built = yavcu::ReshadeFilterPanelStatusForCheck(engine.filterSource(id));
+		const uint64_t rebuilds = yavcu::ReshadeFilterPanelRebuildsForCheck(engine.filterSource(id));
+		const uint64_t results = yavcu::ReshadeFilterResultsForCheck(engine.filterSource(id));
+		engine.changeFilterSettings(id, "{\"definitions\": \"YAVCU_UNUSED=1\"}");
+		WaitFor([&] { drain(); return false; }, 1500);
+		const uint64_t results_unused = yavcu::ReshadeFilterResultsForCheck(engine.filterSource(id));
+		engine.changeFilterSettings(id, "{\"definitions\": \"\"}");
+		WaitFor([&] { drain(); return false; }, 1500);
+		const uint64_t results_back = yavcu::ReshadeFilterResultsForCheck(engine.filterSource(id));
+		const uint64_t rebuilds_after = yavcu::ReshadeFilterPanelRebuildsForCheck(engine.filterSource(id));
+		std::printf("  the panel built before: %s; compile results %llu, %llu with the unused definition, %llu without; panel rebuilds %llu before, %llu after\n",
+			    built.c_str(), (unsigned long long)results, (unsigned long long)results_unused,
+			    (unsigned long long)results_back, (unsigned long long)rebuilds,
+			    (unsigned long long)rebuilds_after);
+		Check(built == "Compiled: YavcuCheck, 2 passes" && results_unused > results && results_back > results_unused &&
+			      rebuilds_after == rebuilds &&
+			      status() == "Compiled: YavcuCheck, 2 passes",
+		      "a recompile with the same result (and its Compiling... status) does not rebuild an open panel");
+	}
+
 	// 5. A filter after it.
 	{
 		uint8_t graded[4] = {};
@@ -490,6 +513,8 @@ void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::
 
 	// 8. A broken effect.
 	{
+		const std::string built = yavcu::ReshadeFilterPanelStatusForCheck(engine.filterSource(id)); // an open panel
+		const uint64_t rebuilds = yavcu::ReshadeFilterPanelRebuildsForCheck(engine.filterSource(id));
 		engine.changeFilterSettings(id, "{\"effect\": \"YavcuBroken.fx\"}");
 		const bool failed = WaitFor([&] { drain(); return StartsWith(status(), "Could not compile: YavcuBroken.fx(6, "); }, 10000);
 		const std::string text = status();
@@ -499,6 +524,12 @@ void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::
 		print_pixel("YavcuBroken.fx", broken);
 		Check(failed && text.find("error") != std::string::npos && read_broken && SameBgr(broken, plain, 3),
 		      "a broken effect gives the Could not compile: status and leaves the picture unchanged");
+		const uint64_t rebuilds_after = yavcu::ReshadeFilterPanelRebuildsForCheck(engine.filterSource(id));
+		const std::string rebuilt = yavcu::ReshadeFilterPanelStatusForCheck(engine.filterSource(id));
+		std::printf("  panel rebuilds %llu before, %llu after; the panel built then: %s\n", (unsigned long long)rebuilds,
+			    (unsigned long long)rebuilds_after, rebuilt.c_str());
+		Check(built == "Compiled: YavcuCheck, 2 passes" && rebuilds_after == rebuilds + 1 && rebuilt == text,
+		      "a changed result rebuilds an open panel once, and the panel then shows the new status");
 	}
 
 	// 9. Definitions.

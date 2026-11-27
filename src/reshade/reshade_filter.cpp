@@ -257,10 +257,34 @@ private:
 	std::thread thread_;           // last: started when everything above is made
 };
 
+// The same setting rows in the panel: what get_properties builds from them (key, kind, label, tooltip, range, items, default).
+bool SameSettings(const std::vector<EffectSetting> &a, const std::vector<EffectSetting> &b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i) {
+		const EffectSetting &x = a[i], &y = b[i];
+		if (x.kind != y.kind || x.key != y.key || x.label != y.label || x.tooltip != y.tooltip || x.integer != y.integer ||
+		    x.min != y.min || x.max != y.max || x.step != y.step || x.items != y.items || x.default_value != y.default_value ||
+		    !SameSettings(x.children, y.children))
+			return false;
+	}
+	return true;
+}
+
+// The same panel: get_properties would build the same rows from both (the Effect list itself comes from the folder, which the
+// panel's own folder callback refreshes).
+bool SamePanel(const Description &a, const Description &b)
+{
+	return a.folder == b.folder && a.effect == b.effect && a.technique_names == b.technique_names &&
+	       a.technique_labels == b.technique_labels && a.status == b.status && SameSettings(a.settings, b.settings);
+}
+
 // The effect being drawn, with what it was made from.
 struct Active {
 	std::unique_ptr<EffectRuntime> runtime;
 	std::shared_ptr<const CompiledEffect> effect;
+	CompileInputs inputs;
 	std::string effect_key;
 	std::vector<EffectSetting> settings;
 };
@@ -275,6 +299,10 @@ struct ReshadeFilter {
 	std::string folder_in, effect_in, technique_in, definitions_in; // the newest update's, defaults included
 	uint64_t generation = 0;
 	std::shared_ptr<const Description> description = std::make_shared<Description>();
+	std::atomic<uint64_t> panel_rebuilds{0}; // obs_source_update_properties calls (checks)
+	std::atomic<uint64_t> results{0};        // compile results taken from the worker, from its cache too (checks)
+	// What get_properties last built a panel from (none: no panel was built, so none needs building again).
+	std::shared_ptr<const Description> shown;
 
 	// The graphics thread only.
 	uint64_t applied_generation = 0;
@@ -303,15 +331,23 @@ struct ReshadeFilter {
 	uint64_t start_ns = 0, last_ns = 0;
 	uint32_t frame_count = 0;
 
-	void publish(std::shared_ptr<const Description> d)
+	// The new description; the panel is asked to build itself again (on its thread) only when its rows or its final status text
+	// would differ from the ones it was last built from, so a recompile with the same result, or a size change, leaves the panel
+	// (and the keyboard focus and the screen reader in it) alone. `rebuild` false: never (the passing "Compiling..." status).
+	void publish(std::shared_ptr<const Description> d, bool rebuild = true)
 	{
+		bool rebuild_now = false;
 		{
 			std::lock_guard<std::mutex> lock(mutex);
-			description = std::move(d);
+			description = d;
+			rebuild_now = rebuild && shown && !SamePanel(*d, *shown);
 		}
-		obs_source_update_properties(source); // the panel builds itself again on its thread
+		if (!rebuild_now)
+			return;
+		++panel_rebuilds;
+		obs_source_update_properties(source);
 	}
-	void publishStatus(const std::string &status)
+	void publishStatus(const std::string &status, bool rebuild = true)
 	{
 		std::shared_ptr<Description> d;
 		{
@@ -321,7 +357,7 @@ struct ReshadeFilter {
 			d = std::make_shared<Description>(*description);
 		}
 		d->status = status;
-		publish(std::move(d));
+		publish(std::move(d), rebuild);
 	}
 	std::shared_ptr<Description> describe(const CompileInputs &inputs, const CompiledEffect *e, const std::string &status) const
 	{
@@ -474,11 +510,14 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 			publish(describe(want, nullptr, kStatusNone));
 		} else {
 			worker->request(request_id, want);
-			publishStatus(kStatusCompiling);
+			publishStatus(kStatusCompiling, false); // read by the next rebuild, if any: no rebuild of its own
 		}
 	}
+	// During a recompile for a new size the old runtime refuses the new size (EffectRuntime::render), so the picture passes
+	// through unchanged until the new effect is ready.
 	CompileResult result;
 	if (worker->take(&result) && result.id == request_id) {
+		++results;
 		if (result.ok) {
 			ready = result.effect;
 			ready_code = result.code;
@@ -506,6 +545,7 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 		if (made) {
 			active.runtime = std::move(runtime);
 			active.effect = ready;
+			active.inputs = ready_inputs;
 			active.effect_key = ready_inputs.effect;
 			active.settings = EffectSettings(ready->module, ready_inputs.effect);
 			start_ns = now;
@@ -517,7 +557,11 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 		} else {
 			if (error.empty())
 				error = "the graphics card did not take the effect";
-			publish(describe(ready_inputs, ready.get(), kStatusFailed + error));
+			// The old effect (if any) still draws: the panel shows it, with the new effect's error.
+			if (active.runtime)
+				publish(describe(active.inputs, active.effect.get(), kStatusFailed + error));
+			else
+				publish(describe(ready_inputs, nullptr, kStatusFailed + error));
 		}
 	}
 	if (values_due && active.runtime) {
@@ -560,6 +604,16 @@ std::shared_ptr<const Description> DescriptionOf(ReshadeFilter *f)
 		return std::make_shared<Description>();
 	std::lock_guard<std::mutex> lock(f->mutex);
 	return f->description;
+}
+
+// The description a panel is built from now: publish compares later ones with it.
+std::shared_ptr<const Description> ShownDescriptionOf(ReshadeFilter *f)
+{
+	if (!f)
+		return std::make_shared<Description>();
+	std::lock_guard<std::mutex> lock(f->mutex);
+	f->shown = f->description;
+	return f->shown;
 }
 
 // libobs's callbacks.
@@ -687,7 +741,7 @@ void AddSettings(obs_properties_t *props, const std::vector<EffectSetting> &sett
 obs_properties_t *Properties(void *data)
 {
 	ReshadeFilter *f = static_cast<ReshadeFilter *>(data);
-	const std::shared_ptr<const Description> description = DescriptionOf(f);
+	const std::shared_ptr<const Description> description = ShownDescriptionOf(f);
 	std::string folder_text, effect_text;
 	if (f && f->source) {
 		obs_data_t *settings = obs_source_get_settings(f->source);
@@ -840,6 +894,29 @@ std::string ReshadeFilterStatus(obs_source *filter)
 {
 	ReshadeFilter *f = FilterOf(filter);
 	return f ? DescriptionOf(f)->status : std::string();
+}
+
+uint64_t ReshadeFilterPanelRebuildsForCheck(obs_source *filter)
+{
+	ReshadeFilter *f = FilterOf(filter);
+	return f ? f->panel_rebuilds.load() : 0;
+}
+
+uint64_t ReshadeFilterResultsForCheck(obs_source *filter)
+{
+	ReshadeFilter *f = FilterOf(filter);
+	return f ? f->results.load() : 0;
+}
+
+std::string ReshadeFilterPanelStatusForCheck(obs_source *filter)
+{
+	if (!FilterOf(filter))
+		return std::string();
+	obs_properties_t *props = obs_source_properties(filter);
+	const char *text = props ? obs_property_long_description(obs_properties_get(props, kStatusKey)) : nullptr;
+	std::string status = text ? text : "";
+	obs_properties_destroy(props);
+	return status;
 }
 
 uint64_t ReshadeFilterCompilesForCheck(obs_source *filter)
