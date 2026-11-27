@@ -3,6 +3,7 @@
 #include "ui/main_window.h"
 #include <QAction>
 #include <QActionGroup>
+#include <QDir>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -10,6 +11,9 @@
 #include "core/profile_files.h"
 #include "core/profiles.h"
 #include "engine/engine.h"
+#include "engine/filter_file.h"
+#include "ui/filters_window.h"
+#include "ui/preview_window.h"
 #include "ui/profile_name_dialog.h"
 
 using namespace yavcu;
@@ -248,12 +252,68 @@ void MainWindow::deleteProfile()
 	feedback(ProfileDeletedMessage(name));
 }
 
+// A profile's entry that is not ticked (plan decision 7): its files first, then the unsaved-changes question, then its filters.json
+// and settings over the program's, and the program starts again.
 void MainWindow::chooseProfile(const QString &name)
 {
-	// Loading a profile is plan 25's Task 4; until then the entries only show the profiles again (the tick goes back).
-	Q_UNUSED(name);
-	rebuildProfileMenu();
-	updateProfileState();
+	// A load or a Preferred GPU restart already on its way (its close may be waiting in a box): the program starts again once.
+	if (profile_loaded_ || restart_requested_ || closing_) {
+		rebuildProfileMenu();
+		return;
+	}
+	if (name == settings_.profile) {
+		rebuildProfileMenu(); // the tick stays
+		return;
+	}
+	ProfileFiles files;
+	QString reason;
+	if (!ReadProfile(settings_folder_, name, &files, &reason)) {
+		noteProfileNotice(ProfileLoadFailedNotice(name, reason));
+		rebuildProfileMenu();
+		return;
+	}
+	if (settings_path_.isEmpty() || filters_path_.isEmpty()) {
+		noteProfileNotice(ProfileLoadFailedNotice(name, settings_path_.isEmpty() ? ProfileNoSavingReason() : ProfileNoFiltersReason()));
+		rebuildProfileMenu();
+		return;
+	}
+	const ProfileAnswer answer = profileChangesAnswer();
+	if (answer == ProfileAnswer::Cancel || (answer == ProfileAnswer::Save && !writeProfile(settings_.profile))) {
+		rebuildProfileMenu();
+		return;
+	}
+	// The question's box runs its own event loop: a Preferred GPU restart may have begun in it.
+	if (restart_requested_ || closing_) {
+		rebuildProfileMenu();
+		return;
+	}
+	// The PC's own state as it is now: the windows' places go into the settings first.
+	if (preview_)
+		preview_->storeWindowForSession();
+	for (FiltersWindow *filters : {video_filters_.data(), audio_filters_.data()})
+		if (filters)
+			filters->storeGeometry();
+	Settings working = settings_;
+	working.window_geometry = fullscreen_state_.geometryToSave(*this);
+	Settings loaded = SettingsFromText(MergeProfile(SettingsText(working), files.settings));
+	loaded.profile = name;
+	const QByteArray filters = files.filters.isEmpty() ? QByteArray::fromStdString(FilterFileText({})) : files.filters;
+	if (!WriteFileAtomically(filters_path_, filters) || !SaveSettings(settings_path_, loaded)) {
+		filters_dirty_ = true; // the working filters go back into filters.json at the next save
+		noteProfileNotice(ProfileLoadFailedNotice(name, ProfileWriteFailedReason()));
+		rebuildProfileMenu();
+		return;
+	}
+	// From here on the files are the profile's: saveNow and the close-time save write nothing, and no question is asked.
+	profile_loaded_ = true;
+	save_timer_.stop();
+	if (checks_only_) {
+		++restart_requests_for_check_; // a check never restarts or closes anything: it reads the files
+		return;
+	}
+	restart_requested_ = true;
+	restart_failure_text_ = ProfileRestartFailedText(name);
+	close(); // main starts the program again once the engine has stopped and the instance lock is released (plan 23)
 }
 
 void MainWindow::openProfileNameDialog(const QString &title, const QString &name, const QStringList &existing,

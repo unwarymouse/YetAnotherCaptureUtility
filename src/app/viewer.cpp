@@ -20,10 +20,13 @@
 #include "ui/main_window.h"
 #include "ui/theme.h"
 
-int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report, bool *restart)
+int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report, bool *restart,
+	      QString *restart_failure_text)
 {
 	if (restart)
-		*restart = false; // plan 23: set from the window by task 4
+		*restart = false;
+	if (restart_failure_text)
+		restart_failure_text->clear();
 	const QDir folder(options.data_folder);
 	const QDir settings_folder(options.settings_folder.isEmpty() ? options.data_folder : options.settings_folder);
 	const QString settings_path = settings_folder.filePath(QStringLiteral("yavcu.ini"));
@@ -156,6 +159,8 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 		result = app.exec();
 		if (restart)
 			*restart = window.restartRequested();
+		if (restart_failure_text)
+			*restart_failure_text = window.restartFailureText();
 		if (window_report) {
 			window_report->frame_geometry = window.frameGeometry();
 			const QScreen *screen = window.screen();

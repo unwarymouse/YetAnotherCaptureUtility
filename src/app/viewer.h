@@ -63,6 +63,8 @@ struct ViewerReport {
 
 // Loads the settings, starts the engine, shows the window, runs until it is closed, stops the
 // engine. Returns the process exit code. *window_report, when not null, receives what a check
-// needs to know (see ViewerReport). *restart, when not null, is set to whether the owner asked to restart the program (plan 23;
-// false until task 4).
-int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report, bool *restart = nullptr);
+// needs to know (see ViewerReport). *restart, when not null, is set to whether the owner asked to restart the program (plan 23:
+// Video > Preferred GPU's Yes; plan 25: a profile loaded). *restart_failure_text, when not null, gets the box's text main shows
+// when the restart fails (plan 25; empty: Preferred GPU's).
+int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *window_report, bool *restart = nullptr,
+	      QString *restart_failure_text = nullptr);

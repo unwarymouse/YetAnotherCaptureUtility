@@ -67,6 +67,8 @@ void MainWindow::applyPreferredGpu(int number)
 
 void MainWindow::requestRestart()
 {
+	if (profile_loaded_)
+		return; // plan 25: a loaded profile's restart is on its way, and the files are the profile's now
 	// A restart only when the choice was written: otherwise the new start would read the old GPU.
 	if (!saveGpuChoiceNow()) {
 		showGpuCannotKeep();

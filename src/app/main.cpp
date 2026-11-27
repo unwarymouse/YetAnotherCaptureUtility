@@ -443,6 +443,7 @@ int main(int argc, char **argv)
 
 	if (viewer) {
 		bool restart = false;
+		QString restart_failure;
 		int code = 0;
 		{
 			// Only the normal start takes the lock: the check modes use their own folders.
@@ -465,14 +466,16 @@ int main(int argc, char **argv)
 			options.settings_folder = QCoreApplication::applicationDirPath();
 			options.system_plugins = true;
 			options.legacy_settings_path = QDir(options.data_folder).filePath(QStringLiteral("settings.json"));
-			code = RunViewer(app, options, nullptr, &restart);
+			code = RunViewer(app, options, nullptr, &restart, &restart_failure);
 		}
-		// Plan 23: Video > Preferred GPU's Yes. After the engine has stopped and the instance lock is released, so the new
-		// instance neither waits for nor meets this one.
+		// Plan 23: Video > Preferred GPU's Yes; plan 25: a profile loaded. After the engine has stopped and the instance lock
+		// is released, so the new instance neither waits for nor meets this one.
 		if (restart && !QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1)))
 			QMessageBox::warning(nullptr, QApplication::applicationName(),
-					     QStringLiteral("The program could not be started again. Start it again yourself to use the "
-							    "preferred GPU."));
+					     restart_failure.isEmpty()
+						     ? QStringLiteral("The program could not be started again. Start it again yourself to "
+								      "use the preferred GPU.")
+						     : restart_failure);
 		return code;
 	}
 

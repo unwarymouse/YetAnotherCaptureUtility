@@ -143,6 +143,49 @@ bool HasLine(const QByteArray &text, const QByteArray &line)
 	return false;
 }
 
+// The profile entry named name (its "profileName"), or null.
+QAction *Entry(const QMenu &menu, const QString &name)
+{
+	for (QAction *action : menu.actions()) {
+		if (action->isSeparator())
+			break;
+		if (action->property("profileName").toString() == name)
+			return action;
+	}
+	return nullptr;
+}
+
+// The names of the ticked profile entries.
+QStringList TickedNames(const QMenu &menu)
+{
+	QStringList names;
+	for (const QAction *action : menu.actions()) {
+		if (action->isSeparator())
+			break;
+		if (action->isChecked())
+			names << action->property("profileName").toString();
+	}
+	return names;
+}
+
+bool WriteBytes(const QString &path, const QByteArray &bytes, bool append = false)
+{
+	QFile file(path);
+	return file.open(append ? QIODevice::Append : (QIODevice::WriteOnly | QIODevice::Truncate)) && file.write(bytes) == bytes.size();
+}
+
+// The engine's filters as a new start of the program sets them up: none, then those of the filters.json at path.
+void LoadFiltersAsAtStart(Engine &engine, const QString &path)
+{
+	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
+		for (const FilterRow &row : engine.filters(kind))
+			engine.removeFilter(row.id);
+	FilterSetup setup;
+	setup.file_path = path.toStdString();
+	bool kept = false;
+	engine.loadFilters(setup, &kept);
+}
+
 QString Title(const QString &name, bool unsaved)
 {
 	return name.isEmpty() ? kProgram : kProgram + QStringLiteral(" - ") + name + (unsaved ? QStringLiteral(" *") : QString());
@@ -387,15 +430,166 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 		RunFor(50);
 		const bool spare_again_open = Fill(w1.profileDialogForCheck(), QStringLiteral("Spare"));
 		RunFor(100);
+		w1.saveNowForCheck();
+		const QString ini = QDir(sub).filePath(QStringLiteral("yavcu.ini"));
+		const QString filters_json = QDir(sub).filePath(QStringLiteral("filters.json"));
+		const QString spare_ini = ProfileFile(sub, QStringLiteral("Spare"), "yavcu.ini");
+		const QString spare_filters = ProfileFile(sub, QStringLiteral("Spare"), "filters.json");
+		const QString switch2_ini = ProfileFile(sub, QStringLiteral("Switch 2"), "yavcu.ini");
+		const QString switch2_filters = ProfileFile(sub, QStringLiteral("Switch 2"), "filters.json");
+
+		// 8. Loading. A profile that cannot be loaded.
+		const QString broken_folder = QDir(ProfilesFolder(sub)).filePath(QStringLiteral("Broken"));
+		QDir().mkpath(broken_folder);
+		const bool broken_written = WriteBytes(QDir(broken_folder).filePath(QStringLiteral("yavcu.ini")), "[video]\ncrop_top=4\n") &&
+					    WriteBytes(QDir(broken_folder).filePath(QStringLiteral("filters.json")), "not json");
+		emit FileMenu(w1)->aboutToShow();
+		const QStringList with_broken = ProfileEntries(*menu);
+		Line(QStringLiteral("with Broken: entries %1").arg(with_broken.join(QStringLiteral(", "))));
+		const QByteArray filters_before_broken = Bytes(filters_json);
+		const int questions_before_broken = w1.profileQuestionsForCheck().size();
+		const int notices_before_broken = w1.noticesForCheck().size();
+		if (QAction *broken = Entry(*menu, QStringLiteral("Broken")))
+			broken->trigger();
+		RunFor(50);
+		const QStringList broken_notices = w1.noticesForCheck();
+		Check(broken_written &&
+			      with_broken == QStringList({QStringLiteral("&1 Broken"), QStringLiteral("&2 PS5"), QStringLiteral("&3 Spare"),
+							  QStringLiteral("&4 Switch 2")}) &&
+			      broken_notices.size() == notices_before_broken + 1 &&
+			      broken_notices.last() ==
+				      QStringLiteral("The profile Broken could not be loaded: its filters.json is not a list of filters.") &&
+			      w1.profileQuestionsForCheck().size() == questions_before_broken && w1.restartRequestsForCheck() == 0 &&
+			      !QFile::exists(ini) && Bytes(filters_json) == filters_before_broken &&
+			      TickedNames(*menu) == QStringList{QStringLiteral("Spare")} && w1.settings().profile == QStringLiteral("Spare"),
+		      "a profile whose files cannot be read gives its notice and changes nothing");
+		QDir(broken_folder).removeRecursively();
+		emit FileMenu(w1)->aboutToShow();
+
+		// 8b. Unsaved changes answered Cancel.
+		const QByteArray spare_ini_before = Bytes(spare_ini);
+		const QByteArray spare_filters_before = Bytes(spare_filters);
+		w1.applyCropForCheck({0, 4, 0, 0});
+		w1.saveNowForCheck();
+		const bool spare_unsaved = w1.profileUnsaved();
+		w1.setProfileAnswerForCheck(ProfileAnswer::Cancel);
+		const int questions_before_cancel = w1.profileQuestionsForCheck().size();
+		if (QAction *entry = Entry(*menu, QStringLiteral("Switch 2")))
+			entry->trigger();
+		RunFor(50);
+		const QStringList cancel_asked = w1.profileQuestionsForCheck();
+		Check(spare_unsaved && cancel_asked.size() == questions_before_cancel + 1 &&
+			      cancel_asked.last() == QStringLiteral("Profile: Save the changes to profile Spare?") &&
+			      w1.restartRequestsForCheck() == 0 && !QFile::exists(ini) &&
+			      TickedNames(*menu) == QStringList{QStringLiteral("Spare")} && w1.settings().profile == QStringLiteral("Spare"),
+		      "loading with unsaved changes answered Cancel changes nothing");
+
+		// 8c. The Switch profile edited by hand to hold PC lines.
+		const bool edited = WriteBytes(switch2_ini,
+					       "\n[view]\nwindow_geometry=AAAA\n[plugins]\noff=other\n[framegen]\nvsync_notice_shown=false\n"
+					       "[reshade]\nlast_folder=Q:\\elsewhere\n",
+					       true);
+
+		// 8d. Don't Save.
+		w1.setProfileAnswerForCheck(ProfileAnswer::DontSave);
+		if (QAction *entry = Entry(*menu, QStringLiteral("Switch 2")))
+			entry->trigger();
+		RunFor(50);
+		const QStringList dont_save_asked = w1.profileQuestionsForCheck();
+		Check(edited && dont_save_asked.size() == cancel_asked.size() + 1 &&
+			      dont_save_asked.last() == QStringLiteral("Profile: Save the changes to profile Spare?") &&
+			      w1.restartRequestsForCheck() == 1 && w1.isVisible(),
+		      "the load counts the restart and restarts nothing (the check-only switch)");
+		const QByteArray loaded_filters = Bytes(filters_json);
+		const QByteArray loaded_ini = Bytes(ini);
+		Check(!loaded_filters.isEmpty() && loaded_filters == Bytes(switch2_filters),
+		      "the profile's filters.json is written over the program's");
+		Settings loaded;
+		const LoadResult load_result = LoadSettings(ini, &loaded);
+		Line(QStringLiteral("after loading Switch 2: crop_top %1, profile \"%2\"").arg(loaded.crop_top).arg(loaded.profile));
+		Check(load_result == LoadResult::Loaded && loaded.crop_top == 24 && loaded.profile == QStringLiteral("Switch 2"),
+		      "the profile's settings are written and it is the profile in use");
+		Check(!loaded.window_geometry.isEmpty() && loaded.window_geometry == w1.saveGeometry() &&
+			      loaded.framegen_vsync_notice_shown && loaded.plugins.off == QStringList{QStringLiteral("yavcu-check-off")} &&
+			      loaded.filters.video_window_geometry == QByteArray("yavcu-check") &&
+			      loaded.reshade_last_folder == w1.settings().reshade_last_folder,
+		      "the window positions and the other PC keys are kept");
+		Check(Bytes(spare_ini) == spare_ini_before && Bytes(spare_filters) == spare_filters_before,
+		      "Don't Save leaves the profile in use before the load unchanged");
+
+		// 8e. Nothing more is written (a test-pattern window writes filters.json, so the filters show it).
+		const uint64_t extra = engine.addFilter(FilterKind::Video, "color_filter_v2");
+		w1.filtersChangedForCheck();
+		w1.saveNowForCheck();
+		Check(extra != 0 && Bytes(filters_json) == loaded_filters && Bytes(ini) == loaded_ini,
+		      "after a load the window writes nothing more");
+		engine.removeFilter(extra);
 		const int questions_before_close = w1.profileQuestionsForCheck().size();
 		w1.close();
 		RunFor(200);
+		Check(!w1.isVisible() && w1.profileQuestionsForCheck().size() == questions_before_close &&
+			      Bytes(filters_json) == loaded_filters && Bytes(ini) == loaded_ini,
+		      "after a load the window closes without a question and writes nothing at the close");
 		Check(!spare_again_open && QDir(spare_folder).exists() && w1.profileQuestionsForCheck().size() == questions_before_close &&
 			      !w1.isVisible(),
 		      "Spare saved again is the profile in use, and the window closes without a question");
 	}
 
-	// 8. The closing question.
+	// 9. After the restart (as far as a check can go without one): the engine's filters set up from the written filters.json and a
+	// window with the written yavcu.ini, as a new start would have them.
+	{
+		const QString ini = QDir(sub).filePath(QStringLiteral("yavcu.ini"));
+		const QString switch2_filters = ProfileFile(sub, QStringLiteral("Switch 2"), "filters.json");
+		Settings restarted;
+		LoadSettings(ini, &restarted);
+		LoadFiltersAsAtStart(engine, QDir(sub).filePath(QStringLiteral("filters.json")));
+		{
+			MainWindow w5(engine, restarted, ini, sub, true, true);
+			w5.setFiltersFile(QDir(sub).filePath(QStringLiteral("filters.json")));
+			w5.setSettingsFolder(sub);
+			w5.show();
+			RunFor(500);
+			QMenu *menu = ProfileMenu(w5);
+			Line(QStringLiteral("a window started as after the load: title \"%1\"").arg(w5.windowTitle()));
+			Check(menu && TickedNames(*menu) == QStringList{QStringLiteral("Switch 2")} &&
+				      w5.windowTitle() == Title(QStringLiteral("Switch 2"), false) && !w5.profileUnsaved(),
+			      "after loading, the state compared with the profile reads as unchanged (the settings)");
+			// The profile with a filter of the program's own saving, for the filters' side.
+			const uint64_t color = engine.addFilter(FilterKind::Video, "color_filter_v2");
+			const uint64_t gain = engine.addFilter(FilterKind::Audio, "gain_filter");
+			w5.filtersChangedForCheck();
+			if (QAction *save = Find(w5, QStringLiteral("profileSave")))
+				save->trigger();
+			RunFor(50);
+			Check(color != 0 && gain != 0 && !w5.profileUnsaved() && Bytes(switch2_filters).contains("\"Color Correction\""),
+			      "the profile in use saved with a video and an audio filter");
+			w5.setProfileAnswerForCheck(ProfileAnswer::DontSave);
+			w5.close();
+			RunFor(200);
+		}
+		LoadFiltersAsAtStart(engine, switch2_filters);
+		{
+			MainWindow w6(engine, restarted, ini, sub, true, true);
+			w6.setFiltersFile(QDir(sub).filePath(QStringLiteral("filters.json")));
+			w6.setSettingsFolder(sub);
+			w6.show();
+			RunFor(500);
+			const size_t set_up = engine.filters(FilterKind::Video).size() + engine.filters(FilterKind::Audio).size();
+			Line(QStringLiteral("a window started with the profile's filters: %1 filters, title \"%2\"")
+				     .arg(set_up)
+				     .arg(w6.windowTitle()));
+			Check(set_up == 2 && w6.windowTitle() == Title(QStringLiteral("Switch 2"), false) && !w6.profileUnsaved(),
+			      "after loading, the state compared with the profile reads as unchanged (the filters as libobs sets them up)");
+			w6.setProfileAnswerForCheck(ProfileAnswer::DontSave);
+			w6.close();
+			RunFor(200);
+		}
+		for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
+			for (const FilterRow &row : engine.filters(kind))
+				engine.removeFilter(row.id);
+	}
+
+	// 10. The closing question.
 	const QByteArray ps5_ini_before = Bytes(ps5_ini);
 	const QByteArray ps5_filters_before = Bytes(ps5_filters);
 	auto make = [&](MainWindow &window) {
@@ -448,7 +642,7 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 		Check(!w4.isVisible() && w4.profileQuestionsForCheck().isEmpty(), "a window with no profile in use closes without a question");
 	}
 
-	// 9. The end.
+	// 11. The end.
 	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
 		for (const FilterRow &row : engine.filters(kind))
 			engine.removeFilter(row.id);

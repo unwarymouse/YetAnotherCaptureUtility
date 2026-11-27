@@ -1039,6 +1039,8 @@ bool MainWindow::saveNow()
 
 bool MainWindow::writeSettingsAndFilters()
 {
+	if (profile_loaded_)
+		return false; // plan 25: the files are a loaded profile's
 	// filters.json (plan 15) first: it is saved also in a check's window and in test-pattern mode, to the file it was given.
 	if (filters_dirty_ && !filters_path_.isEmpty()) {
 		// The flag stays set when the write failed, so the next save (the close-time one) tries again.
@@ -1129,9 +1131,9 @@ void MainWindow::previewClosed()
 void MainWindow::closeEvent(QCloseEvent *event)
 {
 	// Plan 25: the unsaved changes of the profile in use are asked about before anything closes. Not when Windows ends the session
-	// (the working state is saved as before). Cancel keeps the window open, and a Preferred GPU restart that asked for the close
-	// is cancelled with it.
-	if (!closing_ && !session_ending_ && !no_closing_question_) {
+	// (the working state is saved as before) or after a profile was loaded (the files are the profile's). Cancel keeps the window
+	// open, and a Preferred GPU restart that asked for the close is cancelled with it.
+	if (!closing_ && !session_ending_ && !no_closing_question_ && !profile_loaded_) {
 		const ProfileAnswer answer = profileChangesAnswer();
 		if (answer == ProfileAnswer::Cancel || (answer == ProfileAnswer::Save && !writeProfile(settings_.profile))) {
 			restart_requested_ = false;

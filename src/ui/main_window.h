@@ -102,6 +102,8 @@ public:
 	// says so in a box. In a check's window it only counts (restartRequestsForCheck).
 	void requestRestart();
 	bool restartRequested() const { return restart_requested_; }
+	// Plan 25: the box main shows when the program cannot start itself again after a profile was loaded; empty: Preferred GPU's.
+	QString restartFailureText() const { return restart_failure_text_; }
 	// Checks (plan 23): the answer a check's window gives the restart question (default No), the questions it was asked ("<title>:
 	// <text>") and the restarts it was asked for.
 	void setGpuAnswerForCheck(bool yes) { gpu_answer_yes_for_check_ = yes; }
@@ -280,7 +282,7 @@ private:
 	void saveProfileAs();
 	void renameProfile();
 	void deleteProfile();
-	void chooseProfile(const QString &name); // a profile's entry: loads it (Task 4)
+	void chooseProfile(const QString &name); // a profile's entry that is not ticked: loads it and starts the program again
 	void openProfileNameDialog(const QString &title, const QString &name, const QStringList &existing,
 				   std::function<void(const QString &)> on_ok);
 	void noteProfileNotice(const QString &text); // a box titled Profile, posted like the other notices; recorded in a check
@@ -296,6 +298,8 @@ private:
 	QList<QAction *> profile_entries_;  // the entries before the separator ("No profiles" or one per profile)
 	bool profile_unsaved_ = false;
 	bool no_closing_question_ = false;
+	bool profile_loaded_ = false; // a profile was loaded: the files are its own until the program starts again
+	QString restart_failure_text_;
 	QPointer<ProfileNameDialog> profile_dialog_;
 	yavcu::ProfileAnswer profile_answer_for_check_ = yavcu::ProfileAnswer::Cancel;
 	bool profile_delete_yes_for_check_ = false;
