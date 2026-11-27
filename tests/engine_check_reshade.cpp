@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The engine check's ReShade sections (plan 24, engine_check_reshade.h). The runtime runs on a Direct3D 11 device of the check's
-// own (no window), on the program's own test effects in tests/reshade, copied to a temporary folder.
+// own (no window), and the filter on the engine's test pattern, on the program's own test effects in tests/reshade, copied to a
+// temporary folder.
 #include "engine_check_reshade.h"
 #include "engine_check_common.h"
 #include <windows.h>
@@ -8,15 +9,28 @@
 #include <wrl/client.h>
 #include <QColor>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QString>
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sstream>
 #include <system_error>
+#include <thread>
 #include <vector>
+#include "core/filter_rules.h"
+#include "engine/engine.h"
+#include "engine/filter_chain.h"
+#include "engine/frame_tap.h"
 #include "reshade/effect_compiler.h"
 #include "reshade/effect_runtime.h"
+#include "reshade/reshade_filter.h"
 #include "reshade/effect_settings.h"
 
 using Microsoft::WRL::ComPtr;
@@ -114,10 +128,10 @@ bool Make(Device *d, const std::filesystem::path &shaders, const std::string &fi
 		e->error = e->compiled.first_error;
 		return false;
 	}
-	if (!yavcu::CompileEntryPoints(e->compiled, shaders, &e->code, &e->error))
+	if (!yavcu::CompileEntryPoints(e->compiled, shaders, &e->code, &e->error) ||
+	    !yavcu::PrepareEffectData(e->compiled, yavcu::TexturesFolderOf(shaders), &e->code, &e->error))
 		return false;
-	if (!e->runtime.create(d->device.Get(), e->compiled, e->code, std::string(), kWidth, kHeight, yavcu::TexturesFolderOf(shaders),
-			       &e->error))
+	if (!e->runtime.create(d->device.Get(), e->compiled, e->code, std::string(), kWidth, kHeight, &e->error))
 		return false;
 	e->runtime.setUniforms(yavcu::UniformBytes(e->compiled.module, file, values));
 	e->ok = true;
@@ -275,4 +289,315 @@ void CheckReshadeRuntime(const std::string &temp)
 	}
 	std::filesystem::remove_all(work, ec);
 	std::printf("reshade runtime (plan 24): %.1f s\n", MsSince(section_start) / 1000.0);
+}
+
+namespace {
+
+// Text as a JSON string's contents (quotes and backslashes escaped).
+std::string JsonText(const std::string &text)
+{
+	std::string out;
+	for (const char c : text) {
+		if (c == '"' || c == '\\')
+			out += '\\';
+		out += c;
+	}
+	return out;
+}
+
+bool StartsWith(const std::string &text, const std::string &start)
+{
+	return text.compare(0, start.size(), start) == 0;
+}
+
+// BGRA within `within` of B, G, R.
+bool IsBgr(const uint8_t c[4], int b, int g, int r, int within)
+{
+	return Near(c[0], b, within) && Near(c[1], g, within) && Near(c[2], r, within);
+}
+
+bool SameBgr(const uint8_t a[4], const uint8_t b[4], int within)
+{
+	return IsBgr(a, b[0], b[1], b[2], within);
+}
+
+// The same JSON object: the same keys and values in any order (a saved file writes its keys sorted).
+bool SameJson(const std::string &a, const std::string &b)
+{
+	const QJsonDocument x = QJsonDocument::fromJson(QByteArray::fromStdString(a));
+	const QJsonDocument y = QJsonDocument::fromJson(QByteArray::fromStdString(b));
+	return x.isObject() && y.isObject() && x.object() == y.object();
+}
+
+std::string ReadFileText(const std::filesystem::path &path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
+void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::string &temp)
+{
+	using yavcu::FilterKind;
+	std::printf("reshade filter (plan 24)\n");
+	const auto section_start = std::chrono::steady_clock::now();
+	WaitFor([&] {
+		uint32_t w = 0, h = 0;
+		return engine.sourceSize(&w, &h) && w == 640 && h == 360;
+	}, 3000);
+	const std::filesystem::path work = Utf8Path(temp) / "yavcu-engine-check-reshade-filter";
+	std::error_code ec;
+	std::filesystem::remove_all(work, ec);
+	const std::u8string work_u8 = work.u8string();
+	const std::string work_text(work_u8.begin(), work_u8.end());
+	const std::string shaders = work_text + "\\Shaders";
+	Check(CopyTestShaders(work_text) && WriteTintTexture(work_text),
+	      "the filter check's shaders and its texture are written to a temporary folder");
+
+	auto drain = [&] {
+		yavcu::FrameMessage m;
+		while (tap.pop(&m)) {
+		}
+	};
+	// The pixel (8, 8) of the newest frame (BGRA), after 300 ms of taking the published frames (as plan 15's block).
+	auto pixel = [&](uint8_t out[4]) {
+		WaitFor([&] { drain(); return false; }, 300);
+		return engine.canvasPixelForCheck(8, 8, out);
+	};
+	uint64_t id = 0;
+	auto status = [&] { return yavcu::ReshadeFilterStatus(engine.filterSource(id)); };
+	auto print_pixel = [](const char *what, const uint8_t c[4]) {
+		std::printf("  %s: (8,8) B=%d G=%d R=%d\n", what, c[0], c[1], c[2]);
+	};
+
+	// 1. The type.
+	{
+		bool listed = false;
+		for (const yavcu::FilterType &t : engine.filterTypes(FilterKind::Video))
+			listed = listed || t.id == yavcu::kReshadeFilterId;
+		Check(engine.hasSourceType("yavcu_reshade_filter") && yavcu::FilterChain::typeName("yavcu_reshade_filter") == "ReShade effect" &&
+			      listed,
+		      "the ReShade effect filter type is registered and listed among the video filter types");
+	}
+
+	// 2. No effect.
+	uint8_t plain[4] = {}, none[4] = {};
+	const bool read_plain = pixel(plain);
+	id = engine.addFilter(FilterKind::Video, "yavcu_reshade_filter");
+	const bool no_effect = id && WaitFor([&] { drain(); return status() == "No effect chosen"; }, 2000);
+	const bool read_none = pixel(none);
+	print_pixel("without a filter", plain);
+	print_pixel("without an effect", none);
+	Check(read_plain && no_effect && read_none && SameBgr(none, plain, 3),
+	      "a ReShade filter without an effect passes the picture through unchanged");
+
+	// 3. YavcuCheck.fx at its default Strength.
+	uint8_t mixed[4] = {};
+	const auto compile_start = std::chrono::steady_clock::now();
+	engine.changeFilterSettings(id, "{\"shaders_folder\": \"" + JsonText(shaders) + "\", \"effect\": \"YavcuCheck.fx\"}");
+	bool compiled = WaitFor([&] { drain(); return StartsWith(status(), "Compiled:"); }, 10000);
+	std::printf("  status after %.0f ms: %s\n", MsSince(compile_start), status().c_str());
+	compiled = compiled && status() == "Compiled: YavcuCheck, 2 passes";
+	const bool read_mixed = pixel(mixed);
+	print_pixel("YavcuCheck.fx, Strength 0.5", mixed);
+	Check(compiled && read_mixed && IsBgr(mixed, 160, 128, 96, 3),
+	      "with YavcuCheck.fx at its default Strength the picture is mixed halfway with the texture's colour");
+
+	// 4. A setting without a recompile.
+	uint8_t full[4] = {};
+	const uint64_t compiles_before = yavcu::ReshadeFilterCompilesForCheck(engine.filterSource(id));
+	engine.changeFilterSettings(id, "{\"YavcuCheck.fx|Strength\": 1.0}");
+	const bool read_full = pixel(full);
+	const uint64_t compiles_after = yavcu::ReshadeFilterCompilesForCheck(engine.filterSource(id));
+	print_pixel("Strength 1.0", full);
+	std::printf("  compiles: %llu before, %llu after\n", (unsigned long long)compiles_before, (unsigned long long)compiles_after);
+	Check(read_full && IsBgr(full, 255, 128, 0, 3) && compiles_before > 0 && compiles_after == compiles_before,
+	      "a changed setting takes effect at the next frame, without a recompile");
+
+	// 5. A filter after it.
+	{
+		uint8_t graded[4] = {};
+		const uint64_t color = engine.addFilter(FilterKind::Video, "color_filter_v2");
+		engine.changeFilterSettings(color, "{\"gamma\":1.0}");
+		const bool read_graded = pixel(graded);
+		print_pixel("with Color Correction after it", graded);
+		bool differs = false;
+		for (int i = 0; i < 3; ++i)
+			differs = differs || std::abs((int)graded[i] - (int)full[i]) > 8;
+		drain();
+		int frames = 0;
+		bool rising = true;
+		uint64_t last_serial = 0;
+		WaitFor([&] {
+			yavcu::FrameMessage m;
+			while (tap.pop(&m)) {
+				rising = rising && (frames == 0 || m.serial > last_serial);
+				last_serial = m.serial;
+				++frames;
+			}
+			return frames >= 30;
+		}, 1500);
+		std::printf("  frames in order after it: %d (%s)\n", frames, rising ? "serials rising" : "serials not rising");
+		Check(color && read_graded && differs && frames >= 30 && rising,
+		      "libobs draws on after the ReShade filter: a filter after it still changes the picture and frames keep coming in order");
+		engine.removeFilter(color);
+	}
+
+	// 6. F7.
+	{
+		uint8_t off[4] = {}, on[4] = {};
+		engine.setFiltersOn(FilterKind::Video, false);
+		const bool read_off = pixel(off);
+		engine.setFiltersOn(FilterKind::Video, true);
+		const bool read_on = WaitFor([&] { return pixel(on) && SameBgr(on, full, 3); }, 3000);
+		print_pixel("video filters off", off);
+		print_pixel("video filters on again", on);
+		Check(read_off && SameBgr(off, plain, 3) && read_on, "Filters Enabled turns the ReShade filter off and on with the others");
+	}
+
+	// 7. Saved and loaded.
+	{
+		const std::filesystem::path file = work / "filters.json";
+		const std::u8string file_u8 = file.u8string();
+		const std::string file_text(file_u8.begin(), file_u8.end());
+		const std::string settings_before = engine.filterSettingsJsonForCheck(id);
+		const bool saved = engine.saveFilters(file_text);
+		const std::string text = ReadFileText(file);
+		yavcu::FilterSetup setup;
+		setup.file_path = file_text;
+		bool kept = false;
+		const bool loaded = engine.loadFilters(setup, &kept) == yavcu::FilterFileStatus::Loaded;
+		const std::vector<yavcu::FilterRow> rows = engine.filters(FilterKind::Video);
+		id = rows.size() == 1 ? rows[0].id : 0;
+		const bool loaded_compiled =
+			id && WaitFor([&] { drain(); return status() == "Compiled: YavcuCheck, 2 passes"; }, 10000);
+		std::printf("  the loaded filter: %s\n", status().c_str());
+		uint8_t again[4] = {};
+		const bool read_again = pixel(again);
+		print_pixel("the loaded filter", again);
+		const std::string settings_after = engine.filterSettingsJsonForCheck(id);
+		std::printf("  saved %s, %s in the file, loaded %s, settings %s\n", saved ? "yes" : "no",
+			    text.find("YavcuCheck.fx|Strength") != std::string::npos ? "the setting is" : "the setting is not",
+			    loaded ? "yes" : "no", SameJson(settings_after, settings_before) ? "the same" : "different");
+		if (!SameJson(settings_after, settings_before))
+			std::printf("  before: %s\n  after: %s\n", settings_before.c_str(), settings_after.c_str());
+		Check(saved && text.find("yavcu_reshade_filter") != std::string::npos &&
+			      text.find("YavcuCheck.fx|Strength") != std::string::npos && loaded && loaded_compiled &&
+			      SameJson(settings_after, settings_before) && read_again && SameBgr(again, full, 3),
+		      "the ReShade filter is saved and loaded like any filter, its effect and settings with it");
+	}
+
+	// 8. A broken effect.
+	{
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuBroken.fx\"}");
+		const bool failed = WaitFor([&] { drain(); return StartsWith(status(), "Could not compile: YavcuBroken.fx(6, "); }, 10000);
+		const std::string text = status();
+		uint8_t broken[4] = {};
+		const bool read_broken = pixel(broken);
+		std::printf("  status: %s\n", text.c_str());
+		print_pixel("YavcuBroken.fx", broken);
+		Check(failed && text.find("error") != std::string::npos && read_broken && SameBgr(broken, plain, 3),
+		      "a broken effect gives the Could not compile: status and leaves the picture unchanged");
+	}
+
+	// 9. Definitions.
+	{
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuDefines.fx\", \"definitions\": \"YAVCU_LEVEL=2\"}");
+		const bool level_two = WaitFor([&] { drain(); return status() == "Compiled: LevelTwo, 1 pass"; }, 10000);
+		std::printf("  status: %s\n", status().c_str());
+		Check(level_two, "the filter's definitions reach the preprocessor");
+	}
+
+	// 10. The cache.
+	{
+		const uint64_t c = yavcu::ReshadeFilterCompilesForCheck(engine.filterSource(id));
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuCheck.fx\", \"definitions\": \"\"}");
+		const bool again = WaitFor([&] { drain(); return status() == "Compiled: YavcuCheck, 2 passes"; }, 10000);
+		const uint64_t after = yavcu::ReshadeFilterCompilesForCheck(engine.filterSource(id));
+		std::printf("  compiles: %llu before, %llu after\n", (unsigned long long)c, (unsigned long long)after);
+		Check(again && after == c, "an effect compiled before in the filter's life comes from its cache");
+	}
+
+	// 11. Removed.
+	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
+		for (const yavcu::FilterRow &row : engine.filters(kind))
+			engine.removeFilter(row.id);
+	Check(engine.sourceFilterNamesForCheck() == std::vector<std::string>({"YAVCU frame tap", "YAVCU sync beep"}) &&
+		      engine.filters(FilterKind::Video).empty(),
+	      "removing the ReShade filter leaves the program's own filters only");
+	std::filesystem::remove_all(work, ec);
+
+	// 12. The owner's folder.
+	PrintOwnerShaders();
+	std::printf("reshade filter (plan 24): %.1f s\n", MsSince(section_start) / 1000.0);
+}
+
+void PrintOwnerShaders()
+{
+	std::string folder_text = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\DARK SOULS REMASTERED\\reshade-shaders\\Shaders";
+	char *env = nullptr;
+	size_t env_size = 0;
+	if (_dupenv_s(&env, &env_size, "YAVCU_RESHADE_SHADERS") == 0 && env) {
+		if (*env)
+			folder_text = env;
+		std::free(env);
+	}
+	const std::filesystem::path folder = Utf8Path(folder_text);
+	std::error_code ec;
+	if (!std::filesystem::is_directory(folder, ec)) {
+		std::printf("owner's shaders: %s is not on this PC (printed only)\n", folder_text.c_str());
+		return;
+	}
+	std::printf("owner's shaders (printed, not judged): %s\n", folder_text.c_str());
+	const auto start = std::chrono::steady_clock::now();
+	const std::vector<std::string> files = yavcu::EffectFiles(folder);
+	std::vector<std::string> lines(files.size());
+	std::vector<char> ok(files.size(), 0);
+	std::atomic<size_t> next{0};
+	auto work = [&] {
+		for (size_t i = next++; i < files.size(); i = next++) {
+			const auto file_start = std::chrono::steady_clock::now();
+			yavcu::EffectSource source;
+			source.file = folder / Utf8Path(files[i]);
+			source.shaders_folder = folder;
+			source.width = 1920;
+			source.height = 1080;
+			const yavcu::CompiledEffect compiled = yavcu::CompileEffect(source);
+			std::string error = compiled.first_error;
+			yavcu::EffectBytecode code;
+			const bool done = compiled.ok && yavcu::CompileEntryPoints(compiled, folder, &code, &error);
+			std::ostringstream line;
+			line << "  " << files[i] << ": ";
+			if (done) {
+				line << "compiled";
+				for (const reshadefx::technique &t : compiled.module.techniques) {
+					std::string label = t.name;
+					for (const reshadefx::annotation &a : t.annotations)
+						if (a.name == "ui_label" && !a.value.string_data.empty())
+							label = a.value.string_data;
+					line << ", " << label << " (" << t.passes.size() << (t.passes.size() == 1 ? " pass)" : " passes)");
+				}
+				char ms[32];
+				std::snprintf(ms, sizeof(ms), " in %.0f ms", MsSince(file_start));
+				line << ms;
+				ok[i] = 1;
+			} else {
+				line << "could not compile: " << (error.empty() ? std::string("(no message)") : error);
+			}
+			lines[i] = line.str();
+		}
+	};
+	const unsigned threads = std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(), (unsigned)files.size()));
+	std::vector<std::thread> pool;
+	for (unsigned t = 0; t < threads; ++t)
+		pool.emplace_back(work);
+	for (std::thread &t : pool)
+		t.join();
+	size_t compiled_count = 0;
+	for (size_t i = 0; i < files.size(); ++i) {
+		std::printf("%s\n", lines[i].c_str());
+		compiled_count += ok[i] ? 1 : 0;
+	}
+	std::printf("  %zu of %zu compiled in %.0f ms\n", compiled_count, files.size(), MsSince(start));
 }

@@ -1405,6 +1405,9 @@ int wmain(int argc, wchar_t **argv)
 		      "removing every filter leaves the program's own filters only");
 	}
 
+	// Plan 24: the ReShade effect filter on the test pattern (engine_check_reshade.cpp).
+	CheckReshadeFilter(engine, tap, temp);
+
 	// Plan 21: window and display capture (Windows Graphics Capture through libobs-winrt), with the check's own window. The
 	// window list leaves this process's windows out, so the check lists them for itself (Engine::setOwnWindowsForCheck).
 	{

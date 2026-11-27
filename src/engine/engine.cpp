@@ -9,6 +9,7 @@
 #include "engine/window_capture.h"
 #include "engine/win_file.h"
 #include "engine/window_list.h"
+#include "reshade/reshade_filter.h"
 #include "core/clock.h"
 #include <algorithm>
 #include <atomic>
@@ -538,6 +539,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 			    true);
 	RegisterTestPattern();
 	RegisterWindowCapture(); // plan 21
+	RegisterReshadeFilter(); // plan 24: Video > Filters...'s ReShade effect
 	d->tap.install();
 	if (!d->tap.installed())
 		return fail("The frame handoff could not be set up.", true);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ReShade effects (plan 24): a compiled effect run on a Direct3D 11 device (effect_runtime.h), as ReShade's own
 // runtime::render_technique runs a technique. CompileEntryPoints uses no device and no global state, so a worker thread may call
-// it; create and render are for the thread that owns the device's immediate context (libobs's graphics thread in the filter).
+// it, and so may PrepareEffectData; create and render are for the thread that owns the device's immediate context (libobs's graphics thread in the filter).
 #include "reshade/effect_runtime.h"
 #include "reshade/effect_compiler.h"
 #include "reshade/effect_settings.h"
@@ -195,6 +195,41 @@ std::filesystem::path FindTextureFile(const std::filesystem::path &folder, const
 	return std::filesystem::path();
 }
 
+// The output pass's bytecode, compiled once for the process (a function-local static: the first caller compiles it, any thread,
+// and the others wait for it). PrepareEffectData calls it on the worker, so create on the graphics thread finds it made.
+struct OutputBytecode {
+	std::string vs, ps;
+	std::string error; // empty when both compiled
+};
+
+const OutputBytecode &OutputShaderBytecode()
+{
+	static const OutputBytecode code = [] {
+		OutputBytecode out;
+		ComPtr<ID3DBlob> vs, ps, messages;
+		HRESULT hr = D3DCompile(kOutputShader, sizeof(kOutputShader) - 1, nullptr, nullptr, nullptr, "vs_main", "vs_5_0",
+					D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &vs, &messages);
+		if (SUCCEEDED(hr))
+			hr = D3DCompile(kOutputShader, sizeof(kOutputShader) - 1, nullptr, nullptr, nullptr, "ps_main", "ps_5_0",
+					D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &ps, &messages);
+		if (FAILED(hr) || !vs || !ps) {
+			out.error = Failed("the program's output pass: D3DCompile", hr) + " " + BlobText(messages.Get());
+			return out;
+		}
+		out.vs.assign((const char *)vs->GetBufferPointer(), vs->GetBufferSize());
+		out.ps.assign((const char *)ps->GetBufferPointer(), ps->GetBufferSize());
+		return out;
+	}();
+	return code;
+}
+
+// The channels of a texture format a source= picture can fill (0: none).
+uint32_t SourceChannels(reshadefx::texture_format format)
+{
+	using F = reshadefx::texture_format;
+	return format == F::rgba8 ? 4u : format == F::rg8 ? 2u : format == F::r8 ? 1u : 0u;
+}
+
 struct Texture {
 	std::string name;
 	reshadefx::texture_format format = reshadefx::texture_format::unknown;
@@ -272,6 +307,59 @@ bool CompileEntryPoints(const CompiledEffect &effect, const std::filesystem::pat
 	return true;
 }
 
+bool PrepareEffectData(const CompiledEffect &effect, const std::filesystem::path &textures_folder, EffectBytecode *out,
+		       std::string *error)
+{
+	out->textures.clear();
+	if (const OutputBytecode &output = OutputShaderBytecode(); !output.error.empty()) {
+		*error = output.error;
+		return false;
+	}
+	for (const reshadefx::texture &info : effect.module.textures) {
+		const reshadefx::annotation *source = FindAnnotation(info.annotations, "source");
+		// create reports the textures it cannot make (a semantic, another type, no format).
+		if (!source || !info.semantic.empty() || info.type != reshadefx::texture_type::texture_2d ||
+		    info.format == reshadefx::texture_format::unknown)
+			continue;
+		const std::string &file = source->value.string_data;
+		const std::filesystem::path path = FindTextureFile(textures_folder, file);
+		if (path.empty()) {
+			*error = info.name + ": " + file + " was not found in " + Utf8(textures_folder);
+			return false;
+		}
+		const uint32_t channels = SourceChannels(info.format);
+		if (channels == 0) {
+			*error = info.name + ": " + file + " cannot be loaded into a texture of format " + std::to_string((unsigned)info.format);
+			return false;
+		}
+		QImageReader reader(QString::fromStdWString(path.wstring()));
+		QImage image = reader.read();
+		if (image.isNull()) {
+			*error = info.name + ": " + file + ": " + reader.errorString().toStdString();
+			return false;
+		}
+		image = image.convertToFormat(QImage::Format_RGBA8888);
+		const uint32_t width = std::max(1u, info.width);
+		const uint32_t height = std::max(1u, info.height);
+		if ((uint32_t)image.width() != width || (uint32_t)image.height() != height)
+			image = image.scaled((int)width, (int)height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+		EffectTextureData data;
+		data.name = info.unique_name;
+		data.width = width;
+		data.height = height;
+		data.channels = channels;
+		data.pixels.resize((size_t)width * height * channels);
+		for (uint32_t y = 0; y < height; ++y) {
+			const uint8_t *row = image.constScanLine((int)y);
+			uint8_t *to = data.pixels.data() + (size_t)y * width * channels;
+			for (uint32_t x = 0; x < width; ++x)
+				std::memcpy(to + (size_t)x * channels, row + (size_t)x * 4, channels);
+		}
+		out->textures.push_back(std::move(data));
+	}
+	return true;
+}
+
 struct EffectRuntime::Impl {
 	ComPtr<ID3D11Device> device;
 	reshadefx::effect_module module;
@@ -301,8 +389,7 @@ struct EffectRuntime::Impl {
 
 	bool makeTexture(Texture *t, uint32_t bind, bool storage, std::string *error);
 	bool makeBackBuffer(Texture *t, std::string *error);
-	bool loadSource(Texture *t, const std::filesystem::path &textures_folder, const std::string &file, ID3D11DeviceContext *context,
-			std::string *error);
+	bool fillSource(Texture *t, const EffectTextureData &data, ID3D11DeviceContext *context, std::string *error);
 	bool makeOutputShaders(std::string *error);
 	const Texture *findTexture(const std::string &unique_name, const reshadefx::texture **info) const;
 	ID3D11SamplerState *sampler(size_t index, std::string *error);
@@ -394,43 +481,14 @@ bool EffectRuntime::Impl::makeBackBuffer(Texture *t, std::string *error)
 	return makeTexture(t, D3D11_BIND_RENDER_TARGET, false, error);
 }
 
-bool EffectRuntime::Impl::loadSource(Texture *t, const std::filesystem::path &textures_folder, const std::string &file,
-				     ID3D11DeviceContext *context, std::string *error)
+bool EffectRuntime::Impl::fillSource(Texture *t, const EffectTextureData &data, ID3D11DeviceContext *context, std::string *error)
 {
-	const std::filesystem::path path = FindTextureFile(textures_folder, file);
-	if (path.empty()) {
-		*error = t->name + ": " + file + " was not found in " + Utf8(textures_folder);
+	if (data.width != t->width || data.height != t->height || data.channels == 0 ||
+	    data.pixels.size() != (size_t)data.width * data.height * data.channels) {
+		*error = t->name + ": its picture was not prepared at the texture's size";
 		return false;
 	}
-	QImageReader reader(QString::fromStdWString(path.wstring()));
-	QImage image = reader.read();
-	if (image.isNull()) {
-		*error = t->name + ": " + file + ": " + reader.errorString().toStdString();
-		return false;
-	}
-	image = image.convertToFormat(QImage::Format_RGBA8888);
-	if ((uint32_t)image.width() != t->width || (uint32_t)image.height() != t->height)
-		image = image.scaled((int)t->width, (int)t->height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-	using F = reshadefx::texture_format;
-	uint32_t channels = 0;
-	if (t->format == F::rgba8)
-		channels = 4;
-	else if (t->format == F::r8)
-		channels = 1;
-	else if (t->format == F::rg8)
-		channels = 2;
-	if (channels == 0) {
-		*error = t->name + ": " + file + " cannot be loaded into a texture of format " + std::to_string((unsigned)t->format);
-		return false;
-	}
-	std::vector<uint8_t> pixels((size_t)t->width * t->height * channels);
-	for (uint32_t y = 0; y < t->height; ++y) {
-		const uint8_t *row = image.constScanLine((int)y);
-		uint8_t *to = pixels.data() + (size_t)y * t->width * channels;
-		for (uint32_t x = 0; x < t->width; ++x)
-			std::memcpy(to + (size_t)x * channels, row + (size_t)x * 4, channels);
-	}
-	context->UpdateSubresource(t->texture.Get(), 0, nullptr, pixels.data(), t->width * channels, 0);
+	context->UpdateSubresource(t->texture.Get(), 0, nullptr, data.pixels.data(), t->width * data.channels, 0);
 	if (t->generate_mips)
 		context->GenerateMips(t->srv[0].Get());
 	return true;
@@ -438,19 +496,14 @@ bool EffectRuntime::Impl::loadSource(Texture *t, const std::filesystem::path &te
 
 bool EffectRuntime::Impl::makeOutputShaders(std::string *error)
 {
-	ComPtr<ID3DBlob> vs, ps, messages;
-	HRESULT hr = D3DCompile(kOutputShader, sizeof(kOutputShader) - 1, nullptr, nullptr, nullptr, "vs_main", "vs_5_0",
-				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &vs, &messages);
-	if (SUCCEEDED(hr))
-		hr = D3DCompile(kOutputShader, sizeof(kOutputShader) - 1, nullptr, nullptr, nullptr, "ps_main", "ps_5_0",
-				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &ps, &messages);
-	if (FAILED(hr)) {
-		*error = Failed("the program's output pass: D3DCompile", hr) + " " + BlobText(messages.Get());
+	const OutputBytecode &code = OutputShaderBytecode();
+	if (!code.error.empty()) {
+		*error = code.error;
 		return false;
 	}
-	hr = device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &output_vs);
+	HRESULT hr = device->CreateVertexShader(code.vs.data(), code.vs.size(), nullptr, &output_vs);
 	if (SUCCEEDED(hr))
-		hr = device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &output_ps);
+		hr = device->CreatePixelShader(code.ps.data(), code.ps.size(), nullptr, &output_ps);
 	if (FAILED(hr)) {
 		*error = Failed("the program's output pass: creating its shaders", hr);
 		return false;
@@ -508,7 +561,7 @@ EffectRuntime::EffectRuntime() : d(std::make_unique<Impl>()) {}
 EffectRuntime::~EffectRuntime() = default;
 
 bool EffectRuntime::create(ID3D11Device *device, const CompiledEffect &effect, const EffectBytecode &code, const std::string &technique,
-			   uint32_t width, uint32_t height, const std::filesystem::path &textures_folder, std::string *error)
+			   uint32_t width, uint32_t height, std::string *error)
 {
 	// Everything of an earlier effect goes, the special uniforms' state (random, pingpong) included.
 	d = std::make_unique<Impl>();
@@ -585,10 +638,16 @@ bool EffectRuntime::create(ID3D11Device *device, const CompiledEffect &effect, c
 				text = info.name + text.substr(t.name.size());
 			return fail(text);
 		}
-		if (const reshadefx::annotation *source = FindAnnotation(info.annotations, "source")) {
+		if (FindAnnotation(info.annotations, "source")) {
+			const EffectTextureData *data = nullptr;
+			for (const EffectTextureData &prepared : code.textures)
+				if (prepared.name == info.unique_name)
+					data = &prepared;
+			if (!data)
+				return fail(info.name + ": its source= picture was not prepared (PrepareEffectData)");
 			Texture named = t;
 			named.name = info.name;
-			if (!r.loadSource(&named, textures_folder, source->value.string_data, context.Get(), &text))
+			if (!r.fillSource(&named, *data, context.Get(), &text))
 				return fail(text);
 		}
 		r.textures.push_back(std::move(t));

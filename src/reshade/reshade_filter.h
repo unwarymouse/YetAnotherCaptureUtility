@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Video > Filters...'s ReShade effect (plan 24): the libobs filter yavcu_reshade_filter, which runs one technique of a ReShade .fx
+// file (effect_compiler.h, effect_settings.h, effect_runtime.h) on the source's picture at its own size, on libobs's Direct3D 11
+// device. The engine registers it at every start, as its other own types.
+#pragma once
+#include <cstdint>
+#include <string>
+
+struct obs_data;
+struct obs_source;
+
+namespace yavcu {
+
+constexpr const char *kReshadeFilterId = "yavcu_reshade_filter";
+
+void RegisterReshadeFilter();
+// [reshade] last_folder (plan decision 13): the folder last used in any ReShade filter, the Shaders folder's default for a new one.
+void SetReshadeLastFolder(const std::string &folder);
+std::string ReshadeLastFolder();
+// Puts the defaults of a ReShade filter's effect settings (and its first technique) into the panel's copy of its settings (plan
+// decision 10). Nothing for another filter.
+void ApplyReshadeDefaults(obs_source *filter, obs_data *copy);
+// A ReShade filter's Status text, and how many times it compiled an effect that was not in its cache (checks). Another filter: empty
+// and 0.
+std::string ReshadeFilterStatus(obs_source *filter);
+uint64_t ReshadeFilterCompilesForCheck(obs_source *filter);
+
+} // namespace yavcu
