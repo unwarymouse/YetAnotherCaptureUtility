@@ -220,6 +220,8 @@ public:
 	// Replaces the lists with the filters of setup.file_path, set up one at a time (the current source gets them at once).
 	FilterFileStatus loadFilters(const FilterSetup &setup, bool *kept_bad);
 	bool saveFilters(const std::string &path) const;
+	// Plan 25: the text saveFilters would write, without a file; {"filters": []} (as FilterFileText writes it) when not running.
+	std::string filtersText() const;
 	std::vector<FilterType> filterTypes(FilterKind kind) const;   // the Add menu, sorted
 	std::string filterTypeName(const std::string &type_id) const; // the display name; the id when it is not registered
 	std::vector<FilterRow> filters(FilterKind kind) const;

@@ -607,11 +607,13 @@ FilterFileStatus FilterChain::load(const std::string &file_path, const std::stri
 	return status;
 }
 
-bool FilterChain::save(const std::string &path) const
+namespace {
+
+std::vector<std::string> SavedEntries(const FilterChain::Impl &d)
 {
 	std::vector<std::string> entries;
-	for (const std::vector<Impl::Entry> *l : {&d->video, &d->audio}) {
-		for (const Impl::Entry &e : *l) {
+	for (const std::vector<FilterChain::Impl::Entry> *l : {&d.video, &d.audio}) {
+		for (const FilterChain::Impl::Entry &e : *l) {
 			obs_data_t *data = e.source ? obs_save_source(e.source) : e.saved;
 			if (!data)
 				continue;
@@ -622,7 +624,19 @@ bool FilterChain::save(const std::string &path) const
 				obs_data_release(data);
 		}
 	}
-	return WriteFilterFile(path, entries);
+	return entries;
+}
+
+} // namespace
+
+bool FilterChain::save(const std::string &path) const
+{
+	return WriteFilterFile(path, SavedEntries(*d));
+}
+
+std::string FilterChain::text() const
+{
+	return FilterFileText(SavedEntries(*d));
 }
 
 void FilterChain::attachTo(obs_source *video, obs_source *audio)

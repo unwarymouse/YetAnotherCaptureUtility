@@ -4,6 +4,7 @@
 #include <d3d11_1.h>
 #include <dxgi.h>
 #include <wrl/client.h>
+#include <QByteArray>
 #include <algorithm>
 #include <share.h>
 #include <cctype>
@@ -11,7 +12,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <vector>
 #include "engine/adapters.h"
@@ -26,6 +29,7 @@
 #include "core/filter_rules.h"
 #include "core/gpu_choice.h"
 #include "core/plugin_list.h"
+#include "core/profiles.h"
 #include "core/window_match.h"
 #include "engine_check_common.h"
 #include "engine_check_reshade.h"
@@ -1202,6 +1206,13 @@ int wmain(int argc, wchar_t **argv)
 		const std::string path = std::string(temp) + "yavcu-engine-check-filters.json";
 		const std::string color_settings = engine.filterSettingsJsonForCheck(color);
 		Check(engine.saveFilters(path), "the filters are saved to a file");
+		std::string saved_text;
+		{
+			std::ifstream saved_in(path, std::ios::binary);
+			saved_text.assign(std::istreambuf_iterator<char>(saved_in), std::istreambuf_iterator<char>());
+		}
+		Check(yavcu::SameFilters(QByteArray::fromStdString(engine.filtersText()), QByteArray::fromStdString(saved_text)),
+		      "plan 25: the filters as text are the saved file's filters");
 		yavcu::FilterSetup setup;
 		setup.file_path = path;
 		bool kept = false;
@@ -1213,6 +1224,8 @@ int wmain(int argc, wchar_t **argv)
 			      engine.filterSettingsJsonForCheck(loaded_video[0].id) == color_settings,
 		      "a save and load round trip gives the same lists and settings");
 		Check(engine.sourceFilterNamesForCheck() == names, "and attaches them again in the same order");
+		Check(yavcu::SameFilters(QByteArray::fromStdString(engine.filtersText()), QByteArray::fromStdString(saved_text)),
+		      "plan 25: after a load the filters as text are the loaded file's, so a loaded profile has no unsaved change");
 
 		// An entry of a type that is not registered: kept as not available and written back unchanged.
 		std::vector<yavcu::SavedFilter> saved;

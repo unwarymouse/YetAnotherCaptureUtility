@@ -14,6 +14,7 @@ add_executable(yavcu_tests
   test_generator_quality.cpp
   test_gpu_choice.cpp
   test_profiles.cpp
+  test_profile_files.cpp
   test_adaptive.cpp
   test_crop.cpp
   test_scaling.cpp

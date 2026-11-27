@@ -35,6 +35,8 @@ public:
 	FilterFileStatus load(const std::string &file_path, const std::string &marker_path, const std::vector<std::string> &crashed,
 			      bool *kept_bad);
 	bool save(const std::string &path) const;
+	// The text save would write (FilterFileText of the same entries).
+	std::string text() const;
 	// After the frame tap; each filter_add is a "set up" step. The video filters (and the timer) go on `video`, the audio filters
 	// on `audio` (plan 21, decision 3): the same source for a capture card or the test pattern, the application audio source for
 	// a window or display with sound. Without sound the engine passes the video source itself as `audio`: libobs refuses an

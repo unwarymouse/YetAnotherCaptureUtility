@@ -2,6 +2,7 @@
 #include "engine/engine.h"
 #include "engine/adapters.h"
 #include "engine/filter_chain.h"
+#include "engine/filter_file.h"
 #include "engine/frame_tap.h"
 #include "engine/obs_log.h"
 #include "engine/plugin_loader.h"
@@ -1088,6 +1089,11 @@ FilterFileStatus Engine::loadFilters(const FilterSetup &setup, bool *kept_bad)
 bool Engine::saveFilters(const std::string &path) const
 {
 	return d->running && d->filters.save(path);
+}
+
+std::string Engine::filtersText() const
+{
+	return d->running ? d->filters.text() : FilterFileText({});
 }
 
 std::vector<FilterType> Engine::filterTypes(FilterKind kind) const
