@@ -36,6 +36,7 @@
 #include <functional>
 #include <vector>
 #include "app/check_harness.h"
+#include "core/gpu_choice.h"
 #include "engine/engine.h"
 #include "ui/capture_source_dialog.h"
 #include "ui/main_window.h"
@@ -526,8 +527,9 @@ void CheckMessagePage(Engine &engine, MainWindow &window, const QString &theme)
 
 // The six status bar fields, left to right, found by their accessible descriptions (missing ones are
 // null).
-QList<QLabel *> StatusFields(MainWindow &window)
+QList<QLabel *> StatusFields(MainWindow &window, const std::string &adapter_name)
 {
+	const QString renderer_description = QString::fromStdString(GpuFieldDescription(adapter_name));
 	const QStringList descriptions = {QStringLiteral("Capture source and format"), QStringLiteral("Output rate"),
 					  QStringLiteral("Frame generation"),          QStringLiteral("Renderer"),
 					  QStringLiteral("Delay from capture pickup to screen"), QStringLiteral("Dropped frames")};
@@ -536,9 +538,9 @@ QList<QLabel *> StatusFields(MainWindow &window)
 	for (const QString &description : descriptions) {
 		QLabel *found = nullptr;
 		for (QLabel *label : labels)
-			// The Renderer field's description goes on with the GPU in use (plan 23: "Renderer, on the GPU <name>").
+			// The Renderer field's description names the GPU in use (plan 23: "Renderer, on the GPU <name>").
 			if (label->accessibleDescription() == description ||
-			    label->accessibleDescription().startsWith(description + QStringLiteral(", on the GPU ")))
+			    (description == QStringLiteral("Renderer") && label->accessibleDescription() == renderer_description))
 				found = label;
 		fields << found;
 	}
@@ -744,12 +746,12 @@ void CheckTheme(MainWindow &window, Engine &engine, const QString &report_path)
 	Check(focus_kept, "the keyboard focus stays on the same widget through every theme switch");
 }
 
-void CheckStatusMessage(MainWindow &window, const QString &report_path)
+void CheckStatusMessage(MainWindow &window, const Engine &engine, const QString &report_path)
 {
 	QStatusBar *bar = window.statusBar();
 	QAction *down = window.findChild<QAction *>(QStringLiteral("volumeDown"));
 	QAction *up = window.findChild<QAction *>(QStringLiteral("volumeUp"));
-	const QList<QLabel *> fields = StatusFields(window);
+	const QList<QLabel *> fields = StatusFields(window, engine.adapterName());
 	if (!down || !up || fields.contains(nullptr)) {
 		Check(false, "Volume Down, Volume Up and the six status bar fields exist");
 		return;

@@ -37,6 +37,12 @@ QString Question(const std::string &name)
 	return Q(GpuQuestionTitle()) + QStringLiteral(": ") + Q(GpuRestartQuestion(name));
 }
 
+// The window's messages about the preferred GPU: a new window's own messages ("Picture shown") come at their own time.
+QStringList GpuMessages(const MainWindow &window)
+{
+	return window.messagesForCheck().filter(QStringLiteral("preferred GPU"));
+}
+
 QAction *Entry(const MainWindow &window, int number)
 {
 	return window.findChild<QAction *>(Q(GpuEntryObjectName(number)));
@@ -214,6 +220,18 @@ void CheckGpuRestored(Engine &engine, const Settings &settings, const QString &f
 		Check(entry && entry->isChecked() && automatic && !automatic->isChecked() && restored.settings().gpu == with.gpu &&
 			      restored.noticesForCheck().isEmpty(),
 		      "a window started with a listed GPU ticks its entry and shows no notice");
+		// This window saves nothing (no settings path): a Yes restarts nothing and says the choice cannot be kept.
+		if (automatic && entry && entry->isChecked()) {
+			restored.setGpuAnswerForCheck(true);
+			restored.clearMessagesForCheck();
+			Entry(restored, 0)->trigger();
+			RunFor(200);
+			Check(restored.gpuQuestionsForCheck() == QStringList{Question(std::string())} &&
+				      restored.noticesForCheck() == QStringList{Q(GpuCannotKeepText())} &&
+				      restored.restartRequestsForCheck() == 0 && GpuMessages(restored).isEmpty() && restored.isVisible(),
+			      "with saving off, a Yes restarts nothing and says \"The settings cannot be saved in this run, so the preferred GPU "
+			      "cannot be kept. ...\"");
+		}
 		restored.close();
 	}
 	// A saved name that is not listed ticks Automatic, keeps the setting, and its notice is shown once.
@@ -235,6 +253,30 @@ void CheckGpuRestored(Engine &engine, const Settings &settings, const QString &f
 			QStringLiteral("The preferred GPU YAVCU check: a GPU that is not there was not found; the first GPU is used.");
 		Check(restored.noticesForCheck().count(expected) == 1 && restored.noticesForCheck().size() == 1,
 		      "the missing GPU's notice is recorded exactly once, however often it is given");
+		// Automatic chosen while it is ticked only for the missing name: the name is cleared, nothing is asked.
+		restored.clearMessagesForCheck();
+		Entry(restored, 0)->trigger();
+		RunFor(200);
+		Line(QStringLiteral("Automatic chosen for the missing GPU: saved GPU \"%1\", questions %2, messages: %3")
+			     .arg(restored.settings().gpu)
+			     .arg(restored.gpuQuestionsForCheck().size())
+			     .arg(restored.messagesForCheck().join(QStringLiteral(" | "))));
+		Check(restored.settings().gpu.isEmpty() && restored.gpuQuestionsForCheck().isEmpty() &&
+			      GpuMessages(restored) == QStringList{Q(GpuAutomaticSetMessage())} &&
+			      restored.restartRequestsForCheck() == 0 && Entry(restored, 0)->isChecked(),
+		      "Automatic chosen for a missing GPU clears the saved name, asks nothing and says \"The preferred GPU is set to Automatic.\"");
+		// With saving off, a No says the choice cannot be kept instead of "used at the next start".
+		restored.clearMessagesForCheck();
+		Entry(restored, 1)->trigger();
+		RunFor(200);
+		Line(QStringLiteral("gpu1 answered No with saving off: questions: %1; notices: %2; messages: %3; restarts %4")
+			     .arg(restored.gpuQuestionsForCheck().join(QStringLiteral(" | ")), restored.noticesForCheck().join(QStringLiteral(" | ")),
+				  restored.messagesForCheck().join(QStringLiteral(" | ")))
+			     .arg(restored.restartRequestsForCheck()));
+		Check(restored.gpuQuestionsForCheck() == QStringList{Question(adapters[0].written_name)} &&
+			      restored.noticesForCheck().size() == 2 && restored.noticesForCheck()[1] == Q(GpuCannotKeepText()) &&
+			      GpuMessages(restored).isEmpty() && restored.restartRequestsForCheck() == 0,
+		      "with saving off, a No says the choice cannot be kept and not that it is used at the next start");
 		restored.close();
 	}
 	Line(QStringLiteral("Preferred GPU restored section took %1 s").arg(clock.elapsed() / 1000.0, 0, 'f', 1));

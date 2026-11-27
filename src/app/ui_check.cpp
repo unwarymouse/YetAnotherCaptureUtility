@@ -870,8 +870,8 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckGeneratorQuality(window);
 		uicheck::CheckAdvancedStatusBar(window);
 		uicheck::CheckTheme(window, engine, options.report_path);
-		uicheck::CheckVolumeControl(window);
-		uicheck::CheckStatusMessage(window, options.report_path);
+		uicheck::CheckVolumeControl(window, engine);
+		uicheck::CheckStatusMessage(window, engine, options.report_path);
 		uicheck::CheckHighContrast(window);
 	}
 

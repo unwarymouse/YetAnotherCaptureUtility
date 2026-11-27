@@ -4,6 +4,7 @@
 #include <QRect>
 #include <QString>
 #include <QStringList>
+#include <string>
 
 class MainWindow;
 class QLabel;
@@ -210,13 +211,14 @@ void CheckGameCaptureSource(yavcu::Engine &engine, MainWindow &window, const QSt
 // window handle and frames through every switch (also in fullscreen). Saves the window's grab in
 // each theme as <report_path>.dark.png and <report_path>.light.png.
 void CheckTheme(MainWindow &window, yavcu::Engine &engine, const QString &report_path);
-// The six status bar fields, left to right, found by their accessible descriptions (missing ones are null).
-QList<QLabel *> StatusFields(MainWindow &window);
+// The six status bar fields, left to right, found by their accessible descriptions (missing ones are null). The Renderer field's
+// description names the GPU in use (plan 23): exactly GpuFieldDescription(adapter_name), the engine's adapterName().
+QList<QLabel *> StatusFields(MainWindow &window, const std::string &adapter_name);
 
 // The status bar's volume control (plan 10), test-pattern mode: its place before the permanent fields, the mute button's and the
 // slider's names and keys, the slider and Volume Up, the focus rule (no message while the control has the focus), Escape, and
 // the button and Audio > Mute agreeing both ways. Puts the volume, the mute state and the focus back.
-void CheckVolumeControl(MainWindow &window);
+void CheckVolumeControl(MainWindow &window, const yavcu::Engine &engine);
 
 // Live check with --sync-test (plan 10): at half volume and unmuted, five sync tests 3 s apart; each test's message and times and
 // the median gap are printed on "sync" lines, not judged. Restores the volume and the mute afterwards.
@@ -225,7 +227,7 @@ void RunSyncMarks(MainWindow &window);
 // full in the room the capture field leaves, the six fields are still returned by statusTexts() while it shows, and the
 // capture field comes back after it. Saves the window's grab with the message as
 // <report_path>.message.png.
-void CheckStatusMessage(MainWindow &window, const QString &report_path);
+void CheckStatusMessage(MainWindow &window, const yavcu::Engine &engine, const QString &report_path);
 // Windows high contrast, test-pattern mode, through the check's override (the system setting is
 // never changed): with it on, View > Dark Mode is disabled with its explanation, the program's
 // palettes are gone, the shortcut changes nothing and the change shows its message; with it off again the

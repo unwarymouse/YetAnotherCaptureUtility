@@ -94,6 +94,17 @@ std::string GpuNextStartMessage()
 	return "The preferred GPU is used at the next start.";
 }
 
+std::string GpuAutomaticSetMessage()
+{
+	return "The preferred GPU is set to Automatic.";
+}
+
+std::string GpuCannotKeepText()
+{
+	return "The settings cannot be saved in this run, so the preferred GPU cannot be kept. Start the program again to try once "
+	       "more.";
+}
+
 std::string GpuMissingNotice(const std::string &name)
 {
 	return "The preferred GPU " + name + " was not found; the first GPU is used.";

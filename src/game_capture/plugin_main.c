@@ -61,5 +61,7 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
 	wait_for_hook_initialization();
-	compat_json_free();
+	/* compat_json_free() is not called. libobs never unloads a module's library (obs-module.c's free_module keeps it), and
+	 * compat-helpers.c's static compat_entries is only json_decref'd there, not cleared, so a later libobs start in the same
+	 * process would read freed memory. Keeping the list costs at most one small allocation until the process exits. */
 }

@@ -89,7 +89,8 @@ public:
 	// Plan 23: the preferred GPU's notice (missing or failed at start), given by RunViewer after show(); empty: none.
 	void noteGpuNotice(const QString &text);
 	// Plan 23: Video > Preferred GPU's Yes. Saves, then closes the window; RunViewer reports it and main starts the program again
-	// once the engine has stopped and the instance lock is released. In a check's window it only counts (restartRequestsForCheck).
+	// once the engine has stopped and the instance lock is released. When the settings cannot be saved it restarts nothing and
+	// says so in a box. In a check's window it only counts (restartRequestsForCheck).
 	void requestRestart();
 	bool restartRequested() const { return restart_requested_; }
 	// Checks (plan 23): the answer a check's window gives the restart question (default No), the questions it was asked ("<title>:
@@ -245,6 +246,8 @@ protected:
 private:
 	// Video > Preferred GPU (plan 23): another entry is saved and the restart question follows; the ticked one does nothing.
 	void applyPreferredGpu(int number);
+	bool saveGpuChoiceNow();
+	void showGpuCannotKeep();
 	std::vector<std::string> gpu_names_; // the written names, menu order (plan 23)
 	int gpu_ticked_ = 0;                 // the ticked entry: 0 Automatic, else its number
 	bool gpu_answer_yes_for_check_ = false;
@@ -431,7 +434,7 @@ private:
 	void showFrameGenTurnedLimitOffNoticeOnce();
 	static QString limitTurnedFrameGenOffNoticeText();
 	static QString frameGenTurnedLimitOffNoticeText();
-	void saveNow();
+	bool saveNow(); // true only when the settings were written
 	// Tells the owner once that the settings could not be saved (a message box); posted and waiting like the one above,
 	// except while the window closes (then it opens at once, unless another box is open).
 	void showSaveFailureNoticeOnce();

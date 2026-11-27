@@ -10,6 +10,7 @@
 #include <QToolButton>
 #include "app/check_harness.h"
 #include "app/ui_check_sections.h"
+#include "engine/engine.h"
 #include "ui/main_window.h"
 #include "ui/volume_control.h"
 
@@ -19,7 +20,7 @@ using check::RunFor;
 
 namespace uicheck {
 
-void CheckVolumeControl(MainWindow &window)
+void CheckVolumeControl(MainWindow &window, const yavcu::Engine &engine)
 {
 	VolumeControl *control = window.volumeControlForCheck();
 	QAction *up = window.findChild<QAction *>(QStringLiteral("volumeUp"));
@@ -33,7 +34,7 @@ void CheckVolumeControl(MainWindow &window)
 	// A message of an earlier section may still be showing; it hides the status bar's normal widgets, the control among them.
 	window.statusBar()->clearMessage();
 	RunFor(100);
-	const QList<QLabel *> fields = StatusFields(window);
+	const QList<QLabel *> fields = StatusFields(window, engine.adapterName());
 	Line(QStringLiteral("volume control: button \"%1\" checkable %2, slider \"%3\" %4 to %5 step %6 page %7, at x %8 (Out field at x %9)")
 		     .arg(button->accessibleName())
 		     .arg(check::YesNo(button->isCheckable()))

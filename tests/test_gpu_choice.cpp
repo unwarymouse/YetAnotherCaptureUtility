@@ -56,6 +56,9 @@ TEST(gpu_question_messages_and_notices)
 	CHECK(yavcu::GpuRestartQuestion("AMD Radeon(TM) Graphics") == "Restart now to use AMD Radeon(TM) Graphics?");
 	CHECK(yavcu::GpuRestartQuestion("") == "Restart now to use the first GPU?");
 	CHECK(yavcu::GpuNextStartMessage() == "The preferred GPU is used at the next start.");
+	CHECK(yavcu::GpuAutomaticSetMessage() == "The preferred GPU is set to Automatic.");
+	CHECK(yavcu::GpuCannotKeepText() == "The settings cannot be saved in this run, so the preferred GPU cannot be kept. Start the "
+					     "program again to try once more.");
 	CHECK(yavcu::GpuMissingNotice("Card #2") == "The preferred GPU Card #2 was not found; the first GPU is used.");
 	CHECK(yavcu::GpuStartFailedNotice("Card", "the graphics card does not support Direct3D 11") ==
 	      "The preferred GPU Card could not start (the graphics card does not support Direct3D 11); the first GPU is used.");

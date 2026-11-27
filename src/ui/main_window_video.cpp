@@ -25,8 +25,18 @@ using namespace yavcu;
 // Video > Preferred GPU (plan 23, plan decision 7): another entry is saved and the question follows; the ticked one does nothing.
 void MainWindow::applyPreferredGpu(int number)
 {
-	if (number < 0 || number > (int)gpu_names_.size() || number == gpu_ticked_)
+	if (number < 0 || number > (int)gpu_names_.size())
 		return;
+	if (number == gpu_ticked_) {
+		// Automatic is ticked only because the saved name is missing: choosing it clears the name. The engine already runs on
+		// the first GPU, so nothing is asked.
+		if (number == 0 && !settings_.gpu.isEmpty()) {
+			settings_.gpu.clear();
+			scheduleSave();
+			feedback(QString::fromStdString(GpuAutomaticSetMessage()));
+		}
+		return;
+	}
 	gpu_ticked_ = number;
 	const std::string name = number == 0 ? std::string() : gpu_names_[(size_t)number - 1];
 	settings_.gpu = QString::fromStdString(name);
@@ -36,8 +46,10 @@ void MainWindow::applyPreferredGpu(int number)
 	auto answer = [this](bool yes) {
 		if (yes)
 			requestRestart();
-		else
+		else if (saveGpuChoiceNow())
 			feedback(QString::fromStdString(GpuNextStartMessage()));
+		else
+			showGpuCannotKeep(); // "used at the next start" would be untrue
 	};
 	if (checks_only_) {
 		gpu_questions_for_check_ << QStringLiteral("%1: %2").arg(title, text);
@@ -55,13 +67,38 @@ void MainWindow::applyPreferredGpu(int number)
 
 void MainWindow::requestRestart()
 {
+	// A restart only when the choice was written: otherwise the new start would read the old GPU.
+	if (!saveGpuChoiceNow()) {
+		showGpuCannotKeep();
+		return;
+	}
 	if (checks_only_) {
 		++restart_requests_for_check_; // a check never restarts or closes anything
 		return;
 	}
 	restart_requested_ = true;
-	saveNow();
 	close(); // closeEvent saves again with the preview's and the filter windows' state; main starts the program again
+}
+
+// Whether the preferred GPU's choice is in the settings file now. A check's window never writes in test-pattern mode, so there
+// its settings path stands for it: an empty one is saving turned off, as in the program's own no-saving run.
+bool MainWindow::saveGpuChoiceNow()
+{
+	if (checks_only_)
+		return !settings_path_.isEmpty();
+	return saveNow();
+}
+
+// The settings cannot be saved in this run: neither the restart nor "used at the next start" would be true. The save-failure
+// notice may also appear.
+void MainWindow::showGpuCannotKeep()
+{
+	const QString text = QString::fromStdString(GpuCannotKeepText());
+	if (checks_only_) {
+		notices_for_check_ << text;
+		return;
+	}
+	QMessageBox::warning(this, QString::fromStdString(GpuQuestionTitle()), text);
 }
 
 // Video > Renderer (plan 16): a choice takes effect at once in both windows. The ticked entry chosen again builds the outputs again

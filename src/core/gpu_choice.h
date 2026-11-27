@@ -31,6 +31,10 @@ std::string GpuEntryObjectName(int number);
 std::string GpuQuestionTitle();
 std::string GpuRestartQuestion(const std::string &name);
 std::string GpuNextStartMessage();
+// Automatic chosen while it is ticked only because the saved name is missing: the name is cleared, no question.
+std::string GpuAutomaticSetMessage();
+// The box (title GpuQuestionTitle) when the settings cannot be saved in this run, so a choice cannot be kept.
+std::string GpuCannotKeepText();
 // The notices at start, shown once per start as a pop-up.
 std::string GpuMissingNotice(const std::string &name);
 std::string GpuStartFailedNotice(const std::string &name, const std::string &reason);

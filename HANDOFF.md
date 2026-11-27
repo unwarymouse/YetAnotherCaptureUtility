@@ -20,7 +20,7 @@ Plan 20 (the generator's Flow Scale and Performance Mode; see the paragraph "Pla
 `master` on 2026-11-26 at f396788 (fast-forward; built on `plan-20-generator-quality` from 227132a; spec
 `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md`, approved by the owner on 2026-11-26); its live runs and the
 owner's step 60 are not done. Plan 23 (the preferred GPU; see the paragraph "Plan 23 (preferred GPU)" below) is built on the branch
-`plan-23-preferred-gpu` (from `master` at 1c9e321) and not merged; its live runs and the owner's step 63 are not done. With it the
+`plan-23-preferred-gpu` (from `master` at c9dae36) and not merged; its live runs and the owner's step 63 are not done. With it the
 Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and what is impossible.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
@@ -157,22 +157,28 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 23 (preferred GPU) was built on the branch `plan-23-preferred-gpu` (from `master` at 1c9e321; not merged). Spec
+Plan 23 (preferred GPU) was built on the branch `plan-23-preferred-gpu` (from `master` at c9dae36; not merged). Spec
 `docs/superpowers/specs/2026-11-26-preferred-gpu-design.md` (approved by the owner on 2026-11-26), plan
 `docs/superpowers/plans/2026-11-26-yavcu-plan-23-preferred-gpu.md` (decisions and constraints in `.superpowers\sdd\p23-constraints.md`,
 one report per task in `.superpowers\sdd\task-N-report.md`). Commits: c2ec55b (task 1: the GPU names, texts and setting), 32423e6 (task 2:
 the adapter list, the start decision, the engine on a chosen adapter with its retry; it also releases `libobs-winrt.dll` after
 `obs_shutdown`, because a second libobs start in one process crashed while plan 21's window capture kept it loaded), 97f3a60 (task 3: the
 output devices follow the engine's adapter, the start decision in `RunViewer`, the self-test's second run on the other adapter), 8e90bd9
-(task 4: the menu, the restart, the notice, the renderer field) and the task 5 commit (the live check's `--gpu`, `run-check.ps1 -Gpu`,
-this file). What the owner gets: Video > `&Preferred GPU` (object name `preferredGpu`) after Renderer, with `&Automatic` (the first
+(task 4: the menu, the restart, the notice, the renderer field), 8ed27f6 (task 5: the live check's `--gpu`, `run-check.ps1 -Gpu`, this
+file) and the final review fix commit "Plan 23: final review fixes" (Automatic for a missing saved name, no restart when the settings
+cannot be saved, the ui check's exact Renderer description, the game capture plugin keeps its compatibility list until exit, this
+file). What the owner gets: Video > `&Preferred GPU` (object name `preferredGpu`) after Renderer, with `&Automatic` (the first
 adapter, today's behaviour, the default) and one entry per adapter, `&1 <name>`, `&2 <name>`, ... (`gpuAutomatic`, `gpu1`, `gpu2`, exclusive
 ticks on the saved choice, Automatic when the saved adapter is missing) and the status tip `The graphics card the whole program uses:
 capture, scaling, frame generation and presenting. Takes effect when the program starts again.` The access key is P, not the spec's G
 (Frame Generation has G and the ui check's line that no two Video entries share a key may not be weakened; decision 2, flagged to the
 owner). Choosing another entry than the ticked one saves it and asks `Restart now to use <name>?` (Automatic: `Restart now to use the first
 GPU?`; title `Preferred GPU`, Yes default): Yes saves the settings, closes the window and starts the program again with the same command
-line once the instance lock is released; No shows `The preferred GPU is used at the next start.`; the same entry again does nothing. The
+line once the instance lock is released; No shows `The preferred GPU is used at the next start.`; the same entry again does nothing,
+except Automatic while it is ticked only because the saved name is missing: that clears the name, asks nothing and shows `The preferred
+GPU is set to Automatic.` When the settings cannot be saved in this run (saving off or a failed write), Yes restarts nothing and both
+answers show a box (title `Preferred GPU`) `The settings cannot be saved in this run, so the preferred GPU cannot be kept. Start the
+program again to try once more.` (the save-failure notice may also appear). The
 notices, once per start as a pop-up and not saved: `The preferred GPU <name> was not found; the first GPU is used.` (the setting is kept)
 and `The preferred GPU <name> could not start (<reason>); the first GPU is used.` The status bar's renderer field (object name
 `rendererField`; the advanced status bar has no GPU field) has the tooltip `GPU: <name>` and the accessible description `Renderer, on the
@@ -183,13 +189,14 @@ after the settings are loaded and before the engine starts (`ChooseGpu`, `StartE
 adapter the engine starts again on DXGI 0 in the same run, before any window (`Engine::videoErrorReason`); the engine reads the adapter of
 libobs's Direct3D 11 device back (its LUID, found in `ListAdapters()`), so the checks prove where libobs really runs; the three output
 devices call `EnumAdapters1(index, ...)` with the engine's index, and the frame tap, the scaling chain, the generator, AMF FRC and the
-preview follow the devices they are given; `MainWindow::requestRestart()` saves and closes, `RunViewer` reports `restart`, and `main`
+preview follow the devices they are given; `MainWindow::requestRestart()` saves and closes only when `saveNow()` (now `bool`, true only when the settings were written) wrote the
+settings, `RunViewer` reports `restart`, and `main`
 starts the program again after the block that holds the `InstanceLock`. The checks: `unit` (`tests/test_gpu_choice.cpp` and the settings'
 round trip); the engine check's section starts the engine on each adapter (both on this PC, 3.0 s: the name, the DXGI index, 30 frames in
 order through the frame tap, a device on that adapter opens the shared texture) and the failed start on the second adapter
 (`failAdapterForCheck`: started again on DXGI 0 with the notice); the self-test's run on the other adapter (`selftest_gpu.cpp`, Direct3D 11
-only; 7.0 s): on the integrated AMD Radeon(TM) Graphics 90 of 90 frames presented, 0 dropped, display 90 timed 0 missed, pickup to screen
-32.08 ms, the presented picture right, and the program's own generator 67.9 ms per made frame at 1080p (printed, not judged; 1.7 ms on
+only; 6.9 s): on the integrated AMD Radeon(TM) Graphics 90 of 90 frames presented, 0 dropped, display 91 timed 0 missed, pickup to screen
+25.95 ms, the presented picture right, and the program's own generator 67.9 ms per made frame at 1080p (printed, not judged; 1.7 ms on
 the RX 7900 XTX); the `ui` sections `ui_check_gpu.cpp` (the place, texts, keys, ticks, the field, No and Yes answers by the check's own hooks
 so a check never restarts anything, the missing-name notice once) and the restored window; the live check's `--gpu` and `run-check.ps1
 -Gpu` (the `gpu:` line and two checks in every live run: the engine's adapter is the asked entry's written name, the first row's for 0,
@@ -200,7 +207,10 @@ path was run by no check, by rule. Final build figures: the task 5 `.\build.bat`
 the nine entries 862.8 s of tests): no compiler warning; `unit` (0.35 s), `selftest` (183.2 s), `selftest-d3d12` (172.3 s),
 `selftest-d3d10` (171.5 s), `ui` (278.4 s), `plugins` (1.9 s), `filters` (2.8 s) and `frc` (0.3 s) passed; `engine` (52.1 s) failed on its
 one known line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed
-to initialize: 8889000A`, the VB-Cable monitor device on this PC, not from this branch).
+to initialize: 8889000A`, the VB-Cable monitor device on this PC, not from this branch). The final review fixes' `.\build.bat`
+(2026-11-26, log `build\p23-ff-build.log`, not kept in git; 862.5 s of tests): no compiler warning; `unit` (0.31 s), `selftest` (182.7 s;
+the other adapter's run 6.9 s, 91 timed, pickup to screen 20.42 ms), `selftest-d3d12` (172.4 s), `selftest-d3d10` (171.0 s), `ui`
+(279.2 s), `plugins` (1.9 s), `filters` (2.8 s) and `frc` (0.3 s) passed; `engine` (51.8 s) failed on the same known line only.
 
 Plan 20 (generator quality) was built on the branch `plan-20-generator-quality` (from `master` at 227132a; not merged). Spec
 `docs/superpowers/specs/2026-11-22-generator-quality-settings-design.md` (approved by the owner on 2026-11-26), plan
@@ -2010,10 +2020,11 @@ How frames are returned:
   but its own window); owner step 63 is its first real run. (9) The menu entry is `&Preferred GPU` (key P), not the spec's `Preferred
   &GPU`, because G belongs to Frame Generation (decision 2); if the owner wants G, Frame Generation's key moves in a later change.
   (10) The advanced status bar has no GPU field, so the renderer field carries it (tooltip `GPU: <name>`, accessible description
-  `Renderer, on the GPU <name>`). (11) Latent, not reachable today: the game capture plugin (obs-studio `compat-helpers.c`) frees its
-  compatibility list `compat_entries` without clearing the pointer, so a second libobs start in one process would walk freed memory in
-  `check_compatibility`, which only a game capture properties panel reaches (`window_changed_callback`); the program builds no such
-  panel. Whoever adds one must clear it at unload (`plugin_main.c`). (12) A second libobs start in one process (the retry after a
+  `Renderer, on the GPU <name>`). (11) The game capture plugin keeps its compatibility list until the process exits: obs-studio's
+  `compat_json_free()` (`compat-helpers.c`) only `json_decref`s the static `compat_entries` without clearing it, and libobs never
+  unloads a module's library (`obs-module.c:873`), so freeing it at unload would let a later libobs start in the same process read freed
+  memory. `plugin_main.c`'s `obs_module_unload` no longer calls it (at most one small allocation kept until exit); no longer a latent
+  use-after-free. (12) A second libobs start in one process (the retry after a
   failed start, the engine and self-test checks) needs `libobs-winrt.dll` unloaded between the starts: plan 21's window capture kept it
   loaded, and C++/WinRT's cached factory from the first graphics thread's apartment crashed the second; `ReleaseWindowCapture()` now
   drops the reference after `obs_shutdown`. Third-party plugins are never unloaded by libobs, so their statics persist; in the program

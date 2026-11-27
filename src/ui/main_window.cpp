@@ -1026,7 +1026,7 @@ void MainWindow::scheduleSave()
 	save_timer_.start();
 }
 
-void MainWindow::saveNow()
+bool MainWindow::saveNow()
 {
 	// filters.json (plan 15) first: it is saved also in a check's window and in test-pattern mode, to the file it was given.
 	if (filters_dirty_ && !filters_path_.isEmpty()) {
@@ -1037,11 +1037,14 @@ void MainWindow::saveNow()
 			showSaveFailureNoticeOnce();
 	}
 	if (test_pattern_ || settings_path_.isEmpty())
-		return;
+		return false;
 	// In fullscreen, the geometry the window had when fullscreen was entered.
 	settings_.window_geometry = fullscreen_state_.geometryToSave(*this);
-	if (!SaveSettings(settings_path_, settings_))
+	if (!SaveSettings(settings_path_, settings_)) {
 		showSaveFailureNoticeOnce();
+		return false;
+	}
+	return true;
 }
 
 // "The settings could not be saved.", once per run, in a message box: a status bar message would be
