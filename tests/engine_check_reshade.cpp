@@ -551,6 +551,77 @@ void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::
 		Check(again && after == c, "an effect compiled before in the filter's life comes from its cache");
 	}
 
+	// 10b. The crash guard (the final review's I1): the filter loaded again with plan 15's marker; a change of the effect, with
+	// the worker held up by the check's delay, returns at once and leaves the marker on disk until the compile and the runtime's
+	// creation are done.
+	const std::filesystem::path marker = work / "filter_loading.txt";
+	auto marker_there = [&] {
+		std::error_code exists_ec;
+		return std::filesystem::exists(marker, exists_ec);
+	};
+	{
+		const std::filesystem::path file = work / "guard.json";
+		const std::u8string file_u8 = file.u8string();
+		const std::u8string marker_u8 = marker.u8string();
+		const bool saved = engine.saveFilters(std::string(file_u8.begin(), file_u8.end()));
+		yavcu::FilterSetup setup;
+		setup.file_path = std::string(file_u8.begin(), file_u8.end());
+		setup.marker_path = std::string(marker_u8.begin(), marker_u8.end());
+		bool kept = false;
+		const bool loaded = engine.loadFilters(setup, &kept) == yavcu::FilterFileStatus::Loaded;
+		const std::vector<yavcu::FilterRow> rows = engine.filters(FilterKind::Video);
+		id = rows.size() == 1 ? rows[0].id : 0;
+		const bool ready = id && WaitFor([&] { drain(); return status() == "Compiled: YavcuCheck, 2 passes"; }, 10000) &&
+				   WaitFor([&] { drain(); return !marker_there(); }, 6000);
+		yavcu::SetReshadeCompileDelayForCheck(1500);
+		const auto step_start = std::chrono::steady_clock::now();
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuStates.fx\"}");
+		const double step_ms = MsSince(step_start);
+		WaitFor([&] { drain(); return false; }, 700);
+		const bool held = marker_there() && status() == "Compiling..." && yavcu::ReshadeFilterBusy(engine.filterSource(id));
+		std::string status_when_gone;
+		const bool gone = WaitFor([&] {
+			drain();
+			if (marker_there())
+				return false;
+			status_when_gone = status();
+			return true;
+		}, 10000);
+		const bool idle = !yavcu::ReshadeFilterBusy(engine.filterSource(id));
+		yavcu::SetReshadeCompileDelayForCheck(0);
+		uint8_t states[4] = {};
+		const bool read_states = pixel(states);
+		std::printf("  guarded load: saved %s, loaded %s, ready %s; the change returned after %.0f ms; after 700 ms the marker %s "
+			    "(%s); the status when it went: %s\n",
+			    saved ? "yes" : "no", loaded ? "yes" : "no", ready ? "yes" : "no", step_ms, held ? "was kept" : "was not kept",
+			    status().c_str(), status_when_gone.c_str());
+		print_pixel("YavcuStates.fx", states);
+		Check(saved && loaded && ready && step_ms < 1000 && held && gone && StartsWith(status_when_gone, "Compiled:") && idle &&
+			      read_states && !SameBgr(states, plain, 3),
+		      "a step on a ReShade filter returns at once and keeps plan 15's crash marker until the filter's compile and its "
+		      "runtime's creation are done");
+	}
+
+	// 10c. The Status while the filter is not drawn (the final review's M1): unticked, a change of its effect still compiles.
+	{
+		engine.setFilterEnabled(id, false);
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuBroken.fx\"}");
+		const bool failed = WaitFor([&] { drain(); return StartsWith(status(), "Could not compile: YavcuBroken.fx(6, "); }, 10000);
+		const std::string failed_text = status();
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuFrames.fx\"}");
+		const bool unticked_compiled = WaitFor([&] { drain(); return StartsWith(status(), "Compiled:"); }, 10000);
+		const bool cleared = WaitFor([&] { drain(); return !marker_there(); }, 6000);
+		uint8_t unticked[4] = {};
+		const bool read_unticked = pixel(unticked);
+		std::printf("  unticked: %s, then %s; the marker %s\n", failed_text.c_str(), status().c_str(),
+			    cleared ? "went" : "stayed");
+		print_pixel("unticked", unticked);
+		Check(failed && unticked_compiled && cleared && read_unticked && SameBgr(unticked, plain, 3),
+		      "with the filter unticked (not drawn) a change of its effect still compiles: the Status reaches Could not compile: "
+		      "and then Compiled:, and the picture stays unchanged");
+		engine.setFilterEnabled(id, true);
+	}
+
 	// 11. Removed.
 	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
 		for (const yavcu::FilterRow &row : engine.filters(kind))

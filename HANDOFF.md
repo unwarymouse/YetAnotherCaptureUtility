@@ -212,8 +212,13 @@ field moves the focus on Tab. Work moved off the graphics thread (the controller
 parser, the HLSL generation and `D3DCompile` run on a worker thread of each filter, and so does the decoding of the `source=` pictures
 (`PrepareEffectData`); the output shader is compiled once per process; only the creation of the Direct3D objects and the swap happen on
 libobs's graphics thread. The previous effect keeps drawing until the new one is ready (or the picture passes through when there is
-none), the Status reads `Compiling...`, a result for settings that have changed since is dropped, and a failed `create` keeps the
-old effect with the `Could not compile:` status (a failed compile leaves no effect, the picture is plain). During a recompile for a new
+none), the Status reads `Compiling...`, a result for settings that have changed since is dropped, and a failed compile or a failed
+`create` leaves no effect: the picture is plain, with the `Could not compile:` status. The final review's fixes: the worker sets the
+Status of its result itself and the filter's update asks for the compile at the last size it was drawn at, so the Status is right
+while the filter is not drawn (unticked, F7 off); the definitions' 500 ms wait is the worker's; plan 15's crash guard keeps its marker
+after a step on a ReShade filter until the filter has no compile or creation pending (`ReshadeFilterBusy`, polled by a holder thread
+in `FilterChain`, at most 5 s, so the window never waits for a compile); after Defaults the folder is today's last folder, as the
+panel shows; the Status label is plain text. During a recompile for a new
 source size the old effect refuses to draw at the new size, so the picture passes through until it is ready. More panel work found by
 the checks: the panel is rebuilt only when its rows change (the rows, not the Status), the Status is updated in place by a 200 ms
 timer while a ReShade filter is shown (so `Compiling...` and the result show without a rebuild, on the same label, with the focus on
@@ -233,26 +238,30 @@ blending, `framecount`, a missing `source=` texture named, and every test effect
 its section `reshade filter` on the test pattern through the frame tap (the type listed, pass-through with no effect, the colour
 halfway to the texture's, a changed setting without a recompile, libobs's next filter still drawing, Filters Enabled, saved and loaded
 with its settings, a broken effect's status with the picture unchanged, the definitions reaching the preprocessor, the cache, a panel
-not rebuilt by a recompile with the same rows, removal; 8.1 s), and `PrintOwnerShaders` (see below); the `ui` check's section
+not rebuilt by a recompile with the same rows, the crash marker kept until a delayed compile and its runtime are done while the step
+returns at once, a change compiled while the filter is unticked, removal; 10.5 s), and `PrintOwnerShaders` (see below); the `ui` check's section
 `ui_check_reshade.cpp` in the real filter window (the type in the Add menu, the controls named, the folder's list and
 `[reshade] last_folder`, the settings in the file's order with labels, descriptions, groups and initial values, Tab order, a changed
 setting reaching the filter, the technique list, the Status in place and its focus, a broken effect's status, the focus and the cursor
 through a rebuild and through OBS's refresh, filters.json, removal; about 4 s). The owner's shaders are printed by the engine check,
 not judged: in the task 4 run all 32 effects of `C:\Program Files (x86)\Steam\steamapps\common\DARK SOULS REMASTERED\reshade-shaders\Shaders`
-compiled (SweetFX, Deband, DisplayDepth, LUT, Daltonize, UIMask; 122 ms for all of them on the threads); the final run's figures are below. Limits found while building: 1D and 3D textures are refused with an error (a LUT effect
+compiled (SweetFX, Deband, DisplayDepth, LUT, Daltonize, UIMask; 122 ms for all of them on the threads); the final run's
+figures are below. Limits found while building: 1D and 3D textures are refused with an error (a LUT effect
 that uses a 3D texture will not compile); images load through `QImageReader`, so PNG works, JPEG or other formats would need Qt's
 imageformats plugins next to the program (not tried), and DDS is not supported. Watch item: a libobs crash in
 `obs_source_video_tick` (a null filters array: a libobs race between a filter's add or remove and its show and activate loops) was seen
 once in a `ui` run while the plan was built; it has not happened again in the runs of the entries since. The live check and the first-run
 check were not run by the implementers (the live check has no ReShade filter of its own; "Live runs of plan 24" below), and neither
-were `run.bat` and the viewer; the user's settings and filters were not touched. Final build figures: the task 6 `.\build.bat` (2026-11-27, log `build\p24-t6-build.log`, not kept in git; 879.5 s of tests): no
-compiler warning; `unit` (479 tests, 0.37 s), `selftest` (184.9 s), `selftest-d3d12` (173.1 s), `selftest-d3d10` (171.4 s), `ui`
-(283.3 s), `plugins` (2.0 s), `filters` (2.9 s) and `frc` (0.3 s) passed; `engine` (61.3 s) failed on its one known line only ("the log
+were `run.bat` and the viewer; the user's settings and filters were not touched. Final build figures: the final review fix
+pass's `.\build.bat` (2026-11-27, log `build\p24-fix-build.log`, not kept in git; 876.6 s of tests): no compiler warning; `unit`
+(0.43 s), `selftest` (184.0 s), `selftest-d3d12` (171.1 s), `selftest-d3d10` (171.3 s), `ui` (282.2 s), `plugins` (2.0 s), `filters`
+(2.8 s) and `frc` (0.3 s) passed; `engine` (62.6 s) failed on its one known line only ("the log
 has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`,
 the VB-Cable monitor device on this PC, which fails on every run here; not from this branch); no other line of the engine check
 failed, the leak lines and the foreground guard line passed. The engine check's `owner's shaders` lines: 32 of 32 effects of the
-owner's folder compiled (through the preprocessor, the parser and `D3DCompile`, 105 ms for all of them on the threads), so no first
-error to report; the `reshade runtime` section took 0.1 s and the `reshade filter` section 8.1 s. The libobs crash in
+owner's folder compiled (through the preprocessor, the parser and `D3DCompile`, 103 ms for all of them on the threads), so no first
+error to report; the `reshade runtime` section took 0.1 s and the `reshade filter` section 10.5 s (the change on the guarded filter
+returned after 13 ms, with the worker held up 1.5 s by the check). The libobs crash in
 `obs_source_video_tick` did not show up.
 
 Plan 23 (preferred GPU) was built on the branch `plan-23-preferred-gpu` (from `master` at c9dae36; not merged). Spec
@@ -1760,7 +1769,8 @@ fail with it. Find the cause before the next plan relies on these checks.
   fullscreen display rule: with more than one display the ui check moves a window that goes fullscreen to the last display in
   Qt's list that is not the primary one first (`SetCheckFullscreenScreen`, `src/ui/window_shared.h`) and back where it was when it
   leaves; a maximized window stays on its own display (one section, "a maximized window that goes fullscreen is maximized again
-  ...", about half a second: moved off and back, its return to maximized made Windows activate it); it prints `fullscreen display of the check: ...` at the start and `fullscreen: "<title>" went fullscreen on
+  ...", about half a second: moved off and back, its return to maximized made Windows activate it); it prints
+  `fullscreen display of the check: ...` at the start and `fullscreen: "<title>" went fullscreen on
   \\.\DISPLAYn (the primary | not the primary), <geometry>` for each fullscreen section. With one display fullscreen stays where
   it is. The live check, the first-run check and the viewer keep their behaviour.
 - Spec: `docs/superpowers/specs/2026-11-14-yavcu-design.md`. Plan 1:
@@ -2128,9 +2138,9 @@ How frames are returned:
 ## Known limits
 - ReShade effects (plan 24), as seen by the implementers, not yet in a live run or by the owner. The spec's four: (1) no depth buffer:
   effects that use depth (`DisplayDepth`, depth of field, ambient occlusion) show nothing useful (`DEPTH` is a 1x1 texture of 0); (2)
-  mouse and key uniforms are 0, so effects that follow the mouse do not move; (3) the effects run at the source's size (the console's
-  resolution), before scaling, so an effect meant for the screen's size sees the smaller picture; (4) effects written for a newer
-  ReShade than 6.8.0 may not compile. This plan's: (5) a recompile (a new effect, folder or definitions, or a new source size) runs on
+  mouse and key uniforms are 0, so effects that follow the mouse do not move, and pingpong ignores its step's second value; (3)
+  the effects run at the source's size (the console's resolution), before scaling, so an effect meant for the screen's size sees
+  the smaller picture; (4) effects written for a newer ReShade than 6.8.0 may not compile. This plan's: (5) a recompile (a new effect, folder or definitions, or a new source size) runs on
   the filter's worker thread, not on libobs's graphics thread (the controller's decision after the plan was written), so the picture
   does not hold for it: the previous effect keeps drawing and the Status reads `Compiling...`; only the creation of the Direct3D objects
   from the compiled effect and the swap are on the graphics thread, and the picture passes through while a recompile for a new source
@@ -2145,7 +2155,18 @@ How frames are returned:
   race between a filter's add or remove and its show and activate loops) was seen once in a `ui` run and not again; (14) after Browse
   picks a folder the focus returns to the folder row through OBS's own refresh (a check does it with its own signal; the real folder
   dialog was not run), and whether a screen reader reads every change of the Status (`Compiling...` and the result change the focused
-  label's name in place) was not tested with a real screen reader.
+  label's name in place) was not tested with a real screen reader. From the final review: (15) a definition of a standard macro
+  such as BUFFER_WIDTH is ignored; (16) a filter that has never been drawn (added or loaded while F7 is off, or unticked since it
+  was made) knows no size yet, so it compiles nothing and its Status stays `No effect chosen` until it is first drawn; once drawn,
+  a change made while it is not drawn compiles at the last size and sets the Status (a change of the Technique alone shows when it
+  is next drawn); (17) the Effect list is found by scanning the shaders folder on the window's thread at
+  each panel build, and the graphics thread checks that the effect file exists at each new request: fine on a local disk, a slow or
+  network folder would stall the panel or the picture; (18) a long compile holds up the filter's removal and the program's exit by up
+  to one compile (the worker ends the step it is in before it stops); (19) a failed creation of the Direct3D objects passes the
+  picture through, as a failed compile does (the Status reads `Could not compile:` and the panel shows the new effect with no
+  setting rows); (20) the crash guard keeps its marker after a step on a ReShade filter while the filter compiles or makes its
+  runtime, for at most 5 s after the step (the window does not wait; the log tells when the 5 s ran out); a compile started by a
+  source's new size, with no step, is not guarded.
 - Preferred GPU (plan 23), as seen by the implementers, not yet in a live run or by the owner. The spec's three: (1) with the display
   connected to the other adapter, Windows copies each presented frame across adapters (some delay), and Driver frame generation (AFMF)
   and the driver's own fullscreen belong to the display's adapter. (2) Game capture of a game drawing on the other adapter uses OBS's
@@ -3068,7 +3089,9 @@ with NVDA+End: the Filter figure names the filter in use and its time).
 64. ReShade effects (plan 24): `SweetFX\CAS.fx` and `Deband.fx` on the console through Video > Filters...: settings reachable and read
     by the screen reader, the picture changed as expected; F7 on and off. How: Video > Filters... (Alt+D, then the Filters entry), Add,
     `ReShade effect`; Shaders folder: Browse to `C:\Program Files (x86)\Steam\steamapps\common\DARK SOULS REMASTERED\reshade-shaders\Shaders`; Effect:
-    `SweetFX\CAS.fx`, then the Status (Tab to it) should read `Compiled: ...`; try Contrast and Sharpening; then add another filter with
+    open the list with Alt+Down before choosing (arrowing through the closed list compiles each effect on the way and rebuilds the
+    rows each time), choose `SweetFX\CAS.fx`, then the Status (Tab to it) should read `Compiled: ...`; try `Contrast Adaptation` and
+    `Sharpening intensity`; then add another filter with
     `Deband.fx` (its Banding analysis group, Weber ratio and the others); F7 off and on. Listen for: each setting's name and its
     description (the effect's tooltip) read by the screen reader, the Status read where Tab reaches it, the Preprocessor definitions
     field leaving with Tab. Report the picture with and without, any effect that did not compile (its Status), and anything the screen

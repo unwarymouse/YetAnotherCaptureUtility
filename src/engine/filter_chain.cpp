@@ -5,11 +5,16 @@
 #include <graphics/graphics.h>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
+#include <mutex>
+#include <thread>
 #include <utility>
 #include "core/clock.h"
 #include "engine/filter_file.h"
 #include "engine/win_file.h"
+#include "reshade/reshade_filter.h"
 
 namespace yavcu {
 
@@ -19,6 +24,27 @@ constexpr const char *kTimerId = "yavcu_filter_timer";
 constexpr size_t kTimerSlots = 8;
 // A step on a video filter waits for the graphics thread's next ticks at most this long (the canvas runs at 120 fps).
 constexpr uint64_t kTickWaitNs = 250'000'000ull;
+// A ReShade filter's step keeps its marker at most this long after the step while the filter compiles (the final review's I1).
+constexpr uint64_t kHoldNs = 5'000'000'000ull;
+
+// Whether the filter behind a weak reference is a ReShade filter with a compile or a runtime's creation pending.
+bool HeldFilterBusy(obs_weak_source_t *weak)
+{
+	obs_source_t *filter = obs_weak_source_get_source(weak);
+	const bool busy = filter && ReshadeFilterBusy(filter);
+	obs_source_release(filter);
+	return busy;
+}
+
+void DeleteMarker(const std::string &path, const std::string &name)
+{
+	if (DeleteFileW(Wide(path).c_str()))
+		return;
+	const DWORD error = GetLastError();
+	if (error != ERROR_FILE_NOT_FOUND)
+		blog(LOG_WARNING, "filters: the crash guard's file %s could not be deleted (error %lu); the next start will blame %s",
+		     path.c_str(), (unsigned long)error, name.c_str());
+}
 
 // Whether libobs lists the id as a filter type (a registered type that is not a filter, such as a capture source, is not one).
 bool IsFilterType(const std::string &id)
@@ -167,6 +193,104 @@ struct FilterChain::Impl {
 	uint64_t next_id = 1;
 	std::atomic<uint64_t> ticks{0}; // counted by the tick callback on the graphics thread
 
+	// The final review's I1: a ReShade filter compiles on its own worker and makes its runtime at a later frame, after its step
+	// ended. Its step then leaves the marker on disk, held: the holder thread deletes it when the filter has nothing pending
+	// (ReshadeFilterBusy), or kHoldNs after the step, so the window's thread never waits for a compile. The next step takes the
+	// marker over; when it ends with nothing of its own pending while the held filter still compiles, the held filter's marker is
+	// written back and held again.
+	struct Hold {
+		obs_weak_source_t *filter = nullptr; // null: nothing is held
+		std::string path, text, name;
+		bool flush = false;
+		uint64_t deadline_ns = 0;
+	};
+	std::mutex hold_mutex;
+	std::condition_variable hold_wake;
+	Hold hold;               // under hold_mutex
+	uint64_t hold_serial = 0; // under hold_mutex: changes whenever `hold` is taken or set
+	bool hold_stop = false;  // under hold_mutex
+	std::thread holder;      // started at the first hold
+
+	void dropHold(Hold &h)
+	{
+		if (h.filter)
+			obs_weak_source_release(h.filter);
+		h = Hold();
+	}
+
+	// This step's marker replaces the held one: the holder no longer deletes it.
+	Hold takeHold()
+	{
+		std::lock_guard<std::mutex> lock(hold_mutex);
+		Hold h = std::move(hold);
+		hold = Hold();
+		++hold_serial;
+		return h;
+	}
+
+	void startHold(Hold h)
+	{
+		{
+			std::lock_guard<std::mutex> lock(hold_mutex);
+			hold = std::move(h);
+			++hold_serial;
+			if (!holder.joinable()) {
+				hold_stop = false;
+				holder = std::thread([this] { holdLoop(); });
+			}
+		}
+		hold_wake.notify_all();
+	}
+
+	void holdLoop()
+	{
+		std::unique_lock<std::mutex> lock(hold_mutex);
+		for (;;) {
+			hold_wake.wait(lock, [this] { return hold_stop || hold.filter; });
+			if (hold_stop)
+				return;
+			const uint64_t serial = hold_serial;
+			obs_weak_source_t *weak = hold.filter;
+			obs_weak_source_addref(weak);
+			lock.unlock(); // the filter's own locks are taken without the hold's
+			const bool busy = HeldFilterBusy(weak);
+			obs_weak_source_release(weak);
+			lock.lock();
+			if (hold_serial != serial || !hold.filter)
+				continue; // a step took it over meanwhile
+			const bool late = NowNs() >= hold.deadline_ns;
+			if (busy && !late) {
+				hold_wake.wait_for(lock, std::chrono::milliseconds(5));
+				continue;
+			}
+			if (late)
+				blog(LOG_WARNING, "filters: %s still had a compile pending %llu s after its step (or its source has no picture "
+						  "yet); the crash guard's file is deleted",
+				     hold.name.c_str(), (unsigned long long)(kHoldNs / 1'000'000'000ull));
+			DeleteMarker(hold.path, hold.name);
+			dropHold(hold);
+			++hold_serial;
+		}
+	}
+
+	// Ends a hold as a step would (the program goes on normally): its marker is deleted. With stop, the holder thread ends too.
+	void endHold(bool stop)
+	{
+		Hold h = takeHold();
+		if (h.filter)
+			DeleteMarker(h.path, h.name);
+		dropHold(h);
+		if (!stop)
+			return;
+		{
+			std::lock_guard<std::mutex> lock(hold_mutex);
+			hold_stop = true;
+		}
+		hold_wake.notify_all();
+		if (holder.joinable())
+			holder.join();
+	}
+
 	std::vector<Entry> &list(FilterKind kind) { return kind == FilterKind::Video ? video : audio; }
 	const std::vector<Entry> &list(FilterKind kind) const { return kind == FilterKind::Video ? video : audio; }
 	bool kindOff(FilterKind kind) const { return kind == FilterKind::Video ? video_off : audio_off; }
@@ -227,27 +351,54 @@ struct FilterChain::Impl {
 
 	// One guarded step: the marker (plan 15's crash guard) is written before `work` and deleted after it. A step that created
 	// or updated a filter with video (video_work) ends only when the graphics thread has ticked twice since, because libobs runs
-	// such a filter's update at its next tick. Without a marker path the step runs unguarded.
-	template<typename Work> void guarded(FilterStep step, const Entry &e, bool video_work, Work &&work)
+	// such a filter's update at its next tick. Without a marker path the step runs unguarded. `filter` is the step's filter once
+	// `work` ran (the variable `work` sets, for a step that creates it). A step on a ReShade filter always waits for the two ticks
+	// (its update, its first frame after the step), then leaves its marker held while the filter compiles or makes its runtime
+	// (Hold, the final review's I1).
+	template<typename Work>
+	void guarded(FilterStep step, const Entry &e, bool video_work, obs_source_t *const &filter, Work &&work)
 	{
+		const bool reshade = e.type_id == kReshadeFilterId;
+		Hold previous = takeHold();
 		bool written = false;
+		Hold mine;
 		if (!marker_path.empty()) {
 			FilterMarker marker;
 			marker.step = step;
 			marker.kind = e.kind;
 			marker.name = e.name;
 			marker.type_id = e.type_id;
-			written = WriteMarker(marker_path, FilterMarkerText(marker), step != FilterStep::Change);
+			mine.path = marker_path;
+			mine.text = FilterMarkerText(marker);
+			mine.name = e.name;
+			mine.flush = step != FilterStep::Change;
+			written = WriteMarker(mine.path, mine.text, mine.flush);
 			if (!written)
 				blog(LOG_WARNING, "filters: the crash guard's file %s could not be written; the step \"%s\" of %s runs without it",
 				     marker_path.c_str(), FilterStepName(step), e.name.c_str());
 		}
 		work();
-		if (written && video_work)
+		if (written && (video_work || reshade))
 			waitTicks(2);
-		if (written && !DeleteFileW(Wide(marker_path).c_str()))
-			blog(LOG_WARNING, "filters: the crash guard's file %s could not be deleted (error %lu); the next start will blame %s",
-			     marker_path.c_str(), (unsigned long)GetLastError(), e.name.c_str());
+		if (!written) {
+			if (previous.filter)
+				startHold(std::move(previous)); // the file is as the held step left it, or as far as this write got
+			return;
+		}
+		if (reshade && filter && ReshadeFilterBusy(filter)) {
+			dropHold(previous);
+			mine.filter = obs_source_get_weak_source(filter);
+			mine.deadline_ns = NowNs() + kHoldNs;
+			startHold(std::move(mine));
+			return;
+		}
+		if (previous.filter && NowNs() < previous.deadline_ns && HeldFilterBusy(previous.filter) &&
+		    WriteMarker(previous.path, previous.text, previous.flush)) {
+			startHold(std::move(previous));
+			return;
+		}
+		dropHold(previous);
+		DeleteMarker(marker_path, e.name);
 	}
 
 	// Puts an attached filter at its place among the attached ones (libobs added it at index 0).
@@ -267,7 +418,7 @@ struct FilterChain::Impl {
 		obs_source_t *p = parent(e.kind);
 		if (!p || e.state != FilterState::Ready || e.attached || kindOff(e.kind))
 			return;
-		guarded(FilterStep::SetUp, e, false, [&] { obs_source_filter_add(p, e.source); });
+		guarded(FilterStep::SetUp, e, false, e.source, [&] { obs_source_filter_add(p, e.source); });
 		// libobs refuses a filter the source cannot take (an audio filter on a source without sound) without saying so.
 		e.attached = obs_source_filter_get_index(p, e.source) >= 0;
 		place(e, position);
@@ -294,7 +445,7 @@ struct FilterChain::Impl {
 			     e.type_id.c_str());
 		}
 		obs_source_t *created = nullptr;
-		guarded(FilterStep::SetUp, e, HasVideo(e.type_id), [&] { created = obs_load_source(data); });
+		guarded(FilterStep::SetUp, e, HasVideo(e.type_id), created, [&] { created = obs_load_source(data); });
 		if (created && obs_source_get_type(created) != OBS_SOURCE_TYPE_FILTER) {
 			obs_source_release(created);
 			created = nullptr;
@@ -365,6 +516,7 @@ FilterChain::FilterChain() : d(std::make_unique<Impl>()) {}
 FilterChain::~FilterChain()
 {
 	uninstall();
+	d->endHold(true);
 }
 
 void FilterChain::install()
@@ -390,6 +542,7 @@ void FilterChain::uninstall()
 {
 	if (!d->installed)
 		return;
+	d->endHold(true); // a normal end: no filter is to blame
 	d->clear();
 	d->video_parent = nullptr;
 	d->audio_parent = nullptr;
@@ -405,6 +558,7 @@ void FilterChain::uninstall()
 FilterFileStatus FilterChain::load(const std::string &file_path, const std::string &marker_path,
 				   const std::vector<std::string> &crashed, bool *kept_bad)
 {
+	d->endHold(false);
 	d->clear();
 	d->marker_path = marker_path;
 	if (kept_bad)
@@ -554,7 +708,7 @@ uint64_t FilterChain::add(FilterKind kind, const std::string &type_id)
 	// its kind is off it is only created; setKindOn attaches it with the others.
 	obs_source_t *parent = d->parent(kind);
 	const bool attach_now = parent && !d->kindOff(kind);
-	d->guarded(FilterStep::Add, added, HasVideo(type_id), [&] {
+	d->guarded(FilterStep::Add, added, HasVideo(type_id), created, [&] {
 		created = obs_source_create(type_id.c_str(), added.name.c_str(), nullptr, nullptr);
 		if (created && attach_now)
 			obs_source_filter_add(parent, created);
@@ -591,7 +745,7 @@ bool FilterChain::rename(uint64_t id, const std::string &name)
 		return false;
 	if (trimmed == e->name)
 		return true;
-	d->guarded(FilterStep::Change, *e, false, [&] { obs_source_set_name(e->source, trimmed.c_str()); });
+	d->guarded(FilterStep::Change, *e, false, e->source, [&] { obs_source_set_name(e->source, trimmed.c_str()); });
 	e->name = trimmed;
 	return true;
 }
@@ -601,7 +755,7 @@ void FilterChain::setEnabled(uint64_t id, bool enabled)
 	Impl::Entry *e = d->find(id);
 	if (!e || e->state != FilterState::Ready || obs_source_enabled(e->source) == enabled)
 		return;
-	d->guarded(FilterStep::Change, *e, false, [&] { obs_source_set_enabled(e->source, enabled); });
+	d->guarded(FilterStep::Change, *e, false, e->source, [&] { obs_source_set_enabled(e->source, enabled); });
 }
 
 bool FilterChain::move(uint64_t id, int delta)
@@ -628,7 +782,7 @@ bool FilterChain::changeSettings(uint64_t id, const std::string &settings_json)
 	obs_data_t *data = obs_data_create_from_json(settings_json.c_str());
 	if (!data)
 		return false;
-	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), [&] { obs_source_update(e->source, data); });
+	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), e->source, [&] { obs_source_update(e->source, data); });
 	obs_data_release(data);
 	return true;
 }
@@ -639,7 +793,7 @@ bool FilterChain::resetSettings(uint64_t id)
 	if (!e || e->state != FilterState::Ready)
 		return false;
 	// As OBS's Defaults does (OBSBasicFilters::ResetFilters): every user value goes, and the filter takes its defaults.
-	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), [&] {
+	d->guarded(FilterStep::Change, *e, HasVideo(e->type_id), e->source, [&] {
 		obs_data_t *live = obs_source_get_settings(e->source);
 		obs_data_clear(live);
 		obs_data_release(live);

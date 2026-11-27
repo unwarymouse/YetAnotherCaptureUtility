@@ -274,6 +274,14 @@ void NameInfoText(QLabel *info)
 	info->setAccessibleName(label.isEmpty() ? text : label + QStringLiteral(": ") + text);
 }
 
+// The same for a plain-text label (the ReShade filter's Status, the final review's M6): its text as it is, not read as HTML.
+void NamePlainInfoText(QLabel *info)
+{
+	const QString label = info->property(kInfoLabelProperty).toString();
+	const QString text = info->text().trimmed();
+	info->setAccessibleName(label.isEmpty() ? text : label + QStringLiteral(": ") + text);
+}
+
 // OBS's info text (OBS_TEXT_INFO) is a label in a row's field. Plan 24: a tab stop, selectable by keyboard and named
 // "<row label>: <text>", so Tab reaches it and a screen reader reads it there (the ReShade filter's Status).
 void FixInfoTexts(QFormLayout *form)
@@ -538,8 +546,12 @@ void FilterPanel::fixControls()
 		if (QPlainTextEdit *edit = qobject_cast<QPlainTextEdit *>(control))
 			edit->setTabChangesFocus(true); // plan 24: Tab leaves a multi-line field
 		if (QLabel *info = qobject_cast<QLabel *>(control))
-			if (status_timer_->isActive() && info->property(kInfoLabelProperty).toString() == QStringLiteral("Status"))
+			if (status_timer_->isActive() && info->property(kInfoLabelProperty).toString() == QStringLiteral("Status")) {
 				status_label_ = info;
+				// A compiler message with < or & is shown and named as it is, not taken for rich text (the final review's M6).
+				info->setTextFormat(Qt::PlainText);
+				NamePlainInfoText(info);
+			}
 		if (qobject_cast<QAbstractSpinBox *>(control) || qobject_cast<QAbstractSlider *>(control) ||
 		    qobject_cast<QComboBox *>(control))
 			control->installEventFilter(this);
@@ -597,7 +609,7 @@ void FilterPanel::updateStatus()
 	if (status.isEmpty() || status_label_->text() == status)
 		return;
 	status_label_->setText(status);
-	NameInfoText(status_label_);
+	NamePlainInfoText(status_label_);
 }
 
 bool FilterPanel::eventFilter(QObject *watched, QEvent *event)

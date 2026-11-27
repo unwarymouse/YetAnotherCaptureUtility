@@ -5,7 +5,10 @@
 // - the filter's own compile worker (CompileWorker) runs the preprocessor, the parser, the HLSL generator, D3DCompile and the
 //   reading of the source= pictures, so a compile never stalls the picture (the controller's decision of 2026-11-26). Until a new
 //   effect is ready the filter draws with the one before (or passes the picture through), and its Status reads "Compiling...";
-//   a compile whose inputs changed before it ended is dropped;
+//   a compile whose inputs changed before it ended is dropped. The worker sets the Status of its result itself, so the Status is
+//   right while the filter is not drawn (the final review's M1); the definitions' wait (plan decision 7) is the worker's too;
+// - libobs's tick (also on the graphics thread) runs Update, which asks for a compile at once with the last size the filter was
+//   drawn at, so a change made while the filter is not drawn (unticked, or F7 off) still compiles;
 // - the window's thread (get_properties, ApplyReshadeDefaults) reads the newest Description under the filter's mutex.
 #include "reshade/reshade_filter.h"
 #include <windows.h>
@@ -18,8 +21,10 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -48,6 +53,10 @@ constexpr const char *kStatusFailed = "Could not compile: ";
 constexpr const char *kStatusCompiling = "Compiling...";
 constexpr uint64_t kDefinitionsWaitNs = 500'000'000; // plan decision 7
 constexpr size_t kCacheEntries = 8;                  // plan decision 6
+// A filter drawn within this long is taken as drawn (ReshadeFilterBusy: its result is made into a runtime at its next frame).
+constexpr uint64_t kDrawnNs = 200'000'000;
+
+std::atomic<uint32_t> g_compile_delay_ms{0}; // SetReshadeCompileDelayForCheck
 
 std::string PassesText(size_t n)
 {
@@ -101,10 +110,13 @@ struct CompileResult {
 
 // The filter's compile worker: one thread that compiles the newest request only, with the filter's cache (plan decision 6: at most
 // 8 entries, keyed by the preprocessor's output and the textures folder). The filter owns it; its destructor stops and joins the
-// thread (a compile in progress stops at its next step), so the thread never outlives the filter.
+// thread (a compile in progress stops at its next step), so the thread never outlives the filter. `done` is called on the worker's
+// thread with each result that is still wanted, under the worker's lock and before the result can be taken, so a later Status set by
+// the graphics thread for the same result is never overwritten by it.
 class CompileWorker {
 public:
-	CompileWorker() { thread_ = std::thread([this] { run(); }); }
+	using Done = std::function<void(const CompileResult &)>;
+	explicit CompileWorker(Done done) : done_(std::move(done)) { thread_ = std::thread([this] { run(); }); }
 	~CompileWorker()
 	{
 		{
@@ -117,13 +129,14 @@ public:
 	CompileWorker(const CompileWorker &) = delete;
 	CompileWorker &operator=(const CompileWorker &) = delete;
 
-	// A new compile; any earlier one's result is dropped.
-	void request(uint64_t id, const CompileInputs &inputs)
+	// A new compile, started no earlier than not_before_ns (NowNs; the definitions' wait); any earlier one's result is dropped.
+	void request(uint64_t id, const CompileInputs &inputs, uint64_t not_before_ns)
 	{
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			pending_ = inputs;
 			pending_id_ = id;
+			pending_not_before_ = not_before_ns;
 			has_pending_ = true;
 			latest_ = id;
 			has_result_ = false;
@@ -148,6 +161,17 @@ public:
 		return true;
 	}
 	uint64_t compiles() const { return compiles_.load(); }
+	// A compile asked for (waiting for its definitions included) or running.
+	bool busy()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return has_pending_ || running_;
+	}
+	bool hasResult()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return has_result_;
+	}
 
 private:
 	struct CacheEntry {
@@ -170,21 +194,42 @@ private:
 			{
 				std::unique_lock<std::mutex> lock(mutex_);
 				wake_.wait(lock, [this] { return stop_ || has_pending_; });
+				// The definitions' wait: a newer request (with its own time) replaces this one meanwhile.
+				for (uint64_t now = NowNs(); !stop_ && has_pending_ && now < pending_not_before_; now = NowNs())
+					wake_.wait_for(lock, std::chrono::nanoseconds(pending_not_before_ - now));
 				if (stop_)
 					return;
+				if (!has_pending_)
+					continue; // cancelled while it waited
 				inputs = pending_;
 				id = pending_id_;
 				has_pending_ = false;
+				running_ = true;
 			}
 			CompileResult result;
-			if (!compile(id, inputs, &result))
-				continue; // stale or stopped
+			const bool wanted = compile(id, inputs, &result);
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (latest_ == id && !stop_) {
+			running_ = false;
+			if (wanted && latest_ == id && !stop_) {
+				if (done_)
+					done_(result);
 				result_ = std::move(result);
 				has_result_ = true;
 			}
 		}
+	}
+
+	// The check's delay (SetReshadeCompileDelayForCheck): false when the compile became stale meanwhile.
+	bool checkDelay(uint64_t id)
+	{
+		const uint32_t ms = g_compile_delay_ms.load();
+		const uint64_t end = NowNs() + (uint64_t)ms * 1'000'000ull;
+		while (ms && NowNs() < end) {
+			if (!current(id))
+				return false;
+			Sleep(5);
+		}
+		return current(id);
 	}
 
 	// False when the compile became stale on the way (its result is not wanted).
@@ -192,6 +237,8 @@ private:
 	{
 		r->id = id;
 		r->inputs = inputs;
+		if (!checkDelay(id))
+			return false;
 		const std::filesystem::path folder = Utf8Path(inputs.folder);
 		EffectSource source;
 		source.file = folder / Utf8Path(inputs.effect);
@@ -243,12 +290,15 @@ private:
 		return true;
 	}
 
+	Done done_;
 	std::mutex mutex_;
 	std::condition_variable wake_;
 	bool stop_ = false;
 	CompileInputs pending_;
 	uint64_t pending_id_ = 0;
+	uint64_t pending_not_before_ = 0;
 	bool has_pending_ = false;
+	bool running_ = false;
 	uint64_t latest_ = 0;
 	CompileResult result_;
 	bool has_result_ = false;
@@ -290,9 +340,30 @@ struct Active {
 	std::vector<EffectSetting> settings;
 };
 
+// "Compiled: <technique>, <n> passes" for the technique EffectRuntime::create runs (the one named, else the first; its ui_label,
+// else its name). The effect has at least one technique.
+std::string CompiledStatus(const CompiledEffect &e, const std::string &technique)
+{
+	const reshadefx::technique *tech = &e.module.techniques[0];
+	for (const reshadefx::technique &t : e.module.techniques)
+		if (!technique.empty() && t.name == technique) {
+			tech = &t;
+			break;
+		}
+	std::string label = tech->name;
+	for (const reshadefx::annotation &a : tech->annotations)
+		if (a.name == "ui_label") {
+			if (!a.value.string_data.empty())
+				label = a.value.string_data;
+			break;
+		}
+	return kStatusCompiled + label + ", " + PassesText(tech->passes.size());
+}
+
 struct ReshadeFilter {
 	obs_source_t *source = nullptr;
-	std::unique_ptr<CompileWorker> worker = std::make_unique<CompileWorker>();
+	// Made in Create, when the filter it reports to is whole (its thread starts in its constructor); Destroy joins it first.
+	std::unique_ptr<CompileWorker> worker;
 
 	// Under mutex.
 	std::mutex mutex;
@@ -305,13 +376,18 @@ struct ReshadeFilter {
 	// What get_properties last built a panel from (none: no panel was built, so none needs building again).
 	std::shared_ptr<const Description> shown;
 
-	// The graphics thread only.
+	// Read from any thread (ReshadeFilterBusy).
+	std::atomic<uint64_t> last_render_ns{0};
+	std::atomic<bool> requested_once{false}; // considerRequest ran (a compile, or no effect, was decided)
+	std::atomic<bool> working{false};        // Update or prepare decides a compile, or prepare makes a runtime
+
+	// The graphics thread only (Update runs there too, at libobs's tick; the one call from Create comes before any size is known).
 	uint64_t applied_generation = 0;
 	bool read_once = false;
 	std::string json;
-	std::string folder, effect, technique, definitions; // definitions: the ones in force (after their wait)
-	std::string definitions_seen;
-	uint64_t definitions_since_ns = 0;
+	std::string folder, effect, technique;
+	std::string definitions_seen;  // the newest update's definitions
+	uint64_t definitions_since_ns = 0; // when they last changed (0: never since the first update: no wait)
 	CompileInputs requested;
 	bool has_requested = false;
 	uint64_t request_id = 0;
@@ -397,7 +473,27 @@ struct ReshadeFilter {
 		return ok;
 	}
 
+	// The worker's result (on its thread): the Status it gives, so the Status is right while the filter is not drawn. A compiled
+	// effect's Status is the one its runtime will give (CompiledStatus), so a drawn filter's prepare publishes the same again.
+	void publishResult(const CompileResult &r)
+	{
+		if (!r.ok) {
+			publish(describe(r.inputs, nullptr, kStatusFailed + r.error));
+			return;
+		}
+		std::string chosen;
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			chosen = technique_in;
+		}
+		if (r.effect->module.techniques.empty())
+			publish(describe(r.inputs, nullptr, std::string(kStatusFailed) + "the effect has no technique"));
+		else
+			publish(describe(r.inputs, r.effect.get(), CompiledStatus(*r.effect, chosen)));
+	}
+
 	void readSettings();
+	void considerRequest(uint32_t cx, uint32_t cy);
 	void updateValues();
 	bool prepare(ID3D11Device *d, uint32_t cx, uint32_t cy);
 	FrameValues nextFrame();
@@ -416,13 +512,42 @@ void ReshadeFilter::readSettings()
 		technique = technique_in;
 		if (definitions_in != definitions_seen || !read_once) {
 			definitions_seen = definitions_in;
-			definitions_since_ns = NowNs();
+			// A new or loaded filter compiles with its definitions at once; a change waits for the typing to stop.
+			definitions_since_ns = read_once ? NowNs() : 0;
 		}
 	}
-	if (!read_once)
-		definitions = definitions_seen; // a new or loaded filter compiles with its definitions at once
 	read_once = true;
 	values_due = true;
+}
+
+// A new compile when its inputs changed. While changed definitions still wait for the typing to stop, the compile waits with them
+// (the worker starts it kDefinitionsWaitNs after their last change), so a compile is not started for inputs about to change; a
+// newer request replaces a waiting one.
+void ReshadeFilter::considerRequest(uint32_t cx, uint32_t cy)
+{
+	readSettings();
+	const CompileInputs want{folder, effect, definitions_seen, cx, cy};
+	if (has_requested && want == requested) {
+		requested_once = true;
+		return;
+	}
+	requested = want;
+	has_requested = true;
+	++request_id;
+	std::error_code ec;
+	if (effect.empty() || folder.empty() || !std::filesystem::is_regular_file(Utf8Path(folder) / Utf8Path(effect), ec)) {
+		worker->cancel(request_id);
+		ready.reset();
+		ready_code.reset();
+		publish(describe(want, nullptr, kStatusNone));
+	} else {
+		// The earlier compile's result is dropped first, so it cannot set its Status after "Compiling..." (read by the next
+		// rebuild, if any: no rebuild of its own).
+		worker->cancel(request_id);
+		publishStatus(kStatusCompiling, false);
+		worker->request(request_id, want, definitions_since_ns ? definitions_since_ns + kDefinitionsWaitNs : 0);
+	}
+	requested_once = true;
 }
 
 void ReshadeFilter::updateValues()
@@ -491,30 +616,9 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 	if (!input || !output)
 		return false;
 
-	readSettings();
 	const uint64_t now = NowNs();
-	const bool definitions_waiting = definitions != definitions_seen;
-	if (definitions_waiting && now - definitions_since_ns >= kDefinitionsWaitNs)
-		definitions = definitions_seen;
-
-	// A new compile when its inputs changed; not while changed definitions still wait for the typing to stop, so a compile is not
-	// started for inputs about to change (the folder and the effect alone start at once).
-	const CompileInputs want{folder, effect, definitions, cx, cy};
-	if ((!has_requested || !(want == requested)) && definitions == definitions_seen) {
-		requested = want;
-		has_requested = true;
-		++request_id;
-		std::error_code ec;
-		if (effect.empty() || folder.empty() || !std::filesystem::is_regular_file(Utf8Path(folder) / Utf8Path(effect), ec)) {
-			worker->cancel(request_id);
-			ready.reset();
-			ready_code.reset();
-			publish(describe(want, nullptr, kStatusNone));
-		} else {
-			worker->request(request_id, want);
-			publishStatus(kStatusCompiling, false); // read by the next rebuild, if any: no rebuild of its own
-		}
-	}
+	working = true; // until the runtime is made (ReshadeFilterBusy)
+	considerRequest(cx, cy);
 	// During a recompile for a new size the old runtime refuses the new size (EffectRuntime::render), so the picture passes
 	// through unchanged until the new effect is ready.
 	CompileResult result;
@@ -526,9 +630,8 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 			ready_inputs = result.inputs;
 			tried_effect = nullptr; // a new effect is tried even when it is the same as before (from the cache)
 		} else {
-			ready.reset();
+			ready.reset(); // the worker set the Status (publishResult)
 			ready_code.reset();
-			publish(describe(result.inputs, nullptr, kStatusFailed + result.error));
 		}
 	}
 	if (!ready) {
@@ -559,13 +662,13 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 		} else {
 			if (error.empty())
 				error = "the graphics card did not take the effect";
-			// The old effect (if any) still draws: the panel shows it, with the new effect's error.
-			if (active.runtime)
-				publish(describe(active.inputs, active.effect.get(), kStatusFailed + error));
-			else
-				publish(describe(ready_inputs, nullptr, kStatusFailed + error));
+			// As after a failed compile (the final review's M2): the picture passes through, so the picture and the panel (the
+			// new effect, with no setting rows) agree.
+			active = Active();
+			publish(describe(ready_inputs, nullptr, kStatusFailed + error));
 		}
 	}
+	working = false;
 	if (values_due && active.runtime) {
 		updateValues();
 		values_due = false;
@@ -628,6 +731,12 @@ const char *Name(void *)
 void Update(void *data, obs_data_t *settings)
 {
 	ReshadeFilter *f = static_cast<ReshadeFilter *>(data);
+	// Plan decision 13, as in Create; also after Defaults cleared the user value (the final review's M3): libobs evaluated the
+	// default (the last folder) when the settings were made, but the panel's copy shows today's last folder, so the filter takes
+	// that one too.
+	const std::string last = ReshadeLastFolder();
+	if (!obs_data_has_user_value(settings, kFolderKey) && !last.empty())
+		obs_data_set_string(settings, kFolderKey, last.c_str());
 	const char *json = obs_data_get_json(settings);
 	const std::string folder = obs_data_get_string(settings, kFolderKey);
 	{
@@ -640,16 +749,23 @@ void Update(void *data, obs_data_t *settings)
 		++f->generation;
 	}
 	NoteFolder(folder);
+	// The final review's M1: the compile is asked for now, at the size the filter was last drawn at, so a change made while the
+	// filter is not drawn (unticked, F7 off) still compiles and sets the Status. Until the filter was first drawn no size is known:
+	// its first frame asks for it, as before. libobs runs this at its tick on the graphics thread (a source with video), the
+	// thread of prepare; Create's own call comes before any size is known.
+	if (f->worker && f->width && f->height) {
+		f->working = true;
+		f->considerRequest(f->width, f->height);
+		f->working = false;
+	}
 }
 
 void *Create(obs_data_t *settings, obs_source_t *source)
 {
 	ReshadeFilter *f = new ReshadeFilter();
 	f->source = source;
-	// Plan decision 13: a new filter keeps the folder it was made with, also when the last folder changes later.
-	const std::string last = ReshadeLastFolder();
-	if (!obs_data_has_user_value(settings, kFolderKey) && !last.empty())
-		obs_data_set_string(settings, kFolderKey, last.c_str());
+	f->worker = std::make_unique<CompileWorker>([f](const CompileResult &r) { f->publishResult(r); });
+	// Plan decision 13: a new filter keeps the folder it was made with, also when the last folder changes later (Update sets it).
 	Update(f, settings);
 	return f;
 }
@@ -778,6 +894,7 @@ obs_properties_t *Properties(void *data)
 void Render(void *data, gs_effect_t *)
 {
 	ReshadeFilter *f = static_cast<ReshadeFilter *>(data);
+	f->last_render_ns = NowNs();
 	obs_source_t *target = obs_filter_get_target(f->source);
 	obs_source_t *parent = obs_filter_get_parent(f->source);
 	const uint32_t cx = target ? obs_source_get_base_width(target) : 0;
@@ -896,6 +1013,31 @@ std::string ReshadeFilterStatus(obs_source *filter)
 {
 	ReshadeFilter *f = FilterOf(filter);
 	return f ? DescriptionOf(f)->status : std::string();
+}
+
+bool ReshadeFilterBusy(obs_source *filter)
+{
+	ReshadeFilter *f = FilterOf(filter);
+	if (!f || !f->worker)
+		return false;
+	// In this order: prepare sets `working` before it takes a result, and Update and prepare keep it set while they replace a
+	// request, so no step between the three reads is missed.
+	if (f->worker->busy())
+		return true;
+	const uint64_t now = NowNs();
+	const uint64_t drawn_ns = f->last_render_ns.load();
+	const bool drawn = drawn_ns && (drawn_ns >= now || now - drawn_ns < kDrawnNs);
+	if (drawn && f->worker->hasResult())
+		return true; // its next frame makes the runtime
+	if (f->working.load())
+		return true;
+	// Enabled on a source but not drawn with a picture yet (a capture that has not started): its first frame asks for the compile.
+	return !f->requested_once.load() && obs_source_enabled(filter) && obs_filter_get_parent(filter);
+}
+
+void SetReshadeCompileDelayForCheck(uint32_t ms)
+{
+	g_compile_delay_ms = ms;
 }
 
 uint64_t ReshadeFilterPanelRebuildsForCheck(obs_source *filter)

@@ -447,9 +447,9 @@ int wmain(int argc, wchar_t **argv)
 {
 	// Plan 21: sizes in pixels, as Windows Graphics Capture gives them (the check window's client area, the display's size).
 	const BOOL dpi_aware = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	const DWORD dpi_error = dpi_aware ? 0 : GetLastError(); // before the guard, whose own calls could overwrite the error
 	// The check stays in the background: its guard watches the whole run (its window and the game target's included).
 	yavcu::ForegroundGuard foreground_guard;
-	const DWORD dpi_error = dpi_aware ? 0 : GetLastError();
 	std::printf("SetProcessDpiAwarenessContext(per monitor v2): %s (error %lu)\n", dpi_aware ? "set" : "not set",
 		    (unsigned long)dpi_error);
 	wchar_t exe[MAX_PATH];

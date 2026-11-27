@@ -23,6 +23,13 @@ void ApplyReshadeDefaults(obs_source *filter, obs_data *copy);
 // A ReShade filter's Status text, and how many times it compiled an effect that was not in its cache (checks). Another filter: empty
 // and 0.
 std::string ReshadeFilterStatus(obs_source *filter);
+// Whether a ReShade filter has work pending that runs ReShade's compiler, D3DCompile, the image reader or the runtime's Direct3D
+// creation (the final review's I1): a compile asked for, waiting for its definitions or running; a result not yet made into its
+// runtime while the filter is drawn; or, enabled on a source, no compile asked for yet (it waits for its first picture). Any
+// thread; FilterChain keeps plan 15's crash marker while it is true. Another filter: false.
+bool ReshadeFilterBusy(obs_source *filter);
+// Checks: the worker waits this long before each compile, so a check sees the marker kept while it is pending. 0: no wait.
+void SetReshadeCompileDelayForCheck(uint32_t ms);
 uint64_t ReshadeFilterCompilesForCheck(obs_source *filter);
 // Checks: how many compile results the filter took from its worker (its cache's included); how many times it asked its panel
 // to build itself again (obs_source_update_properties; only when the rows of a panel built before would change, not for the
