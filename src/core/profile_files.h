@@ -16,7 +16,7 @@ struct ProfileFiles {
 	QByteArray settings; // yavcu.ini
 	QByteArray filters;  // filters.json; empty when the profile has none (no filters, plan decision 8)
 };
-// False with *reason ("its yavcu.ini could not be read", "its filters.json could not be read", "its filters.json is not a list of
+// False with *reason (null allowed; "its yavcu.ini could not be read", "its filters.json could not be read", "its filters.json is not a list of
 // filters") when the files cannot be used; *out is then empty.
 bool ReadProfile(const QString &settings_folder, const QString &name, ProfileFiles *out, QString *reason);
 // Makes the folder and writes filters.json, then yavcu.ini, each through a temporary file; false with *reason ("its folder could

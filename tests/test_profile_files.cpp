@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <windows.h>
@@ -181,6 +182,46 @@ TEST(profile_files_rename_and_delete)
 	CHECK(DeleteProfile(dir.path(), "Atari"));
 	CHECK(ListProfiles(dir.path()).isEmpty());
 	CHECK(!DeleteProfile(dir.path(), "Atari"));
+}
+
+TEST(profile_files_rename_onto_a_name_differing_in_capitals_fails)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	QString reason;
+	CHECK(WriteProfile(dir.path(), "PS5", "[video]\n", "{\"filters\": []}", &reason));
+	CHECK(WriteProfile(dir.path(), "Atari", "[video]\n", "{\"filters\": []}", &reason));
+	CHECK(!RenameProfile(dir.path(), "Atari", "ps5"));
+	CHECK(ListProfiles(dir.path()) == (QStringList{"Atari", "PS5"}));
+}
+
+TEST(profile_files_names_cannot_leave_the_profiles_folder)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	QString reason;
+	CHECK(WriteProfile(dir.path(), "PS5", "[video]\n", "{\"filters\": []}", &reason));
+	CHECK(WriteBytes(dir.filePath("yavcu.ini"), "[video]\n"));
+	const QStringList bad = {QString(), ".", "..", "a/b", "a\\b", "../PS5", dir.path(), dir.filePath("profiles/PS5"), "C:", "x:y"};
+	for (const QString &name : bad) {
+		CHECK(!DeleteProfile(dir.path(), name));
+		CHECK(!RenameProfile(dir.path(), "PS5", name));
+		CHECK(!RenameProfile(dir.path(), name, "Other"));
+		reason.clear();
+		CHECK(!WriteProfile(dir.path(), name, "[video]\n", "{\"filters\": []}", &reason));
+		CHECK(reason == QStringLiteral("its folder could not be written"));
+		ProfileFiles files;
+		reason.clear();
+		CHECK(!ReadProfile(dir.path(), name, &files, &reason));
+		CHECK(reason == QStringLiteral("its yavcu.ini could not be read"));
+		CHECK(QDir(dir.path()).exists() && QFileInfo::exists(dir.filePath("yavcu.ini")));
+		CHECK(ListProfiles(dir.path()) == (QStringList{"PS5"}));
+	}
+	// A null reason is allowed.
+	ProfileFiles files;
+	CHECK(!ReadProfile(dir.path(), "Missing", &files, nullptr));
+	CHECK(ReadProfile(dir.path(), "PS5", &files, nullptr));
+	CHECK(!WriteProfile(dir.path(), "..", "[video]\n", "{}", nullptr));
 }
 
 TEST(profile_files_write_atomically)
