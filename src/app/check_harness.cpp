@@ -13,8 +13,10 @@
 #include <QTimer>
 #include <cstdio>
 #include <vector>
+#include "app/background_windows.h"
 #include "app/foreground_watch.h"
 #include "core/crop.h"
+#include "core/foreground_guard.h"
 #include "core/geometry.h"
 #include "engine/check_silence.h"
 #include "ui/main_window.h"
@@ -27,6 +29,7 @@ int g_failures = 0;
 int g_announcement_events = 0;
 QAccessible::UpdateHandler g_previous_handler = nullptr;
 bool g_recording = false;
+yavcu::ForegroundGuard *g_guard = nullptr;
 
 void CountAnnouncements(QAccessibleEvent *event)
 {
@@ -81,6 +84,13 @@ void Check(bool ok, const QString &what)
 
 int Finish()
 {
+	// The foreground guard's line and check, which covers the whole check, before the result.
+	if (const BackgroundWindows *windows = BackgroundWindows::current())
+		Line(windows->summary());
+	if (yavcu::ForegroundGuard *guard = g_guard) {
+		g_guard = nullptr;
+		CheckForegroundGuard(*guard);
+	}
 	// Plan 22: whether the check's sound was silent, and how many buffers were made silent; nothing in the live check.
 	const std::string sound = yavcu::CheckSoundLine();
 	if (!sound.empty())
@@ -151,6 +161,18 @@ void CheckForeground(const ForegroundWatch &watch)
 	Line(QStringLiteral("windows of the check that took the keyboard focus: %1")
 		     .arg(taken.isEmpty() ? QStringLiteral("none") : taken.join(QStringLiteral("; "))));
 	Check(watch.installed() && taken.isEmpty(), QStringLiteral("no window of the check took the keyboard focus"));
+}
+
+void UseForegroundGuard(yavcu::ForegroundGuard *guard)
+{
+	g_guard = guard;
+}
+
+void CheckForegroundGuard(yavcu::ForegroundGuard &guard)
+{
+	const yavcu::ForegroundGuard::Result result = guard.finish();
+	Line(QString::fromStdString(result.line));
+	Check(result.passed, QString::fromLatin1(yavcu::ForegroundGuard::kCheckText));
 }
 
 namespace {

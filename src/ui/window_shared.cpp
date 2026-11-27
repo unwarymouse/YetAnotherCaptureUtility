@@ -2,10 +2,14 @@
 // What the main window and the preview window share besides the Video menu (plan 13; moved from main_window.cpp and
 // main_window_video.cpp).
 #include "ui/window_shared.h"
+#include <QCoreApplication>
 #include <QDataStream>
+#include <QEventLoop>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QScreen>
 #include <QWidget>
+#include <QWindow>
 #include "output/output_stage.h"
 
 using namespace yavcu;
@@ -50,8 +54,45 @@ void FullscreenState::remember(const QWidget &window)
 	normal_geometry_ = window.saveGeometry(); // what closing in fullscreen saves
 }
 
+namespace {
+QPointer<QScreen> g_check_fullscreen_screen;
+}
+
+void SetCheckFullscreenScreen(QScreen *screen)
+{
+	g_check_fullscreen_screen = screen;
+}
+
+QScreen *CheckFullscreenScreen()
+{
+	return g_check_fullscreen_screen;
+}
+
+namespace {
+
+// A move to a display with another scale reaches Qt in steps (the display change, the new scale, the geometry), queued as window
+// system events: they are taken here, so a fullscreen asked for next does not meet them later and fall out of its state.
+void Settle()
+{
+	QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+}
+
+} // namespace
+
 void FullscreenState::enter(QWidget &window)
 {
+	// A check's window goes to the check's display first (Qt's fullscreen fills the display the window is on, the nearest
+	// one). A maximized window stays on its own display: moved off it and back, its return to maximized made Windows activate
+	// it (WM_ACTIVATE from Qt's ShowWindow when it leaves fullscreen, the ui check's fullscreen from maximized, 2026-11-27).
+	moved_ = false;
+	QScreen *target = g_check_fullscreen_screen;
+	if (target && window.screen() != target && !window.isMaximized()) {
+		home_geometry_ = window.geometry();
+		const QRect area = target->availableGeometry();
+		window.move(area.topLeft() + QPoint(area.width() / 8, area.height() / 8));
+		Settle();
+		moved_ = true;
+	}
 	// showFullScreen() without its show and activateWindow(): fullscreen is asked for from the window, so it is active
 	// already, and a check's window must not take the keyboard focus. A state change of a visible window needs no show.
 	window.setWindowState((window.windowState() & ~(Qt::WindowMinimized | Qt::WindowMaximized)) | Qt::WindowFullScreen);
@@ -62,6 +103,20 @@ void FullscreenState::leave(QWidget &window)
 	// showMaximized() and showNormal() without their show(), which may activate the window; it is visible already.
 	const Qt::WindowStates kept =
 		window.windowState() & ~(Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen);
+	if (moved_) {
+		// Out of fullscreen on the check's display, back to where it was (it was not maximized).
+		moved_ = false;
+		window.setWindowState(kept);
+		Settle();
+		// Qt converts the first move with the scale of the display the window leaves; on a display with another scale the
+		// size comes out wrong, so the geometry is set again once the window is back on its own display.
+		window.setGeometry(home_geometry_);
+		Settle();
+		if (QWindow *handle = window.windowHandle())
+			handle->setGeometry(home_geometry_); // nothing happens when it is right already
+		Settle();
+		return;
+	}
 	window.setWindowState(was_maximized_ ? kept | Qt::WindowMaximized : kept);
 }
 

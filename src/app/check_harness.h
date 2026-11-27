@@ -11,6 +11,9 @@
 
 class MainWindow;
 class ForegroundWatch;
+namespace yavcu {
+class ForegroundGuard;
+}
 class QWidget;
 
 // The report harness the checks share (the UI check, the live check, the first-run check, the plugin and filter checks):
@@ -43,6 +46,12 @@ QString DisplayLine(const yavcu::StatsSnapshot &stats);
 
 // The line about the watch's activations and the check that there were none.
 void CheckForeground(const ForegroundWatch &watch);
+// Ends the foreground guard of a check that build.bat runs and writes its line and its check ("no window of the check became the
+// foreground window").
+void CheckForegroundGuard(yavcu::ForegroundGuard &guard);
+// The guard Finish() ends and reports before the RESULT line (the ui, plugin and filter checks); null for none (the live and
+// first-run checks). Finish() forgets it.
+void UseForegroundGuard(yavcu::ForegroundGuard *guard);
 
 // Captures the next presented frame of the window, saves it as png_path, prints its size and the
 // mean brightness of the picture area, and checks that the capture worked and the picture area is

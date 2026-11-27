@@ -22,6 +22,7 @@
 #include "engine/loopback_capture.h"
 #include "engine/win_file.h"
 #include "core/clock.h"
+#include "core/foreground_guard.h"
 #include "core/filter_rules.h"
 #include "core/gpu_choice.h"
 #include "core/plugin_list.h"
@@ -100,7 +101,9 @@ static LRESULT CALLBACK CheckWindowProc(HWND hwnd, UINT message, WPARAM wparam, 
 }
 
 // A top-level window with a 320x200 client area, shown without activation. The size is set again from the client area the
-// window got, as the frame's size depends on the display's scale.
+// window got, as the frame's size depends on the display's scale. It is disabled (WS_DISABLED), so a click does not activate it and
+// Windows does not pick it when the foreground window closes; WS_EX_NOACTIVATE would do the same, but Windows Graphics Capture
+// delivers no frame of a window with that style (measured 2026-11-22, ui_check_window_capture.cpp).
 static HWND MakeCheckWindow()
 {
 	static bool registered = false;
@@ -113,8 +116,8 @@ static HWND MakeCheckWindow()
 		wc.lpszClassName = kCheckWindowClass;
 		registered = RegisterClassExW(&wc) != 0;
 	}
-	HWND hwnd = CreateWindowExW(0, kCheckWindowClass, kCheckWindowTitle, WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, nullptr, nullptr,
-				    GetModuleHandleW(nullptr), nullptr);
+	HWND hwnd = CreateWindowExW(0, kCheckWindowClass, kCheckWindowTitle, WS_OVERLAPPEDWINDOW | WS_DISABLED, 100, 100, 400, 300, nullptr,
+				    nullptr, GetModuleHandleW(nullptr), nullptr);
 	if (!hwnd)
 		return nullptr;
 	RECT window_rect = {}, client_rect = {};
@@ -442,6 +445,8 @@ int wmain(int argc, wchar_t **argv)
 {
 	// Plan 21: sizes in pixels, as Windows Graphics Capture gives them (the check window's client area, the display's size).
 	const BOOL dpi_aware = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	// The check stays in the background: its guard watches the whole run (its window and the game target's included).
+	yavcu::ForegroundGuard foreground_guard;
 	const DWORD dpi_error = dpi_aware ? 0 : GetLastError();
 	std::printf("SetProcessDpiAwarenessContext(per monitor v2): %s (error %lu)\n", dpi_aware ? "set" : "not set",
 		    (unsigned long)dpi_error);
@@ -1774,6 +1779,9 @@ int wmain(int argc, wchar_t **argv)
 	Check(folders_before >= 0 && folders_before == folders_after, "the engine creates no folders in the program folder");
 	if (!yavcu::CheckSoundLine().empty())
 		std::printf("%s\n", yavcu::CheckSoundLine().c_str());
+	const yavcu::ForegroundGuard::Result guard = foreground_guard.finish();
+	std::printf("%s\n", guard.line.c_str());
+	Check(guard.passed, yavcu::ForegroundGuard::kCheckText);
 
 	std::printf(g_failures ? "RESULT: FAIL\n" : "RESULT: PASS\n");
 	return g_failures ? 1 : 0;

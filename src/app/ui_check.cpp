@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QScreen>
 #include <QTemporaryDir>
@@ -38,6 +39,7 @@
 #include "ui/main_window.h"
 #include "ui/preview_window.h"
 #include "ui/theme.h"
+#include "ui/window_shared.h"
 
 using namespace yavcu;
 using check::Check;
@@ -222,6 +224,26 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (!check::Open(options.report_path))
 		return 1;
 	const ForegroundWatch foreground_watch;
+	// The checks that build.bat runs: a window that goes fullscreen is moved to a display that is not the owner's primary one
+	// first, the last such in Qt's list, when there is more than one display (window_shared.h); back when the check ends.
+	struct FullscreenScreenGuard {
+		~FullscreenScreenGuard() { SetCheckFullscreenScreen(nullptr); }
+	} fullscreen_screen_guard;
+	if (!options.live) {
+		const QList<QScreen *> screens = QGuiApplication::screens();
+		QScreen *target = nullptr;
+		for (auto it = screens.crbegin(); it != screens.crend() && !target; ++it)
+			if (*it != QGuiApplication::primaryScreen())
+				target = *it;
+		SetCheckFullscreenScreen(target);
+		if (target)
+			Line(QStringLiteral("fullscreen display of the check: %1, %2 (the last of the %3 displays that is not the primary; a "
+					    "window that goes fullscreen is moved there first and goes back where it was when it leaves)")
+				     .arg(target->name(), RectText(target->geometry()))
+				     .arg(screens.size()));
+		else
+			Line(QStringLiteral("fullscreen display of the check: the window's own (one display)"));
+	}
 
 	QTemporaryDir temp;
 	// The shader cache (plan 11): the test-pattern check has a temporary folder of its own, kept for the run (the live check's

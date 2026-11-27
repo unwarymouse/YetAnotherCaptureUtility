@@ -1643,6 +1643,28 @@ fail with it. Find the cause before the next plan relies on these checks.
   For real sound set `YAVCU_CHECK_SOUND=1` before `.\build.bat` or ctest, or give `scripts\run-check.ps1 -Mode selftest|ui
   -Sound`. The live check, the first-run check and the viewer are never silenced. No check line is skipped: no entry of
   build.bat records the played sound back (the engine check's loopback line judges packet times, which still come).
+  The checks stay in the background (owner's request, 2026-11-26): no entry of build.bat makes one of its windows the foreground
+  window, also when one of them closes or goes fullscreen. In the ui, plugin and filter checks `src/app/background_windows.{h,cpp}`
+  makes every top-level window of the program non-activating as it is shown (`Qt::WindowDoesNotAcceptFocus` on its native window,
+  which also makes Qt refuse `requestActivate()` and so `SetForegroundWindow`; `WS_EX_NOACTIVATE`, so a click does not activate it
+  and Windows never picks it when the foreground window closes; shown without activation; `SWP_NOACTIVATE` added to every move,
+  size or show of it; a click of the owner's mouse on it or its picture answers `MA_NOACTIVATE` and is not passed on, since a
+  click on the title bar starts a move that activates even a `WS_EX_NOACTIVATE` window) and prints a `background windows:` line
+  (how many, the activations Windows still reported inside the program, the popups shown while no window had Qt's focus, for
+  which Qt itself calls `SetForegroundWindow`, none today, and the owner's clicks kept from them). The
+  self-test's windows and the game target already had `WS_EX_NOACTIVATE`; the window-capture test windows of the ui and engine
+  checks are `WS_DISABLED` instead (Windows Graphics Capture delivers no frame of a `WS_EX_NOACTIVATE` window). Every entry (unit,
+  engine, the three self-tests, ui, plugins, filters, frc) has a foreground guard (`src/core/foreground_guard.{h,cpp}`: a thread
+  of its own with an out-of-context `EVENT_SYSTEM_FOREGROUND` hook and a 20 ms poll of `GetForegroundWindow`, counting windows
+  of the check's process and of the processes it started) that prints `foreground guard: ...` (the foreground window at the
+  start and any window of the check that became the foreground window) and judges `no window of the check became the
+  foreground window`; the ui check and the self-test keep their `no window of the check took the keyboard focus` line. The
+  fullscreen display rule: with more than one display the ui check moves a window that goes fullscreen to the last display in
+  Qt's list that is not the primary one first (`SetCheckFullscreenScreen`, `src/ui/window_shared.h`) and back where it was when it
+  leaves; a maximized window stays on its own display (one section, "a maximized window that goes fullscreen is maximized again
+  ...", about half a second: moved off and back, its return to maximized made Windows activate it); it prints `fullscreen display of the check: ...` at the start and `fullscreen: "<title>" went fullscreen on
+  \\.\DISPLAYn (the primary | not the primary), <geometry>` for each fullscreen section. With one display fullscreen stays where
+  it is. The live check, the first-run check and the viewer keep their behaviour.
 - Spec: `docs/superpowers/specs/2026-11-14-yavcu-design.md`. Plan 1:
   `docs/superpowers/plans/2026-11-14-yavcu-plan-1-foundations-viewer.md`.
 - Notes: `docs/notes/obs-build.md` (engine build, plugin rules, the folders shared with the

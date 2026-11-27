@@ -8,8 +8,10 @@
 #include <wrl/client.h>
 #include <cmath>
 #include <cstdint>
+#include <cstdarg>
 #include <cstdio>
 #include <vector>
+#include "core/foreground_guard.h"
 #include "output/amf_frc.h"
 
 using Microsoft::WRL::ComPtr;
@@ -99,16 +101,38 @@ RowStats ReadBarCentre(ID3D11Device *device, ID3D11Texture2D *tex)
 	return r;
 }
 
-} // namespace
+yavcu::ForegroundGuard *g_guard = nullptr; // the check's foreground guard, ended by Result
+bool g_guard_failed = false;
 
-int main()
+// The end of the check: the foreground guard's line and its check, then "RESULT: " and the text (printf's format); a window of the
+// check that became the foreground window makes the result FAIL.
+void Result(const char *format, ...)
+{
+	if (g_guard) {
+		const yavcu::ForegroundGuard::Result guard = g_guard->finish();
+		std::printf("%s\n[%s] %s\n", guard.line.c_str(), guard.passed ? "PASS" : "FAIL", yavcu::ForegroundGuard::kCheckText);
+		g_guard_failed = !guard.passed;
+		g_guard = nullptr;
+	}
+	char text[1024];
+	va_list args;
+	va_start(args, format);
+	std::vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+	if (g_guard_failed)
+		std::printf("RESULT: FAIL (a window of the check became the foreground window; without that: %s)\n", text);
+	else
+		std::printf("RESULT: %s\n", text);
+}
+
+int Run()
 {
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> ctx;
 	const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
 	if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
 				     D3D11_SDK_VERSION, &device, nullptr, &ctx))) {
-		std::printf("RESULT: FAIL (no Direct3D 11 device)\n");
+		Result("FAIL (no Direct3D 11 device)");
 		return 1;
 	}
 	ComPtr<ID3D10Multithread> mt;
@@ -119,10 +143,10 @@ int main()
 	std::string error;
 	if (!frc.init(device.Get(), kWidth, kHeight, &error)) {
 		if (error.find("amfrt64.dll") != std::string::npos) {
-			std::printf("RESULT: SKIPPED (%s)\n", error.c_str());
+			Result("SKIPPED (%s)", error.c_str());
 			return 0;
 		}
-		std::printf("RESULT: FAIL (init: %s)\n", error.c_str());
+		Result("FAIL (init: %s)", error.c_str());
 		return 1;
 	}
 
@@ -133,19 +157,19 @@ int main()
 	for (int i = 0; i < kFrames; ++i) {
 		ComPtr<ID3D11Texture2D> in = MakeFrame(device.Get(), i);
 		if (!in) {
-			std::printf("RESULT: FAIL (input %d could not be created)\n", i);
+			Result("FAIL (input %d could not be created)", i);
 			return 1;
 		}
 		keep.push_back(in);
 		ID3D11Texture2D *between = nullptr;
 		if (!frc.process(in.Get(), (int64_t)i * kDuration, kDuration, &between, &error)) {
-			std::printf("RESULT: FAIL (process %d: %s)\n", i, error.c_str());
+			Result("FAIL (process %d: %s)", i, error.c_str());
 			return 1;
 		}
 		worst_ms = std::fmax(worst_ms, frc.lastProcessMs());
 		if (i == 0) {
 			if (between) {
-				std::printf("RESULT: FAIL (the first input produced an in-between frame)\n");
+				Result("FAIL (the first input produced an in-between frame)");
 				return 1;
 			}
 			continue;
@@ -168,6 +192,17 @@ int main()
 	std::printf("in-between frames %d of %d, bar between its neighbours in %d (need at least 8); slowest process %.2f ms\n",
 		    in_between, kFrames - 1, matched, worst_ms);
 	const bool pass = matched >= 8;
-	std::printf("RESULT: %s\n", pass ? "PASS" : "FAIL");
+	Result("%s", pass ? "PASS" : "FAIL");
 	return pass ? 0 : 1;
+}
+
+} // namespace
+
+int main()
+{
+	// The check stays in the background: its guard watches the whole run.
+	yavcu::ForegroundGuard guard;
+	g_guard = &guard;
+	const int code = Run();
+	return g_guard_failed ? 1 : code;
 }

@@ -10,6 +10,7 @@
 #include "core/frame_stats.h"
 #include "core/framegen.h"
 
+class QScreen;
 class QWidget;
 
 namespace yavcu {
@@ -20,6 +21,12 @@ class OutputStage;
 // that lies mostly outside every screen is not used, before and after restoreGeometry (which itself moves a window that would
 // be lost onto a screen, keeping its size). True when it was applied; *saved_frame gets the frame rectangle the blob holds.
 bool RestoreGeometryOnScreen(QWidget &window, const QByteArray &geometry, QRect *saved_frame);
+
+// The checks that build.bat runs (not the live and first-run checks, not the viewer): the display a window that goes fullscreen
+// is moved to first, so that a check's fullscreen window does not cover the owner's screen. Null (the default): fullscreen
+// stays on the window's own display. The window goes back where it was when it leaves fullscreen.
+void SetCheckFullscreenScreen(QScreen *screen);
+QScreen *CheckFullscreenScreen();
 
 // Fullscreen and back without show(), which may activate the window (a check's window must not take the keyboard focus); the
 // window is visible already, or is shown later in this state. Keeps what was there before: maximized or not, and the geometry
@@ -36,6 +43,8 @@ public:
 private:
 	bool was_maximized_ = false;
 	QByteArray normal_geometry_;
+	bool moved_ = false; // moved to CheckFullscreenScreen() for fullscreen; home_geometry_ is where it goes back
+	QRect home_geometry_;
 };
 
 // Whether frames are flowing to a window's output (plan 12): one was presented in the last second or, with a frame rate limit,

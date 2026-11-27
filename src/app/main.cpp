@@ -12,8 +12,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
+#include "app/background_windows.h"
+#include "app/check_harness.h"
 #include "app/filter_check.h"
 #include "app/first_run_check.h"
 #include "app/plugin_check.h"
@@ -21,6 +24,7 @@
 #include "app/ui_check.h"
 #include "app/viewer.h"
 #include "core/adaptive.h"
+#include "core/foreground_guard.h"
 #include "core/generator_quality.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
@@ -414,9 +418,21 @@ int main(int argc, char **argv)
 	if (selftest)
 		return yavcu::RunSelfTest(report, renderer);
 
+	// The checks that build.bat runs stay in the background: their foreground guard watches from here to the RESULT line, and
+	// their windows never activate (BackgroundWindows, below). The live and first-run checks and the viewer are left as they are.
+	const bool background = ui_check || plugin_check || filter_check;
+	std::unique_ptr<yavcu::ForegroundGuard> foreground_guard;
+	if (background) {
+		foreground_guard = std::make_unique<yavcu::ForegroundGuard>();
+		check::UseForegroundGuard(foreground_guard.get());
+	}
+
 	QApplication app(argc, argv);
 	QApplication::setApplicationName(QStringLiteral("Yet Another Video Capture Utility"));
 	QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+	std::unique_ptr<BackgroundWindows> background_windows;
+	if (background)
+		background_windows = std::make_unique<BackgroundWindows>();
 	// The default theme, dark, before anything is shown: a message box before the settings are loaded
 	// uses it. The normal start applies the saved choice once the settings are loaded.
 	yavcu::ApplyTheme(yavcu::Settings{}.dark_mode);

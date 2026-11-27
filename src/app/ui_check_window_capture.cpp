@@ -56,8 +56,8 @@ LRESULT CALLBACK TestWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM l
 
 // A top-level window with a 320x200 client area, shown without activation (SW_SHOWNOACTIVATE, SWP_NOACTIVATE), painted
 // RGB(0, 160, 255). Its messages are run by the check's event loop (RunFor). It does not have the WS_EX_NOACTIVATE style: Windows
-// Graphics Capture delivered no frame of a window with it (measured 2026-11-22), and a window that is only shown without
-// activation takes no keyboard focus either (the foreground watch at the end of the check says so).
+// Graphics Capture delivered no frame of a window with it (measured 2026-11-22). It is disabled (WS_DISABLED) instead, so a click
+// does not activate it and Windows does not pick it when the foreground window closes or is minimized.
 HWND MakeTestWindow()
 {
 	static bool registered = false;
@@ -70,7 +70,7 @@ HWND MakeTestWindow()
 		wc.lpszClassName = kWindowClass;
 		registered = RegisterClassExW(&wc) != 0;
 	}
-	HWND hwnd = CreateWindowExW(0, kWindowClass, kWindowTitle, WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, nullptr,
+	HWND hwnd = CreateWindowExW(0, kWindowClass, kWindowTitle, WS_OVERLAPPEDWINDOW | WS_DISABLED, 100, 100, 400, 300, nullptr,
 				    nullptr, GetModuleHandleW(nullptr), nullptr);
 	if (!hwnd)
 		return nullptr;

@@ -28,7 +28,8 @@ add_library(yavcu_core STATIC
   core/plugin_list.h core/plugin_list.cpp
   core/filter_rules.h core/filter_rules.cpp
   core/renderer.h core/renderer.cpp
-  core/gpu_choice.h core/gpu_choice.cpp)
+  core/gpu_choice.h core/gpu_choice.cpp
+  core/foreground_guard.h core/foreground_guard.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)
@@ -172,6 +173,7 @@ add_executable(yavcu
   app/viewer.h app/viewer.cpp
   app/first_run_check.h app/first_run_check.cpp
   app/foreground_watch.h app/foreground_watch.cpp
+  app/background_windows.h app/background_windows.cpp
   app/check_harness.h app/check_harness.cpp
   app/plugin_start.h app/plugin_start.cpp app/plugin_check.h app/plugin_check.cpp
   app/filter_start.h app/filter_start.cpp app/filter_check.h app/filter_check.cpp

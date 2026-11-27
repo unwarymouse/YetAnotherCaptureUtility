@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 #include "app/foreground_watch.h"
+#include "core/foreground_guard.h"
 #include "app/selftest_common.h"
 #include "app/selftest_framegen.h"
 #include "app/selftest_adaptive.h"
@@ -693,6 +694,7 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 		return 1;
 	}
 	const ForegroundWatch foreground_watch;
+	ForegroundGuard foreground_guard; // the whole run, on a thread of its own
 	const ULONGLONG started_ms = GetTickCount64();
 
 	char temp[MAX_PATH];
@@ -1078,6 +1080,9 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 		taken += (taken.empty() ? "" : "; ") + a;
 	Line("windows of the check that took the keyboard focus: " + (taken.empty() ? std::string("none") : taken));
 	Check(foreground_watch.installed() && activations.empty(), "no window of the check took the keyboard focus");
+	const ForegroundGuard::Result guard = foreground_guard.finish();
+	Line(guard.line);
+	Check(guard.passed, ForegroundGuard::kCheckText);
 	// The run time (printed, not judged): ctest and run-check.ps1 allow the self-test 180 s; above 150 s it is told here.
 	const double took_s = (double)(GetTickCount64() - started_ms) / 1000.0;
 	std::snprintf(line, sizeof(line), "the self-test took %.1f s%s", took_s,
