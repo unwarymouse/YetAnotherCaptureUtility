@@ -28,7 +28,7 @@ step 64 is done: the owner reported on 2026-11-27 that the ReShade shaders work,
 `dist\bin\64bit\shaders` (git-ignored; the repository's `.gitignore` also ignores a `/shaders/` folder at its root, ecf617f, so
 third-party shaders are never committed).
 Plan 25 (profiles; see the paragraph "Plan 25 (profiles)" below) was built on the branch `plan-25-profiles` (from `master`
-at c073da0) and is not merged; its owner step 65 is not done.
+at c073da0) and merged into `master` on 2026-11-27; its owner step 65 is not done.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -164,7 +164,7 @@ the owner to know: the spec's `ui` line "with the cache warmed first, choosing A
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
 
-Plan 25 (profiles) was built on the branch `plan-25-profiles` (from `master` at c073da0; not merged). Spec
+Plan 25 (profiles) was built on the branch `plan-25-profiles` (from `master` at c073da0; merged into `master` on 2026-11-27). Spec
 `docs/superpowers/specs/2026-11-27-profiles-design.md` (approved by the owner on 2026-11-27), plan
 `docs/superpowers/plans/2026-11-27-yavcu-plan-25-profiles.md` (decisions and constraints in `.superpowers\sdd\p25-constraints.md`, one
 report per task in `.superpowers\sdd\task-N-report.md`). Commits: ecf617f (the repository's `.gitignore` also ignores a `/shaders/`
@@ -3814,7 +3814,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    `docs/superpowers/specs/2026-11-26-reshade-filter-design.md`), was merged into `master` on 2026-11-27 (see its
    paragraph at the top; its controller lines in "Live runs of plan 24"; owner step 64 is done, the owner reported on 2026-11-27 that
    the shaders work). Plan 25, profiles (spec `docs/superpowers/specs/2026-11-27-profiles-design.md`: named sets of the settings and
-   filters, ReShade filters included through `filters.json`), is built on the branch `plan-25-profiles` and awaits the merge (see its
+   filters, ReShade filters included through `filters.json`), was merged into `master` on 2026-11-27 (see its
    paragraph at the top; owner step 65; "Live runs of plan 25"). Open from its spec's "Not in this plan": shortcut keys for profiles and
    a profile on the command line; import, export and sharing parts of profiles; a profile applied without a restart. Live runs and
    owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61), 22 (62), 23 (63) and 25 (65). Also open: the access
