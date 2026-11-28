@@ -331,7 +331,8 @@ void MainWindow::filtersChanged()
 	filters_dirty_ = true;
 	// Plan 24: the Shaders folder last used in a ReShade filter is kept in the settings ([reshade] last_folder).
 	const QString last = QString::fromStdString(yavcu::ReshadeLastFolder());
-	if (!last.isEmpty() && last != settings_.reshade_last_folder)
+	// The program's own shaders folder is the start folder again at the next start, so it is not written (plan 25).
+	if (!last.isEmpty() && last != settings_.reshade_last_folder && last != reshade_program_shaders_)
 		settings_.reshade_last_folder = last;
 	scheduleSave();
 }

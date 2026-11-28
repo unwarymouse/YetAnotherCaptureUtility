@@ -287,6 +287,7 @@ private:
 				   std::function<void(const QString &)> on_ok);
 	void noteProfileNotice(const QString &text); // a box titled Profile, posted like the other notices; recorded in a check
 	bool writeSettingsAndFilters(); // the save itself (saveNow writes, then updates the profile's state)
+	QString reshade_program_shaders_;   // <settings folder>\shaders when it is the ReShade start folder (plan 25)
 	QString settings_folder_;           // empty: no profiles
 	QMenu *profile_menu_ = nullptr;
 	QActionGroup *profile_group_ = nullptr;

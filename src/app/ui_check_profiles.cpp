@@ -7,6 +7,9 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -23,6 +26,7 @@
 #include "core/profiles.h"
 #include "core/settings.h"
 #include "engine/engine.h"
+#include "reshade/reshade_filter.h"
 #include "ui/main_window.h"
 #include "ui/profile_name_dialog.h"
 
@@ -640,6 +644,74 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 		w4.close();
 		RunFor(200);
 		Check(!w4.isVisible() && w4.profileQuestionsForCheck().isEmpty(), "a window with no profile in use closes without a question");
+	}
+
+	// 10b. The plan 24 follow-up: a new ReShade filter starts at <settings folder>\shaders when no folder was used before. The check
+	// makes its own shaders folder with the program's own test shaders (tests/reshade); no other shaders are used.
+	{
+		const QString program_shaders = QDir::toNativeSeparators(QDir(sub).filePath(QStringLiteral("shaders")));
+		bool copied = QDir().mkpath(program_shaders);
+		const QDir tests(QStringLiteral(YAVCU_RESHADE_TESTS));
+		int shader_files = 0;
+		for (const QFileInfo &info : tests.entryInfoList(QDir::Files)) {
+			copied = QFile::copy(info.absoluteFilePath(), QDir(program_shaders).filePath(info.fileName())) && copied;
+			++shader_files;
+		}
+		Check(copied && shader_files > 0 && QFileInfo(program_shaders).isDir(), "the profile section made its own shaders folder with test shaders");
+		{
+			Settings without = with;
+			without.reshade_last_folder.clear();
+			MainWindow w5(engine, without, QDir(sub).filePath(QStringLiteral("yavcu.ini")), sub, true, true);
+			w5.setFiltersFile(QDir(sub).filePath(QStringLiteral("filters.json")));
+			w5.setSettingsFolder(sub);
+			w5.show();
+			RunFor(300);
+			const QString last = QString::fromStdString(ReshadeLastFolder());
+			const uint64_t id = engine.addFilter(FilterKind::Video, kReshadeFilterId);
+			QString started;
+			if (id != 0)
+				started = QJsonDocument::fromJson(QByteArray::fromStdString(engine.filterSettingsJsonForCheck(id)))
+						  .object()
+						  .value(QStringLiteral("shaders_folder"))
+						  .toString();
+			Line(QStringLiteral("a new ReShade filter's folder: \"%1\" (last folder \"%2\")").arg(started, last));
+			Check(last == program_shaders && id != 0 && started == program_shaders,
+			      "with <program folder>\\shaders present and no last folder, a new ReShade filter starts there");
+			w5.filtersChangedForCheck();
+			Check(w5.settings().reshade_last_folder.isEmpty(), "the program's shaders folder is not written as the last folder");
+			if (id != 0)
+				engine.removeFilter(id);
+			w5.close();
+			RunFor(200);
+		}
+		{
+			Settings last_set = with;
+			last_set.reshade_last_folder = QStringLiteral("Q:\\yavcu-check\\last");
+			MainWindow w6(engine, last_set, QDir(sub).filePath(QStringLiteral("yavcu.ini")), sub, true, true);
+			w6.setFiltersFile(QDir(sub).filePath(QStringLiteral("filters.json")));
+			w6.setSettingsFolder(sub);
+			w6.show();
+			RunFor(300);
+			Check(ReshadeLastFolder() == "Q:\\yavcu-check\\last", "a last folder wins over the program's shaders folder");
+			w6.close();
+			RunFor(200);
+		}
+		{
+			const QString other = QDir(folder).filePath(QStringLiteral("profiles-check-2"));
+			QDir().mkpath(other);
+			Settings without = with;
+			without.reshade_last_folder.clear();
+			MainWindow w7(engine, without, QDir(other).filePath(QStringLiteral("yavcu.ini")), other, true, true);
+			w7.setFiltersFile(QDir(other).filePath(QStringLiteral("filters.json")));
+			w7.setSettingsFolder(other);
+			w7.show();
+			RunFor(300);
+			Check(!QFileInfo(QDir(other).filePath(QStringLiteral("shaders"))).exists() && ReshadeLastFolder().empty(),
+			      "without the program's shaders folder a new ReShade filter has no folder, as before");
+			w7.close();
+			RunFor(200);
+		}
+		SetReshadeLastFolder(std::string()); // the check's folder is not the last folder of the windows made after this section
 	}
 
 	// 11. The end.

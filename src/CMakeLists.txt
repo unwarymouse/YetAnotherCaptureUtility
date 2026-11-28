@@ -219,8 +219,8 @@ add_executable(yavcu
   ui/filters_window.h ui/filters_window.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
-# Plan 24: the ui check's ReShade section copies the program's own test shaders from the source tree.
-set_source_files_properties(app/ui_check_reshade.cpp PROPERTIES
+# Plan 24, plan 25: the ui check's ReShade and profile sections copy the program's own test shaders from the source tree.
+set_source_files_properties(app/ui_check_reshade.cpp app/ui_check_profiles.cpp PROPERTIES
   COMPILE_DEFINITIONS "YAVCU_RESHADE_TESTS=\"${CMAKE_SOURCE_DIR}/tests/reshade\"")
 # filter_panel.cpp includes OBS's panel (properties-view.hpp) and libobs; no other file of yavcu gets their include paths.
 set_source_files_properties(ui/filter_panel.cpp PROPERTIES

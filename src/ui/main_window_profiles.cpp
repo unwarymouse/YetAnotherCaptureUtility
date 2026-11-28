@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QDir>
+#include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -12,6 +13,7 @@
 #include "core/profiles.h"
 #include "engine/engine.h"
 #include "engine/filter_file.h"
+#include "reshade/reshade_filter.h"
 #include "ui/filters_window.h"
 #include "ui/preview_window.h"
 #include "ui/profile_name_dialog.h"
@@ -29,6 +31,14 @@ void MainWindow::setSettingsFolder(const QString &folder)
 	if (current != settings_.profile) {
 		settings_.profile = current;
 		scheduleSave();
+	}
+	// Plan 24's follow-up (plan decision 13): with no folder used before, a new ReShade filter starts at <program folder>\shaders
+	// when it exists. The constructor has given the last folder ([reshade] last_folder) already.
+	reshade_program_shaders_.clear();
+	const QString shaders = QDir(folder).filePath(QStringLiteral("shaders"));
+	if (settings_.reshade_last_folder.isEmpty() && !folder.isEmpty() && QFileInfo(shaders).isDir()) {
+		reshade_program_shaders_ = QDir::toNativeSeparators(shaders);
+		SetReshadeLastFolder(reshade_program_shaders_.toStdString());
 	}
 	rebuildProfileMenu();
 	updateProfileState();
