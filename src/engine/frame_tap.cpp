@@ -766,7 +766,7 @@ struct FrameTap::Impl {
 					return false;
 				}
 				dropOldestPending(); // never hand out a slot whose copy state is unknown
-				pending_lost = true;
+				pending_lost = pending_lost || pending_count > 0; // only a later pending frame can have compared with it
 				countSkip(SkipReason::CopyFailed);
 				continue;
 			}
@@ -774,7 +774,7 @@ struct FrameTap::Impl {
 				if (NowNs() - entry.issued_ns < kNeverCompletedNs)
 					return true;
 				dropOldestPending(); // the copy will not complete: stop waiting for it
-				pending_lost = true;
+				pending_lost = pending_lost || pending_count > 0; // only a later pending frame can have compared with it
 				if (entry.compare)
 					countCompareDropped();
 				else
