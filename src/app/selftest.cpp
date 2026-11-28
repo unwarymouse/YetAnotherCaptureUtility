@@ -513,6 +513,7 @@ public:
 		return inner_->init(hwnd, error);
 	}
 	bool openRing(const RingInfo &ring, std::string *error) override { return inner_->openRing(ring, error); }
+	void finishRingOpen() override { inner_->finishRingOpen(); }
 	bool acquire(uint32_t slot) override { return inner_->acquire(slot); }
 	bool present(const PresentParams &params) override
 	{

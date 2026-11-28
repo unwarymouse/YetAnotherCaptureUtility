@@ -125,6 +125,9 @@ struct FrameTap::Impl {
 	uint64_t sync_pickup_time = 0; // the canvas frame time of the last pickup of a source that draws itself
 	// When a frame was last handed on, or issued so that it surely will be (it is not compared): the keep-alive's clock.
 	uint64_t last_out_ns = 0;
+	// A pending frame left without being handed on (displaced, a failed or never completed copy): later frames compared with
+	// it would read as unchanged although the picture they show was never handed on, so the next frame goes uncompared.
+	bool pending_lost = false;
 
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
@@ -763,6 +766,7 @@ struct FrameTap::Impl {
 					return false;
 				}
 				dropOldestPending(); // never hand out a slot whose copy state is unknown
+				pending_lost = true;
 				countSkip(SkipReason::CopyFailed);
 				continue;
 			}
@@ -770,6 +774,7 @@ struct FrameTap::Impl {
 				if (NowNs() - entry.issued_ns < kNeverCompletedNs)
 					return true;
 				dropOldestPending(); // the copy will not complete: stop waiting for it
+				pending_lost = true;
 				if (entry.compare)
 					countCompareDropped();
 				else
@@ -994,6 +999,7 @@ void OnMainRendered(void *param)
 	if (d->pending_count == kMaxPending) {
 		const bool compared = d->pendingAt(0).compare;
 		d->dropOldestPending();
+		d->pending_lost = true;
 		if (compared)
 			d->countCompareDropped();
 		else
@@ -1027,10 +1033,12 @@ void OnMainRendered(void *param)
 		if (!sync_mark) {
 			const uint32_t reference = d->pending_count ? d->pendingAt(d->pending_count - 1).slot : d->protected_slot;
 			const bool keep_alive = d->last_out_ns == 0 || now - d->last_out_ns >= kKeepAliveNs;
-			compare = !keep_alive && reference != kNoSlot && d->issueCompare(slot, reference);
+			compare = !keep_alive && !d->pending_lost && reference != kNoSlot && d->issueCompare(slot, reference);
 		}
-		if (!compare)
+		if (!compare) {
 			d->last_out_ns = now; // it will be handed on unless it is lost
+			d->pending_lost = false;
+		}
 	}
 	d->context->End(d->queries[slot].Get());
 	d->context->Flush();

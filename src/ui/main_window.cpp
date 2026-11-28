@@ -652,10 +652,8 @@ void MainWindow::poll()
 	// A screenshot that could not be saved waits here for a moment when no box may open; the box is posted, not opened here.
 	if (!screenshot_failures_.isEmpty())
 		queueScreenshotFailures();
-	if (framegen_notice_pending_ || save_failure_pending_ || adaptive_notice_pending_ || driver_notice_pending_ ||
-	    limit_off_gen_notice_pending_ || gen_off_limit_notice_pending_ || window_sound_notice_pending_ || !plugin_crash_pending_.isEmpty() ||
-	    !renderer_fallback_pending_.isEmpty() || !filter_notices_pending_.isEmpty())
-		queueOlderNotices();
+	// A notice that had to wait (a box or the menu was open) is queued again; queueOlderNotices checks every pending notice itself.
+	queueOlderNotices();
 	const IFrameSource::SourceLoss loss = engine_.frames().loss();
 	const quint64 source_lost = loss.skipped + loss.upstream_gaps;
 	if (loss.device_lost || engine_.videoFailed())
@@ -1053,6 +1051,7 @@ bool MainWindow::writeSettingsAndFilters()
 		return false;
 	// In fullscreen, the geometry the window had when fullscreen was entered.
 	settings_.window_geometry = fullscreen_state_.geometryToSave(*this);
+	takeReshadeLastFolder();
 	if (!SaveSettings(settings_path_, settings_)) {
 		showSaveFailureNoticeOnce();
 		return false;

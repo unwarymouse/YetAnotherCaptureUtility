@@ -148,6 +148,17 @@ bool CollectAudioDevice(void *data, const char *name, const char *id)
 	return true;
 }
 
+// obs_source_create of a type that is not registered (its plugin did not load) does not return null: libobs logs "Source ID
+// not found" and returns an empty placeholder source. The capture code relies on null for a missing type, so it asks first.
+obs_source_t *CreateKnownSource(const char *id, const char *name, obs_data_t *settings)
+{
+	if (!obs_source_get_display_name(id)) {
+		blog(LOG_WARNING, "The source type %s is not loaded", id);
+		return nullptr;
+	}
+	return obs_source_create(id, name, settings, nullptr);
+}
+
 // win-wasapi's application audio capture (plan 21).
 constexpr const char *kProcessSoundId = "wasapi_process_output_capture";
 // WINDOW_PRIORITY_EXE of obs-studio/libobs/util/windows/window-helpers.h (CLASS 0, TITLE 1, EXE 2): win-wasapi finds the window
@@ -161,7 +172,7 @@ obs_source_t *CreateProcessSound(const std::string &window_text)
 	obs_data_t *s = obs_data_create();
 	obs_data_set_string(s, "window", window_text.c_str());
 	obs_data_set_int(s, "priority", kWindowPriorityExe);
-	obs_source_t *sound = obs_source_create(kProcessSoundId, "window sound", s, nullptr);
+	obs_source_t *sound = CreateKnownSource(kProcessSoundId, "window sound", s);
 	obs_data_release(s);
 	if (!sound)
 		blog(LOG_WARNING, "The application audio source for %s could not be created", window_text.c_str());
@@ -651,7 +662,7 @@ void Engine::setCapture(const CaptureConfig &config)
 		d->card_device_id = config.device_id;
 		d->card_name_known = false;
 		obs_data_t *settings = DshowSettings(config);
-		obs_source_t *source = obs_source_create("dshow_input", "capture", settings, nullptr);
+		obs_source_t *source = CreateKnownSource("dshow_input", "capture", settings);
 		obs_data_release(settings);
 		if (source)
 			d->setSource(source); // the card's own source carries its sound
@@ -670,7 +681,7 @@ void Engine::setCapture(const CaptureConfig &config)
 		obs_data_set_int(settings, "priority", kWindowPriorityExe);
 		obs_data_set_bool(settings, "capture_cursor", config.cursor);
 		obs_data_set_bool(settings, "anti_cheat_hook", config.game_anticheat);
-		obs_source_t *source = obs_source_create(kGameCaptureId, "game capture", settings, nullptr);
+		obs_source_t *source = CreateKnownSource(kGameCaptureId, "game capture", settings);
 		obs_data_release(settings);
 		if (!source) {
 			blog(LOG_WARNING, "game capture: the source could not be created");
@@ -716,7 +727,7 @@ void Engine::setCapture(const CaptureConfig &config)
 		if (!config.display_sound_window.empty())
 			sound = CreateProcessSound(config.display_sound_window);
 	}
-	obs_source_t *source = obs_source_create(kWindowCaptureId, "window capture", settings, nullptr);
+	obs_source_t *source = CreateKnownSource(kWindowCaptureId, "window capture", settings);
 	obs_data_release(settings);
 	if (!source) {
 		if (sound)

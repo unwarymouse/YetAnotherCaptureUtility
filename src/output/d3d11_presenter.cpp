@@ -212,27 +212,35 @@ bool D3D11Presenter::openRing(const RingInfo &ring, std::string *error)
 		previous_ = OwnTexture{};
 		have_previous_ = false;
 		previous_error_.clear();
-		if (detectionWanted())
-			ensurePrevious(&previous_error_); // without the copy nothing is compared; the next size tries again
 		adaptive_view_ = nullptr; // it pointed at textures of the old size
 		adaptive_raw_ = nullptr;
-		if (adaptive_wanted_) {
-			std::string text;
-			if (!buildAdaptive(&text)) {
-				adaptive_wanted_ = false;
-				adaptive_error_ = text;
-				stopAdaptive();
-			}
-		}
-		if (fg_wanted_) {
-			std::string text;
-			if (!buildGeneration(&text)) {
-				fg_wanted_ = false;
-				fg_error_ = text;
-			}
-		}
+		size_build_pending_ = true; // finishRingOpen, after the producer's lock is released
 	}
 	return true;
+}
+
+void D3D11Presenter::finishRingOpen()
+{
+	if (!size_build_pending_)
+		return;
+	size_build_pending_ = false;
+	if (detectionWanted())
+		ensurePrevious(&previous_error_); // without the copy nothing is compared; the next size tries again
+	if (adaptive_wanted_) {
+		std::string text;
+		if (!buildAdaptive(&text)) {
+			adaptive_wanted_ = false;
+			adaptive_error_ = text;
+			stopAdaptive();
+		}
+	}
+	if (fg_wanted_) {
+		std::string text;
+		if (!buildGeneration(&text)) {
+			fg_wanted_ = false;
+			fg_error_ = text;
+		}
+	}
 }
 
 bool D3D11Presenter::acquire(uint32_t slot)
@@ -527,7 +535,9 @@ uint32_t D3D11Presenter::repeatPending() const
 int D3D11Presenter::freeSlot() const
 {
 	for (std::size_t i = 0; i < kAdaptiveSlots; ++i)
-		if (slot_state_[i] == SlotState::Free && slots_[i].texture && (int)i != taken_slot_)
+		// The slot the current decision shows (a real frame) stays as it is until the next decision, also when it has just
+		// left the history: the presents between two decisions draw it again.
+		if (slot_state_[i] == SlotState::Free && slots_[i].texture && (int)i != taken_slot_ && slots_[i].texture.Get() != adaptive_raw_)
 			return (int)i;
 	return -1;
 }

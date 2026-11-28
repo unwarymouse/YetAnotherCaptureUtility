@@ -707,6 +707,9 @@ void OutputStage::openCurrentRing()
 		if (ok)
 			opened_generation_ = ring.generation;
 	});
+	// The new size's history and generators are built outside withRing, so the producer's graphics thread does not wait for them.
+	if (ok)
+		presenter_->finishRingOpen();
 	// Reported outside withRing, so the log function never runs under the producer's lock.
 	if (tried)
 		noteResult(ok, error.empty() ? std::string("Could not open the shared frame textures.") : error);

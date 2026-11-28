@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/settings.h"
 #include "core/crop.h"
+#include "core/filter_rules.h"
 #include "core/adaptive.h"
 #include "core/frame_limit.h"
 #include "core/renderer.h"
@@ -16,6 +17,24 @@
 namespace yavcu {
 
 // ---- INI -------------------------------------------------------------------------------------------
+
+// [plugins] off and crashed: a plugin's name is its folder name, so a comma or a percent sign in it is encoded as in the filter
+// names (EncodeFilterName), and the list keeps its comma-separated form.
+static QString PluginNamesText(const QStringList &names)
+{
+	QStringList encoded;
+	for (const QString &name : names)
+		encoded.append(QString::fromStdString(EncodeFilterName(name.toStdString())));
+	return encoded.join(QLatin1Char(','));
+}
+
+static QStringList DecodedPluginNames(const QStringList &items)
+{
+	QStringList out;
+	for (const QString &item : items)
+		out.append(QString::fromStdString(DecodeFilterName(item.toStdString())));
+	return out;
+}
 
 static QString OneLine(QString text)
 {
@@ -146,8 +165,8 @@ QByteArray SettingsText(const Settings &s)
 	put("sharpness_nis", QString::number(p.sharpness_nis));
 	put("sharpness_sgsr", QString::number(p.sharpness_sgsr));
 	section("plugins");
-	put("off", s.plugins.off.join(QLatin1Char(',')));
-	put("crashed", s.plugins.crashed.join(QLatin1Char(',')));
+	put("off", PluginNamesText(s.plugins.off));
+	put("crashed", PluginNamesText(s.plugins.crashed));
 	section("filters");
 	put("video_window_geometry", QString::fromLatin1(s.filters.video_window_geometry.toBase64()));
 	put("audio_window_geometry", QString::fromLatin1(s.filters.audio_window_geometry.toBase64()));
@@ -543,8 +562,8 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 					 .arg(QString::fromLatin1(FrameGenModeName(p.framegen_mode))));
 		p.framegen_mode = FrameGenMode::Off;
 	}
-	s.plugins.off = r.names(QStringLiteral("plugins.off"));
-	s.plugins.crashed = r.names(QStringLiteral("plugins.crashed"));
+	s.plugins.off = DecodedPluginNames(r.names(QStringLiteral("plugins.off")));
+	s.plugins.crashed = DecodedPluginNames(r.names(QStringLiteral("plugins.crashed")));
 	s.filters.video_window_geometry =
 		QByteArray::fromBase64(r.text(QStringLiteral("filters.video_window_geometry"), QString()).toLatin1());
 	s.filters.audio_window_geometry =

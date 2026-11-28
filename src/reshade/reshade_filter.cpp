@@ -536,7 +536,11 @@ void ReshadeFilter::considerRequest(uint32_t cx, uint32_t cy)
 		worker->cancel(request_id);
 		ready.reset();
 		ready_code.reset();
-		publish(describe(want, nullptr, kStatusNone));
+		// An effect that is set but whose file is gone (a moved folder, a profile from another PC) says so; it is not "none".
+		const std::string status = effect.empty() || folder.empty()
+						   ? std::string(kStatusNone)
+						   : std::string(kStatusFailed) + effect + " was not found in the Shaders folder";
+		publish(describe(want, nullptr, status));
 	} else {
 		// The earlier compile's result is dropped first, so it cannot set its Status after "Compiling..." (read by the next
 		// rebuild, if any: no rebuild of its own).

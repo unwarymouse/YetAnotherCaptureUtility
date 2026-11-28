@@ -53,7 +53,8 @@ int64_t FileTimeToUnixSeconds(const FILETIME &ft)
 // Writes a probe file into the folder and deletes it again; false (with the error) when the folder cannot be written.
 bool FolderWritable(const std::wstring &folder, DWORD *error)
 {
-	const std::wstring probe = folder + L"\\write-test.tmp";
+	// Named per process, so two programs starting on the same folder do not take each other's probe for a failure.
+	const std::wstring probe = folder + L"\\write-test-" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
 	HANDLE file = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (file == INVALID_HANDLE_VALUE) {
 		*error = GetLastError();

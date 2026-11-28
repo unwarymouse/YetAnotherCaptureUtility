@@ -24,6 +24,7 @@ public:
 	~D3D11Presenter() override { releaseAll(); } // the generators go before the device members
 	bool init(void *hwnd, std::string *error) override;
 	bool openRing(const RingInfo &ring, std::string *error) override;
+	void finishRingOpen() override;
 	bool acquire(uint32_t slot) override;
 	bool present(const PresentParams &params) override;
 	bool resize(uint32_t width, uint32_t height) override;
@@ -102,6 +103,7 @@ private:
 	RepeatDetector detector_;
 	OwnTexture previous_;
 	bool have_previous_ = false;
+	bool size_build_pending_ = false; // openRing opened a new size: finishRingOpen builds its history and generators
 	bool repeat_wanted_ = false;
 	std::string previous_error_; // why the copy of the previous picture could not be made
 	// The pictures acquired while detection is wanted whose results have not been taken yet, oldest first: each with its
@@ -139,8 +141,9 @@ private:
 	void probeRow(ID3D11Texture2D *source, uint64_t tag);
 	FrameGenerator generator_;
 	// The history's textures: the kept new frames (at most kAdaptiveHistory, by id), the provisional pictures whose repeat
-	// result is pending, and the picture of the last result taken until keepNewFrame keeps it (or the next take frees it).
-	static constexpr std::size_t kAdaptiveSlots = kAdaptiveHistory + RepeatDetector::kMaxPending + 1;
+	// result is pending, the picture of the last result taken until keepNewFrame keeps it (or the next take frees it), and the
+	// real frame still shown by the current decision after it left the history (freeSlot does not hand it out).
+	static constexpr std::size_t kAdaptiveSlots = kAdaptiveHistory + RepeatDetector::kMaxPending + 2;
 	enum class SlotState : uint8_t { Free, Provisional, Kept };
 	std::array<OwnTexture, kAdaptiveSlots> slots_;
 	std::array<SlotState, kAdaptiveSlots> slot_state_{};

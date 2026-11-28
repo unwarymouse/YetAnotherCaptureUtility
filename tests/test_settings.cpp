@@ -171,6 +171,24 @@ TEST(settings_plugin_lists_trim_and_drop_empty_items)
 	CHECK(Settings{}.plugins.off.isEmpty() && Settings{}.plugins.crashed.isEmpty());
 }
 
+TEST(settings_plugin_names_with_a_comma_round_trip)
+{
+	// A plugin's name is its folder name, which may hold a comma or a percent sign: they are encoded as the filter names are.
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	Settings s;
+	s.plugins.off = QStringList({QStringLiteral("foo,bar"), QStringLiteral("100%")});
+	s.plugins.crashed = QStringList({QStringLiteral("a,b")});
+	CHECK(SaveSettings(path, s));
+	CHECK(ReadBytes(path).contains("\n[plugins]\noff=foo%2Cbar,100%25\ncrashed=a%2Cb\n"));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back.plugins.off == s.plugins.off);
+	CHECK(back.plugins.crashed == s.plugins.crashed);
+	CHECK(warnings.isEmpty());
+}
+
 TEST(settings_filters_round_trip)
 {
 	QTemporaryDir dir;

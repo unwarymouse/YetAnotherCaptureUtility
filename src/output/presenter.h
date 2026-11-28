@@ -56,6 +56,9 @@ public:
 	// (Re)creates the device and the swap chain on the window. May be called again to recover.
 	virtual bool init(void *hwnd, std::string *error) = 0;
 	virtual bool openRing(const RingInfo &ring, std::string *error) = 0;
+	// After a successful openRing, outside the producer's ring lock: the work for a new frame size that does not need the
+	// ring's handles (the history, the generators), so the capture's graphics thread is never held up by it.
+	virtual void finishRingOpen() {}
 	virtual bool acquire(uint32_t slot) = 0; // copies a ring slot into the presenter's own texture
 	virtual bool present(const PresentParams &params) = 0; // draws the own texture (or black) and presents
 	virtual bool resize(uint32_t width, uint32_t height) = 0; // new back buffer size in pixels

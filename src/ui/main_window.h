@@ -348,6 +348,7 @@ private:
 	void shutDownPreview();
 	// A filter window changed a filter: filters.json is written with the next save.
 	void filtersChanged();
+	void takeReshadeLastFolder(); // [reshade] last_folder from the ReShade filters' last folder
 	// Try Again worked, or a held-back row was removed: its item leaves [filters] crashed.
 	void forgetCrashedFilter(yavcu::FilterKind kind, const QString &name);
 	// The main window closes: both filter windows close (each stores its geometry first).
