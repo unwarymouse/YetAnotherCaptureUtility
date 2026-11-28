@@ -30,6 +30,23 @@ third-party shaders are never committed).
 Plan 25 (profiles; see the paragraph "Plan 25 (profiles)" below) was built on the branch `plan-25-profiles` (from `master`
 at c073da0) and merged into `master` on 2026-11-27; its owner step 65 is done (the owner
 reported on 2026-11-27 that profiles seem good).
+A bug sweep (2026-11-28; four read-only reviews of `src/`, reports in the git-ignored `.superpowers/sweep/`) was fixed on the
+branch `bug-sweep` and merged into `master` at 78d41fb by the owner's choice (99efd90 and 78d41fb):
+- plugin names in `[plugins] off` and `crashed` are encoded as the filter names are (a comma in a folder name made a crashed
+  plugin load again every other start);
+- a capture or sound source whose type is not loaded gives null instead of libobs's empty placeholder (Game with the plugin
+  missing waited forever instead of showing the plugin's error);
+- the frame tap sends the next window or display frame uncompared after a pending frame was lost, when later frames had compared
+  with it (a changed picture was held back up to the 400 ms keep-alive);
+- a new frame size's history and generators are built after the capture's ring lock is released (`IPresenter::finishRingOpen`);
+- Adaptive does not hand out the slot of the real frame still shown (one more history slot);
+- the shader cache's write probe is named per process;
+- the poll queues every waiting notice again (the profile and GPU notices were left out);
+- `[reshade] last_folder` is taken again before each save;
+- a ReShade effect whose file is missing says `Could not compile: <effect> was not found in the Shaders folder`.
+The final `.\build.bat`: 8 of 9 test suites passed, `engine` failed only on its known audio monitor line (8889000A). Not fixed:
+leading and trailing spaces of free-text settings (window titles, plugin names) are trimmed when saved; `capture.display` is
+1 to 9 by design. Fixes 3 to 5 have not been seen in a live run.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -3818,7 +3835,7 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    filters, ReShade filters included through `filters.json`), was merged into `master` on 2026-11-27 (see its
    paragraph at the top; owner step 65; "Live runs of plan 25"). Open from its spec's "Not in this plan": shortcut keys for profiles and
    a profile on the command line; import, export and sharing parts of profiles; a profile applied without a restart. Live runs and
-   owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61), 22 (62), 23 (63) and 25 (65). Also open: the access
+   owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61), 22 (62) and 23 (63); the live runs of plan 25. Also open: the access
    key of Preferred GPU if the owner wants G (decision 2); a keyboard check of the whole menu bar (raised in plan 20's review); a
    shared fence for Direct3D 11 to 12 and FRC on a native Direct3D 12 device; a fullscreen that presents straight to the screen; the
    plan 8 follow-ups list as it stands; for ReShade: effects after scaling or frame generation, presets, a depth buffer from game
