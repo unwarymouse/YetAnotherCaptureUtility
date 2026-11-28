@@ -28,7 +28,8 @@ step 64 is done: the owner reported on 2026-11-27 that the ReShade shaders work,
 `dist\bin\64bit\shaders` (git-ignored; the repository's `.gitignore` also ignores a `/shaders/` folder at its root, ecf617f, so
 third-party shaders are never committed).
 Plan 25 (profiles; see the paragraph "Plan 25 (profiles)" below) was built on the branch `plan-25-profiles` (from `master`
-at c073da0) and merged into `master` on 2026-11-27; its owner step 65 is not done.
+at c073da0) and merged into `master` on 2026-11-27; its owner step 65 is done (the owner
+reported on 2026-11-27 that profiles seem good).
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
