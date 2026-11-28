@@ -10,6 +10,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QStatusBar>
+#include <QTimer>
 #include <QUrl>
 #include "core/gpu_choice.h"
 #include "core/renderer.h"
@@ -46,7 +47,13 @@ void MainWindow::buildMenus()
 	file->addSeparator();
 	QAction *exit_action = file->addAction(tr("E&xit"));
 	exit_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
-	connect(exit_action, &QAction::triggered, this, &QWidget::close);
+	// Posted: the close may ask the closing question (plan 25), and a menu action's slot must not start a box's event loop.
+	connect(exit_action, &QAction::triggered, this, [this] {
+		QTimer::singleShot(0, this, [this] {
+			if (!closing_)
+				close();
+		});
+	});
 
 	QMenu *view = menuBar()->addMenu(tr("&View"));
 	fullscreen_action_ = view->addAction(tr("&Fullscreen"));

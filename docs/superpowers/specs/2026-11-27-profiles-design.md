@@ -50,6 +50,12 @@ filters, for example one per console. Design approved by the owner on 2026-11-27
 - **Loading** (choosing an entry that is not ticked):
   1. If the profile in use has unsaved changes, the question box `Profile`, `Save the changes to profile <name>?`, with Save
      (the default), Don't Save and Cancel. Cancel stops.
+
+     With no profile in use (also after Delete), the working state is stored nowhere, so the load asks first (the owner's
+     decision on the final review, 2026-11-27): the question box `Profile`, `Replace the current settings and filters with
+     profile <name>?`, with `Save &As...`, `&Replace` and `&Cancel` (Cancel is the default and Escape). Save As... opens the
+     Save As dialog, so the current state is kept as a new profile first; if the dialog is cancelled the load stops, and on OK
+     the load goes on to the chosen profile. Replace loads. Cancel stops.
   2. The program writes the chosen profile's settings into yavcu.ini, keeping the PC's own settings, and its filters.json over
      the program's filters.json. It marks that profile in use and saves the settings.
   3. It starts itself again with the same command line and quits, as Preferred GPU's restart does (`src/app/main.cpp`, the
@@ -115,6 +121,8 @@ filters, for example one per console. Design approved by the owner on 2026-11-27
   - Rename renames the folder; Delete, answered Yes by the check, removes it;
   - loading with unsaved changes, answered Cancel, changes nothing; answered Don't Save, the files are written, the restart
     is stopped by the check switch, and the window positions and other PC keys are kept;
+  - loading with no profile in use asks the replace question: Cancel changes nothing; Replace loads, with the restart counted;
+    Save As with the dialog cancelled stops the load; Save As with a name makes that profile, then loads;
   - the closing question;
   - the shaders default: with `<program folder>\shaders` present in the check's folder and no last folder, a new ReShade filter
     starts there.

@@ -286,6 +286,7 @@ TEST(profiles_dialog_question_and_notice_texts)
 	CHECK(yavcu::ProfileNameLabel() == QStringLiteral("Profile &name:"));
 	CHECK(yavcu::ProfileQuestionTitle() == QStringLiteral("Profile"));
 	CHECK(yavcu::ProfileChangesQuestion("PS5") == QStringLiteral("Save the changes to profile PS5?"));
+	CHECK(yavcu::ProfileReplaceQuestion("PS5") == QStringLiteral("Replace the current settings and filters with profile PS5?"));
 	CHECK(yavcu::ProfileDeleteTitle() == QStringLiteral("Delete Profile"));
 	CHECK(yavcu::ProfileDeleteQuestion("PS5") ==
 	      QStringLiteral("Delete the profile PS5? Its saved settings and filters are removed."));
@@ -303,4 +304,5 @@ TEST(profiles_dialog_question_and_notice_texts)
 	CHECK(yavcu::ProfileNoSavingReason() == QStringLiteral("the settings cannot be saved in this run"));
 	CHECK(yavcu::ProfileNoFiltersReason() == QStringLiteral("the filters cannot be saved in this run"));
 	CHECK(yavcu::ProfileWriteFailedReason() == QStringLiteral("the program's settings or filters could not be written"));
+	CHECK(yavcu::ProfileFiltersTextFailedReason() == QStringLiteral("the filters could not be written"));
 }

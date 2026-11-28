@@ -171,11 +171,39 @@ ProfileAnswer MainWindow::profileChangesAnswer()
 						: ProfileAnswer::Cancel;
 }
 
+ProfileReplaceAnswer MainWindow::profileReplaceAnswer(const QString &name)
+{
+	const QString title = ProfileQuestionTitle();
+	const QString text = ProfileReplaceQuestion(name);
+	if (checks_only_) {
+		profile_questions_for_check_ << QStringLiteral("%1: %2").arg(title, text);
+		return profile_replace_answer_for_check_;
+	}
+	QMessageBox box(QMessageBox::Question, title, text, QMessageBox::NoButton, this);
+	QPushButton *save_as = box.addButton(tr("Save &As..."), QMessageBox::AcceptRole);
+	QPushButton *replace = box.addButton(tr("&Replace"), QMessageBox::DestructiveRole);
+	QPushButton *cancel = box.addButton(tr("&Cancel"), QMessageBox::RejectRole);
+	box.setDefaultButton(cancel);
+	box.setEscapeButton(cancel);
+	box.exec();
+	const QAbstractButton *clicked = box.clickedButton();
+	return clicked == save_as ? ProfileReplaceAnswer::SaveAs
+	       : clicked == replace ? ProfileReplaceAnswer::Replace
+				    : ProfileReplaceAnswer::Cancel;
+}
+
 bool MainWindow::writeProfile(const QString &name)
 {
+	// The preview's fullscreen state is a profile key, kept in the settings only when the preview stores its window.
+	if (preview_)
+		preview_->storeWindowForSession();
+	const QByteArray filters = QByteArray::fromStdString(engine_.filtersText());
+	if (filters.isEmpty()) { // a filter's entry that did not rebuild: an empty filters.json would make the profile unloadable
+		noteProfileNotice(ProfileSaveFailedNotice(name, ProfileFiltersTextFailedReason()));
+		return false;
+	}
 	QString reason;
-	if (!WriteProfile(settings_folder_, name, ProfileText(SettingsText(settings_)),
-			  QByteArray::fromStdString(engine_.filtersText()), &reason)) {
+	if (!WriteProfile(settings_folder_, name, ProfileText(SettingsText(settings_)), filters, &reason)) {
 		noteProfileNotice(ProfileSaveFailedNotice(name, reason));
 		return false;
 	}
@@ -197,12 +225,17 @@ void MainWindow::saveProfile()
 
 void MainWindow::saveProfileAs()
 {
+	saveProfileAsThen({});
+}
+
+void MainWindow::saveProfileAsThen(std::function<void()> after)
+{
 	if (settings_folder_.isEmpty())
 		return;
 	const ProfileAnswer answer = profileChangesAnswer();
 	if (answer == ProfileAnswer::Cancel || (answer == ProfileAnswer::Save && !writeProfile(settings_.profile)))
 		return;
-	openProfileNameDialog(ProfileSaveAsTitle(), settings_.profile, ListProfiles(settings_folder_), [this](const QString &name) {
+	openProfileNameDialog(ProfileSaveAsTitle(), settings_.profile, ListProfiles(settings_folder_), [this, after](const QString &name) {
 		if (!writeProfile(name))
 			return;
 		settings_.profile = name;
@@ -210,6 +243,8 @@ void MainWindow::saveProfileAs()
 		rebuildProfileMenu();
 		updateProfileState();
 		feedback(ProfileSavedMessage(name));
+		if (after)
+			after();
 	});
 }
 
@@ -287,10 +322,26 @@ void MainWindow::chooseProfile(const QString &name)
 		rebuildProfileMenu();
 		return;
 	}
-	const ProfileAnswer answer = profileChangesAnswer();
-	if (answer == ProfileAnswer::Cancel || (answer == ProfileAnswer::Save && !writeProfile(settings_.profile))) {
-		rebuildProfileMenu();
-		return;
+	if (settings_.profile.isEmpty()) {
+		// The owner's decision on the final review's I1: with no profile in use the working state is stored nowhere, so a load
+		// asks first. Save As... keeps it as a new profile, then this load goes on (posted: the dialog's OK is a slot too).
+		const ProfileReplaceAnswer replace = profileReplaceAnswer(name);
+		if (replace == ProfileReplaceAnswer::Cancel) {
+			rebuildProfileMenu();
+			return;
+		}
+		if (replace == ProfileReplaceAnswer::SaveAs) {
+			rebuildProfileMenu();
+			if (!restart_requested_ && !closing_)
+				saveProfileAsThen([this, name] { postProfileAction([this, name] { chooseProfile(name); }); });
+			return;
+		}
+	} else {
+		const ProfileAnswer answer = profileChangesAnswer();
+		if (answer == ProfileAnswer::Cancel || (answer == ProfileAnswer::Save && !writeProfile(settings_.profile))) {
+			rebuildProfileMenu();
+			return;
+		}
 	}
 	// The question's box runs its own event loop: a Preferred GPU restart may have begun in it.
 	if (restart_requested_ || closing_) {
@@ -309,7 +360,8 @@ void MainWindow::chooseProfile(const QString &name)
 	loaded.profile = name;
 	const QByteArray filters = files.filters.isEmpty() ? QByteArray::fromStdString(FilterFileText({})) : files.filters;
 	if (!WriteFileAtomically(filters_path_, filters) || !SaveSettings(settings_path_, loaded)) {
-		filters_dirty_ = true; // the working filters go back into filters.json at the next save
+		filters_dirty_ = true; // the working filters go back into filters.json at the next save, which is made now
+		scheduleSave();
 		noteProfileNotice(ProfileLoadFailedNotice(name, ProfileWriteFailedReason()));
 		rebuildProfileMenu();
 		return;

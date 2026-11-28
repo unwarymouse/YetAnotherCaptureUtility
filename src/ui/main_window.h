@@ -250,10 +250,11 @@ public:
 	// without it has no profiles (the submenu shows No profiles and its four entries are disabled). RunViewer and the ui check's
 	// profile section set it, before show().
 	void setSettingsFolder(const QString &folder);
-	// Checks (plan 25): the answer a check's window gives the unsaved-changes question (default Cancel) and the delete question
-	// (default No); the questions it was asked ("<title>: <text>"); the open Save As or Rename dialog (null when none); whether the
+	// Checks (plan 25): the answer a check's window gives the unsaved-changes question (default Cancel), the replace question
+	// (default Cancel) and the delete question (default No); the questions it was asked ("<title>: <text>"); the open Save As or Rename dialog (null when none); whether the
 	// profile in use has unsaved changes.
 	void setProfileAnswerForCheck(yavcu::ProfileAnswer answer) { profile_answer_for_check_ = answer; }
+	void setProfileReplaceAnswerForCheck(yavcu::ProfileReplaceAnswer answer) { profile_replace_answer_for_check_ = answer; }
 	void setProfileDeleteAnswerForCheck(bool yes) { profile_delete_yes_for_check_ = yes; }
 	QStringList profileQuestionsForCheck() const { return profile_questions_for_check_; }
 	ProfileNameDialog *profileDialogForCheck() const;
@@ -277,9 +278,14 @@ private:
 	void postProfileAction(std::function<void()> action); // plan decision 10
 	// The unsaved-changes question when the profile in use has unsaved changes; DontSave when nothing had to be asked.
 	yavcu::ProfileAnswer profileChangesAnswer();
+	// Before a load with no profile in use: "Replace the current settings and filters with profile <name>?" (Save As..., Replace,
+	// Cancel; Cancel the default).
+	yavcu::ProfileReplaceAnswer profileReplaceAnswer(const QString &name);
 	bool writeProfile(const QString &name); // the working state into the profile's folder; false with its notice
 	void saveProfile();
 	void saveProfileAs();
+	// Save As; after runs once the new profile is written and in use (not when the dialog is cancelled or the write fails).
+	void saveProfileAsThen(std::function<void()> after);
 	void renameProfile();
 	void deleteProfile();
 	void chooseProfile(const QString &name); // a profile's entry that is not ticked: loads it and starts the program again
@@ -303,6 +309,7 @@ private:
 	QString restart_failure_text_;
 	QPointer<ProfileNameDialog> profile_dialog_;
 	yavcu::ProfileAnswer profile_answer_for_check_ = yavcu::ProfileAnswer::Cancel;
+	yavcu::ProfileReplaceAnswer profile_replace_answer_for_check_ = yavcu::ProfileReplaceAnswer::Cancel;
 	bool profile_delete_yes_for_check_ = false;
 	QStringList profile_questions_for_check_;
 	QStringList profile_notices_pending_; // the profile notices that wait for a moment when a box may open

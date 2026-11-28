@@ -646,6 +646,92 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 		Check(!w4.isVisible() && w4.profileQuestionsForCheck().isEmpty(), "a window with no profile in use closes without a question");
 	}
 
+	// 10a. Loading with no profile in use asks first (the owner's decision on the final review's I1): Cancel changes nothing,
+	// Replace loads, and Save As keeps the working state as a new profile, then loads.
+	{
+		const QString ini = QDir(sub).filePath(QStringLiteral("yavcu.ini"));
+		const QString filters_json = QDir(sub).filePath(QStringLiteral("filters.json"));
+		const QString replace_question = QStringLiteral("Profile: Replace the current settings and filters with profile PS5?");
+		QFile::remove(ini);
+		QFile::remove(filters_json);
+		Settings no_profile = with;
+		no_profile.crop_top = 12;
+		no_profile.profile.clear();
+		{
+			MainWindow w8(engine, no_profile, ini, sub, true, true);
+			make(w8);
+			QMenu *menu = ProfileMenu(w8);
+			const bool none_in_use = menu && Ticked(*menu).isEmpty() && w8.settings().profile.isEmpty();
+			// Cancel (also the default answer of a check's window).
+			w8.setProfileReplaceAnswerForCheck(ProfileReplaceAnswer::Cancel);
+			if (QAction *entry = menu ? Entry(*menu, QStringLiteral("PS5")) : nullptr)
+				entry->trigger();
+			RunFor(50);
+			const QStringList cancel_asked = w8.profileQuestionsForCheck();
+			Line(QStringLiteral("no profile in use, load PS5: asked %1").arg(cancel_asked.join(QStringLiteral(" | "))));
+			Check(none_in_use && cancel_asked == QStringList{replace_question} && w8.restartRequestsForCheck() == 0 &&
+				      !QFile::exists(ini) && !QFile::exists(filters_json) && menu && Ticked(*menu).isEmpty() &&
+				      w8.settings().profile.isEmpty() && !w8.profileDialogForCheck(),
+			      "with no profile in use, a load asks to replace the settings and filters first, and Cancel changes nothing");
+			// Replace.
+			w8.setProfileReplaceAnswerForCheck(ProfileReplaceAnswer::Replace);
+			if (QAction *entry = menu ? Entry(*menu, QStringLiteral("PS5")) : nullptr)
+				entry->trigger();
+			RunFor(50);
+			Settings loaded;
+			const LoadResult result = LoadSettings(ini, &loaded);
+			Check(w8.profileQuestionsForCheck() == QStringList({replace_question, replace_question}) &&
+				      w8.restartRequestsForCheck() == 1 && result == LoadResult::Loaded && loaded.crop_top == 0 &&
+				      loaded.profile == QStringLiteral("PS5") && Bytes(filters_json) == Bytes(ps5_filters),
+			      "Replace loads the profile and counts the restart");
+			w8.close();
+			RunFor(200);
+		}
+		QFile::remove(ini);
+		QFile::remove(filters_json);
+		{
+			MainWindow w9(engine, no_profile, ini, sub, true, true);
+			make(w9);
+			QMenu *menu = ProfileMenu(w9);
+			w9.setProfileReplaceAnswerForCheck(ProfileReplaceAnswer::SaveAs);
+			// Save As answered, then the dialog cancelled: the load stops.
+			if (QAction *entry = menu ? Entry(*menu, QStringLiteral("PS5")) : nullptr)
+				entry->trigger();
+			RunFor(50);
+			QPointer<ProfileNameDialog> dialog = w9.profileDialogForCheck();
+			const bool dialog_shown = dialog && dialog->isVisible() && dialog->windowTitle() == QStringLiteral("Save Profile As");
+			if (QPushButton *cancel = CancelButton(dialog))
+				cancel->click();
+			RunFor(100);
+			Check(dialog_shown && w9.profileQuestionsForCheck() == QStringList{replace_question} &&
+				      !w9.profileDialogForCheck() && w9.restartRequestsForCheck() == 0 && !QFile::exists(ini) &&
+				      !QFile::exists(filters_json) && w9.settings().profile.isEmpty() &&
+				      !ListProfiles(sub).contains(QStringLiteral("Kept")),
+			      "Save As answered opens the Save As dialog, and cancelling it stops the load");
+			// Save As with a name: the working state becomes that profile, then PS5 is loaded.
+			if (QAction *entry = menu ? Entry(*menu, QStringLiteral("PS5")) : nullptr)
+				entry->trigger();
+			RunFor(50);
+			const bool kept_open = Fill(w9.profileDialogForCheck(), QStringLiteral("Kept"));
+			RunFor(100);
+			const QByteArray kept_ini = Bytes(ProfileFile(sub, QStringLiteral("Kept"), "yavcu.ini"));
+			Settings loaded;
+			const LoadResult result = LoadSettings(ini, &loaded);
+			Line(QStringLiteral("Save As Kept, then the load: profiles %1, loaded profile \"%2\", questions %3")
+				     .arg(ListProfiles(sub).join(QStringLiteral(", ")), loaded.profile)
+				     .arg(w9.profileQuestionsForCheck().size()));
+			Check(!kept_open && HasLine(kept_ini, "crop_top=12") && PcKeysIn(kept_ini).isEmpty() &&
+				      QFile::exists(ProfileFile(sub, QStringLiteral("Kept"), "filters.json")) &&
+				      w9.profileQuestionsForCheck() == QStringList({replace_question, replace_question}) &&
+				      w9.restartRequestsForCheck() == 1 && result == LoadResult::Loaded && loaded.crop_top == 0 &&
+				      loaded.profile == QStringLiteral("PS5") && Bytes(filters_json) == Bytes(ps5_filters),
+			      "Save As with a name makes that profile from the working state, then loads the chosen profile");
+			w9.close();
+			RunFor(200);
+		}
+		QDir(QDir(ProfilesFolder(sub)).filePath(QStringLiteral("Kept"))).removeRecursively();
+	}
+
 	// 10b. The plan 24 follow-up: a new ReShade filter starts at <settings folder>\shaders when no folder was used before. The check
 	// makes its own shaders folder with the program's own test shaders (tests/reshade); no other shaders are used.
 	{

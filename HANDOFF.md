@@ -171,10 +171,14 @@ report per task in `.superpowers\sdd\task-N-report.md`). Commits: ecf617f (the r
 folder at its root), 60604e9 (task 1: the settings as text and the profile rules), 914b311 and 3c2ec21 (task 2: the profiles' folders and
 the filters as text; the guard of the folder names), d486b1d and f48705a (task 3: File > Profile, Save, Save As, Rename, Delete and the
 closing question; a refused name is read out), ed5024c (task 4: loading a profile and the restart), fe84b57 (task 5: a new ReShade
-filter starts at the program's shaders folder) and the commit "Plan 25 task 6: HANDOFF" (this file). What the owner gets:
+filter starts at the program's shaders folder), d5b9313 (task 6: HANDOFF) and the commit "Plan 25: final review fixes" (the final
+review `.superpowers\sdd\final-review-plan-25.md`, report `.superpowers\sdd\final-fix-report-p25.md`: the owner's decision on its I1,
+the question before a load with no profile in use; a failed `yavcu.ini` write after a load's `filters.json` schedules a save; File >
+Exit's close is posted; a Save whose filters give no text writes nothing; a profile write stores the preview's window first). What the
+owner gets:
 - File > `&Profile` (object name `profileMenu`, status tip `Named sets of all the settings and filters. Loading a profile starts the
   program again.`), after `Se&ttings...` and before the separator above `E&xit`, with no shortcut keys. One entry for each profile, sorted
-  by name ignoring capitals, exclusive ticks on the one in use: `&1 <name>` to `&9 <name>`, then `<name>` with no access key (a `&` in a
+  by name ignoring capitals, exclusive ticks on the one in use: `&1 <name>` to `&9 <name>`, then `10 <name>` and on, with no access key (a `&` in a
   name is doubled), object names `profile1`, `profile2`, ...; ` *` after the entry with unsaved changes; with no profiles one disabled
   entry `No profiles` (`profileNone`). Then a separator and `&Save` (`profileSave`; with no profile in use it works as Save As),
   `Save &As...` (`profileSaveAs`), `&Rename...` (`profileRename`) and `&Delete...` (`profileDelete`), the last two disabled with no
@@ -197,12 +201,16 @@ filter starts at the program's shaders folder) and the commit "Plan 25 task 6: H
   the working state stays.
 - The unsaved-changes question `Profile`, `Save the changes to profile <name>?` with the buttons `&Save` (the default), `Do&n't Save`
   and `&Cancel` (decision 11), asked when switching to another profile, when closing the program and when choosing Save As (Save As
-  first saves the profile in use, and the new profile then gets the same state). At closing: Save saves and closes; Don't Save closes
+  first asks the question; Save writes the profile in use, and the new profile then gets the same state). At closing: Save saves and closes; Don't Save closes
   with the working state kept for the next start as before and the profile left as it is; Cancel keeps the program open (and cancels a
   Preferred GPU restart that asked for the close). A close from Windows ending the session does not ask.
 - Loading a profile (choosing an entry that is not ticked), in order: its files are read (a failure: the notice `The profile <name> could
   not be loaded: <reason>.` in a box titled `Profile`, nothing asked, nothing changed); the question above if the profile in use has
-  unsaved changes (Cancel puts the tick back); then the profile's settings are written over `yavcu.ini` keeping the PC's own keys, with
+  unsaved changes (Cancel puts the tick back), or, with no profile in use (also after Delete; the working state is stored nowhere),
+  the question `Profile`, `Replace the current settings and filters with profile <name>?` with `Save &As...`, `&Replace` and `&Cancel`
+  (Cancel the default and Escape; the owner's decision on the final review's I1, 2026-11-27, in the spec's Loading): Save As... opens
+  the Save As dialog, so the working state is kept as a new profile first (the dialog cancelled: the load stops; OK: the load goes on to
+  the chosen profile), Replace loads and Cancel stops; then the profile's settings are written over `yavcu.ini` keeping the PC's own keys, with
   `[profiles] current` the chosen name and the windows' places as the program stores them, and its filters over `filters.json`; then the
   program starts itself again with the same command line, as Preferred GPU's restart does. The PC's own keys (never in a profile, never
   replaced by a load, the spec's list): `[view] window_geometry`, `[preview] window_geometry`, `[filters] video_window_geometry` and
@@ -230,7 +238,8 @@ and the dialog `ui/profile_name_dialog`. The unsaved check (decision 4) is in me
 the end of every `saveNow` (a check's window too), on opening the File menu and after every profile action, and it changes the ticked
 entry and the title in place (the entries are made again only on `aboutToShow` and after an action, never while the submenu may be
 open). Every entry's slot is posted (`postProfileAction`: at once in a check's window, else `QTimer::singleShot(0, ...)`) so that a
-question's box does not start its event loop inside a menu action's slot; the Save As dialog is opened with `open()`, and in a check's
+question's box does not start its event loop inside a menu action's slot (File > Exit's `close()` is posted the same way, since it may
+ask the closing question; the replace question's Save As... goes on to the load once the dialog's OK has run, posted too); the Save As dialog is opened with `open()`, and in a check's
 window never modal and never activated. The load's order is above; from the moment the files are written `profile_loaded_` stops every
 later write of the window (`writeSettingsAndFilters` returns false, so the debounced save, the filter windows, the preview, the
 session-end save, the screenshots' `saveNow` and the closing save all do nothing; and no closing question), so nothing writes over the
@@ -258,14 +267,18 @@ with the question answered Cancel (nothing changes), Don't Save and Save (the fi
 counted, the PC's keys kept, `[profiles] current` the chosen name); a section "After the restart" that loads the written files as
 the program's start does (`Engine::loadFilters`, `LoadSettings`) and finds no mark, with a Color Correction and a Gain filter; the
 ReShade start folder (five lines); the closing question answered Cancel, Don't Save and Save; a profile named in the settings that
-no longer exists is none; nothing outside the profile section's own folder was written.
+no longer exists is none; a load with no profile in use asks the replace question, answered Cancel (nothing changes), Replace (the
+files written, the restart counted), Save As with the dialog cancelled (the load stops) and Save As with a name (that profile made
+from the working state, then the chosen profile loaded); nothing outside the profile section's own folder was written.
 
 Texts this plan added, flagged for the owner (decision 11 and others): the buttons `&Save`, `Do&n't Save` and `&Cancel` (Qt's Discard
 button reads `Discard` on Windows); the status bar messages `Profile <name> saved`, `Profile renamed to <name>` and `Profile <name>
 deleted`; the notices `The profile <name> could not be saved: its folder could not be written.`, `The profile <from> could not be
 renamed to <to>.` and `The profile <name> could not be deleted.`; the restart failure text above; the load reasons `its yavcu.ini
 could not be read`, `its filters.json could not be read`, `its filters.json is not a list of filters`, `the settings cannot be saved in
-this run`, `the filters cannot be saved in this run` and `the program's settings or filters could not be written`; the object names
+this run`, `the filters cannot be saved in this run` and `the program's settings or filters could not be written`; the save reason
+`the filters could not be written` (the running filters gave no text); the replace question and its buttons `Save &As...`,
+`&Replace` and `&Cancel` (the final fix pass); the object names
 `profileNone`, `profileNameDialog`, `profileName` and `profileNameReason`; the leading spaces of a name taken off (decision 6); a
 missing filters.json read as no filters (decision 8); the warning box for a refused name (the fix of d486b1d); a Preferred GPU restart
 cancelled with the closing question (decision 9).
@@ -275,15 +288,18 @@ that is missing at the start behaves as a missing device does today (the first-s
 profiles are kept next to the program, like yavcu.ini, so copying the program's folder copies them; (4) a profile holds `[preview]
 open` and the preview's video settings (the spec's "everything"), so the preview opens or stays closed with the profile; (5) a Windows
 logoff or shutdown closes without the question and keeps the working state (the spec), not checked by the `ui` check (it cannot end a
-session); (6) the unsaved check reads the profile's files at every save (small files), and a profile edited by hand while the program
+session); the flag that skips the question ends 10 s after Windows asked (main_window.cpp), so if Windows' "an app is preventing
+shutdown" screen holds the end of the session for longer, the closing question can open during the shutdown (nothing is lost: the
+working state was saved by `commitDataRequest`); (6) the unsaved check reads the profile's files at every save (small files), and a profile edited by hand while the program
 runs counts as changed; (7) the ` *` can light up after a load when this PC cannot reproduce the profile exactly: the capture device is
 missing or renamed, a filter cannot be set up (the plugin is off, the crash guard, an unknown type), a hand-edited value is corrected on
 reading, or another filter type fills its defaults differently than the Color Correction and Gain filters the check tried; the
-`ui` check could not do a real restart, so this is covered by owner step 65; (8) in a check's window the title keeps the old profile's
+`ui` check could not do a real restart, so this is covered by owner step 65; also, a filter whose own saved settings change while it
+runs keeps the ` *` lit; (8) in a check's window the title keeps the old profile's
 name after a load (the window's settings are left as they were; a real run closes at once). Watch item for the owner's step 65: NVDA
 reading of the refused name (the warning box is there because NVDA does not read a description change on the focused field).
 
-Final build figures: the last `.\build.bat` (2026-11-27, log `build\p25-final-build.log`, not kept in git; 893.5 s of tests): no compiler warning; `unit` (505 tests, 0.43 s), `selftest` (186.4 s), `selftest-d3d12` (174.0 s), `selftest-d3d10` (172.7 s; it failed once on its "Adaptive 20 fps frame-times" line in task 5's run and passed on a rerun, and passed first time in this one), `ui` (292.1 s; the section printed `profiles section: 9.2 s`; the foreground guard line, the keyboard focus line and the no-announcement line passed), `plugins` (2.05 s), `filters` (3.07 s) and `frc` (0.27 s) passed; `engine` (62.6 s) failed on its one known line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, which fails on every run on this PC); its two `plan 25` lines passed. The live and first-run checks of plan 25 were not run, and neither were `run.bat` and the viewer; the user's settings, filters and profiles were not touched.
+Final build figures: the last `.\build.bat` (2026-11-27, the final fix pass, log `build\p25-fix-build.log`, not kept in git; 898.9 s of tests): no compiler warning; `unit` (505 tests, 0.42 s), `selftest` (185.6 s), `selftest-d3d10` (173.1 s), `ui` (295.9 s; in the pass's own `unit` and `ui` run, log `build\p25-fix-ui.log`, the section printed `profiles section: 11.5 s`; the foreground guard line, the keyboard focus line and the no-announcement line passed), `plugins` (2.04 s), `filters` (3.06 s) and `frc` (0.32 s) passed; `selftest-d3d12` (175.6 s) failed on two known timing lines only ("x4, a 15 fps game in the 60 fps pattern: the rate shown is 60 fps (within 1)", 58.0 shown, and the x3 line of the same game; see the flaky lines in Known limits) and passed on a rerun (174.5 s, log `build\p25-fix-d3d12-rerun.log`); in task 5's run `selftest-d3d10` failed once on its "Adaptive 20 fps frame-times" line and passed on a rerun; `engine` (62.8 s) failed on its one known line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, which fails on every run on this PC); its two `plan 25` lines passed. The live and first-run checks of plan 25 were not run, and neither were `run.bat` and the viewer; the user's settings, filters and profiles were not touched.
 
 Plan 24 (ReShade effects) was built on the branch `plan-24-reshade-filter` (from `master` at 58e8921; merged into `master` on 2026-11-27). Spec
 `docs/superpowers/specs/2026-11-26-reshade-filter-design.md` (approved by the owner on 2026-11-26), plan
@@ -3236,7 +3252,11 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     screen reader); change the capture device and a filter, Alt+F, P, A again for the second profile; switch with Alt+F, P, 1 or 2: the
     question `Save the changes to profile <name>?` (S, N or Escape), then the program starts again by itself with the other profile;
     check the window's place and the preview's, the filters (Video > Filters...), the device; Rename (R) and Delete (D, its question with
-    No as the default). Listen for: the entries' numbers and names and the ` *`, the title read with the profile's name, the dialog's
+    No as the default). After Delete (no profile in use), choose a profile's entry: the question `Replace the current settings and
+    filters with profile <name>?` (A for Save As..., R for Replace, C or Escape for Cancel, Cancel the default); try Cancel (nothing
+    changes), then Save As... with a new name (that profile is made, then the chosen one loads and the program starts again). With a
+    ` *` showing, try File > Exit (Alt+F, X, also Ctrl+Q) and Alt+F4: the closing question opens once the menu has closed, and Cancel
+    keeps the program open. Listen for: the entries' numbers and names and the ` *`, the title read with the profile's name, the dialog's
     field label and description, the question's buttons. Report whether the program restarted by itself each time, what came back wrong
     (in particular a ` *` showing right after a restart: Known limits of plan 25, 7), and whether the texts this plan added read well
     (decision 11).

@@ -37,6 +37,9 @@ QStringList SortProfileNames(QStringList names);
 
 // The answer to "Save the changes to profile <name>?". DontSave is also what a caller gets when nothing had to be asked.
 enum class ProfileAnswer { Save, DontSave, Cancel };
+// The answer to "Replace the current settings and filters with profile <name>?", asked before a load with no profile in use (the
+// owner's decision on the final review's I1): SaveAs keeps the working state as a new profile first, then loads.
+enum class ProfileReplaceAnswer { SaveAs, Replace, Cancel };
 
 QString ProfileMenuText();   // "&Profile"
 QString ProfileStatusTip();
@@ -55,6 +58,7 @@ QString ProfileRenameTitle();
 QString ProfileNameLabel();
 QString ProfileQuestionTitle(); // also the notices' title
 QString ProfileChangesQuestion(const QString &name);
+QString ProfileReplaceQuestion(const QString &name);
 QString ProfileDeleteTitle();
 QString ProfileDeleteQuestion(const QString &name);
 QString ProfileLoadFailedNotice(const QString &name, const QString &reason);
@@ -69,5 +73,6 @@ QString ProfileDeletedMessage(const QString &name);
 QString ProfileNoSavingReason();
 QString ProfileNoFiltersReason();
 QString ProfileWriteFailedReason();
+QString ProfileFiltersTextFailedReason(); // the working filters gave no text (FilterFileText), so nothing is written
 
 } // namespace yavcu

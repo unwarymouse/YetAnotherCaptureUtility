@@ -213,6 +213,10 @@ QString ProfileRenameTitle() { return QStringLiteral("Rename Profile"); }
 QString ProfileNameLabel() { return QStringLiteral("Profile &name:"); }
 QString ProfileQuestionTitle() { return QStringLiteral("Profile"); }
 QString ProfileChangesQuestion(const QString &name) { return QStringLiteral("Save the changes to profile %1?").arg(name); }
+QString ProfileReplaceQuestion(const QString &name)
+{
+	return QStringLiteral("Replace the current settings and filters with profile %1?").arg(name);
+}
 QString ProfileDeleteTitle() { return QStringLiteral("Delete Profile"); }
 QString ProfileDeleteQuestion(const QString &name)
 {
@@ -241,5 +245,6 @@ QString ProfileDeletedMessage(const QString &name) { return QStringLiteral("Prof
 QString ProfileNoSavingReason() { return QStringLiteral("the settings cannot be saved in this run"); }
 QString ProfileNoFiltersReason() { return QStringLiteral("the filters cannot be saved in this run"); }
 QString ProfileWriteFailedReason() { return QStringLiteral("the program's settings or filters could not be written"); }
+QString ProfileFiltersTextFailedReason() { return QStringLiteral("the filters could not be written"); }
 
 } // namespace yavcu
