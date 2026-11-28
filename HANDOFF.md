@@ -23,7 +23,12 @@ owner's step 60 are not done. Plan 23 (the preferred GPU; see the paragraph "Pla
 `master` on 2026-11-26 at dd3bbd7 (fast-forward; built on `plan-23-preferred-gpu` from c9dae36); its live runs and the owner's step 63 are not done. With it the
 Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and what is impossible.
 Plan 24 (ReShade effects as a video filter; see the paragraph "Plan 24 (ReShade effects)" below) was built on the branch
-`plan-24-reshade-filter` (from `master` at 58e8921) and merged into `master` on 2026-11-27; its live runs and the owner's step 64 are not done.
+`plan-24-reshade-filter` (from `master` at 58e8921) and merged into `master` on 2026-11-27; its live runs are not done, and the owner's
+step 64 is done: the owner reported on 2026-11-27 that the ReShade shaders work, and put a copy of the shaders at
+`dist\bin\64bit\shaders` (git-ignored; the repository's `.gitignore` also ignores a `/shaders/` folder at its root, ecf617f, so
+third-party shaders are never committed).
+Plan 25 (profiles; see the paragraph "Plan 25 (profiles)" below) was built on the branch `plan-25-profiles` (from `master`
+at c073da0) and is not merged; its owner step 65 is not done.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -158,6 +163,127 @@ merge, the controller's live and first-run checks (first use of `shader-cache-ch
 the owner to know: the spec's `ui` line "with the cache warmed first, choosing Adaptive is active within 2 s" is checked as
 "Always x3 starts from the cache within 2 s" (same coverage: Adaptive's build saved the kernels and Off released it, so x3 builds
 anew from the cache); warming itself is checked by the self-test.
+
+Plan 25 (profiles) was built on the branch `plan-25-profiles` (from `master` at c073da0; not merged). Spec
+`docs/superpowers/specs/2026-11-27-profiles-design.md` (approved by the owner on 2026-11-27), plan
+`docs/superpowers/plans/2026-11-27-yavcu-plan-25-profiles.md` (decisions and constraints in `.superpowers\sdd\p25-constraints.md`, one
+report per task in `.superpowers\sdd\task-N-report.md`). Commits: ecf617f (the repository's `.gitignore` also ignores a `/shaders/`
+folder at its root), 60604e9 (task 1: the settings as text and the profile rules), 914b311 and 3c2ec21 (task 2: the profiles' folders and
+the filters as text; the guard of the folder names), d486b1d and f48705a (task 3: File > Profile, Save, Save As, Rename, Delete and the
+closing question; a refused name is read out), ed5024c (task 4: loading a profile and the restart), fe84b57 (task 5: a new ReShade
+filter starts at the program's shaders folder) and the commit "Plan 25 task 6: HANDOFF" (this file). What the owner gets:
+- File > `&Profile` (object name `profileMenu`, status tip `Named sets of all the settings and filters. Loading a profile starts the
+  program again.`), after `Se&ttings...` and before the separator above `E&xit`, with no shortcut keys. One entry for each profile, sorted
+  by name ignoring capitals, exclusive ticks on the one in use: `&1 <name>` to `&9 <name>`, then `<name>` with no access key (a `&` in a
+  name is doubled), object names `profile1`, `profile2`, ...; ` *` after the entry with unsaved changes; with no profiles one disabled
+  entry `No profiles` (`profileNone`). Then a separator and `&Save` (`profileSave`; with no profile in use it works as Save As),
+  `Save &As...` (`profileSaveAs`), `&Rename...` (`profileRename`) and `&Delete...` (`profileDelete`), the last two disabled with no
+  profile in use. A profile is `<settings folder>\profiles\<name>\yavcu.ini` and `filters.json` (the settings folder is the folder of
+  yavcu.ini, so the program's folder); a folder without a yavcu.ini is not listed. `[profiles] current=<name>` in `yavcu.ini` names the
+  profile in use (empty or missing: none; a name that no longer exists: none).
+- The window title is `Yet Another Video Capture Utility - <name>`, with ` *` after the name when the profile has unsaved changes;
+  without a profile it is as before.
+- Save As: a dialog titled `Save Profile As` (Rename: `Rename Profile`), the field labelled `Profile &name:` (Alt+N; accessible name
+  `Profile name`), OK and Cancel. Its text starts as the name in use, or empty. A bad name keeps the dialog open and gives one of five
+  reasons, shown under the field as a label that is the field's accessible description: `Enter a name.`, `A name cannot contain \ / : * ?
+  " < > |.`, `<name> is a name Windows keeps for itself.` (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, with or without an
+  extension), `A name cannot end with a dot or a space.` and `A profile named <name> already exists.` (capitals do not count). Because
+  NVDA does not read a description change on the field that has the focus, a refused name also opens a warning box with the reason,
+  titled as the dialog; afterwards the focus goes back to the field with its text selected (in a check's window the box is not opened:
+  the dialog records `<title>: <reason>` and the check reads it). The typed name loses its leading spaces and tabs (the settings file
+  trims its values, so `current= PS5` would never be found again). Rename keeps the profile in use (a change of capitals alone is a
+  rename; the same name exactly changes nothing). Delete asks `Delete Profile`, `Delete the profile <name>? Its saved settings and
+  filters are removed.` with Yes and No (No the default); only the profile in use can be deleted, and after it no profile is in use and
+  the working state stays.
+- The unsaved-changes question `Profile`, `Save the changes to profile <name>?` with the buttons `&Save` (the default), `Do&n't Save`
+  and `&Cancel` (decision 11), asked when switching to another profile, when closing the program and when choosing Save As (Save As
+  first saves the profile in use, and the new profile then gets the same state). At closing: Save saves and closes; Don't Save closes
+  with the working state kept for the next start as before and the profile left as it is; Cancel keeps the program open (and cancels a
+  Preferred GPU restart that asked for the close). A close from Windows ending the session does not ask.
+- Loading a profile (choosing an entry that is not ticked), in order: its files are read (a failure: the notice `The profile <name> could
+  not be loaded: <reason>.` in a box titled `Profile`, nothing asked, nothing changed); the question above if the profile in use has
+  unsaved changes (Cancel puts the tick back); then the profile's settings are written over `yavcu.ini` keeping the PC's own keys, with
+  `[profiles] current` the chosen name and the windows' places as the program stores them, and its filters over `filters.json`; then the
+  program starts itself again with the same command line, as Preferred GPU's restart does. The PC's own keys (never in a profile, never
+  replaced by a load, the spec's list): `[view] window_geometry`, `[preview] window_geometry`, `[filters] video_window_geometry` and
+  `audio_window_geometry`, every `*_notice_shown` key, `[preview] initialized`, `[plugins] crashed`, `[filters] crashed`, `[plugins] off`,
+  `[reshade] last_folder` and the `[profiles]` section; every other key, a key added later too, is the profile's, and a profile's
+  yavcu.ini holds only those.
+- The ReShade start folder (decision 13): with `[reshade] last_folder` empty and `<settings folder>\shaders` existing (the program's
+  folder, `dist\bin\64bit\shaders` here), a new ReShade filter's Shaders folder starts there; that folder is not written to
+  `[reshade] last_folder` (it would be the default again at the next start), any other folder is, as before.
+
+How it works: `Settings::profile` (`[profiles] current`) and `SettingsText` / `SettingsFromText` in `core/settings` (the old file-local
+`ToIni` made public, and the reading of text bytes: everything a profile does is on the text, so a key added later is the profile's
+without a change; the header comment has a line for `[profiles] current`). `core/profiles` is pure: `IsPcKey`, `ProfileText` (the
+header comment as it is, then each section that keeps a key; a section left with none is left out, so a profile has no `[plugins]`,
+`[reshade]` or `[profiles]`), `MergeProfile` (the working text's header, the profile's keys, then the working text's PC keys; a profile
+key the file lacks reads as its default), `SameFilters` (JSON values, key order does not count), `ProfileDiffers`, `CheckProfileName`,
+`ProfileNameFromText`, `SortProfileNames`, `ProfileAnswer` and the texts. `core/profile_files` lists, reads, writes (each file with
+`QSaveFile`, filters.json first, so a folder is listed once its yavcu.ini exists; the pair is not atomic), renames (`MoveFileExW`, so a
+change of capitals works) and deletes (`QDir::removeRecursively`) the folders; a name that is empty, `.`, `..`, has a `/`, `\` or `:`, or
+whose folder is not directly in the profiles folder gives an empty path and every function refuses it. `FilterChain::text` and
+`Engine::filtersText()` give the running filters' filters.json text without a file. The window's part is `ui/main_window_profiles.cpp`
+and the dialog `ui/profile_name_dialog`. The unsaved check (decision 4) is in memory: `ProfileDiffers(settings_, engine_.filtersText(),
+<the profile's yavcu.ini>, <its filters.json>)`, the profile's files read from the disk each time; the settings side is
+`SettingsText(SettingsFromText(...))` of the working text against that of the merged text, so the PC's keys do not count; it runs at
+the end of every `saveNow` (a check's window too), on opening the File menu and after every profile action, and it changes the ticked
+entry and the title in place (the entries are made again only on `aboutToShow` and after an action, never while the submenu may be
+open). Every entry's slot is posted (`postProfileAction`: at once in a check's window, else `QTimer::singleShot(0, ...)`) so that a
+question's box does not start its event loop inside a menu action's slot; the Save As dialog is opened with `open()`, and in a check's
+window never modal and never activated. The load's order is above; from the moment the files are written `profile_loaded_` stops every
+later write of the window (`writeSettingsAndFilters` returns false, so the debounced save, the filter windows, the preview, the
+session-end save, the screenshots' `saveNow` and the closing save all do nothing; and no closing question), so nothing writes over the
+loaded files. A profile load and a Preferred GPU restart cannot both run: `requestRestart` returns at once after a load, and
+`chooseProfile` returns when a load or a restart is under way (and checks again after its question, whose box runs an event loop). The
+restart is plan 23's path in `src/app/main.cpp`: `RunViewer` takes `QString *restart_failure_text`, set from the window after `exec`,
+and `main` shows it, or Preferred GPU's text when it is empty (`The program could not be started again. Start it again yourself to use
+the profile <name>.`). A check's window with the check-only switch only counts the restart (`restartRequestsForCheck()`) and the check
+reads the written files. `RunViewer` calls `setNoClosingQuestion()` for timed and report runs, so the closing question never blocks
+them. A profile without a filters.json (made by hand) loads as no filters and compares as `{"filters": []}`; a filters.json that is not
+an object with a `filters` array cannot be loaded.
+
+The checks: `unit` (`tests/test_profiles.cpp`: the PC keys out of `ProfileText` and kept by `MergeProfile`, unknown and later keys, every
+name rule and its reason, capitals, `SameFilters` with keys in another order, `ProfileDiffers`, the texts with ` *`, `&1` and the tenth
+entry; `tests/test_profile_files.cpp`: the folders, the guard of the names, rename onto a name differing in capitals; `tests/test_settings.cpp`:
+the `[profiles] current` round trip, the header line, `SettingsText` is what `SaveSettings` writes); the `engine` check's two `plan 25`
+lines (the filters as text are the saved file's filters; after a load they are the loaded file's, so a loaded profile has no unsaved
+change); the `ui` check's section `ui_check_profiles.cpp`, in `<the check's temporary folder>\profiles-check` only (the check's windows
+get that folder's `yavcu.ini`, `filters.json` and settings folder; no other check window has a settings folder, so they show `No
+profiles` with the four entries disabled), silent and in the background, printing `profiles section: <s> s`: the submenu's place, texts,
+object names, access keys and status tip; Save As with each bad name (the reason, the warning's text and the focus back in the field with
+its text selected), a good name, the capitals clash; the mark in the entry and the title after a settings change and a filter change,
+cleared by Save; the mark found on opening the File menu; Save As with unsaved changes; Rename; Delete answered No and Yes; the load
+with the question answered Cancel (nothing changes), Don't Save and Save (the files written, the restart stopped by the switch and
+counted, the PC's keys kept, `[profiles] current` the chosen name); a section "After the restart" that loads the written files as
+the program's start does (`Engine::loadFilters`, `LoadSettings`) and finds no mark, with a Color Correction and a Gain filter; the
+ReShade start folder (five lines); the closing question answered Cancel, Don't Save and Save; a profile named in the settings that
+no longer exists is none; nothing outside the profile section's own folder was written.
+
+Texts this plan added, flagged for the owner (decision 11 and others): the buttons `&Save`, `Do&n't Save` and `&Cancel` (Qt's Discard
+button reads `Discard` on Windows); the status bar messages `Profile <name> saved`, `Profile renamed to <name>` and `Profile <name>
+deleted`; the notices `The profile <name> could not be saved: its folder could not be written.`, `The profile <from> could not be
+renamed to <to>.` and `The profile <name> could not be deleted.`; the restart failure text above; the load reasons `its yavcu.ini
+could not be read`, `its filters.json could not be read`, `its filters.json is not a list of filters`, `the settings cannot be saved in
+this run`, `the filters cannot be saved in this run` and `the program's settings or filters could not be written`; the object names
+`profileNone`, `profileNameDialog`, `profileName` and `profileNameReason`; the leading spaces of a name taken off (decision 6); a
+missing filters.json read as no filters (decision 8); the warning box for a refused name (the fix of d486b1d); a Preferred GPU restart
+cancelled with the closing question (decision 9).
+
+Known limits of plan 25: (1) loading a profile always restarts the program, which takes a few seconds; (2) a profile's capture device
+that is missing at the start behaves as a missing device does today (the first-start choice may then mark the profile unsaved); (3)
+profiles are kept next to the program, like yavcu.ini, so copying the program's folder copies them; (4) a profile holds `[preview]
+open` and the preview's video settings (the spec's "everything"), so the preview opens or stays closed with the profile; (5) a Windows
+logoff or shutdown closes without the question and keeps the working state (the spec), not checked by the `ui` check (it cannot end a
+session); (6) the unsaved check reads the profile's files at every save (small files), and a profile edited by hand while the program
+runs counts as changed; (7) the ` *` can light up after a load when this PC cannot reproduce the profile exactly: the capture device is
+missing or renamed, a filter cannot be set up (the plugin is off, the crash guard, an unknown type), a hand-edited value is corrected on
+reading, or another filter type fills its defaults differently than the Color Correction and Gain filters the check tried; the
+`ui` check could not do a real restart, so this is covered by owner step 65; (8) in a check's window the title keeps the old profile's
+name after a load (the window's settings are left as they were; a real run closes at once). Watch item for the owner's step 65: NVDA
+reading of the refused name (the warning box is there because NVDA does not read a description change on the focused field).
+
+Final build figures: the last `.\build.bat` (2026-11-27, log `build\p25-final-build.log`, not kept in git; 893.5 s of tests): no compiler warning; `unit` (505 tests, 0.43 s), `selftest` (186.4 s), `selftest-d3d12` (174.0 s), `selftest-d3d10` (172.7 s; it failed once on its "Adaptive 20 fps frame-times" line in task 5's run and passed on a rerun, and passed first time in this one), `ui` (292.1 s; the section printed `profiles section: 9.2 s`; the foreground guard line, the keyboard focus line and the no-announcement line passed), `plugins` (2.05 s), `filters` (3.07 s) and `frc` (0.27 s) passed; `engine` (62.6 s) failed on its one known line only ("the log has no failed sound device change and no audio monitor warning or error": `audio_monitor_init_wasapi: Failed to initialize: 8889000A`, which fails on every run on this PC); its two `plan 25` lines passed. The live and first-run checks of plan 25 were not run, and neither were `run.bat` and the viewer; the user's settings, filters and profiles were not touched.
 
 Plan 24 (ReShade effects) was built on the branch `plan-24-reshade-filter` (from `master` at 58e8921; merged into `master` on 2026-11-27). Spec
 `docs/superpowers/specs/2026-11-26-reshade-filter-design.md` (approved by the owner on 2026-11-26), plan
@@ -3099,6 +3225,21 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     description (the effect's tooltip) read by the screen reader, the Status read where Tab reaches it, the Preprocessor definitions
     field leaving with Tab. Report the picture with and without, any effect that did not compile (its Status), and anything the screen
     reader did not read.
+    Done 2026-11-27: the owner reported that the ReShade shaders work; a copy of the shaders is at `dist\bin\64bit\shaders`
+    (git-ignored), which plan 25's start folder uses for a new ReShade filter when no folder was used before.
+
+65. Profiles (plan 25): 1. Make two profiles, for example two consoles with different devices and filters. 2. Switch between them: the
+    question, the restart, and each profile coming back right. 3. Check that the window position stays. 4. Check the screen reader's
+    reading of the dialogs. How: File > Profile (Alt+F, P); Save As (A), type a name, Enter; try a bad name (for example `con` or a name
+    ending with a dot) and listen for the reason: it is read out in a warning box titled as the dialog, then the focus goes back to the
+    field with its text selected (NVDA does not read a description change on the focused field, so this is the first try of that with the
+    screen reader); change the capture device and a filter, Alt+F, P, A again for the second profile; switch with Alt+F, P, 1 or 2: the
+    question `Save the changes to profile <name>?` (S, N or Escape), then the program starts again by itself with the other profile;
+    check the window's place and the preview's, the filters (Video > Filters...), the device; Rename (R) and Delete (D, its question with
+    No as the default). Listen for: the entries' numbers and names and the ` *`, the title read with the profile's name, the dialog's
+    field label and description, the question's buttons. Report whether the program restarted by itself each time, what came back wrong
+    (in particular a ` *` showing right after a restart: Known limits of plan 25, 7), and whether the texts this plan added read well
+    (decision 11).
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -3575,7 +3716,11 @@ plan's implementers did not run the live or first-run checks.
   `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen adaptive -Display 1 -Report build\plan24\live-adaptive.txt`,
   compared with plan 23's `live-gpu0-adaptive.txt` figures (the delay to the screen, the generator's time, the sound's offset): nothing
   should change, since the program draws no ReShade filter there. Look at the saved picture beside the report.
-- The owner's step 64 is the ReShade filter's first run on the console.
+- The owner's step 64 is the ReShade filter's first run on the console (done 2026-11-27: the owner reported that the shaders work).
+
+## Live runs of plan 25 (for the controller)
+The live check does not use profiles, so the controller's part is the final `.\build.bat` log's `profiles section` lines and owner step
+65; no live run is needed for this plan (nothing on the picture path changed).
 
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
@@ -3647,9 +3792,12 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    with it the Lossless Scaling list the owner chose is done apart from HDR (skipped: the owner's e-ink displays cannot show it) and
    what is impossible (LS1 and LSFG, proprietary). Plan 24, ReShade effects as a video filter (spec
    `docs/superpowers/specs/2026-11-26-reshade-filter-design.md`), was merged into `master` on 2026-11-27 (see its
-   paragraph at the top; its controller lines in "Live runs of plan 24" and owner step 64). Next: profiles (the owner's other request:
-   named sets of the settings and filters, which will carry the ReShade filters through `filters.json`, as the spec says). Live runs
-   and owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61), 22 (62), 23 (63) and 24 (64). Also open: the access
+   paragraph at the top; its controller lines in "Live runs of plan 24"; owner step 64 is done, the owner reported on 2026-11-27 that
+   the shaders work). Plan 25, profiles (spec `docs/superpowers/specs/2026-11-27-profiles-design.md`: named sets of the settings and
+   filters, ReShade filters included through `filters.json`), is built on the branch `plan-25-profiles` and awaits the merge (see its
+   paragraph at the top; owner step 65; "Live runs of plan 25"). Open from its spec's "Not in this plan": shortcut keys for profiles and
+   a profile on the command line; import, export and sharing parts of profiles; a profile applied without a restart. Live runs and
+   owner steps still open: plans 16 (57), 18 (58), 19 (59), 20 (60), 21 (61), 22 (62), 23 (63) and 25 (65). Also open: the access
    key of Preferred GPU if the owner wants G (decision 2); a keyboard check of the whole menu bar (raised in plan 20's review); a
    shared fence for Direct3D 11 to 12 and FRC on a native Direct3D 12 device; a fullscreen that presents straight to the screen; the
    plan 8 follow-ups list as it stands; for ReShade: effects after scaling or frame generation, presets, a depth buffer from game
