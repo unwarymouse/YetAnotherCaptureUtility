@@ -2,6 +2,7 @@
 #include "output/output_stage.h"
 #include <windows.h>
 #include <algorithm>
+#include <cmath>
 #include "core/check_rules.h"
 #include "core/clock.h"
 #include "output/monitor.h"
@@ -505,7 +506,10 @@ void OutputStage::updateRefreshPeriod()
 	const double composition_hz = CompositionRefreshHz();
 	const uint64_t grid_before = gridPeriodNs();
 	composition_period_ns_ = composition_hz > 0.0 ? (uint64_t)(1e9 / composition_hz + 0.5) : 0;
-	refresh_period_ns_ = period;
+	// The display settings give a whole number (59 for a 59.94 Hz mode); a composition within 1 Hz of it is the panel's own
+	// exact rate. With the whole number Adaptive's target (59) would fall below the grid's 59.94 and repeat a picture about
+	// once a second.
+	refresh_period_ns_ = hz > 0.0 && composition_period_ns_ && std::abs(composition_hz - hz) < 1.0 ? composition_period_ns_ : period;
 	// The display rule's legs come from DXGI's frame statistics, which count in composition time: its limit is 2.5 periods of
 	// the composition, not of the panel (a 42 Hz panel composed at 60 Hz would never reach 2.5 of its own periods).
 	if (gridPeriodNs() == grid_before)
@@ -783,8 +787,11 @@ void OutputStage::run()
 		const uint64_t woke_ns = NowNs();
 		// No signal for 100 ms counts as the signal: a pass that took the signal and presented nothing (Direct3D 10's keyed
 		// mutex wait ran out) leaves no present to signal it again, and the picture would stop until a rebuild. (Timed from the
-		// wait's start: a frame or a pending repeat comparison wakes the thread sooner.)
-		if (wait_pace && (waited == WAIT_OBJECT_0 || woke_ns - pace_wait_since_ns >= 100'000'000ull))
+		// wait's start: a frame or a pending repeat comparison wakes the thread sooner.) Only when the last present queued
+		// nothing (its count is 0, as after that S_FALSE): a present that is only late (a GPU stall) still releases its signal,
+		// and taking one more would leave the frame-latency semaphore a signal ahead for good.
+		if (wait_pace && (waited == WAIT_OBJECT_0 ||
+				  (woke_ns - pace_wait_since_ns >= 100'000'000ull && presenter_->lastPresentCount() == 0)))
 			pace_signal_taken_ = true;
 		if (pace_signal_taken_)
 			pace_wait_since_ns = 0;
