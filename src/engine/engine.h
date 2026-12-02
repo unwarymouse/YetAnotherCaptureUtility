@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "core/deinterlace.h"
 #include "core/filter_rules.h"
 #include "core/plugin_list.h"
 #include "core/window_match.h"
@@ -66,6 +67,9 @@ struct TestPatternMotion {
 	uint32_t hitch_after = 0;
 	uint32_t hitch_ms = 0;
 	bool clock_from_start = false;
+	// Plan 26: an interlaced picture, two fields woven into each frame: the even lines show the bar where the frame's time puts it,
+	// the odd lines half a step further on (the field after it in time, the top field first).
+	bool interlaced = false;
 };
 
 // What Engine::setCanvasSize did.
@@ -140,6 +144,12 @@ public:
 	void setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool with_audio = false,
 			    const TestPatternMotion &motion = TestPatternMotion{});
 	void clearCapture();
+	// Plan 26: Video > Deinterlacing. libobs's deinterlacing (obs_source_set_deinterlace_mode and _field_order) on a capture
+	// device's source and the test pattern's, now and on every such source made later; window, display and game capture are never
+	// given a mode. The frame tap hands on both fields of a two-field mode (core/deinterlace.h, IsTwoFieldMode). Owner thread.
+	void setDeinterlace(DeinterlaceMode mode, FieldOrder order);
+	// For the checks: the current source's libobs mode and field order; false without a source.
+	bool deinterlaceForCheck(DeinterlaceMode *mode, FieldOrder *order) const;
 	// Window and display capture (plan 21). Available when libobs-winrt.dll has Windows Graphics Capture (Windows 10 1903 or
 	// later).
 	bool windowCaptureAvailable() const;

@@ -58,6 +58,9 @@ public:
 	// out for 400 ms (Task 2b; see unchangedForCheck).
 	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
+	// Plan 26: a two-field deinterlacing mode is on for the attached source of asynchronous video (Engine::setDeinterlace): the tap
+	// also hands on each source frame's second field (see OnMainRendered). Any thread.
+	void setTwoFields(bool on);
 
 	// For the engine check only: the next `count` frames take the late path. Each skips the on-time
 	// wait and counts as "not complete" until a newer frame has been picked up, so it is still
@@ -75,6 +78,8 @@ public:
 	// source makes a frame at each frame of the canvas, so most of them are repeats; they are not counted as skipped (a frame
 	// that was not compared still is). Any thread.
 	uint64_t compareDroppedForCheck() const;
+	// For the checks only (plan 26): the second-field pictures of a two-field deinterlacing mode published so far. Any thread.
+	uint64_t secondFieldsForCheck() const;
 	// For the checks only: the copies issued so far, and the skipped frames by reason (they add up to skipped()). Any thread.
 	struct SkipReasons {
 		uint64_t queue_full = 0;      // the queue had no room

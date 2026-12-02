@@ -33,6 +33,7 @@
 #include "core/window_match.h"
 #include "engine_check_common.h"
 #include "engine_check_reshade.h"
+#include "engine_check_deinterlace.h"
 
 static int g_failures = 0;
 
@@ -1420,6 +1421,8 @@ int wmain(int argc, wchar_t **argv)
 
 	// Plan 24: the ReShade effect filter on the test pattern (engine_check_reshade.cpp).
 	CheckReshadeFilter(engine, tap, temp);
+	// Plan 26: deinterlacing on the interlaced test pattern (engine_check_deinterlace.cpp).
+	CheckDeinterlaceOneField(engine, tap);
 
 	// Plan 21: window and display capture (Windows Graphics Capture through libobs-winrt), with the check's own window. The
 	// window list leaves this process's windows out, so the check lists them for itself (Engine::setOwnWindowsForCheck).

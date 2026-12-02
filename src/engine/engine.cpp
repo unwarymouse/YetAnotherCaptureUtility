@@ -125,6 +125,40 @@ std::vector<ListItem> ReadList(obs_properties_t *props, const char *name)
 	return out;
 }
 
+// Plan 26: the program's modes as libobs's, one to one.
+obs_deinterlace_mode ObsDeinterlaceMode(DeinterlaceMode mode)
+{
+	switch (mode) {
+	case DeinterlaceMode::Off:
+		return OBS_DEINTERLACE_MODE_DISABLE;
+	case DeinterlaceMode::Discard:
+		return OBS_DEINTERLACE_MODE_DISCARD;
+	case DeinterlaceMode::Retro:
+		return OBS_DEINTERLACE_MODE_RETRO;
+	case DeinterlaceMode::Blend:
+		return OBS_DEINTERLACE_MODE_BLEND;
+	case DeinterlaceMode::Blend2x:
+		return OBS_DEINTERLACE_MODE_BLEND_2X;
+	case DeinterlaceMode::Linear:
+		return OBS_DEINTERLACE_MODE_LINEAR;
+	case DeinterlaceMode::Linear2x:
+		return OBS_DEINTERLACE_MODE_LINEAR_2X;
+	case DeinterlaceMode::Yadif:
+		return OBS_DEINTERLACE_MODE_YADIF;
+	case DeinterlaceMode::Yadif2x:
+		return OBS_DEINTERLACE_MODE_YADIF_2X;
+	}
+	return OBS_DEINTERLACE_MODE_DISABLE;
+}
+
+DeinterlaceMode ModeFromObs(obs_deinterlace_mode mode)
+{
+	for (const DeinterlaceMode m : kDeinterlaceModes)
+		if (ObsDeinterlaceMode(m) == mode)
+			return m;
+	return DeinterlaceMode::Off;
+}
+
 obs_data_t *DshowSettings(const CaptureConfig &config)
 {
 	obs_data_t *s = obs_data_create();
@@ -276,6 +310,9 @@ struct Engine::Impl {
 	int volume = 100;
 	bool muted = false;
 	int audio_delay_ms = 0;
+	// Plan 26: Engine::setDeinterlace's choice, applied to every capture device and test pattern source.
+	DeinterlaceMode deinterlace = DeinterlaceMode::Off;
+	FieldOrder field_order = FieldOrder::Top;
 	bool video_failed = false; // the canvas could neither be changed nor restored
 	std::vector<PluginRow> plugin_rows;
 	// Plan 22: yavcu-game-capture.dll, opened at start (libobs frees it at obs_shutdown); why it is not available, empty when it is.
@@ -319,6 +356,19 @@ struct Engine::Impl {
 		obs_source_set_sync_offset(c, (int64_t)audio_delay_ms * 1'000'000); // nanoseconds
 		// The monitor ignores the source's mute flag, so mute switches monitoring off.
 		obs_source_set_monitoring_enabled(c, !muted);
+	}
+
+	// Plan 26: the deinterlacing on the current source when it is a capture device's or the test pattern's (kind Card; a source of
+	// asynchronous video), and whether the tap hands on second fields. Window, display and game capture get no mode.
+	void applyDeinterlace()
+	{
+		const bool card = source && kind == CaptureKind::Card;
+		if (card) {
+			obs_source_set_deinterlace_mode(source, ObsDeinterlaceMode(deinterlace));
+			obs_source_set_deinterlace_field_order(source, field_order == FieldOrder::Bottom ? OBS_DEINTERLACE_FIELD_ORDER_BOTTOM
+												      : OBS_DEINTERLACE_FIELD_ORDER_TOP);
+		}
+		tap.setTwoFields(card && IsTwoFieldMode(deinterlace));
 	}
 
 	// `new_sound`: a separate source of the sound (plan 21), or null when the sound is the video source's own or there is none.
@@ -442,6 +492,7 @@ struct Engine::Impl {
 		// filter is still on.
 		filters.detach(); // the user's filters stay for the next source (plan 15)
 		tap.detach();
+		tap.setTwoFields(false); // plan 26: a new source decides again (applyDeinterlace)
 		obs_set_output_source(0, nullptr);
 		if (sound)
 			obs_set_output_source(1, nullptr);
@@ -671,8 +722,10 @@ void Engine::setCapture(const CaptureConfig &config)
 		obs_data_t *settings = DshowSettings(config);
 		obs_source_t *source = CreateKnownSource("dshow_input", "capture", settings);
 		obs_data_release(settings);
-		if (source)
+		if (source) {
 			d->setSource(source); // the card's own source carries its sound
+			d->applyDeinterlace(); // plan 26
+		}
 		return;
 	}
 	if (config.kind == CaptureKind::Game) {
@@ -952,6 +1005,7 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 	obs_data_set_int(settings, "hitch_after", motion.hitch_after);
 	obs_data_set_int(settings, "hitch_ms", motion.hitch_ms);
 	obs_data_set_bool(settings, "clock_from_start", motion.clock_from_start);
+	obs_data_set_bool(settings, "interlaced", motion.interlaced);
 	// libobs reads a source type's output flags from its registration, so the audio variant is a
 	// second type (see RegisterTestPattern).
 	obs_source_t *source = obs_source_create(with_audio ? kTestPatternAudioId : kTestPatternId, "test pattern",
@@ -963,12 +1017,31 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 	d->setSource(source);
 	d->kind = CaptureKind::Card;
 	d->test_pattern = true;
+	d->applyDeinterlace(); // plan 26: kind is Card now
 }
 
 void Engine::clearCapture()
 {
 	if (d->running)
 		d->clearSource();
+}
+
+void Engine::setDeinterlace(DeinterlaceMode mode, FieldOrder order)
+{
+	d->deinterlace = mode;
+	d->field_order = order;
+	if (d->running)
+		d->applyDeinterlace();
+}
+
+bool Engine::deinterlaceForCheck(DeinterlaceMode *mode, FieldOrder *order) const
+{
+	if (!d->running || !d->source)
+		return false;
+	*mode = ModeFromObs(obs_source_get_deinterlace_mode(d->source));
+	*order = obs_source_get_deinterlace_field_order(d->source) == OBS_DEINTERLACE_FIELD_ORDER_BOTTOM ? FieldOrder::Bottom
+													 : FieldOrder::Top;
+	return true;
 }
 
 bool Engine::hasSource() const

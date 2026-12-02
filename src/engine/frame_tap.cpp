@@ -223,6 +223,7 @@ struct FrameTap::Impl {
 	std::atomic<uint64_t> late{0};
 	std::atomic<uint64_t> cancelled{0};
 	std::atomic<uint64_t> unchanged{0}; // see unchangedForCheck
+	std::atomic<uint64_t> second_fields{0}; // see secondFieldsForCheck
 	std::atomic<uint64_t> compare_dropped{0}; // see compareDroppedForCheck
 	std::atomic<uint64_t> taken{0};           // copies issued (takenForCheck)
 	// The skipped frames by reason (skipReasonsForCheck); they add up to skipped.
@@ -249,6 +250,8 @@ struct FrameTap::Impl {
 	// plus one, and stamps the pickup with that epoch: a pickup it made for a source detached meanwhile is discarded on the next
 	// tick (see epoch above).
 	std::atomic<uint64_t> sync_source{0};
+	// Plan 26: setTwoFields. Written by the owner thread, read by the graphics thread.
+	std::atomic<bool> two_fields{false};
 	// The comparison's compiled shader (Task 2b): compiled by the owner thread at the first attach of a source that draws
 	// itself, before sync_source is stored, and never changed after; the graphics thread reads it only after seeing that store.
 	ComPtr<ID3DBlob> compare_code;
@@ -916,15 +919,16 @@ obs_audio_data *TapFilterAudio(void *data, obs_audio_data *audio)
 	return audio;
 }
 
-// Runs on the graphics thread during the tick, outside the graphics context, under the source's filter
-// mutex, once for each newly selected frame. With deinterlacing
-// enabled libobs would call it twice per tick (also for the previous frame); the engine never enables
-// deinterlacing.
+// Runs on the graphics thread during the tick, outside the graphics context, under the source's filter mutex, once for each newly
+// selected frame. With deinterlacing on (plan 26) libobs also passes the frame it keeps as the previous picture of a pair
+// (async_tick in obs-source.c filters prev_async_frame before cur_async_frame) and marks it prev_frame: that frame is never shown on
+// its own, so it is no pickup.
 obs_source_frame *TapFilterVideo(void *data, obs_source_frame *frame)
 {
 	FrameTap::Impl *d = static_cast<FrameTap::Impl *>(data);
-	if (d && frame)
-		d->pickup(frame->timestamp, d->epoch.load(std::memory_order_acquire));
+	if (!d || !frame || frame->prev_frame)
+		return frame;
+	d->pickup(frame->timestamp, d->epoch.load(std::memory_order_acquire));
 	return frame;
 }
 
@@ -1185,6 +1189,11 @@ uint64_t FrameTap::unchangedForCheck() const
 	return d->unchanged.load(std::memory_order_relaxed);
 }
 
+uint64_t FrameTap::secondFieldsForCheck() const
+{
+	return d->second_fields.load(std::memory_order_relaxed);
+}
+
 uint64_t FrameTap::compareDroppedForCheck() const
 {
 	return d->compare_dropped.load(std::memory_order_relaxed);
@@ -1411,6 +1420,11 @@ void FrameTap::detach()
 		d->flushLogs();
 		obs_leave_graphics();
 	}
+}
+
+void FrameTap::setTwoFields(bool on)
+{
+	d->two_fields.store(on, std::memory_order_release);
 }
 
 } // namespace yavcu

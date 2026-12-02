@@ -26,6 +26,7 @@ struct TestPattern {
 	uint32_t hitch_after = 0;         // pictures before the one hitch; 0: none
 	uint32_t hitch_ms = 0;
 	bool clock_from_start = false; // capture times from the pattern's start (as DirectShow's stream time), not os_gettime_ns()
+	bool interlaced = false;       // plan 26: the odd lines show the bar half a step further on
 };
 
 void Run(TestPattern *tp)
@@ -45,10 +46,13 @@ void Run(TestPattern *tp)
 	bool hitched = false;
 	while (!tp->stop) {
 		const uint32_t bar = (uint32_t)(((uint64_t)game * tp->step) % tp->width);
+		// Plan 26: an interlaced picture shows its second field (the odd lines) half a step later in the bar's motion.
+		const uint32_t odd_bar = tp->interlaced ? (uint32_t)((bar + tp->step / 2) % tp->width) : bar;
 		for (uint32_t y = 0; y < tp->height; ++y) {
 			uint8_t *row = pixels.data() + (size_t)y * tp->width * 4;
+			const uint32_t line_bar = (y & 1u) ? odd_bar : bar;
 			for (uint32_t x = 0; x < tp->width; ++x) {
-				const bool white = y >= tp->height / 2 && x >= bar && x < bar + 40;
+				const bool white = y >= tp->height / 2 && x >= line_bar && x < line_bar + 40;
 				row[x * 4 + 0] = white ? 255 : 64;  // blue
 				row[x * 4 + 1] = white ? 255 : 128; // green
 				row[x * 4 + 2] = white ? 255 : 192; // red
@@ -113,6 +117,7 @@ void GetDefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "fps", 30);
 	obs_data_set_default_bool(settings, "audio", false);
 	obs_data_set_default_int(settings, "step", 8);
+	obs_data_set_default_bool(settings, "interlaced", false);
 	obs_data_set_default_string(settings, "repeats", "1");
 	obs_data_set_default_int(settings, "hitch_after", 0);
 	obs_data_set_default_int(settings, "hitch_ms", 0);
@@ -155,6 +160,7 @@ TestPattern *CreatePattern(obs_data_t *settings, obs_source_t *source, bool audi
 	tp->hitch_after = (uint32_t)obs_data_get_int(settings, "hitch_after");
 	tp->hitch_ms = (uint32_t)obs_data_get_int(settings, "hitch_ms");
 	tp->clock_from_start = obs_data_get_bool(settings, "clock_from_start");
+	tp->interlaced = obs_data_get_bool(settings, "interlaced");
 	tp->thread = std::thread(Run, tp);
 	return tp;
 }
