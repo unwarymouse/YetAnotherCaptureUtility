@@ -722,6 +722,7 @@ void OutputStage::openCurrentRing()
 void OutputStage::run()
 {
 	bool needs_rebuild = false;
+	uint64_t pace_wait_since_ns = 0; // since when the Adaptive wait has had no frame-latency signal (0: not waiting)
 	uint64_t next_rebuild_ns = 0;
 	bool wait_failure_logged = false;
 	{
@@ -765,6 +766,10 @@ void OutputStage::run()
 		DWORD timeout = adaptive ? (wait_pace ? 100 : (pace ? 0 : 2)) : (display_timing || sync_polling ? 2 : 100);
 		if (presenter_->repeatPending())
 			timeout = std::min<DWORD>(timeout, 1);
+		if (!wait_pace)
+			pace_wait_since_ns = 0;
+		else if (!pace_wait_since_ns)
+			pace_wait_since_ns = NowNs();
 		const DWORD waited = WaitForMultipleObjects(handle_count, handles, FALSE, timeout);
 		if (waited == WAIT_FAILED) {
 			if (!wait_failure_logged && log_)
@@ -776,10 +781,13 @@ void OutputStage::run()
 		if (!running_)
 			break;
 		const uint64_t woke_ns = NowNs();
-		// A wait that ran out counts as the signal: a pass that took the signal and presented nothing (Direct3D 10's keyed
-		// mutex wait ran out) leaves no present to signal it again, and the picture would stop until a rebuild.
-		if (wait_pace && (waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT))
+		// No signal for 100 ms counts as the signal: a pass that took the signal and presented nothing (Direct3D 10's keyed
+		// mutex wait ran out) leaves no present to signal it again, and the picture would stop until a rebuild. (Timed from the
+		// wait's start: a frame or a pending repeat comparison wakes the thread sooner.)
+		if (wait_pace && (waited == WAIT_OBJECT_0 || woke_ns - pace_wait_since_ns >= 100'000'000ull))
 			pace_signal_taken_ = true;
+		if (pace_signal_taken_)
+			pace_wait_since_ns = 0;
 		const bool refresh_due = adaptive && (!pace || pace_signal_taken_);
 		if (display_timing || sync_polling)
 			pollDisplayed(display_timing);
