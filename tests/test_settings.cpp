@@ -177,10 +177,10 @@ TEST(settings_plugin_names_with_a_comma_round_trip)
 	QTemporaryDir dir;
 	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
 	Settings s;
-	s.plugins.off = QStringList({QStringLiteral("foo,bar"), QStringLiteral("100%")});
+	s.plugins.off = QStringList({QStringLiteral("foo,bar"), QStringLiteral("100%"), QString::fromUtf8("Ende\xE3\x80\x80")});
 	s.plugins.crashed = QStringList({QStringLiteral("a,b")});
 	CHECK(SaveSettings(path, s));
-	CHECK(ReadBytes(path).contains("\n[plugins]\noff=foo%2Cbar,100%25\ncrashed=a%2Cb\n"));
+	CHECK(ReadBytes(path).contains("\n[plugins]\noff=foo%2Cbar,100%25,Ende%E3%80%80\ncrashed=a%2Cb\n"));
 	Settings back;
 	QStringList warnings;
 	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);

@@ -102,6 +102,21 @@ TEST(filter_crashed_items)
 	      std::vector<std::string>({"audio:Gain%2C loud 100%25", "nonsense"}));
 	CHECK(DecodeFilterName("100%") == "100%" && DecodeFilterName("a%0Ab") == "a\nb" && DecodeFilterName("%zz") == "%zz");
 	CHECK(EncodeFilterName("a\r\nb") == "a%0D%0Ab");
+	// A space of any kind (or any other non-ASCII character) at either end is encoded whole: the settings file trims them.
+	CHECK(EncodeFilterName("Blur\xC2\xA0") == "Blur%C2%A0");         // a no-break space
+	CHECK(EncodeFilterName("Blur\xE3\x80\x80") == "Blur%E3%80%80"); // an ideographic space
+	CHECK(EncodeFilterName("\xE3\x80\x80" "Blur") == "%E3%80%80Blur");
+	CHECK(EncodeFilterName(" a b\t") == "%20a b%09");
+	CHECK(EncodeFilterName("a\xC3\xA9" "b") == "a\xC3\xA9" "b"); // inside the name: kept as it is
+	CHECK(EncodeFilterName("\xC3\xA9") == "%C3%A9");
+	CHECK(EncodeFilterName("").empty());
+	for (const char *n : {"Blur\xC2\xA0", "\xE3\x80\x80" "Blur\xE3\x80\x80", " x ", "\xC3\xA9", "a"})
+		CHECK(DecodeFilterName(EncodeFilterName(n)) == n);
+	{
+		FilterKind k = FilterKind::Video;
+		std::string n;
+		CHECK(ParseCrashedFilterItem(CrashedFilterItem(FilterKind::Video, "Blur\xC2\xA0"), &k, &n) && n == "Blur\xC2\xA0");
+	}
 }
 
 TEST(filter_marker_steps)

@@ -154,8 +154,33 @@ int ChainIndex(const ChainLayout &layout, FilterKind kind, size_t position)
 
 std::string EncodeFilterName(const std::string &name)
 {
+	// The first and the last character are encoded whole when they are a space, a tab or not ASCII: the settings file trims
+	// every kind of space at both ends of a value (QString::trimmed, as a no-break or ideographic space), and an encoded one
+	// is not trimmed.
+	size_t first_end = 0; // the first character: bytes [0, first_end)
+	while (first_end < name.size() && (first_end == 0 || ((unsigned char)name[first_end] & 0xC0) == 0x80))
+		++first_end;
+	size_t last_begin = name.size(); // the last character: bytes [last_begin, size)
+	while (last_begin > 0 && (last_begin == name.size() || ((unsigned char)name[last_begin] & 0xC0) == 0x80))
+		--last_begin;
+	const auto at_end_to_encode = [&](size_t begin, size_t end) {
+		if (begin >= end)
+			return false;
+		const unsigned char c = (unsigned char)name[begin];
+		return c == ' ' || c == '	' || c >= 0x80;
+	};
+	const bool encode_first = at_end_to_encode(0, first_end);
+	const bool encode_last = at_end_to_encode(last_begin, name.size());
+	static const char kHex[] = "0123456789ABCDEF";
 	std::string out;
-	for (const char c : name) {
+	for (size_t i = 0; i < name.size(); ++i) {
+		const char c = name[i];
+		if ((encode_first && i < first_end) || (encode_last && i >= last_begin)) {
+			out += '%';
+			out += kHex[(unsigned char)c >> 4];
+			out += kHex[(unsigned char)c & 0xF];
+			continue;
+		}
 		switch (c) {
 		case '%':
 			out += "%25";
