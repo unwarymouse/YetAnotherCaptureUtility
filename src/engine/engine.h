@@ -105,6 +105,9 @@ public:
 	// Plan 23: the DXGI adapter libobs renders on (ovi.adapter, also at every canvas change), set before start and kept across
 	// stop and start; kFirstAdapter (0, today's adapter) by default. The windows give the same index to their output stage.
 	void setAdapter(uint32_t dxgi_index);
+	// The next start adds to the log instead of keeping it as the .previous.log (a second try in the same run, so the last
+	// run's log is not overwritten by the failed try's).
+	void appendLogAtNextStart();
 	uint32_t adapterIndex() const;
 	// After a start: the written name (core/gpu_choice.h) of the adapter libobs's Direct3D 11 device is on, found by its LUID in
 	// ListAdapters() (the device's own description when it is not listed); empty before the first start.

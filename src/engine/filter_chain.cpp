@@ -435,6 +435,8 @@ struct FilterChain::Impl {
 	// made no filter of it.
 	void setUp(Entry &e, size_t position, obs_data_t *data)
 	{
+		// Filters are private sources: a public one shares the name space of every public source (the captures, the other
+		// kind's filters), and libobs would quietly rename a clashing filter to "<name> 2" (obs.c, obs_context_deduplicate_name).
 		// obs_load_source also creates every item of an entry's "filters" array, of any type, as a filter of this filter
 		// (obs.c, obs_load_source_type), past the checks of load and retry: a hand-edited entry could open a capture device
 		// so. A filter's entry never has one (OBS writes it for sources only), so it is dropped.
@@ -444,7 +446,7 @@ struct FilterChain::Impl {
 			     e.type_id.c_str());
 		}
 		obs_source_t *created = nullptr;
-		guarded(FilterStep::SetUp, e, HasVideo(e.type_id), created, [&] { created = obs_load_source(data); });
+		guarded(FilterStep::SetUp, e, HasVideo(e.type_id), created, [&] { created = obs_load_private_source(data); });
 		if (created && obs_source_get_type(created) != OBS_SOURCE_TYPE_FILTER) {
 			obs_source_release(created);
 			created = nullptr;
@@ -722,7 +724,7 @@ uint64_t FilterChain::add(FilterKind kind, const std::string &type_id)
 	obs_source_t *parent = d->parent(kind);
 	const bool attach_now = parent && !d->kindOff(kind);
 	d->guarded(FilterStep::Add, added, HasVideo(type_id), created, [&] {
-		created = obs_source_create(type_id.c_str(), added.name.c_str(), nullptr, nullptr);
+		created = obs_source_create_private(type_id.c_str(), added.name.c_str(), nullptr); // private: see setUp
 		if (created && attach_now)
 			obs_source_filter_add(parent, created);
 	});

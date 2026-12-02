@@ -271,6 +271,7 @@ struct Engine::Impl {
 	uint32_t adapter = 0;
 	uint32_t fail_adapter = UINT32_MAX;
 	std::string adapter_name;
+	bool append_log = false; // appendLogAtNextStart
 	std::string video_error_reason;
 	int volume = 100;
 	bool muted = false;
@@ -488,7 +489,8 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	if (d->running)
 		return true;
 	d->video_error_reason.clear();
-	OpenLog(log_path);
+	OpenLog(log_path, d->append_log);
+	d->append_log = false;
 	auto fail = [&](const std::string &message, bool shutdown) {
 		if (shutdown)
 			obs_shutdown();
@@ -581,6 +583,11 @@ void Engine::stop()
 void Engine::setAdapter(uint32_t dxgi_index)
 {
 	d->adapter = dxgi_index;
+}
+
+void Engine::appendLogAtNextStart()
+{
+	d->append_log = true;
 }
 
 uint32_t Engine::adapterIndex() const

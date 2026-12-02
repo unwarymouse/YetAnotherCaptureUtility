@@ -89,6 +89,7 @@ bool StartEngineOnGpu(Engine &engine, const GpuDecision &gpu, const std::string 
 	if (gpu.dxgi_index == kFirstAdapter || reason.empty())
 		return false; // not a graphics failure on a chosen adapter: the first adapter would not help
 	engine.setAdapter(kFirstAdapter);
+	engine.appendLogAtNextStart(); // the first try's log already replaced the .previous.log
 	if (!engine.start(log_path, plugin_config_dir, error, plugins))
 		return false;
 	*notice = GpuStartFailedNotice(gpu.name, reason);

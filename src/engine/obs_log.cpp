@@ -45,7 +45,7 @@ static std::wstring PreviousLogPath(const std::wstring &path)
 	return (has_extension ? path.substr(0, dot) : path) + L".previous.log";
 }
 
-bool OpenLog(const std::string &path)
+bool OpenLog(const std::string &path, bool append)
 {
 	wchar_t wide[1024];
 	if (!MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wide, 1024))
@@ -56,8 +56,9 @@ bool OpenLog(const std::string &path)
 	g_log = nullptr;
 	// Keep the last run's log (for example the evidence of a failed start), replacing an older one.
 	// A missing log is the normal first start; any other failure only means the old log is overwritten.
-	MoveFileExW(wide, PreviousLogPath(wide).c_str(), MOVEFILE_REPLACE_EXISTING);
-	g_log = _wfsopen(wide, L"w", _SH_DENYWR);
+	if (!append)
+		MoveFileExW(wide, PreviousLogPath(wide).c_str(), MOVEFILE_REPLACE_EXISTING);
+	g_log = _wfsopen(wide, append ? L"a" : L"w", _SH_DENYWR);
 	base_set_log_handler(LogHandler, nullptr);
 	return g_log != nullptr;
 }
