@@ -389,6 +389,8 @@ struct ReshadeFilter {
 	uint64_t definitions_since_ns = 0; // when they last changed (0: never since the first update: no wait)
 	CompileInputs requested;
 	bool has_requested = false;
+	bool file_missing = false;      // the requested effect's file was not found: looked for again (kMissingRecheckNs)
+	uint64_t missing_checked_ns = 0;
 	uint64_t request_id = 0;
 	// The newest compiled effect for the requested inputs, and the runtime made (or tried) from it.
 	CompileInputs ready_inputs;
@@ -526,13 +528,24 @@ void ReshadeFilter::considerRequest(uint32_t cx, uint32_t cy)
 {
 	readSettings();
 	const CompileInputs want{folder, effect, definitions_seen, cx, cy};
-	if (has_requested && want == requested)
-		return;
+	std::error_code ec;
+	if (has_requested && want == requested) {
+		// A missing effect file is looked for again about once a second (a drive plugged in, the file put back).
+		constexpr uint64_t kMissingRecheckNs = 1'000'000'000ull;
+		const uint64_t now = NowNs();
+		if (!file_missing || now - missing_checked_ns < kMissingRecheckNs)
+			return;
+		missing_checked_ns = now;
+		if (!std::filesystem::is_regular_file(Utf8Path(folder) / Utf8Path(effect), ec))
+			return;
+	}
 	requested = want;
 	has_requested = true;
 	++request_id;
-	std::error_code ec;
+	file_missing = false;
 	if (effect.empty() || folder.empty() || !std::filesystem::is_regular_file(Utf8Path(folder) / Utf8Path(effect), ec)) {
+		file_missing = !effect.empty() && !folder.empty();
+		missing_checked_ns = NowNs();
 		worker->cancel(request_id);
 		ready.reset();
 		ready_code.reset();

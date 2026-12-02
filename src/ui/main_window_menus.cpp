@@ -5,6 +5,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFrame>
 #include <QMenu>
 #include <QMenuBar>
@@ -345,9 +346,14 @@ void MainWindow::takeReshadeLastFolder()
 	// Plan 24: the Shaders folder last used in a ReShade filter is kept in the settings ([reshade] last_folder). It is taken
 	// here and again before each save: OBS's panel reports a changed folder before the folder's own callback records it.
 	const QString last = QString::fromStdString(yavcu::ReshadeLastFolder());
-	// The program's own shaders folder is the start folder again at the next start, so it is not written (plan 25).
-	if (!last.isEmpty() && last != settings_.reshade_last_folder && last != reshade_program_shaders_)
-		settings_.reshade_last_folder = last;
+	// The program's own shaders folder is the start folder again at the next start, so it is not written (plan 25); an
+	// earlier folder written before is cleared then, or the next start would begin there.
+	if (last.isEmpty())
+		return;
+	const bool program_folder = !reshade_program_shaders_.isEmpty() &&
+				    QDir::cleanPath(QDir::fromNativeSeparators(last))
+					    .compare(QDir::cleanPath(QDir::fromNativeSeparators(reshade_program_shaders_)), Qt::CaseInsensitive) == 0;
+	settings_.reshade_last_folder = program_folder ? QString() : last;
 }
 
 void MainWindow::forgetCrashedFilter(FilterKind kind, const QString &name)

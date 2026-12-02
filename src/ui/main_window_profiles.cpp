@@ -354,6 +354,7 @@ void MainWindow::chooseProfile(const QString &name)
 	for (FiltersWindow *filters : {video_filters_.data(), audio_filters_.data()})
 		if (filters)
 			filters->storeGeometry();
+	takeReshadeLastFolder(); // this writes the settings itself, past the save that takes it
 	Settings working = settings_;
 	working.window_geometry = fullscreen_state_.geometryToSave(*this);
 	Settings loaded = SettingsFromText(MergeProfile(SettingsText(working), files.settings));
