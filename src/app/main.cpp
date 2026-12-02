@@ -51,6 +51,7 @@ static void SetWorkingDirectoryToExe()
 	SetCurrentDirectoryW(ExeFolder().c_str());
 }
 
+// The full path in the system code page (GetFullPathNameA): read it with QString::fromLocal8Bit, not as UTF-8.
 static bool FullPath(const char *path, std::string *full_path)
 {
 	char full[MAX_PATH];
@@ -437,9 +438,9 @@ int main(int argc, char **argv)
 	// uses it. The normal start applies the saved choice once the settings are loaded.
 	yavcu::ApplyTheme(yavcu::Settings{}.dark_mode);
 	if (plugin_check)
-		return RunPluginCheck(QString::fromStdString(report), QString::fromStdString(test_plugin_folder));
+		return RunPluginCheck(QString::fromLocal8Bit(report.c_str()), QString::fromLocal8Bit(test_plugin_folder.c_str()));
 	if (filter_check)
-		return RunFilterCheck(QString::fromStdString(report), QString::fromStdString(test_plugin_folder));
+		return RunFilterCheck(QString::fromLocal8Bit(report.c_str()), QString::fromLocal8Bit(test_plugin_folder.c_str()));
 
 	if (viewer) {
 		bool restart = false;
@@ -482,7 +483,7 @@ int main(int argc, char **argv)
 	if (first_run_check) {
 		// The checks that start the viewer have a cache folder of their own, so the owner's cache is neither read nor written.
 		yavcu::SetShaderCacheFolder(ExeFolder() + L"\\shader-cache-checks");
-		return RunFirstRunCheck(app, QString::fromStdString(report),
+		return RunFirstRunCheck(app, QString::fromLocal8Bit(report.c_str()),
 					argc == 4 ? QString::fromLocal8Bit(argv[3]) : QString());
 	}
 
@@ -522,13 +523,13 @@ int main(int argc, char **argv)
 	}
 	// The ui check loads the test plugins (plan 14), with yavcu-test-crash already held back: it would end the check.
 	yavcu::PluginLoadOptions plugin_options;
-	plugin_options.check_folder = test_plugin_folder;
+	plugin_options.check_folder = QString::fromLocal8Bit(test_plugin_folder.c_str()).toStdString(); // the engine reads UTF-8
 	plugin_options.crashed = {"yavcu-test-crash"};
 	plugin_options.marker_path = QDir::toNativeSeparators(QDir(folder).filePath(QStringLiteral("plugin_loading.txt"))).toStdString();
 	const bool with_test_plugins = ui_check && !test_plugin_folder.empty();
 	if (!engine.start(log_path.toStdString(), QDir(folder).filePath("plugin_config").toStdString(), &error,
 			  with_test_plugins ? &plugin_options : nullptr)) {
-		WriteFailedReport(QString::fromStdString(report), QString::fromStdString(error));
+		WriteFailedReport(QString::fromLocal8Bit(report.c_str()), QString::fromStdString(error));
 		return 1;
 	}
 
@@ -539,7 +540,7 @@ int main(int argc, char **argv)
 		yavcu::SetShaderCacheFolder(ExeFolder() + L"\\shader-cache-checks");
 
 	UiCheckOptions options;
-	options.report_path = QString::fromStdString(report);
+	options.report_path = QString::fromLocal8Bit(report.c_str());
 	options.live = live_check;
 	if (live_check)
 		options.seconds = seconds;

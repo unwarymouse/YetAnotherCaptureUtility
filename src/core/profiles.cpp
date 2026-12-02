@@ -162,6 +162,8 @@ QString CheckProfileName(const QString &name, const QStringList &existing)
 		return QStringLiteral("%1 is a name Windows keeps for itself.").arg(name);
 	if (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
 		return QStringLiteral("A name cannot end with a dot or a space.");
+	if (name != name.trimmed()) // a no-break or ideographic space: kept in the folder name, but the saved current name is trimmed
+		return QStringLiteral("A name cannot start or end with a space.");
 	for (const QString &other : existing)
 		if (other.compare(name, Qt::CaseInsensitive) == 0)
 			return QStringLiteral("A profile named %1 already exists.").arg(name);

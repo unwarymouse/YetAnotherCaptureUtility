@@ -228,6 +228,12 @@ TEST(profiles_name_rules)
 		CHECK(CheckProfileName(QString::fromLatin1(ok), none).isEmpty());
 	CHECK(CheckProfileName("PS5.", none) == QStringLiteral("A name cannot end with a dot or a space."));
 	CHECK(CheckProfileName("PS5 ", none) == QStringLiteral("A name cannot end with a dot or a space."));
+	// Other spaces at either end: Windows keeps them in the folder name, but [profiles] current is saved trimmed.
+	const QString space_end = QStringLiteral("A name cannot start or end with a space.");
+	CHECK(CheckProfileName(QStringLiteral("PS5") + QChar(0x3000), none) == space_end);
+	CHECK(CheckProfileName(QStringLiteral("PS5") + QChar(0x00A0), none) == space_end);
+	CHECK(CheckProfileName(QChar(0x00A0) + QStringLiteral("PS5"), none) == space_end);
+	CHECK(CheckProfileName(QStringLiteral("PS5") + QChar(0x00A0) + QStringLiteral("Pro"), none).isEmpty());
 }
 
 TEST(profiles_names_clash_without_capitals)

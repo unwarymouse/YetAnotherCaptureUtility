@@ -67,7 +67,9 @@ DWORD ParentOf(DWORD pid)
 std::string Describe(HWND hwnd, DWORD pid)
 {
 	wchar_t title[256] = {};
-	GetWindowTextW(hwnd, title, 256);
+	// InternalGetWindowText sends no message: GetWindowTextW on this program's own window would wait for the main thread,
+	// which may be waiting for the guard thread in finish().
+	InternalGetWindowText(hwnd, title, 256);
 	return "\"" + Utf8(title) + "\" (" + ProgramOf(pid) + ", process " + std::to_string(pid) + ")";
 }
 
