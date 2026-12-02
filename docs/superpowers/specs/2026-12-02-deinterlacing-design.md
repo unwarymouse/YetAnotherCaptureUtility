@@ -47,7 +47,7 @@ usually reaches the PC through a capture device as 480i over composite or S-Vide
 - `[capture] deinterlace`: `off`, `discard`, `retro`, `blend`, `blend_2x`, `linear`, `linear_2x`, `yadif` or `yadif_2x`;
   default `off`. An unknown value reads as `off` with a warning, as other keys do.
 - `[capture] deinterlace_field_order`: `top` or `bottom`; default `top`. An unknown value reads as `top` with a warning.
-- `[capture] deinterlace_notice_shown`: `yes` or `no`; default `no`. Like every `*_notice_shown` key it is this PC's own, so it
+- `[capture] deinterlace_notice_shown`: `true` or `false`; default `false`. Like every `*_notice_shown` key it is this PC's own, so it
   is not in a profile.
 - `deinterlace` and `deinterlace_field_order` are profile keys: a profile for a console keeps its own choice.
 - The header comment of `yavcu.ini` lists the two keys with their values.
@@ -107,7 +107,7 @@ usually reaches the PC through a capture device as 480i over composite or S-Vide
   - The submenu, its object names, entries, access keys, exclusive groups and status tips.
   - A choice ticks itself, is saved and reaches the engine (a check accessor reads the source's libobs mode back).
   - The submenu is disabled with window capture and enabled again with the test pattern.
-  - The keys go into a profile and come back with it.
+  - (That the two keys are a profile's and the notice key is the PC's is checked by the unit tests: `IsPcKey` and `ProfileText`.)
   - The one-time notice is recorded once (not opened in a check) and its flag is saved.
   - With Retro on the 30 fps interlaced pattern, the output presents about 60 frames a second (at least 54).
 - The checks are silent and stay in the background, as all of them do.
