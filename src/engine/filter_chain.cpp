@@ -924,10 +924,15 @@ std::string FilterChain::settingsJson(uint64_t id) const
 	const Impl::Entry *e = d->find(id);
 	if (!e || !e->source)
 		return std::string();
+	// From a copy: obs_data_get_json replaces the object's own text buffer without a lock, and the filter's update (the ReShade
+	// filter's, on the graphics thread) may call it on the live settings at the same time.
 	obs_data_t *settings = obs_source_get_settings(e->source);
-	const char *json = obs_data_get_json(settings);
-	const std::string text = json ? json : "";
+	obs_data_t *copy = obs_data_create();
+	obs_data_apply(copy, settings);
 	obs_data_release(settings);
+	const char *json = obs_data_get_json(copy);
+	const std::string text = json ? json : "";
+	obs_data_release(copy);
 	return text;
 }
 

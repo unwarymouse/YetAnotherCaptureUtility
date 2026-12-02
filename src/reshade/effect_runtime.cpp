@@ -272,7 +272,7 @@ struct Pass {
 } // namespace
 
 bool CompileEntryPoints(const CompiledEffect &effect, const std::filesystem::path &shaders_folder, EffectBytecode *out,
-			std::string *error)
+			std::string *error, const std::function<bool()> &keep_going)
 {
 	out->code.clear();
 	if (!effect.ok) {
@@ -280,6 +280,11 @@ bool CompileEntryPoints(const CompiledEffect &effect, const std::filesystem::pat
 		return false;
 	}
 	for (const auto &[name, hlsl] : effect.hlsl) {
+		if (keep_going && !keep_going()) {
+			error->clear();
+			out->code.clear();
+			return false;
+		}
 		const char *profile = nullptr;
 		for (const auto &entry : effect.module.entry_points)
 			if (entry.first == name)
@@ -308,7 +313,7 @@ bool CompileEntryPoints(const CompiledEffect &effect, const std::filesystem::pat
 }
 
 bool PrepareEffectData(const CompiledEffect &effect, const std::filesystem::path &textures_folder, EffectBytecode *out,
-		       std::string *error)
+		       std::string *error, const std::function<bool()> &keep_going)
 {
 	out->textures.clear();
 	if (const OutputBytecode &output = OutputShaderBytecode(); !output.error.empty()) {
@@ -316,6 +321,11 @@ bool PrepareEffectData(const CompiledEffect &effect, const std::filesystem::path
 		return false;
 	}
 	for (const reshadefx::texture &info : effect.module.textures) {
+		if (keep_going && !keep_going()) {
+			error->clear();
+			out->textures.clear();
+			return false;
+		}
 		const reshadefx::annotation *source = FindAnnotation(info.annotations, "source");
 		// create reports the textures it cannot make (a semantic, another type, no format).
 		if (!source || !info.semantic.empty() || info.type != reshadefx::texture_type::texture_2d ||

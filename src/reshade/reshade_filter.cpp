@@ -30,6 +30,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 #include "reshade/effect_compiler.h"
 #include "reshade/effect_runtime.h"
@@ -172,6 +173,23 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		return has_result_;
 	}
+	// A missing effect file is looked for again on this thread about once a second (a drive plugged in, the file put back), not
+	// on libobs's graphics thread, where a slow or unreachable folder would stop the picture at each look. An empty path stops it.
+	void watchMissing(const std::filesystem::path &file)
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			watch_ = file;
+			watch_found_ = false;
+		}
+		wake_.notify_all();
+	}
+	// True once when the watched file was found (the watch then ends).
+	bool takeWatchFound()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return std::exchange(watch_found_, false);
+	}
 
 private:
 	struct CacheEntry {
@@ -193,7 +211,24 @@ private:
 			uint64_t id = 0;
 			{
 				std::unique_lock<std::mutex> lock(mutex_);
-				wake_.wait(lock, [this] { return stop_ || has_pending_; });
+				while (!stop_ && !has_pending_) {
+					if (watch_.empty()) {
+						wake_.wait(lock);
+						continue;
+					}
+					if (wake_.wait_for(lock, std::chrono::seconds(1)) != std::cv_status::timeout || stop_ || has_pending_ ||
+					    watch_.empty())
+						continue;
+					const std::filesystem::path file = watch_;
+					lock.unlock();
+					std::error_code ec;
+					const bool found = std::filesystem::is_regular_file(file, ec);
+					lock.lock();
+					if (found && watch_ == file) {
+						watch_.clear();
+						watch_found_ = true;
+					}
+				}
 				// The definitions' wait: a newer request (with its own time) replaces this one meanwhile.
 				for (uint64_t now = NowNs(); !stop_ && has_pending_ && now < pending_not_before_; now = NowNs())
 					wake_.wait_for(lock, std::chrono::nanoseconds(pending_not_before_ - now));
@@ -274,8 +309,11 @@ private:
 			return false;
 		auto code = std::make_shared<EffectBytecode>();
 		std::string error;
-		if (!CompileEntryPoints(*effect, folder, code.get(), &error) || !current(id) ||
-		    !PrepareEffectData(*effect, textures, code.get(), &error)) {
+		// Stopped between entry points and textures when the compile is no longer wanted (a newer request, or the filter going:
+		// Destroy joins this thread, and libobs's source changes wait for that).
+		const auto keep_going = [this, id] { return current(id); };
+		if (!CompileEntryPoints(*effect, folder, code.get(), &error, keep_going) || !current(id) ||
+		    !PrepareEffectData(*effect, textures, code.get(), &error, keep_going)) {
 			if (!current(id))
 				return false;
 			r->error = error;
@@ -303,6 +341,8 @@ private:
 	CompileResult result_;
 	bool has_result_ = false;
 	std::atomic<uint64_t> compiles_{0};
+	std::filesystem::path watch_; // watchMissing
+	bool watch_found_ = false;
 	std::deque<CacheEntry> cache_; // the worker's thread only
 	std::thread thread_;           // last: started when everything above is made
 };
@@ -389,8 +429,7 @@ struct ReshadeFilter {
 	uint64_t definitions_since_ns = 0; // when they last changed (0: never since the first update: no wait)
 	CompileInputs requested;
 	bool has_requested = false;
-	bool file_missing = false;      // the requested effect's file was not found: looked for again (kMissingRecheckNs)
-	uint64_t missing_checked_ns = 0;
+	bool file_missing = false; // the requested effect's file was not found: the worker looks for it again (watchMissing)
 	uint64_t request_id = 0;
 	// The newest compiled effect for the requested inputs, and the runtime made (or tried) from it.
 	CompileInputs ready_inputs;
@@ -529,23 +568,18 @@ void ReshadeFilter::considerRequest(uint32_t cx, uint32_t cy)
 	readSettings();
 	const CompileInputs want{folder, effect, definitions_seen, cx, cy};
 	std::error_code ec;
-	if (has_requested && want == requested) {
-		// A missing effect file is looked for again about once a second (a drive plugged in, the file put back).
-		constexpr uint64_t kMissingRecheckNs = 1'000'000'000ull;
-		const uint64_t now = NowNs();
-		if (!file_missing || now - missing_checked_ns < kMissingRecheckNs)
-			return;
-		missing_checked_ns = now;
-		if (!std::filesystem::is_regular_file(Utf8Path(folder) / Utf8Path(effect), ec))
-			return;
-	}
+	// The same inputs: nothing to do, unless the missing effect file was found again (the worker looks for it).
+	if (has_requested && want == requested && !(file_missing && worker->takeWatchFound()))
+		return;
 	requested = want;
 	has_requested = true;
 	++request_id;
 	file_missing = false;
+	worker->watchMissing({});
 	if (effect.empty() || folder.empty() || !std::filesystem::is_regular_file(Utf8Path(folder) / Utf8Path(effect), ec)) {
 		file_missing = !effect.empty() && !folder.empty();
-		missing_checked_ns = NowNs();
+		if (file_missing)
+			worker->watchMissing(Utf8Path(folder) / Utf8Path(effect));
 		worker->cancel(request_id);
 		ready.reset();
 		ready_code.reset();
@@ -676,9 +710,11 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 			if (error.empty())
 				error = "the graphics card did not take the effect";
 			// As after a failed compile (the final review's M2): the picture passes through, so the picture and the panel (the
-			// new effect, with no setting rows) agree.
+			// new effect, with no setting rows) agree. The Technique list stays: another technique of the effect may work.
 			active = Active();
-			publish(describe(ready_inputs, nullptr, kStatusFailed + error));
+			auto failed = describe(ready_inputs, ready.get(), kStatusFailed + error);
+			failed->settings.clear();
+			publish(std::move(failed));
 		}
 	}
 	working = false;
@@ -763,6 +799,10 @@ void Update(void *data, obs_data_t *settings)
 	if (f->worker && f->width && f->height) {
 		f->working = true;
 		f->considerRequest(f->width, f->height);
+		// Another technique of the compiled effect: the Status names it now, as the worker's result does, also while the filter
+		// is not drawn (prepare makes its runtime when it is drawn, and gives the runtime's own Status then).
+		if (f->ready && !f->ready->module.techniques.empty() && f->technique != f->tried_technique)
+			f->publishStatus(CompiledStatus(*f->ready, f->technique));
 		f->working = false;
 	}
 }

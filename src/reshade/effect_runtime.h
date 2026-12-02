@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -33,14 +34,17 @@ struct EffectBytecode {
 	std::vector<EffectTextureData> textures;
 };
 // D3DCompile of every entry point (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL1, as ReShade's own default). False
-// with *error: FirstError of D3DCompile's messages (relative to the shaders folder); no device is needed.
+// with *error: FirstError of D3DCompile's messages (relative to the shaders folder); no device is needed. keep_going (when given)
+// is asked before each entry point: false stops the work (false, *error empty), so a filter being destroyed does not wait for the
+// rest of a long compile.
 bool CompileEntryPoints(const CompiledEffect &effect, const std::filesystem::path &shaders_folder, EffectBytecode *out,
-			std::string *error);
+			std::string *error, const std::function<bool()> &keep_going = {});
 // Finds every source= texture in textures_folder or its subfolders (sorted; plan decision 14), reads it with QImageReader and scales
 // it to the texture's size, into out->textures; also compiles the runtime's own output pass once for the process. No device; a
-// worker thread may call it. False with *error (the Status's text after "Could not compile: ").
+// worker thread may call it. False with *error (the Status's text after "Could not compile: "). keep_going as in
+// CompileEntryPoints, asked before each texture.
 bool PrepareEffectData(const CompiledEffect &effect, const std::filesystem::path &textures_folder, EffectBytecode *out,
-		       std::string *error);
+		       std::string *error, const std::function<bool()> &keep_going = {});
 
 class EffectRuntime {
 public:

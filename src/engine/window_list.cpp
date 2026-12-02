@@ -106,12 +106,17 @@ std::vector<Monitor> Monitors()
 
 std::string WindowTitle(HWND window)
 {
-	const int length = GetWindowTextLengthW(window);
-	if (length <= 0)
-		return std::string();
-	std::wstring title((size_t)length + 1, L'\0');
-	const int got = GetWindowTextW(window, title.data(), length + 1);
-	return Utf8(title.c_str(), got);
+	// InternalGetWindowText sends no message (GetWindowTextW and GetWindowTextLengthW send one to a window of this program and
+	// wait for its thread): the graphics thread calls this, and the window's thread may be waiting for the graphics thread.
+	std::wstring title(256, L'\0');
+	for (;;) {
+		const int got = InternalGetWindowText(window, title.data(), (int)title.size());
+		if (got <= 0)
+			return std::string();
+		if ((size_t)got + 1 < title.size() || title.size() >= 32768)
+			return Utf8(title.c_str(), got);
+		title.assign(title.size() * 2, L'\0'); // filled to the end: perhaps cut, so again with more room
+	}
 }
 
 std::vector<WindowInfo> ListWindows(bool include_own, const std::string &own_class)
