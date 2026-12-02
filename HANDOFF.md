@@ -114,7 +114,7 @@ checked by the ui check; an unplugged USB headset loses its choice, and `[audio]
 release barrier is skipped for a filter F7 had already detached; Adaptive notices a removed device only through a failed
 present. Final `.uild.bat` (`build\sweep4-build.log`): 8 of 9 suites passed, `engine` failed only on its known audio
 monitor line. Not seen in a live run: all of this sweep.
-The program's icon (branch `program-icon`, 2026-12-02): `src/app/yavcu.ico` (16 to 256 px; 256 as PNG, the others 32-bit
+The program's icon (branch `program-icon`, fast-forward merged into `master` on 2026-12-02 by the owner's choice): `src/app/yavcu.ico` (16 to 256 px; 256 as PNG, the others 32-bit
 bitmaps), drawn by `tools/icon/make_icon.py` (Python with Pillow and numpy; `python tools/icon/make_icon.py <preview.png>`
 writes a preview sheet too), built into yavcu.exe as `IDI_ICON1` by `src/app/yavcu.rc.in`, which Qt also takes as every
 window's default icon. A violet-to-cyan rounded square with faint scanlines, a viewfinder's corner brackets and a play
