@@ -87,6 +87,33 @@ reshade; reports in `.superpowers/sweep3/`) was fixed on the branch `bug-sweep-3
 Not fixed: Off and x2 present after a `waitForPace(100)` timeout as before (the same one-signal-ahead case after a long GPU
 stall; by design so far). Final `.uild.bat` (`build\sweep3-build.log`): 8 of 9 suites passed, `engine` failed only on its
 known audio monitor line. Not seen in a live run: all of this sweep.
+A fourth bug sweep (2026-12-02; three read-only Opus reviews of output, engine and ReShade, and ui, and a review of core and the
+app's start, restart and crash markers, which found nothing new; reports in `.superpowers/sweep4/`) was fixed on the branch
+`bug-sweep-4` and fast-forward merged into `master` on 2026-12-02 by the owner's choice:
+- a lost capture signal is noticed with Adaptive, x3 and x4 (`StatsSnapshot::last_frame_ns`: the last real present or Adaptive
+  picture; `OutputFlow::presentedRecently` read the last present, which Adaptive makes at every refresh, so "Capture signal
+  lost", "no signal" and the preview's "No picture" never came);
+- Adaptive presents only every 50 ms while its last present found the window occluded (`IPresenter::occluded`,
+  DXGI_STATUS_OCCLUDED: a minimized window or a locked PC made it present and make frames as fast as the thread ran);
+- the output's monitor rate is the exact one of the window's display path (`MonitorExactRefreshHz`, QueryDisplayConfig; the
+  UI's MonitorRefreshHz is unchanged), so a 59.94 Hz panel that is not the composition's is not taken as 59;
+- the ReShade compile stops between entry points and textures when it is no longer wanted (Destroy joined a whole compile, so a
+  source change or exit could wait seconds); the missing effect file is looked for again on the compile worker, not on the
+  graphics thread; a Technique change while the filter is not drawn sets the Status; a technique whose runtime could not be made
+  keeps the Technique list (no setting rows, as before);
+- `WindowTitle` uses `InternalGetWindowText` (the graphics thread logged a refused window's title with a message to the UI thread,
+  which may be waiting for it in a canvas change); the checks' `settingsJson` reads a copy (`obs_data_get_json` is not safe
+  against the ReShade update's call on the same settings);
+- the main window's close hides the preview and leaves its deletion to `~MainWindow` (at a session end Qt closes the windows
+  from inside an open dialog's loop, and deleting the preview deleted its dialog in that loop); a cancelled logoff
+  (WM_ENDSESSION with FALSE) ends `session_ending_` instead of a 10 s timer; the one-time notices and the screenshot failure
+  belong to the program's active window, so the focus goes back to the preview or a Filters window after OK; unticking View >
+  Show Status Bar takes the focus off the volume control first.
+Not changed, the owner's call: a saved sound output device that is missing at the start is saved as Default (plan 1's rule,
+checked by the ui check; an unplugged USB headset loses its choice, and `[audio] monitor_id` is a profile key). Notes only: the
+release barrier is skipped for a filter F7 had already detached; Adaptive notices a removed device only through a failed
+present. Final `.uild.bat` (`build\sweep4-build.log`): 8 of 9 suites passed, `engine` failed only on its known audio
+monitor line. Not seen in a live run: all of this sweep.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
