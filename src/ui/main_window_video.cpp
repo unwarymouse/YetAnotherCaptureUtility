@@ -478,6 +478,12 @@ bool MainWindow::noticeMustWait() const
 	return !checks_only_ && (QApplication::activeModalWidget() || menuInUse());
 }
 
+QWidget *MainWindow::noticeParent()
+{
+	QWidget *active = QApplication::activeWindow();
+	return active && active->isVisible() ? active : this;
+}
+
 bool MainWindow::showScalingFallbackNoticeOnce()
 {
 	if (settings_.scaling_fallback_notice_shown || noticeMustWait())
@@ -490,7 +496,7 @@ bool MainWindow::showScalingFallbackNoticeOnce()
 	if (checks_only_)
 		notices_for_check_ << text;
 	else
-		QMessageBox::information(this, title, text);
+		QMessageBox::information(noticeParent(), title, text);
 	return true;
 }
 
@@ -506,6 +512,6 @@ bool MainWindow::showScalingFailureNotice(ScalingFilter filter)
 	if (checks_only_)
 		notices_for_check_ << text;
 	else
-		QMessageBox::warning(this, title, text);
+		QMessageBox::warning(noticeParent(), title, text);
 	return true;
 }

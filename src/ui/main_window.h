@@ -449,6 +449,9 @@ private:
 	void showDueScalingNotices(const yavcu::StatsSnapshot &s);
 	// True while a notice must not open: another box or dialog is open, or the menu is in use.
 	bool noticeMustWait() const;
+	// The window a notice box belongs to: the program's active window (the preview, a Filters window), so the keyboard focus goes
+	// back there after OK; this window when none of the program's is active.
+	QWidget *noticeParent();
 	// The first time a filter that only enlarges is replaced by Lanczos: a message box once ever
 	// (Settings::scaling_fallback_notice_shown). In a check's window the text is recorded instead. False when it
 	// must wait (nothing was shown), true when shown or recorded.

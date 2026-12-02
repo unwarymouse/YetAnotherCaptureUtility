@@ -90,6 +90,10 @@ void MainWindow::buildMenus()
 	status_action_->setChecked(settings_.show_status_bar);
 	connect(status_action_, &QAction::toggled, this, [this](bool on) {
 		settings_.show_status_bar = on;
+		// The volume control is in the status bar: a hidden one must not keep the keyboard focus (with the picture shown no
+		// other control takes it, so Tab would go nowhere and the arrow keys would change the volume unseen).
+		if (!on && volumeControlHasFocus())
+			focusCurrentPage();
 		if (!isFullScreen())
 			statusBar()->setVisible(on);
 		scheduleSave();

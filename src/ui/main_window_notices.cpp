@@ -240,7 +240,7 @@ void MainWindow::openSaveFailureBox()
 	// The one place that opens the box and sets its flags: it is shown once per run.
 	save_failure_pending_ = false;
 	save_failure_shown_ = true;
-	QMessageBox::warning(this, tr("Settings not saved"), saveFailureNoticeText());
+	QMessageBox::warning(noticeParent(), tr("Settings not saved"), saveFailureNoticeText());
 }
 
 void MainWindow::showOlderNotice()
@@ -255,49 +255,49 @@ void MainWindow::showOlderNotice()
 		framegen_notice_pending_ = false;
 		settings_.framegen_vsync_notice_shown = true;
 		scheduleSave();
-		QMessageBox::information(this, tr("Frame generation and VSync"), frameGenVsyncNoticeText());
+		QMessageBox::information(noticeParent(), tr("Frame generation and VSync"), frameGenVsyncNoticeText());
 	} else if (adaptive_notice_pending_) {
 		adaptive_notice_pending_ = false;
 		settings_.framegen_adaptive_notice_shown = true;
 		scheduleSave();
-		QMessageBox::information(this, tr("Adaptive frame generation"), adaptiveNoticeText());
+		QMessageBox::information(noticeParent(), tr("Adaptive frame generation"), adaptiveNoticeText());
 	} else if (driver_notice_pending_) {
 		driver_notice_pending_ = false;
 		settings_.framegen_driver_notice_shown = true;
 		scheduleSave();
-		QMessageBox::information(this, QString::fromLatin1(DriverNoticeTitle()), driverNoticeText());
+		QMessageBox::information(noticeParent(), QString::fromLatin1(DriverNoticeTitle()), driverNoticeText());
 	} else if (window_sound_notice_pending_) {
 		window_sound_notice_pending_ = false;
 		settings_.window_sound_notice_shown = true;
 		scheduleSave();
-		QMessageBox::information(this, tr("Window sound"), windowSoundNoticeText());
+		QMessageBox::information(noticeParent(), tr("Window sound"), windowSoundNoticeText());
 	} else if (limit_off_gen_notice_pending_) {
 		limit_off_gen_notice_pending_ = false;
 		settings_.limit_framegen_off_notice_shown = true;
 		scheduleSave();
-		QMessageBox::information(this, tr("Frame rate limit"), limitTurnedFrameGenOffNoticeText());
+		QMessageBox::information(noticeParent(), tr("Frame rate limit"), limitTurnedFrameGenOffNoticeText());
 	} else if (gen_off_limit_notice_pending_) {
 		gen_off_limit_notice_pending_ = false;
 		settings_.framegen_limit_off_notice_shown = true;
 		scheduleSave();
-		QMessageBox::information(this, tr("Frame rate limit"), frameGenTurnedLimitOffNoticeText());
+		QMessageBox::information(noticeParent(), tr("Frame rate limit"), frameGenTurnedLimitOffNoticeText());
 	} else if (!plugin_crash_pending_.isEmpty()) {
 		const QString name = plugin_crash_pending_;
 		plugin_crash_pending_.clear();
-		QMessageBox::information(this, tr("Plugin not loaded"), pluginCrashNoticeText(name));
+		QMessageBox::information(noticeParent(), tr("Plugin not loaded"), pluginCrashNoticeText(name));
 	} else if (!renderer_fallback_pending_.isEmpty()) {
 		const QString text = renderer_fallback_pending_;
 		renderer_fallback_pending_.clear();
-		QMessageBox::warning(this, QString::fromLatin1(RendererFallbackNoticeTitle(renderer_fallback_failed_)), text);
+		QMessageBox::warning(noticeParent(), QString::fromLatin1(RendererFallbackNoticeTitle(renderer_fallback_failed_)), text);
 	} else if (!gpu_notice_pending_.isEmpty()) {
 		const QString text = gpu_notice_pending_;
 		gpu_notice_pending_.clear();
-		QMessageBox::warning(this, QString::fromStdString(GpuQuestionTitle()), text);
+		QMessageBox::warning(noticeParent(), QString::fromStdString(GpuQuestionTitle()), text);
 	} else if (!filter_notices_pending_.isEmpty()) {
 		const QPair<QString, QString> notice = filter_notices_pending_.takeFirst();
-		QMessageBox::information(this, notice.first, notice.second);
+		QMessageBox::information(noticeParent(), notice.first, notice.second);
 	} else if (!profile_notices_pending_.isEmpty()) {
-		QMessageBox::warning(this, ProfileQuestionTitle(), profile_notices_pending_.takeFirst());
+		QMessageBox::warning(noticeParent(), ProfileQuestionTitle(), profile_notices_pending_.takeFirst());
 	}
 	queueOlderNotices(); // the other one, if it waits, in a box of its own
 }

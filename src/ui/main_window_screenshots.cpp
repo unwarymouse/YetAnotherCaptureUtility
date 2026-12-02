@@ -271,6 +271,6 @@ void MainWindow::showScreenshotFailure()
 	if (screenshot_failures_.isEmpty() || noticeMustWait())
 		return;
 	const QString text = screenshot_failures_.takeFirst();
-	QMessageBox::warning(this, tr("Screenshot"), text);
+	QMessageBox::warning(noticeParent(), tr("Screenshot"), text); // a screenshot of the preview: its window keeps the focus
 	queueScreenshotFailures(); // the next text, if any, in a box of its own
 }

@@ -296,8 +296,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	// helpers keep theirs on the stack, parented to the preview), so nothing is destroyed here: deleting the preview would delete
 	// that dialog from inside its own loop. The logoff may also be cancelled, and then nothing may have been torn down. The
 	// preview's window state goes into the settings, preview.open stays as it is, and the settings are written at once.
-	// session_ending_ makes a close of the preview that Qt does later keep preview.open too. A cancelled logoff gives no
-	// signal, so the flag ends by itself after a while.
+	// session_ending_ makes a close of the preview that Qt does later keep preview.open too. A cancelled logoff ends it
+	// (WM_ENDSESSION with FALSE, nativeEvent).
 	connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) {
 		session_ending_ = true;
 		if (preview_)
@@ -306,7 +306,6 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 			if (filters)
 				filters->storeGeometry(); // an open filter window keeps its place too
 		saveNow();
-		QTimer::singleShot(10000, this, [this] { session_ending_ = false; });
 	});
 }
 
@@ -839,6 +838,9 @@ bool MainWindow::nativeEvent(const QByteArray &event_type, void *message, qintpt
 	const MSG *msg = static_cast<const MSG *>(message);
 	if (msg->message == WM_SETTINGCHANGE || msg->message == WM_SYSCOLORCHANGE)
 		QTimer::singleShot(0, this, &MainWindow::checkHighContrast); // after Qt has handled the change
+	// The logoff or shutdown was cancelled (by another program or the owner): the session goes on (commitDataRequest).
+	if (msg->message == WM_ENDSESSION && !msg->wParam)
+		session_ending_ = false;
 	return QMainWindow::nativeEvent(event_type, message, result);
 }
 
@@ -1142,8 +1144,15 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	}
 	closing_ = true;
 	// The preview stops before this window's output stage does; Settings::preview.open stays as it was, so it reopens at the
-	// next start, and its geometry is in the settings saved below.
-	shutDownPreview();
+	// next start, and its geometry is in the settings saved below. It is hidden, not deleted (~MainWindow deletes it): when
+	// Windows ends the session, Qt closes the windows from inside the loop of whatever dialog is open, and a dialog of the
+	// preview (on the stack, its child) would be deleted from inside its own loop.
+	if (preview_) {
+		preview_->shutDown();
+		preview_->hide();
+	}
+	if (preview_action_)
+		preview_action_->setChecked(false);
 	closeFilterWindows(); // their geometry goes into the settings saved below (plan 15)
 	if (profile_dialog_)
 		profile_dialog_->close();
