@@ -47,8 +47,8 @@ branch `bug-sweep` and merged into `master` at 78d41fb by the owner's choice (99
 The final `.\build.bat`: 8 of 9 test suites passed, `engine` failed only on its known audio monitor line (8889000A). Not fixed:
 leading and trailing spaces of free-text settings (window titles, plugin names) are trimmed when saved; `capture.display` is
 1 to 9 by design. Fixes 3 to 5 have not been seen in a live run.
-A second bug sweep (2026-12-01; four read-only reviews, reports in `.superpowers/sweep2/`) is on the branch `bug-sweep-2`
-(from `master` at dabc102), not merged:
+A second bug sweep (2026-12-01; four read-only reviews, reports in `.superpowers/sweep2/`) was fixed on the branch
+`bug-sweep-2` (from `master` at dabc102) and fast-forward merged into `master` on 2026-12-02 by the owner's choice:
 - a profile name with a no-break or ideographic space at either end is refused (the folder kept it, `[profiles] current` was
   saved trimmed, so the profile was lost at the next start);
 - the check modes read their report and test plugin paths in the system code page (a non-ASCII path was mangled);
