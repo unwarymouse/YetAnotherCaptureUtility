@@ -47,6 +47,27 @@ branch `bug-sweep` and merged into `master` at 78d41fb by the owner's choice (99
 The final `.\build.bat`: 8 of 9 test suites passed, `engine` failed only on its known audio monitor line (8889000A). Not fixed:
 leading and trailing spaces of free-text settings (window titles, plugin names) are trimmed when saved; `capture.display` is
 1 to 9 by design. Fixes 3 to 5 have not been seen in a live run.
+A second bug sweep (2026-12-01; four read-only reviews, reports in `.superpowers/sweep2/`) is on the branch `bug-sweep-2`
+(from `master` at dabc102), not merged:
+- a profile name with a no-break or ideographic space at either end is refused (the folder kept it, `[profiles] current` was
+  saved trimmed, so the profile was lost at the next start);
+- the check modes read their report and test plugin paths in the system code page (a non-ASCII path was mangled);
+- the foreground guard names a window with `InternalGetWindowText` (`GetWindowTextW` on the program's own window could hang
+  the check at its end);
+- Adaptive: no frame-latency signal for 100 ms from the wait's start counts as the signal (Direct3D 10's keyed mutex timeout
+  presented nothing and froze the picture until a rebuild); Adaptive does not wait on the pace while the output waits to be
+  built again (the output thread spun);
+- the GPU fallback's second engine start appends to `yavcu.log` (it moved the failed try's log over `yavcu.previous.log`);
+- a ReShade effect whose file is missing is looked for again about once a second (it stayed "not found" until the effect was
+  chosen again);
+- `[reshade] last_folder` is cleared when the last folder is the program's own shaders folder (an older folder stayed saved),
+  and a profile load takes it first.
+Dropped: the review's filter name clash (libobs makes every filter private itself, obs-source.c). A first try that counted any
+timed-out pace wait as the signal broke the Adaptive self-tests (a 1 ms wait while a repeat comparison is pending); found by
+building with master's output_stage.cpp, fixed. The final `.\build.bat` (`build\sweep2-build3.log`): 8 of 9 suites passed,
+`engine` failed only on its known audio monitor line. One earlier run of `engine` crashed once in libobs
+(`obs_source_video_render`, an access violation in obs.dll+0x6ff12, a freed source rendered) and did not crash in six runs
+after; the cause is not known and nothing in this sweep is known to touch it.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
