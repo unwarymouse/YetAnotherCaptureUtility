@@ -752,7 +752,8 @@ void OutputStage::run()
 			sync_done_ = false;
 		}
 		const bool sync_polling = sync_watch_.load() && !sync_done_;
-		const bool adaptive = adaptive_running_;
+		// Not while the output waits to be built again: the old swap chain's signal, once taken, would make the wait spin.
+		const bool adaptive = adaptive_running_ && !needs_rebuild;
 		HANDLE pace = adaptive ? static_cast<HANDLE>(presenter_->paceHandle()) : nullptr;
 		const bool wait_pace = pace && !pace_signal_taken_;
 		HANDLE handles[3] = {};
@@ -775,7 +776,9 @@ void OutputStage::run()
 		if (!running_)
 			break;
 		const uint64_t woke_ns = NowNs();
-		if (wait_pace && waited == WAIT_OBJECT_0)
+		// A wait that ran out counts as the signal: a pass that took the signal and presented nothing (Direct3D 10's keyed
+		// mutex wait ran out) leaves no present to signal it again, and the picture would stop until a rebuild.
+		if (wait_pace && (waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT))
 			pace_signal_taken_ = true;
 		const bool refresh_due = adaptive && (!pace || pace_signal_taken_);
 		if (display_timing || sync_polling)
