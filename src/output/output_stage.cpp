@@ -1304,7 +1304,7 @@ void OutputStage::takeRepeatResults()
 		} else {
 			// Adaptive stopped while its result was pending: counted once all the same (it reached the output).
 			std::lock_guard<std::mutex> lock(stats_mutex_);
-			stats_.onAdaptivePicture(result.compared && IsRepeat(result.figures));
+			stats_.onAdaptivePicture(result.compared && IsRepeat(result.figures), NowNs());
 		}
 	}
 }
@@ -1326,7 +1326,7 @@ void OutputStage::adaptivePicture(const AwaitingPicture &picture, const BlockDif
 		std::lock_guard<std::mutex> lock(stats_mutex_);
 		if (restarted)
 			stats_.restartAdaptive();
-		stats_.onAdaptivePicture(repeat);
+		stats_.onAdaptivePicture(repeat, arrival_ns);
 	}
 	if (repeat)
 		return; // set aside: the timeline shows the game's new frames only

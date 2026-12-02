@@ -22,6 +22,10 @@ struct StatsSnapshot {
 	double added_delay_ms = 0.0;   // mean wait of a real frame behind its in-between frame; 0 without one
 	double generate_ms = 0.0;      // mean time the generator took per source frame
 	uint64_t last_present_ns = 0;
+	// When a source frame last reached the output: a real present (Off, x2), or a captured picture taken into Adaptive's
+	// timeline (its arrival). Adaptive presents at every refresh with or without new frames, so its presents say nothing about
+	// the capture (OutputFlow::presentedRecently reads this). 0: none yet.
+	uint64_t last_frame_ns = 0;
 	// Display times: when presents reached the screen (see FrameStats::onDisplayed), over everything
 	// reported since the last restartDisplay(), not a rolling window. All 0 while nobody reports them
 	// (OutputStage::setDisplayTiming).
@@ -130,7 +134,7 @@ public:
 	void restartRepeatFigures();
 	// Adaptive (plan 8). A captured picture taken into the timeline: counted in `presented` (the frame-count rules count it
 	// as a frame that reached the output) and as a repeat or a new frame.
-	void onAdaptivePicture(bool repeat);
+	void onAdaptivePicture(bool repeat, uint64_t arrival_ns = 0); // arrival_ns: last_frame_ns (0 leaves it)
 	// A present of Adaptive at present_ns, for the moment picked up at pickup_ns (AdaptiveTimeline::pickupOf): counted in the
 	// present window (fps, jitter, the delay mean), in `generated` when the generator made its picture, in the rate shown when
 	// its picture differs from the previous present's; delay_ns is D at that present.
@@ -170,6 +174,7 @@ private:
 	std::size_t count_ = 0;
 	std::size_t next_ = 0;
 	uint64_t presented_ = 0;
+	uint64_t last_frame_ns_ = 0;
 	uint64_t dropped_ = 0;
 	uint64_t limited_ = 0;
 	uint64_t generated_ = 0;

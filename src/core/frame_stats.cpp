@@ -53,6 +53,7 @@ void FrameStats::onPresent(uint64_t pickup_ns, uint64_t present_ns)
 {
 	push(present_ns, present_ns >= pickup_ns ? present_ns - pickup_ns : 0, true);
 	++presented_;
+	last_frame_ns_ = present_ns;
 	if (last_generated_ns_ && present_ns >= last_generated_ns_ && present_ns - last_generated_ns_ < kGroupGapNs)
 		added_.add((double)(present_ns - last_generated_ns_) / 1e6);
 	last_generated_ns_ = 0;
@@ -191,9 +192,11 @@ void FrameStats::restartRepeatFigures()
 	new_bins_ = {};
 }
 
-void FrameStats::onAdaptivePicture(bool repeat)
+void FrameStats::onAdaptivePicture(bool repeat, uint64_t arrival_ns)
 {
 	++presented_;
+	if (arrival_ns)
+		last_frame_ns_ = arrival_ns;
 	if (repeat)
 		++adaptive_repeats_;
 	else
@@ -271,6 +274,7 @@ StatsSnapshot FrameStats::snapshot(uint64_t now_ns) const
 {
 	StatsSnapshot s;
 	s.presented = presented_;
+	s.last_frame_ns = last_frame_ns_;
 	s.dropped = dropped_;
 	s.limited = limited_;
 	s.generated = generated_;

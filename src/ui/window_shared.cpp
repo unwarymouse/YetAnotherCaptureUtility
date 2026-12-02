@@ -132,7 +132,8 @@ bool OutputFlow::presentedRecently(const StatsSnapshot &s, uint64_t now_ns)
 		reached_count_ = reached;
 		reached_grown_ns_ = now_ns;
 	}
-	return (s.last_present_ns != 0 && now_ns > s.last_present_ns && now_ns - s.last_present_ns < 1'000'000'000ull) ||
+	// The last source frame, not the last present: Adaptive presents at every refresh also when the capture sends nothing.
+	return (s.last_frame_ns != 0 && now_ns > s.last_frame_ns && now_ns - s.last_frame_ns < 1'000'000'000ull) ||
 	       (reached_grown_ns_ != 0 && now_ns - reached_grown_ns_ < 1'000'000'000ull);
 }
 

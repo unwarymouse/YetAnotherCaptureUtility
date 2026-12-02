@@ -544,6 +544,24 @@ TEST(frame_stats_adaptive_counts_pictures_as_presented_and_presents_in_the_rate)
 	CHECK_NEAR(s.adaptive_delay_mean_ms, 54.0, 0.001);
 }
 
+TEST(frame_stats_last_frame_is_the_last_source_frame_not_adaptives_last_present)
+{
+	FrameStats stats;
+	CHECK_EQ(stats.snapshot(1'000'000'000ull).last_frame_ns, 0ull);
+	stats.onPresent(1'000'000'000ull, 1'010'000'000ull);
+	CHECK_EQ(stats.snapshot(1'010'000'000ull).last_frame_ns, 1'010'000'000ull);
+	stats.onAdaptivePicture(false, 2'000'000'000ull);
+	// Adaptive goes on presenting at every refresh when the capture sends nothing more (a lost signal): the last frame stays.
+	uint64_t t = 2'010'000'000ull;
+	for (int i = 0; i < 120; ++i, t += 16'666'667ull)
+		stats.onAdaptivePresent(t, 1'990'000'000ull, false, false, 20'000'000ull);
+	const StatsSnapshot s = stats.snapshot(t);
+	CHECK_EQ(s.last_frame_ns, 2'000'000'000ull);
+	CHECK(s.last_present_ns > 3'000'000'000ull);
+	stats.onAdaptivePicture(true); // no arrival time: left as it is
+	CHECK_EQ(stats.snapshot(t).last_frame_ns, 2'000'000'000ull);
+}
+
 TEST(frame_stats_adaptive_shown_rate_counts_only_new_pictures)
 {
 	FrameStats stats;
