@@ -50,7 +50,9 @@ QByteArray SettingsText(const Settings &s)
 				     "; [capture] kind: card, window, display or game (File > Capture Source...). window_title, window_class, window_exe: the window "
 				     "to capture. display: 1 to 9. cursor, window_sound, window_sound_notice_shown: true or false. display_sound_window: "
 				     "the program whose sound goes with a display, as title:class:exe. game_mode: any (any fullscreen game) or window (the "
-				     "window above). game_anticheat: true or false.\n"
+				     "window above). game_anticheat: true or false. deinterlace (Video > Deinterlacing, capture devices only): off, discard, retro, "
+				     "blend, blend_2x, linear, linear_2x, yadif or yadif_2x. deinterlace_field_order: top or bottom. "
+				     "deinterlace_notice_shown: true or false.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
 				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
 				     "most the monitor's refresh rate), adaptive (to the target frame rate) or driver (real frames in "
@@ -95,6 +97,9 @@ QByteArray SettingsText(const Settings &s)
 	put("window_sound_notice_shown", yes(s.window_sound_notice_shown));
 	put("game_mode", QString::fromLatin1(GameModeIniValue(s.game_mode)));
 	put("game_anticheat", yes(s.game_anticheat));
+	put("deinterlace", QString::fromLatin1(DeinterlaceIniValue(s.deinterlace)));
+	put("deinterlace_field_order", QString::fromLatin1(FieldOrderIniValue(s.field_order)));
+	put("deinterlace_notice_shown", yes(s.deinterlace_notice_shown));
 	section("audio");
 	put("monitor_id", s.monitor_id);
 	put("monitor_name", s.monitor_name);
@@ -425,6 +430,18 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	if (!ParseGameMode(game_mode_text.toStdString(), &s.game_mode))
 		warnings->append(QStringLiteral("capture.game_mode=%1: expected any or window; the default is used").arg(game_mode_text));
 	s.game_anticheat = r.flag(QStringLiteral("capture.game_anticheat"), s.game_anticheat);
+	const QString deinterlace_text =
+		r.text(QStringLiteral("capture.deinterlace"), QString::fromLatin1(DeinterlaceIniValue(s.deinterlace)));
+	if (!ParseDeinterlaceMode(deinterlace_text.toStdString(), &s.deinterlace))
+		warnings->append(QStringLiteral("capture.deinterlace=%1: expected off, discard, retro, blend, blend_2x, linear, linear_2x, "
+						"yadif or yadif_2x; the default is used")
+					 .arg(deinterlace_text));
+	const QString field_order_text =
+		r.text(QStringLiteral("capture.deinterlace_field_order"), QString::fromLatin1(FieldOrderIniValue(s.field_order)));
+	if (!ParseFieldOrder(field_order_text.toStdString(), &s.field_order))
+		warnings->append(
+			QStringLiteral("capture.deinterlace_field_order=%1: expected top or bottom; the default is used").arg(field_order_text));
+	s.deinterlace_notice_shown = r.flag(QStringLiteral("capture.deinterlace_notice_shown"), s.deinterlace_notice_shown);
 
 	s.monitor_id = r.text(QStringLiteral("audio.monitor_id"), s.monitor_id);
 	s.monitor_name = r.text(QStringLiteral("audio.monitor_name"), s.monitor_name);

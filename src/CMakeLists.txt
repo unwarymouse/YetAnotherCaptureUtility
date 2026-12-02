@@ -31,7 +31,8 @@ add_library(yavcu_core STATIC
   core/gpu_choice.h core/gpu_choice.cpp
   core/profiles.h core/profiles.cpp
   core/profile_files.h core/profile_files.cpp
-  core/foreground_guard.h core/foreground_guard.cpp)
+  core/foreground_guard.h core/foreground_guard.cpp
+  core/deinterlace.h core/deinterlace.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)

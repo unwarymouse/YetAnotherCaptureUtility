@@ -1538,3 +1538,34 @@ TEST(settings_text_is_what_save_writes)
 	const Settings quiet = SettingsFromText("[video]\ncrop_top=oops\n");
 	CHECK(quiet.crop_top == 0);
 }
+
+TEST(settings_deinterlace_defaults_and_round_trip)
+{
+	const Settings defaults;
+	CHECK(defaults.deinterlace == yavcu::DeinterlaceMode::Off && defaults.field_order == yavcu::FieldOrder::Top &&
+	      !defaults.deinterlace_notice_shown);
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	Settings s;
+	s.deinterlace = yavcu::DeinterlaceMode::Yadif2x;
+	s.field_order = yavcu::FieldOrder::Bottom;
+	s.deinterlace_notice_shown = true;
+	CHECK(SaveSettings(path, s));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\ndeinterlace=yadif_2x\n") && text.contains("\ndeinterlace_field_order=bottom\n") &&
+	      text.contains("\ndeinterlace_notice_shown=true\n"));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back == s);
+	CHECK(warnings.isEmpty());
+	CHECK(text.contains("deinterlace (Video > Deinterlacing, capture devices only):")); // the header comment names the keys
+}
+
+TEST(settings_deinterlace_unknown_values_warn)
+{
+	QStringList warnings;
+	const Settings s = SettingsFromText("[capture]\ndeinterlace=sideways\ndeinterlace_field_order=middle\n", &warnings);
+	CHECK(s.deinterlace == yavcu::DeinterlaceMode::Off && s.field_order == yavcu::FieldOrder::Top);
+	CHECK_EQ(warnings.size(), 2);
+}

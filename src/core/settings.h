@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include "core/deinterlace.h"
 #include "core/framegen.h"
 #include "core/generator_quality.h"
 #include "core/renderer.h"
@@ -75,6 +76,11 @@ struct Settings {
 	// and window_sound for the page's ticks), and OBS's anti-cheat compatibility hook (OBS's default, on).
 	GameMode game_mode = GameMode::Any;
 	bool game_anticheat = true;
+	// Video > Deinterlacing (plan 26, core/deinterlace.h): libobs's deinterlacing of a capture device's picture, its field order,
+	// and the one-time notice (this PC's own, as every *_notice_shown key).
+	DeinterlaceMode deinterlace = DeinterlaceMode::Off;
+	FieldOrder field_order = FieldOrder::Top;
+	bool deinterlace_notice_shown = false;
 	// sound output
 	QString monitor_id = QStringLiteral("default");
 	QString monitor_name = QStringLiteral("Default");

@@ -312,3 +312,16 @@ TEST(profiles_dialog_question_and_notice_texts)
 	CHECK(yavcu::ProfileWriteFailedReason() == QStringLiteral("the program's settings or filters could not be written"));
 	CHECK(yavcu::ProfileFiltersTextFailedReason() == QStringLiteral("the filters could not be written"));
 }
+
+TEST(profiles_keep_the_deinterlacing_but_not_its_notice)
+{
+	CHECK(!yavcu::IsPcKey(QStringLiteral("capture"), QStringLiteral("deinterlace")));
+	CHECK(!yavcu::IsPcKey(QStringLiteral("capture"), QStringLiteral("deinterlace_field_order")));
+	CHECK(yavcu::IsPcKey(QStringLiteral("capture"), QStringLiteral("deinterlace_notice_shown")));
+	yavcu::Settings s;
+	s.deinterlace = yavcu::DeinterlaceMode::Retro;
+	s.deinterlace_notice_shown = true;
+	// The header comment, which every profile keeps, names the notice key; only its line is a PC key.
+	const QByteArray profile = yavcu::ProfileText(yavcu::SettingsText(s));
+	CHECK(profile.contains("\ndeinterlace=retro\n") && !profile.contains("\ndeinterlace_notice_shown="));
+}
