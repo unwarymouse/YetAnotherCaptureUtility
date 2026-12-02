@@ -167,7 +167,7 @@ std::string EncodeFilterName(const std::string &name)
 		if (begin >= end)
 			return false;
 		const unsigned char c = (unsigned char)name[begin];
-		return c == ' ' || c == '	' || c >= 0x80;
+		return c == ' ' || c == '\t' || c >= 0x80;
 	};
 	const bool encode_first = at_end_to_encode(0, first_end);
 	const bool encode_last = at_end_to_encode(last_begin, name.size());
