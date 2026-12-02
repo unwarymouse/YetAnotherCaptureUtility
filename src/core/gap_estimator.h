@@ -29,12 +29,13 @@ public:
 	void reset(); // forgets the stream: the interval is learned again
 	// Returns the number of frames judged missing before this one (usually 0).
 	uint64_t onFrame(uint64_t timestamp_ns);
+	// The learned frame interval: the median of the history; 0 if none (the frame tap's second fields use it too, plan 26).
+	uint64_t interval() const;
 
 private:
 	static constexpr std::size_t kHistory = 32;    // deltas the median is taken over
 	static constexpr std::size_t kLearnDeltas = 8; // deltas seen before a gap is counted
 
-	uint64_t interval() const; // the median of the history; 0 if none
 	void restartLearning();
 
 	bool have_prev_ = false;

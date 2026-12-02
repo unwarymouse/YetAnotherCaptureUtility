@@ -2,6 +2,9 @@
 // The engine check's deinterlacing sections (plan 26; engine_check_deinterlace.h).
 #include "engine_check_deinterlace.h"
 #include <windows.h>
+#include <d3d11_1.h>
+#include <wrl/client.h>
+#include <array>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -64,6 +67,116 @@ void Start(yavcu::Engine &engine, yavcu::FrameTap &tap, DeinterlaceMode mode, Fi
 	WaitFor([&] { Drain(tap); return false; }, 300);
 }
 
+// The bar's place in a published frame: the first white pixel (B, G and R above 200) of row 270, in the lower half where the test
+// pattern draws its bar. The frame is read from the ring's shared texture on a device of the check's own (the default adapter,
+// the engine's), right after its pop, while its slot still holds it.
+class BarReader {
+public:
+	bool open()
+	{
+		Microsoft::WRL::ComPtr<ID3D11Device> device;
+		const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+		if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2,
+					     D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, context_.GetAddressOf())))
+			return false;
+		return SUCCEEDED(device.As(&device_));
+	}
+	// -1 when the frame cannot be read or shows no bar.
+	int barOf(yavcu::FrameTap &tap, const yavcu::FrameMessage &m)
+	{
+		if (!device_)
+			return -1;
+		if (m.ring_generation != generation_) {
+			generation_ = 0;
+			textures_ = {};
+			staging_.Reset();
+			tap.withRing([&](const yavcu::RingInfo &ring) {
+				if (ring.generation == m.ring_generation) {
+					generation_ = ring.generation;
+					handles_ = ring.handles;
+					width_ = ring.width;
+					height_ = ring.height;
+				}
+			});
+			if (!generation_)
+				return -1;
+		}
+		if (m.slot >= yavcu::kRingSlots || height_ <= 270)
+			return -1;
+		if (!textures_[m.slot] && FAILED(device_->OpenSharedResource1(handles_[m.slot], IID_PPV_ARGS(textures_[m.slot].GetAddressOf()))))
+			return -1;
+		if (!staging_) {
+			D3D11_TEXTURE2D_DESC desc = {};
+			desc.Width = width_;
+			desc.Height = 1;
+			desc.MipLevels = 1;
+			desc.ArraySize = 1;
+			desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			if (FAILED(device_->CreateTexture2D(&desc, nullptr, staging_.GetAddressOf())))
+				return -1;
+		}
+		const D3D11_BOX row = {0, 270, 0, width_, 271, 1};
+		context_->CopySubresourceRegion(staging_.Get(), 0, 0, 0, 0, textures_[m.slot].Get(), 0, &row);
+		D3D11_MAPPED_SUBRESOURCE mapped = {};
+		if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+			return -1;
+		const uint8_t *px = static_cast<const uint8_t *>(mapped.pData);
+		int bar = -1;
+		for (uint32_t x = 0; x < width_ && bar < 0; ++x)
+			if (px[x * 4] > 200 && px[x * 4 + 1] > 200 && px[x * 4 + 2] > 200)
+				bar = (int)x;
+		context_->Unmap(staging_.Get(), 0);
+		return bar;
+	}
+
+private:
+	Microsoft::WRL::ComPtr<ID3D11Device1> device_;
+	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+	uint32_t generation_ = 0;
+	std::array<void *, yavcu::kRingSlots> handles_{};
+	uint32_t width_ = 0;
+	uint32_t height_ = 0;
+	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, yavcu::kRingSlots> textures_;
+	Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;
+};
+
+// The bar's places of the frames published while consuming for `ms`, in order (-1 for one not read).
+std::vector<int> ConsumeBars(yavcu::FrameTap &tap, BarReader &reader, DWORD ms, std::vector<yavcu::FrameMessage> *messages)
+{
+	std::vector<int> bars;
+	const DWORD start = GetTickCount();
+	yavcu::FrameMessage m;
+	while (GetTickCount() - start < ms) {
+		while (tap.pop(&m)) {
+			bars.push_back(reader.barOf(tap, m));
+			if (messages)
+				messages->push_back(m);
+		}
+		Sleep(1);
+	}
+	return bars;
+}
+
+// Of the steps between consecutive bars that were read: how many move forward (0 < step < 320 on the 640 wide picture) and how
+// many move back.
+void CountSteps(const std::vector<int> &bars, int *forward, int *back)
+{
+	*forward = 0;
+	*back = 0;
+	for (size_t i = 1; i < bars.size(); ++i) {
+		if (bars[i] < 0 || bars[i - 1] < 0)
+			continue;
+		const int step = (bars[i] - bars[i - 1] + 640) % 640;
+		if (step > 0 && step < 320)
+			++*forward;
+		else if (step >= 320)
+			++*back;
+	}
+}
+
 } // namespace
 
 void CheckDeinterlaceOneField(yavcu::Engine &engine, yavcu::FrameTap &tap)
@@ -102,4 +215,84 @@ void CheckDeinterlaceOneField(yavcu::Engine &engine, yavcu::FrameTap &tap)
 	}
 	engine.setDeinterlace(DeinterlaceMode::Off, FieldOrder::Top);
 	std::printf("deinterlacing, one field: %lu ms\n", GetTickCount() - section_start);
+}
+
+void CheckDeinterlaceTwoFields(yavcu::Engine &engine, yavcu::FrameTap &tap)
+{
+	std::printf("deinterlacing, two fields (plan 26)\n");
+	const DWORD section_start = GetTickCount();
+	// Each two-field mode: about two pictures per source frame (30 fps for 1.5 s: 45 frames, about 90 pictures), the second field
+	// half a frame interval after its frame (33.3 ms / 2, within 2 ms), nothing skipped or cancelled.
+	for (const DeinterlaceMode m : {DeinterlaceMode::Retro, DeinterlaceMode::Blend2x, DeinterlaceMode::Linear2x,
+					DeinterlaceMode::Yadif2x}) {
+		Start(engine, tap, m, FieldOrder::Top);
+		const uint64_t fields_before = tap.secondFieldsForCheck();
+		const Run run = Consume(tap, 1500);
+		const uint64_t fields = tap.secondFieldsForCheck() - fields_before;
+		size_t half_steps = 0, steps = 0;
+		for (size_t i = 1; i < run.messages.size(); ++i) {
+			const uint64_t a = run.messages[i - 1].capture_ts_ns, b = run.messages[i].capture_ts_ns;
+			if (b <= a)
+				continue;
+			++steps;
+			const uint64_t step = b - a;
+			if (step >= 14'666'667ull && step <= 18'666'667ull)
+				++half_steps;
+		}
+		std::printf("%s: %zu pictures in 1.5 s, %llu second fields, %zu of %zu steps half a frame interval, %llu skipped, %llu "
+			    "cancelled\n",
+			    yavcu::DeinterlaceModeName(m), run.messages.size(), (unsigned long long)fields, half_steps, steps,
+			    (unsigned long long)run.skipped, (unsigned long long)run.cancelled);
+		Check(run.messages.size() >= 81 && run.messages.size() <= 95 && fields >= 36 && steps > 0 && half_steps * 10 >= steps * 9 &&
+			      run.skipped == 0 && run.cancelled == 0,
+		      (std::string(yavcu::DeinterlaceModeName(m)) +
+		       ": about two pictures per source frame (81 to 95 in 1.5 s at 30 fps, at least 36 second fields), at least 90 % of the "
+		       "steps half a frame interval apart (16.7 ms within 2 ms), nothing skipped or cancelled")
+			      .c_str());
+	}
+
+	// Retro's field order: the bar moves forward at every step with the top field first, and steps back with the bottom one.
+	BarReader reader;
+	const bool reader_open = reader.open();
+	Check(reader_open, "the check's own device opens (for reading the bar from the published frames)");
+	if (reader_open) {
+		Start(engine, tap, DeinterlaceMode::Retro, FieldOrder::Top);
+		const std::vector<int> top = ConsumeBars(tap, reader, 1500, nullptr);
+		int forward = 0, back = 0;
+		CountSteps(top, &forward, &back);
+		std::printf("Retro, top field first: %zu pictures, %d steps forward, %d back\n", top.size(), forward, back);
+		Check(forward >= 60 && back <= forward / 20,
+		      "Retro with the top field first: the bar moves forward at nearly every step (at least 60 forward, back at most 5 %)");
+		Start(engine, tap, DeinterlaceMode::Retro, FieldOrder::Bottom);
+		const std::vector<int> bottom = ConsumeBars(tap, reader, 1500, nullptr);
+		CountSteps(bottom, &forward, &back);
+		std::printf("Retro, bottom field first: %zu pictures, %d steps forward, %d back\n", bottom.size(), forward, back);
+		Check(back >= 20, "Retro with the bottom field first: the bar steps back between the fields (at least 20 steps back)");
+	}
+
+	// The sync mark with Retro (the pattern with sound): the first frame at or after the beep is the gray one, once.
+	Start(engine, tap, DeinterlaceMode::Retro, FieldOrder::Top, true);
+	const bool armed = tap.armSyncMark();
+	int marked = 0;
+	auto drain_marks = [&] {
+		yavcu::FrameMessage m;
+		while (tap.pop(&m))
+			if (m.sync_mark)
+				++marked;
+	};
+	const bool done = WaitFor([&] {
+		drain_marks();
+		const yavcu::FrameTap::SyncMark mark = tap.syncMark();
+		return mark.frame_ns && mark.beep_done && marked > 0;
+	}, 3000);
+	WaitFor([&] { drain_marks(); return false; }, 500);
+	const yavcu::FrameTap::SyncMark mark = tap.syncMark();
+	std::printf("Retro sync mark: frame - beep %.1f ms, marked messages %d\n",
+		    mark.frame_ns >= mark.beep_ns ? (double)(mark.frame_ns - mark.beep_ns) / 1e6 : -1.0, marked);
+	Check(armed && done && mark.beep_ns && mark.frame_ns >= mark.beep_ns && mark.frame_ns - mark.beep_ns <= 34'000'000 && marked == 1,
+	      "with Retro the sync mark lands on the first source frame at or after the beep, once");
+	tap.cancelSyncMark();
+
+	engine.setDeinterlace(DeinterlaceMode::Off, FieldOrder::Top);
+	std::printf("deinterlacing, two fields: %lu ms\n", GetTickCount() - section_start);
 }

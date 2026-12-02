@@ -83,6 +83,7 @@ struct FrameTap::Impl {
 		// A frame of a source that draws itself, compared with the last frame handed on (Task 2b): published only when the
 		// comparison, issued with its copy and done with its query, found a difference; otherwise dropped as unchanged.
 		bool compare = false;
+		bool field = false; // plan 26: a second field (published at its own time)
 	};
 
 	// What happened to the frames of one source, from attach to detach (and to uninstall). Written
@@ -128,6 +129,15 @@ struct FrameTap::Impl {
 	// A pending frame left without being handed on (displaced, a failed or never completed copy): later frames compared with
 	// it would read as unchanged although the picture they show was never handed on, so the next frame goes uncompared.
 	bool pending_lost = false;
+	// Plan 26, two-field modes (decisions 3 and 4 of the plan). previous_picture_ts: the time of the frame libobs passed as the
+	// previous picture of a pair in this tick (TapFilterVideo), 0 when none; source_frame_ts: the last source frame picked up;
+	// field_ts: when the last source frame's second field is shown, 0 when none is due; field_epoch: the epoch it belongs to;
+	// field_pickup: the pickup not yet handled is a second field's.
+	uint64_t previous_picture_ts = 0;
+	uint64_t source_frame_ts = 0;
+	uint64_t field_ts = 0;
+	uint32_t field_epoch = 0;
+	bool field_pickup = false;
 
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
@@ -252,8 +262,9 @@ struct FrameTap::Impl {
 	std::atomic<uint64_t> sync_source{0};
 	// Plan 26: setTwoFields. Written by the owner thread, read by the graphics thread.
 	std::atomic<bool> two_fields{false};
-	// The comparison's compiled shader (Task 2b): compiled by the owner thread at the first attach of a source that draws
-	// itself, before sync_source is stored, and never changed after; the graphics thread reads it only after seeing that store.
+	// The comparison's compiled shader (Task 2b): compiled by the owner thread (compileCompare) at the first attach of a source
+	// that draws itself, before sync_source is stored, or at the first setTwoFields(true), before two_fields is stored (plan 26),
+	// and never changed after; the graphics thread reads it only after seeing one of those stores.
 	ComPtr<ID3DBlob> compare_code;
 	bool compare_compile_tried = false; // owner thread
 
@@ -267,6 +278,25 @@ struct FrameTap::Impl {
 	Impl() { preview.tap = this; }
 
 	Pending &pendingAt(uint32_t i) { return pending[(pending_first + i) % kMaxPending]; }
+
+	// The comparison's shader (Task 2b of plan 21), compiled once by the owner thread before the store that lets the graphics
+	// thread use it (sync_source, or two_fields for plan 26).
+	void compileCompare()
+	{
+		if (compare_compile_tried)
+			return;
+		compare_compile_tried = true;
+		ComPtr<ID3DBlob> errors;
+		const HRESULT hr = D3DCompile(kCompareShader, sizeof(kCompareShader) - 1, "yavcu_frame_compare", nullptr, nullptr, "cs_changed",
+					      "cs_5_0", 0, 0, &compare_code, &errors);
+		if (FAILED(hr)) {
+			compare_code.Reset();
+			blog(LOG_ERROR,
+			     "YAVCU frame tap: could not compile the comparison of window and display capture frames (0x%08lX)%s%s; every "
+			     "frame of the canvas is handed on",
+			     (unsigned long)hr, errors ? ": " : "", errors ? static_cast<const char *>(errors->GetBufferPointer()) : "");
+		}
+	}
 
 	// Graphics thread, inside the graphics context: fills the slot with the sync test's gray. False when its view cannot be
 	// made (the caller copies the canvas instead and the frame is not marked).
@@ -316,6 +346,7 @@ struct FrameTap::Impl {
 	{
 		const uint64_t count = seen_serial - sent_serial;
 		sent_serial = seen_serial;
+		field_pickup = false; // plan 26: a second field's pickup among them is gone too
 		cancelled += count;
 		if (in_totals)
 			totals.cancelled += count;
@@ -718,6 +749,11 @@ struct FrameTap::Impl {
 		}
 		protected_slot = entry.slot; // not written again while this is the newest published message
 		++handoffs;
+		if (entry.field) {
+			++second_fields;
+			if (entry.capture_ts == field_ts)
+				field_ts = 0; // this frame's second field is out: no more pickups for it
+		}
 		SetEvent(event);
 		newest_serial.store(message.serial, std::memory_order_release); // before the preview's push: see PreviewSource::pop
 		if (preview.on.load(std::memory_order_acquire)) {
@@ -830,6 +866,38 @@ struct FrameTap::Impl {
 					sync_active.store(false, std::memory_order_release);
 			}
 		}
+		// Plan 26: a two-field mode shows this frame's second field half a frame interval after it, as libobs's
+		// deinterlace_half_duration: half the time since the frame before it (the previous picture of the pair, else the last
+		// source frame), or the learned interval when that time is not usable. A source that draws itself never has two fields.
+		field_ts = 0;
+		if (two_fields.load(std::memory_order_acquire)) {
+			constexpr uint64_t kMaxFieldIntervalNs = 100'000'000ull;
+			const uint64_t before = previous_picture_ts ? previous_picture_ts : source_frame_ts;
+			uint64_t interval = before && timestamp > before ? timestamp - before : 0;
+			if (!interval || interval >= kMaxFieldIntervalNs)
+				interval = gaps.interval();
+			if (interval && interval < kMaxFieldIntervalNs) {
+				field_ts = timestamp + interval / 2;
+				field_epoch = current_epoch;
+			}
+		}
+		previous_picture_ts = 0;
+		source_frame_ts = timestamp;
+		// A second field's pickup an earlier tick left unhandled (no main texture, device or ring then) is superseded by this one,
+		// and OnMainRendered counts it as cancelled with the other superseded pickups: the pickup it handles is this frame's own.
+		field_pickup = false;
+	}
+
+	// Plan 26: a pickup of the canvas for the last source frame's second field (two-field modes), made by OnMainRendered: compared
+	// with the last frame handed on and published only when the canvas changed, at the field's own time. Not counted by the gap
+	// estimate, and never the sync test's gray frame.
+	void fieldPickup(uint32_t current_epoch)
+	{
+		capture_ts = field_ts;
+		pickup_ns = NowNs();
+		pickup_epoch = current_epoch;
+		++seen_serial;
+		field_pickup = true;
 	}
 
 	// Estimates the frames libobs discarded before the filter saw them. An unbuffered async source
@@ -922,12 +990,16 @@ obs_audio_data *TapFilterAudio(void *data, obs_audio_data *audio)
 // Runs on the graphics thread during the tick, outside the graphics context, under the source's filter mutex, once for each newly
 // selected frame. With deinterlacing on (plan 26) libobs also passes the frame it keeps as the previous picture of a pair
 // (async_tick in obs-source.c filters prev_async_frame before cur_async_frame) and marks it prev_frame: that frame is never shown on
-// its own, so it is no pickup.
+// its own, so it is no pickup; its time is kept for the second field's interval (see pickup).
 obs_source_frame *TapFilterVideo(void *data, obs_source_frame *frame)
 {
 	FrameTap::Impl *d = static_cast<FrameTap::Impl *>(data);
-	if (!d || !frame || frame->prev_frame)
+	if (!d || !frame)
 		return frame;
+	if (frame->prev_frame) {
+		d->previous_picture_ts = frame->timestamp; // the second field's interval counts from it (pickup)
+		return frame;
+	}
 	d->pickup(frame->timestamp, d->epoch.load(std::memory_order_acquire));
 	return frame;
 }
@@ -960,6 +1032,13 @@ void OnMainRendered(void *param)
 			d->pickup(frame_time, epoch);
 		}
 	}
+	// Plan 26: a two-field mode's second field. Once every pickup of the source is handled, each frame of the canvas after a source
+	// frame is a pickup compared with the last frame handed on; the change is the second field. Only with room in the queue and the
+	// pending list, so it never displaces a frame or counts a skip.
+	if (!sync && d->seen_serial == d->sent_serial && d->field_ts && d->field_epoch == epoch &&
+	    d->two_fields.load(std::memory_order_acquire) && d->compare_code &&
+	    d->queue.size() + d->pending_count < FrameQueue::kCapacity && d->pending_count < kMaxPending)
+		d->fieldPickup(epoch);
 	gs_texture_t *main = obs_get_main_texture();
 	ID3D11Texture2D *src = main ? static_cast<ID3D11Texture2D *>(gs_texture_get_obj(main)) : nullptr;
 	D3D11_TEXTURE2D_DESC sd = {};
@@ -1043,6 +1122,20 @@ void OnMainRendered(void *param)
 			d->last_out_ns = now; // it will be handed on unless it is lost
 			d->pending_lost = false;
 		}
+	} else if (d->field_pickup) {
+		// A second field (plan 26) is always compared, with the newest frame handed on or on its way. When it cannot be (a lost
+		// pending frame, no comparison), it is not handed on, and no more second fields are taken for this source frame.
+		const uint32_t reference = d->pending_count ? d->pendingAt(d->pending_count - 1).slot : d->protected_slot;
+		compare = !d->pending_lost && reference != kNoSlot && d->issueCompare(slot, reference);
+		if (!compare) {
+			d->field_pickup = false;
+			d->field_ts = 0;
+			++d->unchanged;
+			++d->totals.unchanged;
+			return;
+		}
+	} else {
+		d->pending_lost = false; // a source frame goes out uncompared: later second fields compare with it
 	}
 	d->context->End(d->queries[slot].Get());
 	d->context->Flush();
@@ -1060,6 +1153,8 @@ void OnMainRendered(void *param)
 	entry.forced = d->takeForcedLate();
 	entry.sync_mark = sync_mark;
 	entry.compare = compare;
+	entry.field = d->field_pickup;
+	d->field_pickup = false;
 	d->appendPending(entry);
 	++d->totals.taken;
 	++d->taken;
@@ -1368,20 +1463,7 @@ void FrameTap::attachTo(obs_source *video, obs_source *audio)
 	} else if (video_flags & OBS_SOURCE_VIDEO) {
 		// A source that draws itself (Task 2b): OnMainRendered takes the canvas from the next frame on. The comparison's
 		// shader is compiled once, here, before the store that lets the graphics thread use it.
-		if (!d->compare_compile_tried) {
-			d->compare_compile_tried = true;
-			ComPtr<ID3DBlob> errors;
-			const HRESULT hr = D3DCompile(kCompareShader, sizeof(kCompareShader) - 1, "yavcu_frame_compare", nullptr, nullptr,
-						      "cs_changed", "cs_5_0", 0, 0, &d->compare_code, &errors);
-			if (FAILED(hr)) {
-				d->compare_code.Reset();
-				blog(LOG_ERROR,
-				     "YAVCU frame tap: could not compile the comparison of window and display capture frames (0x%08lX)%s%s; "
-				     "every frame of the canvas is handed on",
-				     (unsigned long)hr, errors ? ": " : "",
-				     errors ? static_cast<const char *>(errors->GetBufferPointer()) : "");
-			}
-		}
+		d->compileCompare();
 		d->sync_source.store((uint64_t)d->epoch.load(std::memory_order_acquire) + 1, std::memory_order_release);
 	}
 	// The beep filter goes only onto a source with sound. A source without sound never sets the beep's time B, and the sync
@@ -1424,6 +1506,8 @@ void FrameTap::detach()
 
 void FrameTap::setTwoFields(bool on)
 {
+	if (on)
+		d->compileCompare(); // before the store: the graphics thread reads compare_code only after seeing it
 	d->two_fields.store(on, std::memory_order_release);
 }
 

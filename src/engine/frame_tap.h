@@ -55,11 +55,13 @@ public:
 	// A source of asynchronous video (a capture card, the test pattern) takes the tap's filter and is taken at each new frame.
 	// A source that draws itself (window and display capture) takes no filter: the rendered callback takes the canvas at each
 	// of its frames and hands on only the frames that differ from the last one handed on, and a keep-alive when none has gone
-	// out for 400 ms (Task 2b; see unchangedForCheck).
+	// out for 400 ms (Task 2b; see unchangedForCheck). A two-field deinterlacing mode (plan 26, setTwoFields) also takes the
+	// canvas at the frames of the canvas after each source frame, compared as above, and hands on the change, the second field,
+	// at its own time.
 	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
 	// Plan 26: a two-field deinterlacing mode is on for the attached source of asynchronous video (Engine::setDeinterlace): the tap
-	// also hands on each source frame's second field (see OnMainRendered). Any thread.
+	// also hands on each source frame's second field (see OnMainRendered). Owner thread.
 	void setTwoFields(bool on);
 
 	// For the engine check only: the next `count` frames take the late path. Each skips the on-time
@@ -71,7 +73,8 @@ public:
 	uint32_t pendingForCheck() const;
 	// For the engine check only (Task 2b of plan 21): the frames of a source that draws itself (window and display capture)
 	// that were not handed on because the canvas had not changed since the last frame published. They are not skipped, late,
-	// cancelled or lost, and are counted nowhere else. Any thread.
+	// cancelled or lost, and are counted nowhere else. A second field's pickup of a two-field deinterlacing mode (plan 26) whose
+	// canvas had not changed counts here too. Any thread.
 	uint64_t unchangedForCheck() const;
 	// For the checks only (plan 21's final review): the compared frames of a source that draws itself that were dropped before
 	// their comparison was read: displaced by a newer frame while their GPU copy was late, or their copy never completed. Such a
