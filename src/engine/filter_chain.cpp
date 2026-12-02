@@ -155,7 +155,8 @@ void TimerRender(void *data, gs_effect_t *)
 		gs_timer_range_begin(slot.range);
 		gs_timer_begin(slot.timer);
 	}
-	obs_source_skip_video_filter(t->source);
+	if (obs_filter_get_parent(t->source)) // libobs's skip reads the parent unchecked; a removal clears it at any time
+		obs_source_skip_video_filter(t->source);
 	if (timed) {
 		gs_timer_end(slot.timer);
 		gs_timer_range_end(slot.range);
@@ -462,9 +463,24 @@ struct FilterChain::Impl {
 		attach(e, position);
 	}
 
-	void release(Entry &e)
+	// After a filter is taken out of a chain, the frame libobs's graphics thread may be drawing still reaches it through the
+	// chain's raw filter_target pointers (obs_source_video_render(target) takes a reference from its control block, which
+	// obs_source_release frees at once): the release waits for that frame to end (the graphics thread holds the graphics
+	// context for a whole frame).
+	static void WaitForFrame()
 	{
+		if (!obs_initialized())
+			return;
+		obs_enter_graphics();
+		obs_leave_graphics();
+	}
+
+	void release(Entry &e, bool wait_for_frame = true)
+	{
+		const bool was_attached = e.attached;
 		detachEntry(e);
+		if (was_attached && wait_for_frame)
+			WaitForFrame();
 		if (e.source)
 			obs_source_release(e.source);
 		if (e.saved)
@@ -491,9 +507,13 @@ struct FilterChain::Impl {
 	void clear()
 	{
 		detachTimer();
+		for (std::vector<Entry> *l : {&video, &audio})
+			for (Entry &e : *l)
+				detachEntry(e);
+		WaitForFrame(); // once for all (release)
 		for (std::vector<Entry> *l : {&video, &audio}) {
 			for (Entry &e : *l)
-				release(e);
+				release(e, false);
 			l->clear();
 		}
 	}

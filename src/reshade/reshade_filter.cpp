@@ -918,14 +918,22 @@ void Render(void *data, gs_effect_t *)
 	const uint32_t cx = target ? obs_source_get_base_width(target) : 0;
 	const uint32_t cy = target ? obs_source_get_base_height(target) : 0;
 	ID3D11Device *device = static_cast<ID3D11Device *>(gs_get_device_obj());
-	if (!target || !parent || !cx || !cy || !device || !f->prepare(device, cx, cy)) {
-		obs_source_skip_video_filter(f->source); // not compiled: the picture passes through unchanged (the spec)
+	// libobs's skip reads the parent unchecked, and a removal clears it at any time (outside any lock): a filter being taken out
+	// draws nothing, and every skip reads the parent again first.
+	const auto skip = [f] {
+		if (obs_filter_get_parent(f->source))
+			obs_source_skip_video_filter(f->source);
+	};
+	if (!target || !parent)
+		return;
+	if (!cx || !cy || !device || !f->prepare(device, cx, cy)) {
+		skip(); // not compiled: the picture passes through unchanged (the spec)
 		return;
 	}
 	// The parent into the filter's own texture, as obs_source_process_filter_begin_with_color_space draws it (plan decision 12).
 	gs_texrender_reset(f->input);
 	if (!gs_texrender_begin(f->input, cx, cy)) {
-		obs_source_skip_video_filter(f->source);
+		skip();
 		return;
 	}
 	gs_blend_state_push();
@@ -950,7 +958,7 @@ void Render(void *data, gs_effect_t *)
 		drawn = f->isolated([&](ID3D11DeviceContext *context) { return f->active.runtime->render(context, in, out, frame); });
 	}
 	if (!drawn) {
-		obs_source_skip_video_filter(f->source);
+		skip();
 		return;
 	}
 	gs_effect_t *draw = obs_get_base_effect(OBS_EFFECT_DEFAULT);
