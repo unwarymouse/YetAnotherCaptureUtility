@@ -68,6 +68,25 @@ building with master's output_stage.cpp, fixed. The final `.\build.bat` (`build\
 `engine` failed only on its known audio monitor line. One earlier run of `engine` crashed once in libobs
 (`obs_source_video_render`, an access violation in obs.dll+0x6ff12, a freed source rendered) and did not crash in six runs
 after; the cause is not known and nothing in this sweep is known to touch it.
+A third bug sweep (2026-12-02; three read-only Opus reviews of output, engine and core/app, and a spot check of ui and
+reshade; reports in `.superpowers/sweep3/`) was fixed on the branch `bug-sweep-3` and fast-forward merged into `master` on
+2026-12-02 by the owner's choice:
+- a filter taken out of a chain is released only after the frame libobs is drawing ends (`obs_enter_graphics` and
+  `obs_leave_graphics` between the removal and `obs_source_release`; `clear` waits once for all): `obs_source_release` frees the
+  filter's control block at once while the graphics thread may still reach it through a raw `filter_target`. This is the likely
+  cause of sweep 2's one engine crash (`obs_source_video_render`), not proven;
+- the ReShade filter and the timing filter do not call `obs_source_skip_video_filter` without a parent (libobs reads it unchecked,
+  and a removal clears it outside any lock);
+- a filter or plugin name's first and last character are percent-encoded when a space or not ASCII (`[filters] crashed` and
+  `[plugins]` lost a trailing no-break or ideographic space to the settings file's trim, so a crashed filter was held back only
+  every other start);
+- Adaptive takes 100 ms without a frame-latency signal as the signal only when the last present queued nothing (sweep 2's rule
+  also fired after a GPU stall and left the semaphore one signal ahead for good);
+- a panel whose composition rate is within 1 Hz of the display settings' whole number takes the composition's exact period
+  (a 59.94 Hz mode read as 59 made Adaptive repeat a picture about once a second).
+Not fixed: Off and x2 present after a `waitForPace(100)` timeout as before (the same one-signal-ahead case after a long GPU
+stall; by design so far). Final `.uild.bat` (`build\sweep3-build.log`): 8 of 9 suites passed, `engine` failed only on its
+known audio monitor line. Not seen in a live run: all of this sweep.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
