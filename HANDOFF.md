@@ -114,6 +114,12 @@ checked by the ui check; an unplugged USB headset loses its choice, and `[audio]
 release barrier is skipped for a filter F7 had already detached; Adaptive notices a removed device only through a failed
 present. Final `.uild.bat` (`build\sweep4-build.log`): 8 of 9 suites passed, `engine` failed only on its known audio
 monitor line. Not seen in a live run: all of this sweep.
+The program's icon (branch `program-icon`, 2026-12-02): `src/app/yavcu.ico` (16 to 256 px; 256 as PNG, the others 32-bit
+bitmaps), drawn by `tools/icon/make_icon.py` (Python with Pillow and numpy; `python tools/icon/make_icon.py <preview.png>`
+writes a preview sheet too), built into yavcu.exe as `IDI_ICON1` by `src/app/yavcu.rc.in`, which Qt also takes as every
+window's default icon. A violet-to-cyan rounded square with faint scanlines, a viewfinder's corner brackets and a play
+triangle with two fading copies (frame generation); less detail at the small sizes. Only yavcu.exe was built
+(`--target yavcu`); the test suites were not run for it.
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture

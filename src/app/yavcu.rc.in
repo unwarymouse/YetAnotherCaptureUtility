@@ -1,0 +1,3 @@
+// The program's icon (tools/icon/make_icon.py draws it), built into yavcu.exe. Explorer shows the first icon of the file; Qt
+// takes IDI_ICON1 as every window's default icon (the title bar and the taskbar). Configured by src/CMakeLists.txt.
+IDI_ICON1 ICON "@YAVCU_ROOT@/src/app/yavcu.ico"

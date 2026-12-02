@@ -122,6 +122,10 @@ set(YAVCU_SCALING_SHADER_FILES
 configure_file(app/scaling_shaders.rc.in "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc" PROPERTIES
   OBJECT_DEPENDS "${YAVCU_SCALING_SHADER_FILES}")
+# The program's icon (IDI_ICON1, drawn by tools/icon/make_icon.py), the same way.
+configure_file(app/yavcu.rc.in "${CMAKE_CURRENT_BINARY_DIR}/yavcu.rc" @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/yavcu.rc" PROPERTIES
+  OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/app/yavcu.ico")
 
 # OBS's properties panel (plan 15): obs-studio/shared/properties-view and the helper widgets of obs-studio/shared/qt it uses,
 # compiled where they are (nothing is copied or changed; GPL-2.0-or-later, like the program). In OBS's tree they are INTERFACE
@@ -218,7 +222,8 @@ add_executable(yavcu
   ui/filter_panel.h ui/filter_panel.cpp
   ui/filters_window.h ui/filters_window.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
-  "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc")
+  "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc"
+  "${CMAKE_CURRENT_BINARY_DIR}/yavcu.rc")
 # Plan 24, plan 25: the ui check's ReShade and profile sections copy the program's own test shaders from the source tree.
 set_source_files_properties(app/ui_check_reshade.cpp app/ui_check_profiles.cpp PROPERTIES
   COMPILE_DEFINITIONS "YAVCU_RESHADE_TESTS=\"${CMAKE_SOURCE_DIR}/tests/reshade\"")
