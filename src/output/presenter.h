@@ -107,6 +107,9 @@ public:
 	// that present later. Output thread only; the defaults report nothing.
 	virtual bool pollDisplayed(DisplayedPresent *shown) { (void)shown; return false; }
 	virtual uint32_t lastPresentCount() const { return 0; }
+	// The last present() found the window occluded (DXGI_STATUS_OCCLUDED: minimized, or the PC locked): nothing was shown, and
+	// the swap chain takes the next present at once. Output thread only.
+	virtual bool occluded() const { return false; }
 	virtual double lastGenerateMs() const { return 0.0; } // the generator's time for the last acquire()
 	// Scaling (core/scaling.h), output thread only: the filter the last present() drew with and whether that was
 	// Lanczos standing in for a filter that only enlarges; the newest graphics-card time of a present's scaling

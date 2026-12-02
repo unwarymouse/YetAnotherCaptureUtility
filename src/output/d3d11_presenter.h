@@ -38,6 +38,7 @@ public:
 	bool waitForPace(uint32_t timeout_ms) override;
 	bool pollDisplayed(DisplayedPresent *shown) override;
 	uint32_t lastPresentCount() const override { return last_present_count_.load(); }
+	bool occluded() const override { return occluded_; }
 	double lastGenerateMs() const override { return frc_ ? frc_->lastProcessMs() : 0.0; }
 	const char *apiName() const override { return RendererName(in_use_.load()); }
 	void setRenderer(Renderer wanted) override
@@ -198,6 +199,7 @@ private:
 	UINT last_displayed_count_ = 0; // PresentCount of the last reported display time
 	// The swap chain's count of the last successful present(); 0: unknown. Atomic: a check reads it from another thread.
 	std::atomic<UINT> last_present_count_{0};
+	bool occluded_ = false; // the last present's DXGI_STATUS_OCCLUDED (output thread)
 	std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, kRingSlots> ring_;
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame_view_;

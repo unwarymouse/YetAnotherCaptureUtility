@@ -888,6 +888,7 @@ bool D3D11Presenter::present(const PresentParams &params)
 	}
 	const bool tear = !params.vsync && out_->tearing();
 	const HRESULT hr = out_->present(params.vsync ? 1 : 0, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	occluded_ = hr == DXGI_STATUS_OCCLUDED;
 	UINT count = 0;
 	// S_FALSE: nothing was presented (Direct3D 10, a wait that ran out): the count is unknown, so the stage does not record the
 	// previous one a second time.

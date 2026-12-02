@@ -500,7 +500,10 @@ void OutputStage::updateRefreshPeriod()
 		return;
 	next_refresh_check_ns_ = now + 1'000'000'000ull;
 	last_refresh_read_ns_ = now;
-	const double hz = MonitorRefreshHz(hwnd_);
+	// The exact rate where Windows gives it (a 59.94 Hz panel that is not the one the desktop is composed for), else the
+	// display settings' whole number.
+	const double exact_hz = MonitorExactRefreshHz(hwnd_);
+	const double hz = exact_hz > 0.0 ? exact_hz : MonitorRefreshHz(hwnd_);
 	const uint64_t period = hz > 0.0 ? (uint64_t)(1e9 / hz + 0.5) : 0;
 	// Adaptive's grid: the desktop's composition period, which paces the presents (see CompositionRefreshHz).
 	const double composition_hz = CompositionRefreshHz();
@@ -727,6 +730,7 @@ void OutputStage::run()
 {
 	bool needs_rebuild = false;
 	uint64_t pace_wait_since_ns = 0; // since when the Adaptive wait has had no frame-latency signal (0: not waiting)
+	uint64_t occluded_until_ns = 0;  // Adaptive's next present waits until then: its last one found the window occluded
 	uint64_t next_rebuild_ns = 0;
 	bool wait_failure_logged = false;
 	{
@@ -759,15 +763,23 @@ void OutputStage::run()
 		const bool sync_polling = sync_watch_.load() && !sync_done_;
 		// Not while the output waits to be built again: the old swap chain's signal, once taken, would make the wait spin.
 		const bool adaptive = adaptive_running_ && !needs_rebuild;
+		// An occluded window (minimized, the PC locked) takes a present at once and shows nothing: Adaptive would present (and
+		// make its frames) as fast as the thread runs. It presents again only every kOccludedRetryNs then, to see when the window
+		// is shown again; until then it waits for frames and the wake as Off does.
+		constexpr uint64_t kOccludedRetryNs = 50'000'000ull;
+		const uint64_t pass_ns = NowNs();
+		const bool occluded_wait = adaptive && occluded_until_ns > pass_ns;
 		HANDLE pace = adaptive ? static_cast<HANDLE>(presenter_->paceHandle()) : nullptr;
-		const bool wait_pace = pace && !pace_signal_taken_;
+		const bool wait_pace = pace && !pace_signal_taken_ && !occluded_wait;
 		HANDLE handles[3] = {};
 		DWORD handle_count = 0;
 		if (wait_pace)
 			handles[handle_count++] = pace;
 		handles[handle_count++] = static_cast<HANDLE>(source_.frameEvent());
 		handles[handle_count++] = static_cast<HANDLE>(wake_);
-		DWORD timeout = adaptive ? (wait_pace ? 100 : (pace ? 0 : 2)) : (display_timing || sync_polling ? 2 : 100);
+		DWORD timeout = occluded_wait ? (DWORD)((occluded_until_ns - pass_ns + 999'999ull) / 1'000'000ull)
+				: adaptive    ? (wait_pace ? 100 : (pace ? 0 : 2))
+					      : (display_timing || sync_polling ? 2 : 100);
 		if (presenter_->repeatPending())
 			timeout = std::min<DWORD>(timeout, 1);
 		if (!wait_pace)
@@ -795,7 +807,7 @@ void OutputStage::run()
 			pace_signal_taken_ = true;
 		if (pace_signal_taken_)
 			pace_wait_since_ns = 0;
-		const bool refresh_due = adaptive && (!pace || pace_signal_taken_);
+		const bool refresh_due = adaptive && !(occluded_until_ns > woke_ns) && (!pace || pace_signal_taken_);
 		if (display_timing || sync_polling)
 			pollDisplayed(display_timing);
 
@@ -870,6 +882,7 @@ void OutputStage::run()
 			pace_signal_taken_ = false;
 			if (!adaptivePresent(woke_ns, display_timing, display_timing || sync_polling))
 				needs_rebuild = true;
+			occluded_until_ns = presenter_->occluded() ? NowNs() + kOccludedRetryNs : 0;
 		}
 
 		// Take the newest frame; older ones that queued up are counted as dropped. Every popped
