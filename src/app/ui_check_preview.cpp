@@ -195,8 +195,16 @@ void CheckPreviewWindow(MainWindow &window)
 	      QStringLiteral("triggering it opens the preview: visible, titled \"Preview - Yet Another Video Capture Utility\", menus "
 			     "%1 (access keys D and V), the message \"Preview window open\", the entry ticked")
 		      .arg(titles.join(QStringLiteral(" | "))));
-	if (!preview)
+	if (!preview) {
+		// The main window's own values back (bug sweep 5's D13), as 3 puts them back: the sections after this one expect
+		// Bilinear and VSync on.
+		if (main_changed) {
+			main_bilinear->trigger();
+			main_vsync->trigger();
+			RunFor(200);
+		}
 		return;
+	}
 
 	// 3. The first open copied the main window's video settings, the values set before it included.
 	{

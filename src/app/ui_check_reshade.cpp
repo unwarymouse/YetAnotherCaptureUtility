@@ -186,6 +186,12 @@ namespace uicheck {
 void CheckReshadeFilter(Engine &engine, MainWindow &window, const QString &folder)
 {
 	Line(QStringLiteral("reshade filter (plan 24):"));
+	// An early return (bug sweep 5's D13) leaves no window or filter, and the check's folder is not the last folder of the windows
+	// made after this section (as at its end); the folder is forgotten after the filters go.
+	struct ForgetLastFolder {
+		~ForgetLastFolder() { SetReshadeLastFolder(std::string()); }
+	} forget_last_folder;
+	const LeaveFiltersClean leave_clean(engine, window);
 	QElapsedTimer clock;
 	clock.start();
 	const std::vector<std::string> own = engine.sourceFilterNamesForCheck();
@@ -383,18 +389,24 @@ void CheckReshadeFilter(Engine &engine, MainWindow &window, const QString &folde
 	const bool second = WaitUntil([&] { return StatusName(*panel) == compiled_second; }, 10000);
 	Check(second, QStringLiteral("the technique list switches the technique (%1)").arg(StatusName(*panel)));
 
-	// The Status follows the filter in place between rebuilds (a compile's "Compiling..." comes without one): a text the
-	// filter does not have is replaced within a moment, by the same label, which keeps the keyboard focus.
+	// The Status follows the filter in place between rebuilds (a compile's "Compiling..." comes without one): a text and name the
+	// filter does not have are replaced within a moment (FilterPanel::updateStatus), by the same label, which keeps the keyboard
+	// focus. Both are set here (bug sweep 5's D1: with the text alone the name the check judged was never changed, so the line
+	// passed with nothing put back).
 	{
 		QLabel *status = StatusLabel(*panel);
 		const uint64_t rebuilds = ReshadeFilterPanelRebuildsForCheck(engine.filterSource(id));
 		if (status) {
 			status->setFocus(Qt::OtherFocusReason);
 			status->setText(QStringLiteral("Not the filter's"));
+			status->setAccessibleName(QStringLiteral("Status: Not the filter's"));
 		}
 		RunFor(600);
-		Check(status && StatusLabel(*panel) == status && status->accessibleName() == compiled_second &&
-			      fw->focusWidget() == status && ReshadeFilterPanelRebuildsForCheck(engine.filterSource(id)) == rebuilds,
+		Line(QStringLiteral("  the Status after a text and name not the filter's: text \"%1\", name \"%2\"")
+			     .arg(status ? status->text() : QStringLiteral("(no Status)"), status ? status->accessibleName() : QString()));
+		Check(status && StatusLabel(*panel) == status && status->text() == QStringLiteral("Compiled: Second, 2 passes") &&
+			      status->accessibleName() == compiled_second && fw->focusWidget() == status &&
+			      ReshadeFilterPanelRebuildsForCheck(engine.filterSource(id)) == rebuilds,
 		      "the Status follows the filter in place, without a rebuild, and keeps the keyboard focus");
 	}
 

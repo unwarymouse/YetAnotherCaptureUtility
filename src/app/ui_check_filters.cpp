@@ -245,6 +245,38 @@ void RemoveAllFilters(Engine &engine)
 
 namespace uicheck {
 
+LeaveFiltersClean::~LeaveFiltersClean()
+{
+	bool closed = false;
+	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio}) {
+		if (FiltersWindow *w = window_.filtersWindow(kind)) {
+			w->panel()->showFilter(0, QString()); // the panel lets go of its filter before the filter goes
+			w->close();
+			closed = true;
+		}
+	}
+	if (closed)
+		RunFor(300);
+	bool removed = false;
+	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio}) {
+		for (const FilterRow &row : engine_.filters(kind)) {
+			engine_.removeFilter(row.id);
+			removed = true;
+		}
+	}
+	if (removed)
+		window_.filtersChangedForCheck();
+	if (!window_.settings().filters.crashed.isEmpty()) {
+		FilterSettings filters = window_.settings().filters;
+		filters.crashed.clear();
+		window_.setFilterSettingsForCheck(filters);
+	}
+	if (closed || removed)
+		Line(QStringLiteral("  the section left %1%2%3; closed and removed")
+			     .arg(closed ? QStringLiteral("a filter window") : QString(), closed && removed ? QStringLiteral(" and ") : QString(),
+				  removed ? QStringLiteral("filters") : QString()));
+}
+
 bool IsTabStop(QWidget *widget, QWidget *window)
 {
 	return (widget->focusPolicy() & Qt::TabFocus) && widget->isVisibleTo(window) && widget->isEnabled() && !widget->focusProxy();
@@ -360,7 +392,10 @@ void CheckFilterPanel(Engine &engine, bool test_plugins)
 		QAbstractScrollArea *area = qobject_cast<QAbstractScrollArea *>(panel.view());
 		if (key_type && area) {
 			int changes = 0;
-			QObject::connect(&panel, &FilterPanel::settingsChanged, [&changes] { ++changes; });
+			// Disconnected at the end of this block (bug sweep 5's D15): the connection lives as long as the panel, and `changes`
+			// only as long as the block.
+			const QMetaObject::Connection counting =
+				QObject::connect(&panel, &FilterPanel::settingsChanged, [&changes] { ++changes; });
 			const int index_before = key_type->currentIndex();
 			const int scroll_before = area->verticalScrollBar()->value();
 			Wheel(key_type);
@@ -375,6 +410,7 @@ void CheckFilterPanel(Engine &engine, bool test_plugins)
 			      "the mouse wheel over a combo box without the focus changes neither its entry nor the filter");
 			Check(area->verticalScrollBar()->maximum() > 0 && area->verticalScrollBar()->value() > scroll_before,
 			      "the mouse wheel over a control scrolls the panel instead");
+			QObject::disconnect(counting);
 		}
 		panel.setMinimumSize(0, 0);
 		panel.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
@@ -407,13 +443,15 @@ void CheckFilterPanel(Engine &engine, bool test_plugins)
 		GammaControls(panel, &doomed_gamma, &doomed_slider);
 		engine.removeFilter(doomed);
 		int changes = 0;
-		QObject::connect(&panel, &FilterPanel::settingsChanged, [&changes] { ++changes; });
+		const QMetaObject::Connection counting =
+			QObject::connect(&panel, &FilterPanel::settingsChanged, [&changes] { ++changes; }); // disconnected below (D15)
 		if (doomed_gamma)
 			doomed_gamma->setValue(2.0);
 		RunFor(100);
 		Check(doomed_gamma && changes == 0 && engine.filterSettingsJsonForCheck(doomed).find("gamma") == std::string::npos &&
 			      !panel.takeSettings("{\"gamma\":2.0}"),
 		      "an edit in the panel after its filter was removed breaks nothing and reaches no filter");
+		QObject::disconnect(counting);
 	}
 	panel.showFilter(0, QStringLiteral("No filter is selected."));
 	RunFor(100);
@@ -426,6 +464,7 @@ void CheckFilterPanel(Engine &engine, bool test_plugins)
 void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const QString &folder)
 {
 	Line(QStringLiteral("filter windows:"));
+	const LeaveFiltersClean leave_clean(engine, window); // an early return leaves no window, filter or held-back entry
 	// 0. The program's own filters on the source, before any of the user's: the frame tap, and the sync beep when the source has
 	// sound (the frame tap attaches it exactly then). The Audio section has left the test pattern with its silent sound.
 	const std::vector<std::string> own = engine.sourceFilterNamesForCheck();
@@ -579,7 +618,10 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 	Line(QStringLiteral("  pixel (8,8): %1 without, %2 with Gamma 1.0, %3 in the preview")
 		     .arg(Bgr(plain), Bgr(graded), Bgr(preview_graded)));
 	Check(read_plain && read_graded && Differs(plain, graded, 8), "Gamma 1.0 in the panel changes the main window's picture at once");
-	Check(read_preview && Differs(plain, preview_graded, 8), "the preview shows the filtered picture too");
+	// The same filtered colour as the main window's (bug sweep 5's D8: any other colour, a black picture or the filter applied
+	// twice, differed from the unfiltered one too); both read the pattern's flat background.
+	Check(read_preview && read_graded && Differs(plain, preview_graded, 8) && !Differs(graded, preview_graded, 8),
+	      "the preview shows the filtered picture too, the main window's colour");
 
 	// 8. Space toggles the current row's tick: off restores the picture.
 	Press(list, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
@@ -845,6 +887,7 @@ void CheckFilters(Engine &engine, MainWindow &window, bool test_plugins, const Q
 void CheckFilterToggles(Engine &engine, MainWindow &window)
 {
 	Line(QStringLiteral("filter toggles (F7, F8):"));
+	const LeaveFiltersClean leave_clean(engine, window); // an early return leaves no window or filter
 	const std::vector<std::string> own = engine.sourceFilterNamesForCheck();
 	struct Kind {
 		FilterKind kind;

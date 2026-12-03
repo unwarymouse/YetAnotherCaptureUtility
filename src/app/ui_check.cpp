@@ -246,6 +246,12 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	}
 
 	QTemporaryDir temp;
+	// Bug sweep 5's D14: without its folder the sections would write their files (filters.json, the ReShade shaders, the profile
+	// folders) beside the program, the working directory, and read the owner's real filters.json and yavcu.ini there.
+	if (!temp.isValid()) {
+		Check(false, QStringLiteral("a temporary folder for the check was made (%1)").arg(temp.errorString()));
+		return check::Finish();
+	}
 	// The shader cache (plan 11): the test-pattern check has a temporary folder of its own, kept for the run (the live check's
 	// folder, beside the program, is set in main.cpp), so the owner's cache is neither read nor written.
 	// A build may still be saving into it when the check ends: the guard (below the windows' scope, so after them) waits for the

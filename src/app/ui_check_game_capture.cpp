@@ -497,8 +497,9 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 	}
 	// The window section before has shown the window sound notice (one flag for window and game capture); it is cleared here so
 	// that this is a first capture with sound, which must show the notice once.
+	const bool sound_notice_shown_before = window.settings().window_sound_notice_shown;
 	Line(QStringLiteral("window sound notice already shown (by the window capture section): %1")
-		     .arg(check::YesNo(window.settings().window_sound_notice_shown)));
+		     .arg(check::YesNo(sound_notice_shown_before)));
 	window.setWindowSoundNoticeShownForCheck(false);
 	const int notices_before = window.noticesForCheck().size();
 	{
@@ -513,8 +514,23 @@ void CheckGameCaptureSource(Engine &engine, MainWindow &window, const QString &g
 		RunFor(100);
 		const int row = RowOf(list, kGameRow);
 		Check(row >= 0, "the check's game is in the game window list of the new dialog");
-		if (row >= 0)
-			list->setCurrentRow(row);
+		if (row < 0) {
+			// Never OK without the check's own game chosen (bug sweep 5's D4): the list holds every window of the other programs and
+			// the dialog chooses the saved window (by its program alone) or the first row, so OK would hook a program of the
+			// owner's with the anti-cheat hook ticked.
+			QStringList rows;
+			for (int i = 0; i < list->count(); ++i)
+				rows << list->item(i)->text();
+			Line(QStringLiteral("the game window list without the check's game (%1 rows): %2")
+				     .arg(list->count())
+				     .arg(rows.join(QStringLiteral(" | "))));
+			chosen->reject();
+			EndGame(&process);
+			delete window.captureSourceDialogForCheck(); // makes a new dialog and deletes the one before; this one goes too
+			window.setWindowSoundNoticeShownForCheck(sound_notice_shown_before); // as the window section left it
+			return;
+		}
+		list->setCurrentRow(row);
 		// The section before left the sound unticked in the saved settings: ticked again for this capture.
 		chosen->findChild<QCheckBox *>(QStringLiteral("gameSound"))->setChecked(true);
 		// The pointer passing over the game's window would change its pictures.

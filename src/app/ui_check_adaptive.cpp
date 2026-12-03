@@ -105,6 +105,23 @@ int AudioFigureMs(const MainWindow &window)
 	return m.hasMatch() ? m.captured(1).toInt() : INT_MIN;
 }
 
+// Waits until Adaptive's D held still (within 0.5 ms) across two reads 600 ms apart, at most 20 times (bug sweep 5's D11): the
+// Audio figure is written from the poll before (the bar is updated before the frame generation, main_window.cpp's poll) and moves
+// only by 3 ms or more (applyAudioDelay), so while D still moves (10 ms a second as it shrinks after a start-up hitch) the figure
+// and a D read at the same moment differ by more than the step. Returns whether D held still.
+bool WaitForSteadyAdaptiveDelay(const MainWindow &window)
+{
+	double before = window.stats().adaptive_delay_ms;
+	for (int i = 0; i < 20; ++i) {
+		RunFor(600);
+		const double now = window.stats().adaptive_delay_ms;
+		if (qAbs(now - before) < 0.5)
+			return true;
+		before = now;
+	}
+	return false;
+}
+
 // The advanced status bar's sixth text, the Gen figure; empty while the bar is off.
 QString GenFigure(const MainWindow &window)
 {
@@ -211,16 +228,18 @@ void CheckAdaptive(MainWindow &window)
 			     "(within 3 %), also when the desktop is composed faster, and its time is above 0")
 		      .arg(hz, 0, 'f', 2));
 	// The sound's delay follows D: with Sync Offset 0 the Audio figure is within 3 ms (the step the delay is changed in) of
-	// D plus half a refresh, and above half a refresh.
+	// D plus half a refresh, and above half a refresh. Read together once D holds still.
+	const bool steady = WaitForSteadyAdaptiveDelay(window);
 	const int audio_ms = AudioFigureMs(window);
 	const double delay_ms = window.stats().adaptive_delay_ms;
 	const int expected_audio_ms = AdaptiveAudioDelayMs(delay_ms, hz);
-	Line(QStringLiteral("Audio figure %1 ms, Adaptive's rule from D %2 ms and %3 Hz: %4 ms, Sync Offset %5 ms")
+	Line(QStringLiteral("Audio figure %1 ms, Adaptive's rule from D %2 ms and %3 Hz: %4 ms, Sync Offset %5 ms; D held still %6")
 		     .arg(audio_ms)
 		     .arg(delay_ms, 0, 'f', 2)
 		     .arg(hz, 0, 'f', 2)
 		     .arg(expected_audio_ms)
-		     .arg(window.settings().audio_sync_offset_ms));
+		     .arg(window.settings().audio_sync_offset_ms)
+		     .arg(steady ? QStringLiteral("yes") : QStringLiteral("no (not within 12 s)")));
 	Check(window.settings().audio_sync_offset_ms == 0 && audio_ms != INT_MIN && qAbs(audio_ms - expected_audio_ms) <= 3 &&
 		      audio_ms > 500.0 / hz,
 	      "with Adaptive running, the Audio figure is D plus half a refresh within 3 ms, and above half a refresh");

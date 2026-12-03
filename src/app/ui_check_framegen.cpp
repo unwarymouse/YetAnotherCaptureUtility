@@ -13,6 +13,18 @@ using check::RunFor;
 
 namespace uicheck {
 
+QString AmdRuntimeMissing(const MainWindow &window)
+{
+	const QString runtime = QStringLiteral("amfrt64.dll");
+	const QString error = window.frameGenerationError();
+	if (error.contains(runtime))
+		return error;
+	for (const QString &message : window.messagesForCheck())
+		if (message.startsWith(QStringLiteral("Frame generation could not run: ")) && message.contains(runtime))
+			return message;
+	return QString();
+}
+
 void CheckFrameGeneration(MainWindow &window)
 {
 	QAction *off = window.findChild<QAction *>(QStringLiteral("frameGen0"));
@@ -30,10 +42,16 @@ void CheckFrameGeneration(MainWindow &window)
 	window.setDisplayTimingForCheck(false);
 	const QStringList status = window.statusTexts();
 	if (!window.frameGenerationActive()) {
-		// Skipped only when the AMD runtime is not installed; any other reason is a real failure.
-		const QString error = window.frameGenerationError();
-		if (error.contains(QStringLiteral("amfrt64.dll")))
-			Line(QStringLiteral("frame generation: skipped, it did not start: %1").arg(error));
+		// Skipped only when the AMD runtime is not installed; any other reason is a real failure. The reason is the window's
+		// message when the stage's error is gone (bug sweep 5's D12: the window turns the generation off after the failure, which
+		// clears the stage's error, so this skip read no reason and failed).
+		QString error = window.frameGenerationError();
+		for (const QString &message : window.messagesForCheck())
+			if (error.isEmpty() && message.startsWith(QStringLiteral("Frame generation could not run: ")))
+				error = message;
+		const QString missing = AmdRuntimeMissing(window);
+		if (!missing.isEmpty())
+			Line(QStringLiteral("frame generation: skipped, it did not start: %1").arg(missing));
 		else
 			Check(false, QStringLiteral("frame generation started after Always x2 (it did not: %1)")
 					     .arg(error.isEmpty() ? QStringLiteral("(no reason given)") : error));

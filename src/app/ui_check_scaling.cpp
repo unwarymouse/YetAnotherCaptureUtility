@@ -170,8 +170,12 @@ void CheckScaling(MainWindow &window)
 	// The Filter figure: the twelfth text of the advanced status bar, the filter in use and its time.
 	QAction *advanced = window.findChild<QAction *>(QStringLiteral("advancedStatus"));
 	Check(advanced != nullptr, "View > Advanced Status Bar exists");
-	if (!advanced)
+	if (!advanced) {
+		// Bilinear and fit back, as at the section's end (bug sweep 5's D13): the loop above left the last filter at 100 %.
+		window.applyScaleFactorForCheck(ScaleMode::Fit, 100);
+		Choose(window, ScalingFilter::Bilinear, 300);
 		return;
+	}
 	Choose(window, ScalingFilter::Bilinear, 100);
 	advanced->trigger();
 	RunFor(2500);

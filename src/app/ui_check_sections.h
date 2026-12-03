@@ -50,6 +50,11 @@ void CheckAudio(yavcu::Engine &engine, MainWindow &window, bool live);
 // in-between frames (when the AMD runtime is present; the section says "skipped" otherwise), the status
 // field follows, and Off stops it with the picture still flowing.
 void CheckFrameGeneration(MainWindow &window);
+// Why AMD's x2 could not run when AMD's runtime (amfrt64.dll) is not installed: the stage's frame generation error, else the
+// window's message "Frame generation could not run: ..." that names amfrt64.dll (the window turns the stage's generation off
+// after a failure, which clears the stage's error); empty when nothing says so. The frame generation sections skip, with this
+// reason printed, what needs x2 running on such a PC.
+QString AmdRuntimeMissing(const MainWindow &window);
 
 // Video > Frame Rate Limit on the 30 fps test pattern: the submenu, ticks and access keys; 10 fps presents 9 to 11 frames a
 // second; the exclusion with frame generation both ways and its messages; the Custom dialog; leaves the limit Off and frame
@@ -109,6 +114,9 @@ QStringList WithoutAmpersand(QStringList texts);
 int NoticesWith(const MainWindow &window, int from, const QString &text);
 QString GenFigure(const MainWindow &window);
 int AudioFigureMs(const MainWindow &window);
+// Waits (at most 12 s) until Adaptive's D held still across two reads 600 ms apart, so the Audio figure, written from the poll
+// before and moved in steps of 3 ms, has caught up with it; whether it held still.
+bool WaitForSteadyAdaptiveDelay(const MainWindow &window);
 
 // The Video menu on the test pattern: its place and entries, unique access keys (also of the menu bar),
 // VSync off and on, the Crop dialog's controls, names, tab order and Reset, and a crop applied through

@@ -110,9 +110,16 @@ void CheckMultipliers(MainWindow &window)
 		      .arg(shown3, 0, 'f', 0));
 	Check(qAbs(s.adaptive_target_fps - shown3) <= 0.01 && s.adaptive_held == held3,
 	      "the stage's target is 3 times the test pattern's 30 fps held to the monitor's rate, and its hold is reported");
+	// The Audio figure and D read together once D holds still (bug sweep 5's D11, WaitForSteadyAdaptiveDelay).
+	const bool steady = WaitForSteadyAdaptiveDelay(window);
 	const int audio_ms = AudioFigureMs(window);
-	const int expected_audio_ms = AdaptiveAudioDelayMs(s.adaptive_delay_ms, hz);
-	Line(QStringLiteral("Audio figure %1 ms, Adaptive's rule from D %2 ms: %3 ms").arg(audio_ms).arg(s.adaptive_delay_ms, 0, 'f', 2).arg(expected_audio_ms));
+	const double delay_ms = window.stats().adaptive_delay_ms;
+	const int expected_audio_ms = AdaptiveAudioDelayMs(delay_ms, hz);
+	Line(QStringLiteral("Audio figure %1 ms, Adaptive's rule from D %2 ms: %3 ms; D held still %4")
+		     .arg(audio_ms)
+		     .arg(delay_ms, 0, 'f', 2)
+		     .arg(expected_audio_ms)
+		     .arg(steady ? QStringLiteral("yes") : QStringLiteral("no (not within 12 s)")));
 	Check(audio_ms != INT_MIN && qAbs(audio_ms - expected_audio_ms) <= 3,
 	      "with Always x3 the Audio figure follows D as with Adaptive (D plus half a refresh, within 3 ms)");
 

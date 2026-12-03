@@ -39,17 +39,37 @@ void CheckDeinterlace(Engine &engine, MainWindow &window)
 	      "Video > Deinterlacing (deinterlaceMenu) comes after Preferred GPU and before Crop...");
 	if (!menu)
 		return;
-	Check(menu->menuAction()->text() == QStringLiteral("&Deinterlacing") &&
-		      menu->statusTip() == QString::fromLatin1(DeinterlaceMenuStatusTip()) &&
-		      menu->menuAction()->statusTip() == menu->statusTip(),
+	// The spec's texts (docs/superpowers/specs/2026-12-02-deinterlacing-design.md), written out here, not taken from the table the
+	// menu is built from (bug sweep 5's D7: compared with that table, a wrong order, tip or text passed).
+	const QString menu_tip = QStringLiteral("Turn an interlaced picture (480i, 576i) into whole pictures, as old consoles send over "
+						"composite or S-Video. Capture devices only.");
+	Check(menu->menuAction()->text() == QStringLiteral("&Deinterlacing") && menu->statusTip() == menu_tip &&
+		      menu->menuAction()->statusTip() == menu_tip,
 	      "the submenu's title is \"&Deinterlacing\" and its status tip is the spec's, on the Video menu's entry too");
 
-	// The entries: the nine modes, a separator, the two field orders.
+	// The entries: the nine modes, a separator, the two field orders, each with its object name and status tip.
+	struct SpecEntry {
+		const char *text;
+		const char *object;
+		const char *tip;
+	};
+	const SpecEntry spec[] = {
+		{"&Off", "deinterlaceOff", "No deinterlacing: the picture as the device sends it."},
+		{"&Discard", "deinterlaceDiscard", "One field of each frame, its lines doubled: sharp, half the vertical detail."},
+		{"&Retro", "deinterlaceRetro", "Each field as its own sharp picture, twice the frame rate: for old consoles."},
+		{"&Blend", "deinterlaceBlend", "The two fields of each frame blended into one picture."},
+		{"Blend &2x", "deinterlaceBlend2x", "Each field blended with the one before it, twice the frame rate."},
+		{"&Linear", "deinterlaceLinear", "One field of each frame, the missing lines filled in between its own."},
+		{"Li&near 2x", "deinterlaceLinear2x", "Each field with its missing lines filled in, twice the frame rate."},
+		{"&Yadif", "deinterlaceYadif", "The missing lines filled in from both fields and their motion: smooth, for real interlaced video."},
+		{"Yadi&f 2x", "deinterlaceYadif2x", "Yadif with each field as its own picture, twice the frame rate."},
+		{"&Top Field First", "fieldOrderTop", "The field with the first line comes first in time, as with most capture devices."},
+		{"Botto&m Field First", "fieldOrderBottom", "The other field comes first in time: try it when motion judders."},
+	};
+	constexpr int kModes = 9; // the first nine entries of `spec`; the field orders follow the separator
 	QStringList expected;
-	for (const DeinterlaceMode mode : kDeinterlaceModes)
-		expected << QString::fromLatin1(DeinterlaceMenuText(mode));
-	for (const FieldOrder order : kFieldOrders)
-		expected << QString::fromLatin1(FieldOrderMenuText(order));
+	for (const SpecEntry &e : spec)
+		expected << QString::fromLatin1(e.text);
 	const QStringList texts = EntryTexts(*menu);
 	Line(QStringLiteral("Deinterlacing entries: %1").arg(texts.join(QStringLiteral(" | "))));
 	const QList<QAction *> actions = menu->actions();
@@ -59,28 +79,24 @@ void CheckDeinterlace(Engine &engine, MainWindow &window)
 	QStringList keys;
 	Check(UniqueKeys(texts, &keys), "every Deinterlacing entry has an access key and no two share one");
 	Line(QStringLiteral("Deinterlacing access keys: %1").arg(keys.join(QStringLiteral(", "))));
-	bool named = true, groups = true, tips = true;
+	// Each spec entry's object: named and checkable, in its place (the separator skipped), in its exclusive group, with the spec's
+	// tip.
+	bool named = true, in_place = actions.size() == 12, groups = true, tips = true;
 	QActionGroup *mode_group = nullptr;
 	QActionGroup *order_group = nullptr;
-	for (const DeinterlaceMode mode : kDeinterlaceModes) {
-		QAction *a = window.findChild<QAction *>(QString::fromLatin1(DeinterlaceObjectName(mode)));
+	for (int i = 0; i < 11; ++i) {
+		QAction *a = window.findChild<QAction *>(QString::fromLatin1(spec[i].object));
 		named = named && a && a->isCheckable();
 		if (!a)
 			continue;
-		mode_group = mode_group ? mode_group : a->actionGroup();
-		groups = groups && a->actionGroup() && a->actionGroup() == mode_group && mode_group->isExclusive();
-		tips = tips && a->statusTip() == QString::fromLatin1(DeinterlaceStatusTip(mode));
+		in_place = in_place && actions[i < kModes ? i : i + 1] == a;
+		QActionGroup *&group = i < kModes ? mode_group : order_group;
+		group = group ? group : a->actionGroup();
+		groups = groups && a->actionGroup() && a->actionGroup() == group && group->isExclusive();
+		tips = tips && a->statusTip() == QString::fromLatin1(spec[i].tip);
 	}
-	for (const FieldOrder order : kFieldOrders) {
-		QAction *a = window.findChild<QAction *>(QString::fromLatin1(FieldOrderObjectName(order)));
-		named = named && a && a->isCheckable();
-		if (!a)
-			continue;
-		order_group = order_group ? order_group : a->actionGroup();
-		groups = groups && a->actionGroup() && a->actionGroup() == order_group && order_group->isExclusive();
-		tips = tips && a->statusTip() == QString::fromLatin1(FieldOrderStatusTip(order));
-	}
-	Check(named && groups && mode_group != order_group, "every entry is named and checkable; the modes and the orders are two exclusive groups");
+	Check(named && in_place && groups && mode_group != order_group,
+	      "every entry is named as the spec says, checkable and in its place; the modes and the orders are two exclusive groups");
 	Check(tips, "every entry has the spec's status tip");
 	if (!named)
 		return;
@@ -90,7 +106,10 @@ void CheckDeinterlace(Engine &engine, MainWindow &window)
 
 	// Retro: ticked, its message, the source follows, the notice once.
 	window.setDeinterlaceNoticeShownForCheck(false);
-	const QString notice = QString::fromLatin1(DeinterlaceNoticeText());
+	const QString notice = QStringLiteral(
+		"Deinterlacing is for a capture device that sends an interlaced picture (480i or 576i), as old consoles do over composite "
+		"or S-Video. On a progressive picture it lowers the detail. The 2x modes show each field as its own picture, so 30 frames "
+		"a second become 60. This message is shown once."); // the spec's, written out (D7)
 	const qsizetype notices_before = window.noticesForCheck().count(notice);
 	window.clearMessagesForCheck();
 	entry("deinterlaceRetro")->trigger();

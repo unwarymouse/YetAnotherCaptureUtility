@@ -240,8 +240,14 @@ void CheckVideoMenu(MainWindow &window)
 			Line(QStringLiteral("VSync off with frame generation Always x2: message \"%1\", notices %2")
 				     .arg(window.messagesForCheck().join(QStringLiteral(" | ")))
 				     .arg(window.noticesForCheck().size()));
-			Check(window.messagesForCheck() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync,
-			      "VSync off with frame generation on shows the message \"VSync off\"");
+			// Without AMD's runtime x2 cannot run (frame generation is not on), and the poll adds "Frame generation could not run:
+			// ..." to the messages (bug sweep 5's D12): skipped on such a PC, with the reason, as CheckFrameGeneration does.
+			if (const QString missing = AmdRuntimeMissing(window); !missing.isEmpty())
+				Line(QStringLiteral("VSync off with frame generation Always x2: the message line is skipped, x2 could not run: %1")
+					     .arg(missing));
+			else
+				Check(window.messagesForCheck() == QStringList({QStringLiteral("VSync off")}) && !window.settings().vsync,
+				      "VSync off with frame generation on shows the message \"VSync off\"");
 			Check(NoticesWith(window, 0, vsync_notice) == 1 && (int)window.noticesForCheck().size() == notices_before,
 			      "the notice is shown once only");
 			window.clearMessagesForCheck();
