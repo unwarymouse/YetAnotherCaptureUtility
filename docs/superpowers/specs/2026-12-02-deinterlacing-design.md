@@ -134,9 +134,11 @@ usually reaches the PC through a capture device as 480i over composite or S-Vide
 - The second field's time is computed from the source's own frame times, not read from libobs. The moment the tap starts
   looking for it follows libobs's own rule for an unbuffered source (amended 2026-12-02), except after a gap of 100 ms or more
   in the source's frames, where the tap takes the learned interval and libobs the gap: the tap may then look while libobs still
-  shows the first field, and with an animated filter that frame's first field goes out again as its second, once.
-- A two-field mode on a still picture hands on no second fields. The rate the status bar shows is then the source's own until
-  the picture moves, as with a game that repeats frames today.
+  shows the first field, and with an animated filter that frame's first field goes out again as its second, once. A frame whose
+  time did not move on from the frame before looks for no second field (amended by the fifth bug sweep, 2026-12-02).
+- A two-field mode on a still picture hands on no second fields. The output measures the capture rate from the source's own
+  frames and halves it with two fields (amended by the fifth bug sweep, 2026-12-02: the rate followed the picture's motion, so
+  Auto switched x2 on and off), so the status bar's rate is twice the source's whether the picture moves or not.
 - Deinterlacing a progressive picture lowers its detail. The program cannot tell an interlaced signal from a progressive one,
   so the one-time notice says it.
 

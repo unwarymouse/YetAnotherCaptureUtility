@@ -85,7 +85,7 @@ reshade; reports in `.superpowers/sweep3/`) was fixed on the branch `bug-sweep-3
 - a panel whose composition rate is within 1 Hz of the display settings' whole number takes the composition's exact period
   (a 59.94 Hz mode read as 59 made Adaptive repeat a picture about once a second).
 Not fixed: Off and x2 present after a `waitForPace(100)` timeout as before (the same one-signal-ahead case after a long GPU
-stall; by design so far). Final `.uild.bat` (`build\sweep3-build.log`): 8 of 9 suites passed, `engine` failed only on its
+stall; by design so far). Final `.\build.bat` (`build\sweep3-build.log`): 8 of 9 suites passed, `engine` failed only on its
 known audio monitor line. Not seen in a live run: all of this sweep.
 A fourth bug sweep (2026-12-02; three read-only Opus reviews of output, engine and ReShade, and ui, and a review of core and the
 app's start, restart and crash markers, which found nothing new; reports in `.superpowers/sweep4/`) was fixed on the branch
@@ -112,8 +112,41 @@ app's start, restart and crash markers, which found nothing new; reports in `.su
 Not changed, the owner's call: a saved sound output device that is missing at the start is saved as Default (plan 1's rule,
 checked by the ui check; an unplugged USB headset loses its choice, and `[audio] monitor_id` is a profile key). Notes only: the
 release barrier is skipped for a filter F7 had already detached; Adaptive notices a removed device only through a failed
-present. Final `.uild.bat` (`build\sweep4-build.log`): 8 of 9 suites passed, `engine` failed only on its known audio
+present. Final `.\build.bat` (`build\sweep4-build.log`): 8 of 9 suites passed, `engine` failed only on its known audio
 monitor line. Not seen in a live run: all of this sweep.
+A fifth bug sweep (2026-12-02; four read-only Opus reviews of the frame tap and deinterlacing end to end, output, ui, and engine,
+ReShade and the checks; reports in `.superpowers/sweep5/`) was fixed on the branch `bug-sweep-5` (from `master` at 2a3b7e3):
+- with a two-field mode, the output measured the capture rate from the pictures it was handed, so the rate followed the picture's
+  motion (a second field goes out only when it differs) and Auto switched AMD's x2 and the sound delay on and off; the rate is
+  now measured from the source's own frames (`FrameMessage::second_field` skipped) and halved with two fields
+  (`FrameMessage::two_fields`);
+- the frame tap: no second field while one of the same frame is pending (with an animated filter a late one went out twice),
+  none for a frame whose time did not move on, two fields switched off before libobs's mode and on after it, and a lost second
+  field counts as skipped (it was "compare dropped", missing from the lost-frame count); plan 26's five Minor follow-ups are done;
+- the ReShade Status after a Technique change names the current effect's technique (sweep 4's fix could show the old effect's,
+  and stay wrong after a technique was chosen back);
+- the Video menu's submenus (Deinterlacing, Renderer, Preferred GPU, Flow Scale, Frame Rate Limit) show their status tips (they
+  were set on the menu, not on its entry);
+- the checks: lines that could not fail made to (the loopback recorder with no packet, the ReShade Status in place, the second
+  fields' times now judged on the tap's pickups, the Deinterlacing texts now the spec's written out, the preview's filtered
+  pixel); NIS's first use after a rebuild compiled cold (the warm cache met it); the white bar judged whole; each sync-mark mode
+  started from Off, and Adaptive or x3 not starting fails; the stage's exact monitor rate; the Audio figure read with a steady D;
+  early returns leave the filters, preview and scaling clean; OK is not clicked without the check's game in the list; a PC
+  without amfrt64.dll skips the frame generation lines (`CheckFrameGeneration`'s own skip never fired: the stage's error is
+  cleared when the window turns generation off); new lines: Retro with the animated filter at 25 fps, two ReShade Status lines;
+- two known flaky lines' causes fixed: the generator's kernels are warmed before "generator shaders ready within 10 s" (a cold
+  build took 6 to 15 s on this PC), and the rebuild line counts from the build ("the output is built again within 3 s of a
+  rebuild, and at least 25 frames are presented in the second after it");
+- after an independent Opus review of the production changes (`production-review.md`, two Low findings, nothing else): a frame
+  is marked two-field only when its second field is looked for (an interval under 100 ms and the comparison made on the device;
+  a 30 fps source without the comparison read 60 and Auto kept x2 off), and the ReShade filter forgets the effect whose runtime
+  it tried when that effect is let go (a later effect made at its address could take its old Status).
+Notes only: an occluded Adaptive present relies on the driver releasing its frame-latency signal (sweep 4's design; a driver that
+held it would freeze the picture after a restore). The self-test prints "took 180.4 s, more than 150 s (the time limits are
+180 s)" while its ctest limit is 240 s. Final `.\build.bat` after the review's fixes (`build\sweep5-build2.log`): no warning,
+`engine` failed only on its known audio monitor line, and `ui` on the known flaky "title bar is readable on screen" lines (three,
+"covered by another always-on-top window, or the desktop could not be read"); its rerun passed (302 s of its 360 s,
+`build\sweep5-ui-rerun.log`); the other seven passed. Not seen in a live run: all of this sweep.
 The program's icon (branch `program-icon`, fast-forward merged into `master` on 2026-12-02 by the owner's choice): `src/app/yavcu.ico` (16 to 256 px; 256 as PNG, the others 32-bit
 bitmaps), drawn by `tools/icon/make_icon.py` (Python with Pillow and numpy; `python tools/icon/make_icon.py <preview.png>`
 writes a preview sheet too), built into yavcu.exe as `IDI_ICON1` by `src/app/yavcu.rc.in`, which Qt also takes as every
@@ -121,11 +154,10 @@ window's default icon. A violet-to-cyan rounded square with faint scanlines, a v
 triangle with two fading copies (frame generation); less detail at the small sizes. Only yavcu.exe was built
 (`--target yavcu`); the test suites were not run for it.
 Plan 26 (deinterlacing) was built on the branch `plan-26-deinterlacing` (from `master` at 1601b23, the plan's own commit) and
-fast-forward merged into `master` on 2026-12-02 by the owner's choice (after the final re-review: ready to merge). Follow-ups the
-re-review left (Minor): with an animated video filter, a second field whose copy is late can be handed on twice (the field gate runs
-before publishReady and does not skip while a field is pending); after a source clock that went back, the learned-interval fallback
-can time a second field where libobs shows the first one again (not yet in Known limits); turning a two-field mode off switches
-libobs's mode before the tap's two fields; `JsonText` is duplicated in the engine check; the animated-filter line runs at 30 fps only. The owner asked for it on 2026-12-02 for old consoles such as the NES and the SNES, whose 240p picture reaches the PC through
+fast-forward merged into `master` on 2026-12-02 by the owner's choice (after the final re-review: ready to merge). The five Minor
+follow-ups the re-review left (a late second field handed on twice with an animated filter, a field timed after a source clock
+that went back, the order of switching two fields off, the duplicated `JsonText`, the animated-filter line at 30 fps only) were
+fixed by the fifth bug sweep (above). The owner asked for it on 2026-12-02 for old consoles such as the NES and the SNES, whose 240p picture reaches the PC through
 a capture device as 480i over composite or S-Video. Spec `docs/superpowers/specs/2026-12-02-deinterlacing-design.md` (approved by the
 owner on 2026-12-02: approach A, libobs's own deinterlacers with a frame tap that knows about fields), plan
 `docs/superpowers/plans/2026-12-02-yavcu-plan-26-deinterlacing.md` (one report per task in `.superpowers\sdd\p26-task-N-report.md`).
@@ -2611,8 +2643,10 @@ How frames are returned:
   fps pattern: the rate shown is 45 fps (within 1)" (43.8 fps with 149 presents instead of 150: one missed vertical blank in the last
   second the reading covers; the Direct3D 11 run shows such misses as often) and the rebuild line (21 frames once, while the machine
   was loaded; the final review measured about 2 frames of extra rebuild cost on Direct3D 12, against the line's slack of 0.5 s, so that
-  failure was the load); in `selftest`, the generator-shaders-ready line (already known; it failed in two of three runs on one day, also on the commit before the plan's
-  fallback task); in `ui`, "the frame tap skipped no frame during the check" (already known; it failed in about 8 runs of Task 6
+  failure was the load; since the fifth bug sweep the line is "the output is built again within 3 s of a rebuild, and at least 25
+  frames are presented in the second after it", counted from the build itself); in `selftest`, the generator-shaders-ready line
+  (already known; it failed in two of three runs on one day, also on the commit before the plan's fallback task; since the fifth bug
+  sweep the self-test warms the generator's kernels before it, as the program does at its start); in `ui`, "the frame tap skipped no frame during the check" (already known; it failed in about 8 runs of Task 6
   and also on the unmodified branch head, so it is the machine's load). The `ui` check cannot see `renderer=d3d12` in its
   `yavcu.ini`, because a check's window never saves in test-pattern mode; the section checks the setting in the window and in a
   restored window (`CheckRendererRestored`) instead, and the file round trip is covered by the unit tests and the first-run check's
@@ -3035,9 +3069,11 @@ How frames are returned:
   the tap starts looking for it follows libobs's own `frame2` rule for an unbuffered source (the final fix pass), except after a gap
   of 100 ms or more in the source's frames, where the tap takes the learned interval and libobs the gap: the tap may then look while
   libobs still shows the first field, and with an animated video filter that frame's first field goes out again as its second, once.
-  The rule assumes an unbuffered source (the program's capture devices have buffering off); a buffered one would move libobs's
+  A frame whose time did not move on from the frame before (a source clock that went back) looks for no second field (fifth bug
+  sweep). The rule assumes an unbuffered source (the program's capture devices have buffering off); a buffered one would move libobs's
   moment by up to half a canvas frame. (2) A two-field mode on a still picture hands on no second fields (equal fields are a repeated
-  frame); the rate the status bar shows is then the source's own until the picture moves, as with a game that repeats frames. (3)
+  frame). The output measures the capture rate from the source's own frames, halved with two fields (fifth bug sweep), so the status
+  bar's "In" rate and Auto frame generation see twice the source's rate whether the picture moves or not. (3)
   Deinterlacing a progressive picture lowers its detail: the program cannot tell an interlaced signal from a progressive one, so the
   one-time notice says so. (4) The first frame after a two-field mode comes on gets no second field (libobs times it from a stale
   time).
