@@ -27,6 +27,7 @@ struct TestPattern {
 	uint32_t hitch_ms = 0;
 	bool clock_from_start = false; // capture times from the pattern's start (as DirectShow's stream time), not os_gettime_ns()
 	bool interlaced = false;       // plan 26: the odd lines show the bar half a step further on
+	uint32_t clock_percent = 100;  // plan 26's final review: the pictures' capture times advance at this percentage of the real time
 };
 
 void Run(TestPattern *tp)
@@ -66,7 +67,10 @@ void Run(TestPattern *tp)
 		frame.height = tp->height;
 		frame.format = VIDEO_FORMAT_BGRA;
 		frame.full_range = true;
-		frame.timestamp = os_gettime_ns() - clock_base;
+		// The capture time; with clock_percent below 100 it falls behind the real time from the start on (a slow device clock).
+		const uint64_t now = os_gettime_ns();
+		frame.timestamp = tp->clock_percent == 100 ? now - clock_base
+							   : start - clock_base + (now - start) * tp->clock_percent / 100;
 		obs_source_output_video(tp->source, &frame);
 		if (tp->audio) {
 			// The samples that belong to this video frame, so audio keeps step with video at any rate.
@@ -122,6 +126,7 @@ void GetDefaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "hitch_after", 0);
 	obs_data_set_default_int(settings, "hitch_ms", 0);
 	obs_data_set_default_bool(settings, "clock_from_start", false);
+	obs_data_set_default_int(settings, "clock_percent", 100);
 }
 
 TestPattern *CreatePattern(obs_data_t *settings, obs_source_t *source, bool audio_type)
@@ -161,6 +166,8 @@ TestPattern *CreatePattern(obs_data_t *settings, obs_source_t *source, bool audi
 	tp->hitch_ms = (uint32_t)obs_data_get_int(settings, "hitch_ms");
 	tp->clock_from_start = obs_data_get_bool(settings, "clock_from_start");
 	tp->interlaced = obs_data_get_bool(settings, "interlaced");
+	const long long clock_percent = obs_data_get_int(settings, "clock_percent");
+	tp->clock_percent = clock_percent >= 1 && clock_percent <= 100 ? (uint32_t)clock_percent : 100;
 	tp->thread = std::thread(Run, tp);
 	return tp;
 }

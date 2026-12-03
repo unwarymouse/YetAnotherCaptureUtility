@@ -198,6 +198,7 @@ void CheckReshadeFilter(Engine &engine, MainWindow &window, const QString &folde
 				     QStringLiteral("YavcuCheck.fx"),
 				     QStringLiteral("YavcuCompute.fx"),
 				     QStringLiteral("YavcuDefines.fx"),
+				     QStringLiteral("YavcuFrameCount.fx"),
 				     QStringLiteral("YavcuFrames.fx"),
 				     QStringLiteral("YavcuSettings.fx"),
 				     QStringLiteral("YavcuStates.fx")};

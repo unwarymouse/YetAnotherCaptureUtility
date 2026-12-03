@@ -70,6 +70,10 @@ struct TestPatternMotion {
 	// Plan 26: an interlaced picture, two fields woven into each frame: the even lines show the bar where the frame's time puts it,
 	// the odd lines half a step further on (the field after it in time, the top field first).
 	bool interlaced = false;
+	// Plan 26's final review: the pictures' capture times advance at this percentage of the real time (100: with it), as a device
+	// whose clock runs slow, so libobs's unbuffered deinterlacing finds the newer of two queued frames due and pairs them; the
+	// sound's times are not changed.
+	uint32_t clock_percent = 100;
 };
 
 // What Engine::setCanvasSize did.

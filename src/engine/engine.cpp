@@ -1006,6 +1006,7 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 	obs_data_set_int(settings, "hitch_ms", motion.hitch_ms);
 	obs_data_set_bool(settings, "clock_from_start", motion.clock_from_start);
 	obs_data_set_bool(settings, "interlaced", motion.interlaced);
+	obs_data_set_int(settings, "clock_percent", motion.clock_percent);
 	// libobs reads a source type's output flags from its registration, so the audio variant is a
 	// second type (see RegisterTestPattern).
 	obs_source_t *source = obs_source_create(with_audio ? kTestPatternAudioId : kTestPatternId, "test pattern",

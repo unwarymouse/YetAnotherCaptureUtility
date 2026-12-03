@@ -56,8 +56,9 @@ public:
 	// A source that draws itself (window and display capture) takes no filter: the rendered callback takes the canvas at each
 	// of its frames and hands on only the frames that differ from the last one handed on, and a keep-alive when none has gone
 	// out for 400 ms (Task 2b; see unchangedForCheck). A two-field deinterlacing mode (plan 26, setTwoFields) also takes the
-	// canvas at the frames of the canvas after each source frame, compared as above, and hands on the change, the second field,
-	// at its own time.
+	// canvas at the frames of the canvas from the moment libobs shows each source frame's second field (predicted from the
+	// frame's selection time and half its interval) for one frame interval, compared as above, and hands on the change, the
+	// second field, at its own time.
 	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
 	// Plan 26: a two-field deinterlacing mode is on for the attached source of asynchronous video (Engine::setDeinterlace): the tap
@@ -83,6 +84,9 @@ public:
 	uint64_t compareDroppedForCheck() const;
 	// For the checks only (plan 26): the second-field pictures of a two-field deinterlacing mode published so far. Any thread.
 	uint64_t secondFieldsForCheck() const;
+	// For the checks only (plan 26's final review): the frames libobs passed to the tap's filter as the previous picture of a pair
+	// (obs_source_frame::prev_frame, with deinterlacing on), which are no pickups. Any thread.
+	uint64_t previousPicturesForCheck() const;
 	// For the checks only: the copies issued so far, and the skipped frames by reason (they add up to skipped()). Any thread.
 	struct SkipReasons {
 		uint64_t queue_full = 0;      // the queue had no room

@@ -44,6 +44,40 @@ constexpr uint32_t kNoSlot = kRingSlots;
 // publish nothing and read as a lost signal (the output's presentedRecently allows 1 s), so a frame goes out anyway when none
 // has for this long.
 constexpr uint64_t kKeepAliveNs = 400'000'000ull;
+// Plan 26, the final review's fix: the second field of a two-field mode is looked for only from the moment libobs shows it,
+// because an animated video filter (a ReShade effect with timer, framecount or random, OBS's Scroll filter) makes the canvas
+// differ at every frame of the canvas, and the first field would otherwise be handed on again as the second. That moment, read
+// in libobs:
+// - deinterlace_render (obs-source-deinterlace.c) sets frame2 when video_time >= frame2_ts, frame2_ts = deinterlace_frame_ts +
+//   deinterlace_offset + deinterlace_half_duration - TWOX_TOLERANCE, TWOX_TOLERANCE being 1 ms (this constant).
+// - The program's capture devices are unbuffered (buffering off, DshowSettings in engine.cpp) and so is the test pattern
+//   (obs_source_set_async_unbuffered). For such a source every new frame is selected through the unbuffered branch of
+//   ready_deinterlace_frames, which sets deinterlace_offset to 0; deinterlace_get_closest_frames then sets deinterlace_frame_ts to
+//   the selected frame's time and deinterlace_offset to video_time minus it. So frame2_ts is the selection's canvas frame time plus
+//   deinterlace_half_duration less 1 ms, whatever clock the frame's own time is on.
+// - deinterlace_half_duration is half the time from the previous picture of the pair (prev_async_frame) to the frame, else from the
+//   frame selected before: the interval pickup() computes, halved by the same integer division. (Two exceptions: when libobs keeps
+//   the newer of two queued frames back, "don't skip ahead", it takes the interval from that newer frame, which for a steady source
+//   is the same; and after a gap of 100 ms or more pickup() takes the learned interval, see there.)
+// - The selection's canvas frame time: async_tick reads sys_time = obs->video.video_time and runs the filters, the tap's
+//   TapFilterVideo among them, in the same call (filter_frame), during tick_sources. obs_graphics_thread_loop then renders the
+//   canvas (output_frames: deinterlace_render, then OnMainRendered) with video_time unchanged, and only video_sleep moves it on,
+//   by whole canvas intervals. So obs_get_video_frame_time() is the selection's time in pickup(), and in a later OnMainRendered
+//   it is the time deinterlace_render compares on that canvas frame: one clock.
+// The window therefore opens at the selection's time + interval / 2 - kFrame2ToleranceNs, libobs's own frame2_ts, and its first
+// canvas frame is the first that shows the second field, at any source rate. A margin larger than libobs's 1 ms would open it a
+// canvas frame early whenever one falls within (margin - 1 ms) before frame2_ts. On the 120 Hz canvas (ResetVideo in engine.cpp),
+// canvas frames fall at the selection + k * 8.333 ms; with 1 ms the window opens at:
+// - 29.97 fps (interval 33.367 ms): 15.683 ms, so k = 2 (16.667 ms, 0.98 ms later); k = 1 (8.333 ms) shows the first field.
+// - 30 fps: 15.667 ms, so k = 2 (16.667 ms, 1 ms later).
+// - 25 fps: 19 ms, so k = 3 (25 ms); k = 2 (16.667 ms) shows the first field.
+// - 59.94 fps (16.683 ms): 7.342 ms, so k = 1 (8.333 ms), the only canvas frame with that frame's second field: libobs selects the
+//   next frame no earlier than the selection + interval - 1 ms (the hold at the top of deinterlace_get_closest_frames), 15.683 ms,
+//   so k = 2.
+// - 50 fps: 9 ms, so k = 2 (16.667 ms); with a 3 ms margin it would open at 7 ms and take k = 1 (8.333 ms), the first field.
+// The window closes a frame interval after it opens (half an interval after libobs's earliest next selection), so a stalled source
+// whose two fields are equal no longer costs a copy and a comparison at every canvas frame.
+constexpr uint64_t kFrame2ToleranceNs = 1'000'000ull;
 
 // The comparison of a new frame with the last one handed on (Task 2b), on the graphics card: one thread per pixel writes 1
 // when its two pixels differ. Both textures are the ring's (8-bit BGRA, the same size), so equal pictures are equal bit for
@@ -132,10 +166,13 @@ struct FrameTap::Impl {
 	// Plan 26, two-field modes (decisions 3 and 4 of the plan). previous_picture_ts: the time of the frame libobs passed as the
 	// previous picture of a pair in this tick (TapFilterVideo), 0 when none; source_frame_ts: the last source frame picked up;
 	// field_ts: when the last source frame's second field is shown, 0 when none is due; field_epoch: the epoch it belongs to;
-	// field_pickup: the pickup not yet handled is a second field's.
+	// field_open_ns and field_close_ns: the canvas frame times (obs_get_video_frame_time) from which and before which the canvas
+	// is taken for it (see kFrame2ToleranceNs); field_pickup: the pickup not yet handled is a second field's.
 	uint64_t previous_picture_ts = 0;
 	uint64_t source_frame_ts = 0;
 	uint64_t field_ts = 0;
+	uint64_t field_open_ns = 0;
+	uint64_t field_close_ns = 0;
 	uint32_t field_epoch = 0;
 	bool field_pickup = false;
 
@@ -234,6 +271,7 @@ struct FrameTap::Impl {
 	std::atomic<uint64_t> cancelled{0};
 	std::atomic<uint64_t> unchanged{0}; // see unchangedForCheck
 	std::atomic<uint64_t> second_fields{0}; // see secondFieldsForCheck
+	std::atomic<uint64_t> previous_pictures{0}; // see previousPicturesForCheck
 	std::atomic<uint64_t> compare_dropped{0}; // see compareDroppedForCheck
 	std::atomic<uint64_t> taken{0};           // copies issued (takenForCheck)
 	// The skipped frames by reason (skipReasonsForCheck); they add up to skipped.
@@ -869,6 +907,10 @@ struct FrameTap::Impl {
 		// Plan 26: a two-field mode shows this frame's second field half a frame interval after it, as libobs's
 		// deinterlace_half_duration: half the time since the frame before it (the previous picture of the pair, else the last
 		// source frame), or the learned interval when that time is not usable. A source that draws itself never has two fields.
+		// The canvas is taken for it from the moment libobs shows it, predicted from this selection's canvas frame time (this runs
+		// in libobs's async_tick, whose video_time is that time), for one frame interval (see kFrame2ToleranceNs). After a gap
+		// of 100 ms or more libobs still times the field from the gap, so the window can then open while libobs shows the first
+		// field (with an animated filter that frame's first field then goes out as its second, once).
 		field_ts = 0;
 		if (two_fields.load(std::memory_order_acquire)) {
 			constexpr uint64_t kMaxFieldIntervalNs = 100'000'000ull;
@@ -879,6 +921,8 @@ struct FrameTap::Impl {
 			if (interval && interval < kMaxFieldIntervalNs) {
 				field_ts = timestamp + interval / 2;
 				field_epoch = current_epoch;
+				field_open_ns = obs_get_video_frame_time() + interval / 2 - kFrame2ToleranceNs;
+				field_close_ns = field_open_ns + interval;
 			}
 		}
 		previous_picture_ts = 0;
@@ -888,9 +932,10 @@ struct FrameTap::Impl {
 		field_pickup = false;
 	}
 
-	// Plan 26: a pickup of the canvas for the last source frame's second field (two-field modes), made by OnMainRendered: compared
-	// with the last frame handed on and published only when the canvas changed, at the field's own time. Not counted by the gap
-	// estimate, and never the sync test's gray frame.
+	// Plan 26: a pickup of the canvas for the last source frame's second field (two-field modes), made by OnMainRendered at a
+	// canvas frame in the field's window (from the moment libobs shows the field: kFrame2ToleranceNs): compared with the last
+	// frame handed on and published only when the canvas changed, at the field's own time. Not counted by the gap estimate, and
+	// never the sync test's gray frame.
 	void fieldPickup(uint32_t current_epoch)
 	{
 		capture_ts = field_ts;
@@ -998,6 +1043,7 @@ obs_source_frame *TapFilterVideo(void *data, obs_source_frame *frame)
 		return frame;
 	if (frame->prev_frame) {
 		d->previous_picture_ts = frame->timestamp; // the second field's interval counts from it (pickup)
+		d->previous_pictures.fetch_add(1, std::memory_order_relaxed);
 		return frame;
 	}
 	d->pickup(frame->timestamp, d->epoch.load(std::memory_order_acquire));
@@ -1032,13 +1078,17 @@ void OnMainRendered(void *param)
 			d->pickup(frame_time, epoch);
 		}
 	}
-	// Plan 26: a two-field mode's second field. Once every pickup of the source is handled, each frame of the canvas after a source
-	// frame is a pickup compared with the last frame handed on; the change is the second field. Only with room in the queue and the
-	// pending list, so it never displaces a frame or counts a skip.
+	// Plan 26: a two-field mode's second field. Once every pickup of the source is handled, each frame of the canvas in the field's
+	// window (from the moment libobs shows the second field, predicted by pickup, for one frame interval: kFrame2ToleranceNs) is a
+	// pickup compared with the last frame handed on; the change is the second field. Only with room in the queue and the pending
+	// list, so it never displaces a frame or counts a skip.
 	if (!sync && d->seen_serial == d->sent_serial && d->field_ts && d->field_epoch == epoch &&
 	    d->two_fields.load(std::memory_order_acquire) && d->compare_code &&
-	    d->queue.size() + d->pending_count < FrameQueue::kCapacity && d->pending_count < kMaxPending)
-		d->fieldPickup(epoch);
+	    d->queue.size() + d->pending_count < FrameQueue::kCapacity && d->pending_count < kMaxPending) {
+		const uint64_t frame_time = obs_get_video_frame_time();
+		if (frame_time >= d->field_open_ns && frame_time < d->field_close_ns)
+			d->fieldPickup(epoch);
+	}
 	gs_texture_t *main = obs_get_main_texture();
 	ID3D11Texture2D *src = main ? static_cast<ID3D11Texture2D *>(gs_texture_get_obj(main)) : nullptr;
 	D3D11_TEXTURE2D_DESC sd = {};
@@ -1287,6 +1337,11 @@ uint64_t FrameTap::unchangedForCheck() const
 uint64_t FrameTap::secondFieldsForCheck() const
 {
 	return d->second_fields.load(std::memory_order_relaxed);
+}
+
+uint64_t FrameTap::previousPicturesForCheck() const
+{
+	return d->previous_pictures.load(std::memory_order_relaxed);
 }
 
 uint64_t FrameTap::compareDroppedForCheck() const

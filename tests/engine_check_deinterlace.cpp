@@ -6,13 +6,17 @@
 #include <wrl/client.h>
 #include <array>
 #include <cstdio>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 #include "core/deinterlace.h"
 #include "core/frame_message.h"
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "engine_check_common.h"
+#include "engine_check_reshade.h"
+#include "reshade/reshade_filter.h"
 
 using yavcu::DeinterlaceMode;
 using yavcu::FieldOrder;
@@ -52,13 +56,16 @@ Run Consume(yavcu::FrameTap &tap, DWORD ms)
 	return run;
 }
 
-// The interlaced pattern at 640x360 and 30 fps on a 640x360 canvas, with `mode` and `order`, settled for 300 ms.
-void Start(yavcu::Engine &engine, yavcu::FrameTap &tap, DeinterlaceMode mode, FieldOrder order, bool with_audio = false)
+// The interlaced pattern at 640x360 and `fps` (30 unless given) on a 640x360 canvas, with `mode` and `order` and its clock at
+// `clock_percent` of the real time (TestPatternMotion::clock_percent), settled for 300 ms.
+void Start(yavcu::Engine &engine, yavcu::FrameTap &tap, DeinterlaceMode mode, FieldOrder order, bool with_audio = false,
+	   uint32_t fps = 30, uint32_t clock_percent = 100)
 {
 	engine.setDeinterlace(mode, order);
 	yavcu::TestPatternMotion motion;
 	motion.interlaced = true;
-	engine.setTestPattern(640, 360, 30, with_audio, motion);
+	motion.clock_percent = clock_percent;
+	engine.setTestPattern(640, 360, fps, with_audio, motion);
 	engine.setCanvasSize(640, 360);
 	WaitFor([&] {
 		uint32_t w = 0, h = 0;
@@ -160,6 +167,18 @@ std::vector<int> ConsumeBars(yavcu::FrameTap &tap, BarReader &reader, DWORD ms, 
 	return bars;
 }
 
+// Text as a JSON string's contents (quotes and backslashes escaped).
+std::string JsonText(const std::string &text)
+{
+	std::string out;
+	for (const char c : text) {
+		if (c == '"' || c == '\\')
+			out += '\\';
+		out += c;
+	}
+	return out;
+}
+
 // Of the steps between consecutive bars that were read: how many move forward (0 < step < 320 on the 640 wide picture) and how
 // many move back.
 void CountSteps(const std::vector<int> &bars, int *forward, int *back)
@@ -213,11 +232,37 @@ void CheckDeinterlaceOneField(yavcu::Engine &engine, yavcu::FrameTap &tap)
 		       "most 2 upstream gaps")
 			      .c_str());
 	}
+
+	// The previous picture libobs pairs a frame with is no pickup (TapFilterVideo). libobs's unbuffered branch
+	// (ready_deinterlace_frames in obs-source-deinterlace.c) pairs the two frames queued at a frame of the canvas only when the
+	// newer one is due by the source's clock; at a steady rate on the real time it is not ("don't skip ahead": the older one is
+	// shown and the newer one waits), so a 30 fps pattern, or even a 240 fps one, gives no pair (measured: no previous picture in
+	// 1 s at 240 fps). The pattern at 240 fps on the 120 Hz canvas with its clock at 90 % of the real time queues two frames at
+	// nearly every frame of the canvas and has them paired (measured: 120 previous pictures in 1 s). Counted as a pickup, the
+	// previous picture would be superseded by its pair's newer frame in the same tick and counted as cancelled (measured with the
+	// skip taken out: 120).
+	{
+		Start(engine, tap, DeinterlaceMode::Yadif, FieldOrder::Top, false, 240, 90);
+		const uint64_t fields_before = tap.secondFieldsForCheck();
+		const uint64_t previous_before = tap.previousPicturesForCheck();
+		const uint64_t taken_before = tap.takenForCheck();
+		const Run run = Consume(tap, 1000);
+		const uint64_t fields = tap.secondFieldsForCheck() - fields_before;
+		const uint64_t previous = tap.previousPicturesForCheck() - previous_before;
+		const uint64_t taken = tap.takenForCheck() - taken_before;
+		std::printf("Yadif at 240 fps, the pattern's clock at 90 %%: %zu frames in 1 s, %llu taken, %llu previous pictures, %llu "
+			    "upstream gaps, %llu second fields, %llu skipped, %llu cancelled\n",
+			    run.messages.size(), (unsigned long long)taken, (unsigned long long)previous, (unsigned long long)run.gaps,
+			    (unsigned long long)fields, (unsigned long long)run.skipped, (unsigned long long)run.cancelled);
+		Check(previous >= 60 && run.cancelled == 0 && fields == 0,
+		      "Yadif at 240 fps with the pattern's clock at 90 %: libobs pairs frames (at least 60 previous pictures in 1 s) and no "
+		      "previous picture is counted as a pickup (nothing cancelled) or as a second field");
+	}
 	engine.setDeinterlace(DeinterlaceMode::Off, FieldOrder::Top);
 	std::printf("deinterlacing, one field: %lu ms\n", GetTickCount() - section_start);
 }
 
-void CheckDeinterlaceTwoFields(yavcu::Engine &engine, yavcu::FrameTap &tap)
+void CheckDeinterlaceTwoFields(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::string &temp)
 {
 	std::printf("deinterlacing, two fields (plan 26)\n");
 	const DWORD section_start = GetTickCount();
@@ -268,6 +313,43 @@ void CheckDeinterlaceTwoFields(yavcu::Engine &engine, yavcu::FrameTap &tap)
 		CountSteps(bottom, &forward, &back);
 		std::printf("Retro, bottom field first: %zu pictures, %d steps forward, %d back\n", bottom.size(), forward, back);
 		Check(back >= 20, "Retro with the bottom field first: the bar steps back between the fields (at least 20 steps back)");
+
+		// An animated video filter (the final review, owner's decision 2026-12-02) makes the canvas differ at every frame of the
+		// canvas. The program's own test effect YavcuFrameCount.fx (tests/reshade, copied to <temp>) passes the picture through
+		// and colours a 16 by 16 block in the top-left corner, away from row 270, by the frame count. The second field is looked
+		// for only from the moment libobs shows it, so the bar must still move forward at nearly every step: the first field with
+		// the block changed is not handed on as the second.
+		const std::string work = temp + "yavcu-engine-check-deinterlace-filter";
+		const std::filesystem::path work_path(std::u8string(work.begin(), work.end()));
+		std::error_code ec;
+		std::filesystem::remove_all(work_path, ec);
+		const bool copied = CopyTestShaders(work);
+		Start(engine, tap, DeinterlaceMode::Retro, FieldOrder::Top);
+		const uint64_t id = engine.addFilter(yavcu::FilterKind::Video, yavcu::kReshadeFilterId);
+		std::string status;
+		const bool compiled =
+			id &&
+			engine.changeFilterSettings(id, "{\"shaders_folder\": \"" + JsonText(work + "\\Shaders") +
+								"\", \"effect\": \"YavcuFrameCount.fx\"}") &&
+			WaitFor([&] {
+				Drain(tap);
+				status = yavcu::ReshadeFilterStatus(engine.filterSource(id));
+				return status == "Compiled: YavcuFrameCount, 1 pass";
+			}, 10000);
+		WaitFor([&] { Drain(tap); return false; }, 300);
+		const uint64_t fields_before = tap.secondFieldsForCheck();
+		const std::vector<int> animated = ConsumeBars(tap, reader, 1500, nullptr);
+		const uint64_t fields = tap.secondFieldsForCheck() - fields_before;
+		CountSteps(animated, &forward, &back);
+		std::printf("Retro, top field first, with an animated filter (%s): %zu pictures, %llu second fields, %d steps forward, %d "
+			    "back\n",
+			    status.c_str(), animated.size(), (unsigned long long)fields, forward, back);
+		Check(copied && compiled && forward >= 60 && back <= forward / 20 && fields >= 36,
+		      "Retro with the top field first and an animated video filter (YavcuFrameCount.fx): the bar moves forward at nearly "
+		      "every step (at least 60 forward, back at most 5 %) and at least 36 second fields go out in 1.5 s");
+		if (id)
+			engine.removeFilter(id);
+		std::filesystem::remove_all(work_path, ec);
 	}
 
 	// The sync mark with Retro (the pattern with sound): the first frame at or after the beep is the gray one, once.
