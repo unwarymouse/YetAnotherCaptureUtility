@@ -80,6 +80,7 @@ QMenu *AddFrameGenMenu(QMenu *video, const Settings &s, const VideoMenuActions &
 	flow->setObjectName(QStringLiteral("flowScale"));
 	flow->setStatusTip(tr("The resolution the program's own frame generator measures motion at. Lower is faster and misses small "
 			      "moving details. Used by Adaptive, x3 and x4."));
+	flow->menuAction()->setStatusTip(flow->statusTip()); // the parent menu's entry shows its action's tip, not the menu's
 	QActionGroup *flow_group = new QActionGroup(flow);
 	flow_group->setExclusive(true);
 	for (const int percent : kFlowScales) {
@@ -131,6 +132,7 @@ QMenu *AddFrameLimitMenu(QMenu *video, const Settings &s, const VideoMenuActions
 	// The caller puts the tick back when the dialog is cancelled or unchanged (the group ticked Custom... on the click).
 	QObject::connect(limit_custom, &QAction::triggered, video, [a] { a.frame_limit_custom(); });
 	limit_menu->setStatusTip(tr("Show at most this many new pictures a second. Turns frame generation off."));
+	limit_menu->menuAction()->setStatusTip(limit_menu->statusTip()); // the parent menu's entry shows its action's tip
 	TickFrameLimit(limit_menu, s.frame_rate_limit);
 	return limit_menu;
 }

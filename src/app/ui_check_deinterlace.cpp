@@ -40,8 +40,9 @@ void CheckDeinterlace(Engine &engine, MainWindow &window)
 	if (!menu)
 		return;
 	Check(menu->menuAction()->text() == QStringLiteral("&Deinterlacing") &&
-		      menu->statusTip() == QString::fromLatin1(DeinterlaceMenuStatusTip()),
-	      "the submenu's title is \"&Deinterlacing\" and its status tip is the spec's");
+		      menu->statusTip() == QString::fromLatin1(DeinterlaceMenuStatusTip()) &&
+		      menu->menuAction()->statusTip() == menu->statusTip(),
+	      "the submenu's title is \"&Deinterlacing\" and its status tip is the spec's, on the Video menu's entry too");
 
 	// The entries: the nine modes, a separator, the two field orders.
 	QStringList expected;

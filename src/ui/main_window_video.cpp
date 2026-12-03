@@ -205,7 +205,7 @@ void MainWindow::updateFrameGeneration()
 		return;
 	// A generator that could not start or stopped is said once; no new attempt until the mode is changed (UpdateGeneration).
 	const QString error = UpdateGeneration(*stage_, settings_.framegen_mode, settings_.framegen_target_fps, monitorHz(),
-					       &requested_, &frame_gen_wanted_, &frame_gen_failed_);
+					       &requested_, &frame_gen_wanted_, &frame_gen_failed_, TwoFieldPictureRate(settings_));
 	if (!error.isEmpty())
 		feedback(tr("Frame generation could not run: %1").arg(error));
 	framegen_label_->setText(frameGenerationText());

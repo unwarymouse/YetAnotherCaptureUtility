@@ -15,6 +15,8 @@ void MainWindow::addDeinterlaceMenu(QMenu *video)
 	deinterlace_menu_ = video->addMenu(QString::fromLatin1(DeinterlaceMenuTitle()));
 	deinterlace_menu_->setObjectName(QStringLiteral("deinterlaceMenu"));
 	deinterlace_menu_->setStatusTip(QString::fromLatin1(DeinterlaceMenuStatusTip()));
+	// The entry in the parent menu shows its action's status tip, not the menu's own: both carry it (as File > Profile does).
+	deinterlace_menu_->menuAction()->setStatusTip(deinterlace_menu_->statusTip());
 	QActionGroup *modes = new QActionGroup(deinterlace_menu_);
 	modes->setExclusive(true);
 	for (const DeinterlaceMode mode : kDeinterlaceModes) {

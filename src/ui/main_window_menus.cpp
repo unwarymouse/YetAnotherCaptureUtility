@@ -204,6 +204,8 @@ void MainWindow::buildMenus()
 	QMenu *renderer_menu = video->addMenu(tr("&Renderer"));
 	renderer_menu->setObjectName(QStringLiteral("renderer"));
 	renderer_menu->setStatusTip(tr("Choose the graphics interface that draws the picture."));
+	// The entry in the parent menu shows its action's status tip, not the menu's own: both carry it (as File > Profile does).
+	renderer_menu->menuAction()->setStatusTip(renderer_menu->statusTip());
 	QActionGroup *renderer_group = new QActionGroup(renderer_menu);
 	renderer_group->setExclusive(true);
 	const struct {
@@ -229,6 +231,7 @@ void MainWindow::buildMenus()
 	QMenu *gpu_menu = video->addMenu(QString::fromStdString(PreferredGpuMenuText()));
 	gpu_menu->setObjectName(QStringLiteral("preferredGpu"));
 	gpu_menu->setStatusTip(QString::fromStdString(PreferredGpuStatusTip()));
+	gpu_menu->menuAction()->setStatusTip(gpu_menu->statusTip()); // what the Video menu's entry shows
 	QActionGroup *gpu_group = new QActionGroup(gpu_menu);
 	gpu_group->setExclusive(true);
 	gpu_names_.clear();
