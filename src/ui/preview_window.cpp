@@ -389,8 +389,7 @@ void PreviewWindow::updateFrameGeneration()
 	if (!stage_ok_ || closed_)
 		return;
 	const QString error =
-		UpdateGeneration(*stage_, view_.framegen_mode, view_.framegen_target_fps, monitorHz(), &requested_, &gen_wanted_, &gen_failed_,
-				 TwoFieldPictureRate(owner_.settings_)); // the source's deinterlacing is the main window's
+		UpdateGeneration(*stage_, view_.framegen_mode, view_.framegen_target_fps, monitorHz(), &requested_, &gen_wanted_, &gen_failed_);
 	if (!error.isEmpty())
 		say(tr("Frame generation could not run: %1").arg(error));
 	updateDriverPresent();

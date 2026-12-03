@@ -118,6 +118,7 @@ struct FrameTap::Impl {
 		// comparison, issued with its copy and done with its query, found a difference; otherwise dropped as unchanged.
 		bool compare = false;
 		bool field = false; // plan 26: a second field (published at its own time)
+		bool two_fields = false; // plan 26: two fields were on for this frame (FrameMessage::two_fields)
 	};
 
 	// What happened to the frames of one source, from attach to detach (and to uninstall). Written
@@ -783,6 +784,8 @@ struct FrameTap::Impl {
 		message.capture_ts_ns = entry.capture_ts;
 		message.pickup_ns = entry.pickup_ns;
 		message.sync_mark = entry.sync_mark;
+		message.two_fields = entry.two_fields;
+		message.second_field = entry.field;
 		if (!queue.push(message)) {
 			// Not reached: a frame is taken only while the queue has room for it and for every
 			// pending frame, and only this thread pushes.
@@ -1242,6 +1245,7 @@ void OnMainRendered(void *param)
 	entry.sync_mark = sync_mark;
 	entry.compare = compare;
 	entry.field = d->field_pickup;
+	entry.two_fields = d->two_fields_seen;
 	d->field_pickup = false;
 	d->appendPending(entry);
 	++d->totals.taken;

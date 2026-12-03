@@ -10,9 +10,6 @@
 #include <QScreen>
 #include <QWidget>
 #include <QWindow>
-#include <algorithm>
-#include "core/deinterlace.h"
-#include "core/settings.h"
 #include "output/output_stage.h"
 
 using namespace yavcu;
@@ -140,19 +137,11 @@ bool OutputFlow::presentedRecently(const StatsSnapshot &s, uint64_t now_ns)
 	       (reached_grown_ns_ != 0 && now_ns - reached_grown_ns_ < 1'000'000'000ull);
 }
 
-double TwoFieldPictureRate(const Settings &s)
-{
-	// frame_interval is DirectShow's, in 100 ns units (333333: 30 fps); 0 or less is the device's default.
-	if (!IsTwoFieldMode(s.deinterlace) || s.capture_kind != CaptureKind::Card || s.frame_interval <= 0)
-		return 0.0;
-	return 2.0 * 1e7 / (double)s.frame_interval;
-}
-
 QString UpdateGeneration(OutputStage &stage, FrameGenMode mode, int target_fps, double monitor_hz, GenerationRequest *requested,
-			 bool *wanted, bool *failed, double min_capture_fps)
+			 bool *wanted, bool *failed)
 {
 	const uint64_t interval_ns = stage.captureIntervalNs();
-	const double capture_fps = std::max(interval_ns ? 1e9 / (double)interval_ns : 0.0, min_capture_fps);
+	const double capture_fps = interval_ns ? 1e9 / (double)interval_ns : 0.0;
 	const GenerationRequest request = DecideGeneration(mode, target_fps, capture_fps, monitor_hz, *failed);
 	if (request != *requested) {
 		*requested = request;

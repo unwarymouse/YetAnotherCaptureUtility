@@ -48,6 +48,10 @@ struct FrameMessage {
 	uint64_t pickup_ns = 0;     // NowNs() when the engine picked the frame up
 	// The sync test (plan 10): this frame is the test's gray frame (FrameTap::armSyncMark); at most one per test.
 	bool sync_mark = false;
+	// Plan 26: a two-field deinterlacing mode was on for this frame (two_fields), and the message is a second field, not a frame of
+	// the source (second_field). The output measures the source's interval from its own frames (OutputStage::captureIntervalNs).
+	bool two_fields = false;
+	bool second_field = false;
 };
 
 // The ring of shared textures a FrameMessage refers to. The handles are NT

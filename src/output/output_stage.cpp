@@ -905,9 +905,16 @@ void OutputStage::run()
 				sync_work_.capture_ns = message.capture_ts_ns;
 				publishSync();
 			}
-			if (last_capture_ts_ && message.capture_ts_ns > last_capture_ts_ && delta_count < deltas.size())
-				deltas[delta_count++] = message.capture_ts_ns - last_capture_ts_;
-			last_capture_ts_ = message.capture_ts_ns;
+			// The source's own interval, from its frames only (plan 26): a two-field mode's second field goes out only when it
+			// differs from the first, so the deltas between handed-on pictures would follow the motion (Auto would turn x2 on and
+			// off as the picture stops and moves). With two fields the picture rate is twice the source's whatever the content.
+			if (!message.second_field) {
+				if (last_capture_ts_ && message.capture_ts_ns > last_capture_ts_ && delta_count < deltas.size()) {
+					const uint64_t delta = message.capture_ts_ns - last_capture_ts_;
+					deltas[delta_count++] = message.two_fields ? delta / 2 : delta;
+				}
+				last_capture_ts_ = message.capture_ts_ns;
+			}
 		}
 		if (delta_count) {
 			std::lock_guard<std::mutex> lock(stats_mutex_);

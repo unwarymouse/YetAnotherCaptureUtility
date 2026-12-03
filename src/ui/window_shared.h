@@ -15,7 +15,6 @@ class QWidget;
 
 namespace yavcu {
 class OutputStage;
-struct Settings;
 }
 
 // Restores a saved geometry (QWidget::saveGeometry) on a window whose native window does not exist yet, as Qt expects. One
@@ -63,13 +62,6 @@ private:
 // Asks the output stage for frame generation when the mode and the two rates say so (DecideGeneration; the capture rate from
 // the stage's capture timestamps) and the request differs from *requested. A generator that could not start or stopped while
 // generation is wanted: *failed becomes true (no new attempt until the mode is changed), the stage is asked for Off, and the
-// error is returned to be said once. Empty otherwise. min_capture_fps: the lowest capture rate to judge by (0: none), see
-// TwoFieldPictureRate.
+// error is returned to be said once. Empty otherwise.
 QString UpdateGeneration(yavcu::OutputStage &stage, yavcu::FrameGenMode mode, int target_fps, double monitor_hz,
-			 yavcu::GenerationRequest *requested, bool *wanted, bool *failed, double min_capture_fps = 0.0);
-
-// Plan 26: with a two-field deinterlacing mode on a capture device (or the test pattern), the pictures' rate is twice the device's
-// chosen rate, but the stage measures the device's own rate while the picture is still (equal fields send no second picture). That
-// rate, for UpdateGeneration's min_capture_fps, so Auto does not turn x2 on and off as the picture stops and moves; 0 otherwise
-// (no two-field mode, another capture, or the device's default rate, which is not known here).
-double TwoFieldPictureRate(const yavcu::Settings &s);
+			 yavcu::GenerationRequest *requested, bool *wanted, bool *failed);
