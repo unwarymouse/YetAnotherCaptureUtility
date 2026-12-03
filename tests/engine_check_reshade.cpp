@@ -621,6 +621,44 @@ void CheckReshadeFilter(yavcu::Engine &engine, yavcu::FrameTap &tap, const std::
 		      "Defaults clears the effect and keeps the last folder in the filter's settings (saved to filters.json)");
 	}
 
+	// 10e. A Technique change while the filter is not drawn (bug sweep 5's C1): the Status names the technique of the effect
+	// chosen now, never one of the effect drawn before, and it is the drawn runtime's own Status again when the technique comes
+	// back to the one drawn. YavcuSettings.fx has the techniques First ("First look", 1 pass) and Second (2 passes).
+	{
+		const uint64_t results = yavcu::ReshadeFilterResultsForCheck(engine.filterSource(id));
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuSettings.fx\", \"technique\": \"First\"}");
+		// Drawn: the filter took the compile's result and made its runtime, whose own Status this is.
+		const bool drawn = WaitFor([&] {
+			drain();
+			return yavcu::ReshadeFilterResultsForCheck(engine.filterSource(id)) > results &&
+			       !yavcu::ReshadeFilterBusy(engine.filterSource(id)) && status() == "Compiled: First look, 1 pass";
+		}, 10000);
+		engine.setFilterEnabled(id, false);
+		WaitFor([&] { drain(); return false; }, 200);
+		// There and back while not drawn.
+		engine.changeFilterSettings(id, "{\"technique\": \"Second\"}");
+		const bool second = WaitFor([&] { drain(); return status() == "Compiled: Second, 2 passes"; }, 3000);
+		engine.changeFilterSettings(id, "{\"technique\": \"First\"}");
+		WaitFor([&] { drain(); return false; }, 500);
+		const std::string back = status();
+		// Another effect compiled while not drawn (its result stays with the compile worker), then a technique chosen: the Status is
+		// the new effect's, not a technique of YavcuSettings.fx (whose first is "First look").
+		engine.changeFilterSettings(id, "{\"effect\": \"YavcuCheck.fx\"}");
+		const bool other = WaitFor([&] { drain(); return status() == "Compiled: YavcuCheck, 2 passes"; }, 10000);
+		engine.changeFilterSettings(id, "{\"technique\": \"YavcuCheck\"}");
+		WaitFor([&] { drain(); return false; }, 500);
+		const std::string other_technique = status();
+		engine.setFilterEnabled(id, true);
+		std::printf("  drawn with First %s; not drawn: Second %s, back on First: %s; YavcuCheck.fx %s, its technique chosen: %s\n",
+			    drawn ? "yes" : "no", second ? "yes" : "no", back.c_str(), other ? "compiled" : "not compiled",
+			    other_technique.c_str());
+		Check(drawn && second && back == "Compiled: First look, 1 pass",
+		      "with the filter not drawn, a technique changed there and back gives the drawn runtime's own Status again");
+		Check(other && other_technique == "Compiled: YavcuCheck, 2 passes",
+		      "with the filter not drawn, a technique chosen after another effect compiled names that effect's technique, not one "
+		      "of the effect drawn before");
+	}
+
 	// 11. Removed.
 	for (const FilterKind kind : {FilterKind::Video, FilterKind::Audio})
 		for (const yavcu::FilterRow &row : engine.filters(kind))

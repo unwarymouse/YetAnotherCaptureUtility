@@ -173,6 +173,13 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		return has_result_;
 	}
+	// The compiled effect of request `id` while its result waits to be taken (prepare takes it when the filter is drawn); null
+	// for none, another request's or a failed compile. Under the lock, so a result found was published (done_) before.
+	std::shared_ptr<const CompiledEffect> resultEffect(uint64_t id)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return has_result_ && result_.id == id && result_.ok ? result_.effect : nullptr;
+	}
 	// A missing effect file is looked for again on this thread about once a second (a drive plugged in, the file put back), not
 	// on libobs's graphics thread, where a slow or unreachable folder would stop the picture at each look. An empty path stops it.
 	void watchMissing(const std::filesystem::path &file)
@@ -431,12 +438,15 @@ struct ReshadeFilter {
 	bool has_requested = false;
 	bool file_missing = false; // the requested effect's file was not found: the worker looks for it again (watchMissing)
 	uint64_t request_id = 0;
-	// The newest compiled effect for the requested inputs, and the runtime made (or tried) from it.
+	// The newest compiled effect for the requested inputs (taken from the result of request ready_id), and the runtime made (or
+	// tried) from it, with the Status that runtime gave (made or failed).
 	CompileInputs ready_inputs;
 	std::shared_ptr<const CompiledEffect> ready;
 	std::shared_ptr<const EffectBytecode> ready_code;
+	uint64_t ready_id = 0;
 	const CompiledEffect *tried_effect = nullptr;
 	std::string tried_technique;
+	std::string tried_status;
 	ID3D11Device *tried_device = nullptr;
 	Active active;
 	bool values_due = false;
@@ -675,6 +685,7 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 			ready = result.effect;
 			ready_code = result.code;
 			ready_inputs = result.inputs;
+			ready_id = result.id;
 			tried_effect = nullptr; // a new effect is tried even when it is the same as before (from the cache)
 		} else {
 			ready.reset(); // the worker set the Status (publishResult)
@@ -704,15 +715,16 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 			last_ns = 0;
 			frame_count = 0;
 			values_due = true;
-			publish(describe(ready_inputs, ready.get(),
-					 kStatusCompiled + active.runtime->techniqueName() + ", " + PassesText(active.runtime->passCount())));
+			tried_status = kStatusCompiled + active.runtime->techniqueName() + ", " + PassesText(active.runtime->passCount());
+			publish(describe(ready_inputs, ready.get(), tried_status));
 		} else {
 			if (error.empty())
 				error = "the graphics card did not take the effect";
 			// As after a failed compile (the final review's M2): the picture passes through, so the picture and the panel (the
 			// new effect, with no setting rows) agree. The Technique list stays: another technique of the effect may work.
 			active = Active();
-			auto failed = describe(ready_inputs, ready.get(), kStatusFailed + error);
+			tried_status = kStatusFailed + error;
+			auto failed = describe(ready_inputs, ready.get(), tried_status);
 			failed->settings.clear();
 			publish(std::move(failed));
 		}
@@ -798,11 +810,23 @@ void Update(void *data, obs_data_t *settings)
 	// thread of prepare; Create's own call comes before any size is known.
 	if (f->worker && f->width && f->height) {
 		f->working = true;
+		const std::string technique_before = f->technique;
 		f->considerRequest(f->width, f->height);
-		// Another technique of the compiled effect: the Status names it now, as the worker's result does, also while the filter
-		// is not drawn (prepare makes its runtime when it is drawn, and gives the runtime's own Status then).
-		if (f->ready && !f->ready->module.techniques.empty() && f->technique != f->tried_technique)
-			f->publishStatus(CompiledStatus(*f->ready, f->technique));
+		// Another technique: the Status names it now, as the worker's result does, also while the filter is not drawn (prepare
+		// makes its runtime when it is drawn, and gives the runtime's own Status then). Bug sweep 5's C1: only for the effect of
+		// the current request (the one prepare took, else the worker's result still waiting for it), never an effect drawn before
+		// (while a compile runs the Status stays "Compiling..."); back on the technique of the runtime made, that runtime's own
+		// Status. Either effect's result was published (done_) before it is read here, so this copy of the description does not
+		// lose it.
+		if (f->technique != technique_before) {
+			std::shared_ptr<const CompiledEffect> e = f->ready && f->ready_id == f->request_id ? f->ready : nullptr;
+			if (!e)
+				e = f->worker->resultEffect(f->request_id);
+			if (e && !e->module.techniques.empty())
+				f->publishStatus(e.get() == f->tried_effect && f->technique == f->tried_technique
+							 ? f->tried_status
+							 : CompiledStatus(*e, f->technique));
+		}
 		f->working = false;
 	}
 }
