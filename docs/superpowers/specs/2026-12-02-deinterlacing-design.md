@@ -71,14 +71,23 @@ usually reaches the PC through a capture device as 480i over composite or S-Vide
      frame itself: `obs_source_frame::prev_frame` is true for it. `TapFilterVideo` hands such a frame on without a pickup. It is
      then not counted as a frame, and the gap estimator sees the same gaps it sees today.
   2. *The second field (two-field modes).* libobs shows a frame's second field about half a frame interval after its first
-     (`deinterlace_render`: `frame2` from `deinterlace_frame_ts + deinterlace_offset + deinterlace_half_duration`). The exact
-     moment is not exposed, so the tap watches for it instead of predicting it. While two fields are on and a frame of the
-     source has been picked up, the rendered callback makes a pickup at each frame of the canvas (120 a second) until the next
-     frame of the source. Each such pickup is compared on the graphics card with the newest frame handed on or on its way (the
+     (`deinterlace_render`: `frame2` from `deinterlace_frame_ts + deinterlace_offset + deinterlace_half_duration -
+     TWOX_TOLERANCE`). The moment is not exposed, so the tap predicts it the way libobs computes it: for an unbuffered source
+     (the program's capture devices and the test pattern) it is the canvas frame time at which libobs selected the frame plus
+     half the frame's interval, less 1 ms (`frame_tap.cpp`, the comment above `kFrame2ToleranceNs`). While two fields are on,
+     from the moment libobs shows the second field (predicted from the frame's selection time and half its interval), each
+     frame of the canvas (120 a second) is a pickup until the next frame of the source, for at most one frame interval; until
+     then none is taken. Each such pickup is compared on the graphics card with the newest frame handed on or on its way (the
      comparison of Task 2b, plan 21). Only a changed one is published: that change is the second field. Its capture time is the
      source frame's own time plus half the interval between the last two source frames (the learned interval when that is not
      known yet). No keep-alive applies to these pickups: the source's own frames go out uncompared as today. When both fields
-     are equal (a still scene, or a game that draws at 30 fps), nothing more goes out, as with any repeated frame.
+     are equal (a still scene, or a game that draws at 30 fps), nothing more goes out, as with any repeated frame. The first
+     frame picked up after two fields come on looks for no second field (libobs times that frame's second field from a stale
+     time).
+     *Amended 2026-12-02 after the final review (owner's decision): an animated video filter made every canvas frame differ.*
+     The first design took the canvas at each canvas frame right after a source frame, so the first field with the filter's
+     change went out again as the second field and the real second field never did (Retro became 30 fps with every picture
+     doubled); a gray sync-test frame or a lost source frame did the same once.
   - One-field modes (Discard, Blend, Linear, Yadif) still give one picture per source frame, so only change 1 applies to them.
   - The sync test's gray frame still replaces the first field of the frame at the beep. The second field that follows is the
     canvas again, which is how the test sees the next frame today.
@@ -98,10 +107,19 @@ usually reaches the PC through a capture device as 480i over composite or S-Vide
   - Off: one published frame per source frame, as today.
   - Each one-field mode: one published frame per source frame (within one), no frame with `prev_frame` counted, and no more
     cancellations or upstream gaps than with Off.
+  - The fast pattern (added after the final review): Yadif on the pattern at 240 fps with its clock at 90 % of the real time
+    (`TestPatternMotion::clock_percent`; at a steady rate on the real time libobs's unbuffered branch never pairs frames), where
+    libobs passes a previous picture at nearly every canvas frame: at least 60 previous pictures in 1 s
+    (`FrameTap::previousPicturesForCheck`), nothing cancelled and no second field. With the `prev_frame` skip taken out, each
+    pair is two pickups in one tick and one is cancelled.
   - Each two-field mode: published frames about twice the source frames (at least 1.8 times). Each second field's capture
     time is half an interval after its frame's, within 2 ms. A first and a second field differ.
   - Retro with the top field first: the bar's place, read from the published frames, moves forward in every step. With the
     bottom field first it does not.
+  - The animated filter (added after the final review): Retro with the top field first and the program's own animated ReShade
+    test effect `tests/reshade/YavcuFrameCount.fx` (the picture unchanged but for a 16 by 16 block in the top-left corner
+    coloured by the frame count): the bar still moves forward at nearly every step (at least 60 forward, back at most 5 %), and
+    at least 36 second fields go out in 1.5 s. The filter is removed at the section's end.
   - The sync mark still lands on the first frame at or after the beep with Retro.
 - **The ui check:**
   - The submenu, its object names, entries, access keys, exclusive groups and status tips.
@@ -113,8 +131,10 @@ usually reaches the PC through a capture device as 480i over composite or S-Vide
 - The checks are silent and stay in the background, as all of them do.
 
 ## Known limits
-- The second field's time is computed from the source's own frame times, not read from libobs. libobs's own switch moment can
-  differ by up to half a canvas frame, which only shifts when the comparison sees it, not the time given to the frame.
+- The second field's time is computed from the source's own frame times, not read from libobs. The moment the tap starts
+  looking for it follows libobs's own rule for an unbuffered source (amended 2026-12-02), except after a gap of 100 ms or more
+  in the source's frames, where the tap takes the learned interval and libobs the gap: the tap may then look while libobs still
+  shows the first field, and with an animated filter that frame's first field goes out again as its second, once.
 - A two-field mode on a still picture hands on no second fields. The rate the status bar shows is then the source's own until
   the picture moves, as with a game that repeats frames today.
 - Deinterlacing a progressive picture lowers its detail. The program cannot tell an interlaced signal from a progressive one,

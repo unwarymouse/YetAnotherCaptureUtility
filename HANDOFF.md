@@ -127,8 +127,11 @@ owner on 2026-12-02: approach A, libobs's own deinterlacers with a frame tap tha
 `docs/superpowers/plans/2026-12-02-yavcu-plan-26-deinterlacing.md` (one report per task in `.superpowers\sdd\p26-task-N-report.md`).
 Commits: 58b9651 (task 1: the deinterlacing modes, field orders, texts and settings), da881da (task 2: the engine applies the
 deinterlacing; the interlaced test pattern; the previous picture is no pickup), 5da029d (task 3: the frame tap hands on the second
-field of a two-field mode at its own time), 4ee048f (task 4: Video > Deinterlacing) and the commit "Plan 26 task 5: HANDOFF". What the
-owner gets:
+field of a two-field mode at its own time), 4ee048f (task 4: Video > Deinterlacing) and 2718279 (task 5: HANDOFF); then the final
+whole-branch review's fix pass (list `.superpowers\sdd\p26-final-fixes.md`, report `p26-final-fixes-report.md`): f8f4860 (the second
+field is looked for only from the moment libobs shows it; a check of the previous-picture skip), 2b93d26 (the copy window, the
+comparison's log texts, a new source's field timing, no copy for a field that cannot be compared), 6f1d19a (the first frame after
+two fields come on looks for no second field) and the commit "Plan 26 final fixes: spec and HANDOFF". What the owner gets:
 - Video > `&Deinterlacing` (object name `deinterlaceMenu`), after Preferred GPU and before `&Crop...`. One exclusive group of nine
   modes: `&Off`, `&Discard`, `&Retro`, `&Blend`, `Blend &2x`, `&Linear`, `Li&near 2x`, `&Yadif` and `Yadi&f 2x` (OBS's eight
   deinterlacers and Off), a separator, then a second exclusive group, `&Top Field First` and `Botto&m Field First`. The defaults are
@@ -153,45 +156,67 @@ owner gets:
   (`FrameTap::setTwoFields`). `Engine::deinterlaceForCheck()` reads the source's libobs mode back.
 - The frame tap: (1) `TapFilterVideo` hands a frame with `obs_source_frame::prev_frame` on without a pickup (with deinterlacing on,
   libobs also passes the async filter the previous picture of a pair), so it is not counted and the gap estimator sees the gaps it saw
-  before; its time is kept in `previous_picture_ts`. (2) In a two-field mode, from a source frame's pickup until the next source
-  frame, the rendered callback makes a pickup at each canvas frame, compares it on the graphics card with the newest frame handed on
-  or on its way (the comparison of plan 21), and publishes only a changed one: that change is the second field. Its capture time is
-  the source frame's time plus half the interval between the last two source frames (`source_frame_ts`; the learned interval when
-  that is not known; a gap of 100 ms or more or a clock that went back falls back to the learned interval). No keep-alive applies to
-  these pickups. `FrameTap::secondFieldsForCheck()` counts the second fields. A still picture, or equal fields, gives no second
-  field.
+  before; its time is kept in `previous_picture_ts`. (2) In a two-field mode, from the moment libobs shows a source frame's second
+  field until the next source frame (for at most one frame interval), the rendered callback makes a pickup at each canvas frame,
+  compares it on the graphics card with the newest frame handed on or on its way (the comparison of plan 21), and publishes only a
+  changed one: that change is the second field. The moment is predicted in `pickup()` as libobs computes `frame2` in
+  `deinterlace_render` for an unbuffered source: the canvas frame time of the frame's selection (`obs_get_video_frame_time()` during
+  `async_tick`) plus half the frame's interval, less libobs's `TWOX_TOLERANCE` of 1 ms (`kFrame2ToleranceNs`; its comment works it
+  through for 25, 29.97, 30, 50 and 59.94 fps on the 120 Hz canvas, and why a larger margin would open a canvas frame too early at
+  50 fps). Amended after the final review (owner's decision 2026-12-02): the first design looked from the canvas frame right after
+  the source frame, and an animated video filter (a ReShade effect with timer, framecount or random, OBS's Scroll filter) made the
+  canvas differ at every canvas frame, so the first field went out again as the second and Retro gave 30 fps with every picture
+  doubled. The first frame picked up after two fields come on looks for no second field (libobs times it from a stale
+  `deinterlace_frame_ts`; measured on the engine check's pattern with sound: a half duration of 3.3 s). A field pickup's reference is
+  chosen before its copy (no copy when it cannot be compared), the field pickups need a comparison that works on the device, and a
+  new source's first frame takes nothing of the old source's times. Its capture time is the source frame's time plus half the
+  interval between the last two source frames (`source_frame_ts`; the learned interval when that is not known; a gap of 100 ms or
+  more or a clock that went back falls back to the learned interval). No keep-alive applies to these pickups.
+  `FrameTap::secondFieldsForCheck()` counts the second fields and `FrameTap::previousPicturesForCheck()` the previous pictures libobs
+  passed. A still picture, or equal fields, gives no second field.
 - The test pattern's `interlaced` setting (`TestPatternMotion::interlaced`, checks only): the even lines show the moving bar at its
   place for the frame's time and the odd lines show it `step / 2` further on, so a correct two-field mode shows two different
-  pictures per frame with the bar moving forward in each, and the wrong field order shows it stepping back and forth.
+  pictures per frame with the bar moving forward in each, and the wrong field order shows it stepping back and forth. The final fix
+  pass added `TestPatternMotion::clock_percent` (checks only): the pictures' capture times advance at that percentage of the real
+  time, as a device whose clock runs slow (the sound's times are not changed).
 - The checks: `unit` (515 tests, 0.4 s: `tests/test_deinterlace.cpp` with five tests, two in `test_settings.cpp`, one in
   `test_profiles.cpp`); the `engine` check's sections `CheckDeinterlaceOneField` and `CheckDeinterlaceTwoFields`
-  (`tests/engine_check_deinterlace.h` and `.cpp`) on the interlaced pattern at 30 fps; the `ui` check's section
+  (`tests/engine_check_deinterlace.h` and `.cpp`) on the interlaced pattern at 30 fps, with two lines from the final fix pass: Yadif
+  on the pattern at 240 fps with its clock at 90 % (libobs's unbuffered branch pairs frames only when the newer one is due by the
+  source's clock: at 240 fps on the real time no pair at all, at 90 % one per canvas frame), at least 60 previous pictures in 1 s and
+  nothing cancelled (120 cancelled with the `prev_frame` skip taken out); and Retro with the top field first under the program's own
+  animated ReShade test effect `tests/reshade/YavcuFrameCount.fx` (a 16 by 16 block in the top-left corner coloured by the frame
+  count), at least 60 steps forward, back at most 5 % and at least 36 second fields in 1.5 s (before the fix: 44 forward, the first
+  field repeated); the `ui` check's section
   `src/app/ui_check_deinterlace.cpp` (the submenu's place, object names, entries, access keys, exclusive groups, ticks, saving, the
   engine's mode read back, the notice recorded once, the submenu greyed with display capture, the Video menu's expected list gained
-  Deinterlacing). The checks are silent and stay in the background.
+  Deinterlacing; the ReShade section's list of test effects gained `YavcuFrameCount.fx`). The checks are silent and stay in the
+  background.
 
-The final `.\build.bat` (task 4, log `build\full_p26t4.txt`, not kept in git): no compiler warning; 8 of 9 entries passed; `engine`
-(84.5 s, limit 93 s) failed only on its known sound line (`the log has no failed sound device change and no audio monitor warning or
-error`, `audio_monitor_init_wasapi: 8889000A`). `unit` 515 tests (0.4 s), `selftest` 183.8 s, `selftest-d3d12` 173.8 s,
-`selftest-d3d10` 171.9 s, `ui` 301.0 s (limit 360 s), `plugins`, `filters` and `frc` passed; no flaky line failed. The engine
-check's figures (this PC): "deinterlacing, one field" 9.6 s: Off, Discard, Blend, Linear and Yadif each 45 frames in 1.5 s, 0 second
-fields, 0 skipped, 0 cancelled, 0 upstream gaps. "deinterlacing, two fields" 12.2 s: Retro, Blend 2x, Linear 2x and Yadif 2x each 89
-to 90 pictures and 44 to 45 second fields in 1.5 s, every step half a frame interval, 0 skipped, 0 cancelled; Retro with the top field
-first 89 steps forward and 0 back, with the bottom field first 44 or 45 steps forward and 44 or 45 back (the wrong order steps back
-once a frame, as the design says); the sync mark with Retro: frame minus beep 16.9 ms, marked once. The `ui` section takes 6.5 s;
-with Retro on the 30 fps interlaced pattern the output presents 60.0 pictures a second (the line needs 54 or more).
+The final `.\build.bat` (after the final review's fix pass, log `build\full_p26ff.txt`, not kept in git): no compiler warning; 8 of
+9 entries passed; `engine` (88.0 s, limit 100 s of ctest's 120 s) failed only on its known sound line (`the log has no failed sound
+device change and no audio monitor warning or error`, `audio_monitor_init_wasapi: 8889000A`). `unit` 0.5 s, `selftest` 184.1 s,
+`selftest-d3d12` 173.2 s, `selftest-d3d10` 172.2 s, `ui` 300.9 s (limit 360 s), `plugins`, `filters` and `frc` passed; no flaky line
+failed. The engine check's figures (this PC): "deinterlacing, one field" 11.0 s: Off, Discard, Blend, Linear and Yadif each 45
+frames in 1.5 s, 0 second fields, 0 skipped, 0 cancelled, 0 upstream gaps; Yadif at 240 fps with the pattern's clock at 90 %: 119
+frames in 1 s, 120 taken, 120 previous pictures, 0 cancelled, 0 second fields. "deinterlacing, two fields" 14.3 s: Retro, Blend 2x,
+Linear 2x and Yadif 2x each 89 to 90 pictures and 44 to 45 second fields in 1.5 s, every step half a frame interval, 0 skipped, 0
+cancelled; Retro with the top field first 89 steps forward and 0 back, with the bottom field first 44 forward and 44 back (the wrong
+order steps back once a frame, as the design says); with the animated filter 89 forward and 0 back, 45 second fields; the sync mark
+with Retro: frame minus beep 16.9 ms, marked once. Each field pickup is now the second field itself (the tap's totals in the check's
+log show no unchanged pickup for any deinterlacing source; before the fix each source frame also cost one unchanged pickup). The
+`ui` section: with Retro on the 30 fps interlaced pattern the output presents 60.0 pictures a second (the line needs 54 or more).
+(Before the fix pass, task 4's `build\full_p26t4.txt`: the same 8 of 9, `engine` 84.5 s, `ui` 301.0 s.)
 
 Deviations from the plan's text, named in the task reports: `GapEstimator::interval()` was private and the tap needs it, so it is
 public now (`src/core/gap_estimator.h`, behaviour unchanged); the profiles test in `test_profiles.cpp` asserts that a profile has no
 line `deinterlace_notice_shown=` (`"\ndeinterlace_notice_shown="`), not that its text lacks the key's name, because a profile keeps
 the ini's header comment, which names the key; `src/ui/main_window_deinterlace.cpp` also includes `engine/engine.h` (`main_window.h` only forward-declares
 `Engine`); `field_pickup` is also cleared at the end of `pickup()` and in `cancelPickups()` (a field pickup left unhandled must not
-make the next source frame's pickup a second field). Things the reviews should look at: the one-field engine lines pass with the
-`prev_frame` skip taken out (on the 30 fps pattern libobs rarely builds a pair), so they do not show that rule working; the copy-window
-paragraph in `src/core/frame_message.h` says the producer takes at most one frame per source frame, which a two-field mode (and
-window capture since plan 21) exceeds; `source_frame_ts` is not reset when a new source is attached, so the first frame of a new
-source can get a wrong second-field time if the switch is quicker than 100 ms on the same clock. A final whole-branch review and its
-fix pass are still to come. Not seen in a live run: all of this plan (no console was used; owner step 66).
+make the next source frame's pickup a second field). The final whole-branch review (opus, "With fixes") named the second-field flaw
+above and the smaller points the task reports had raised (no check showed the `prev_frame` skip working; the copy-window paragraph
+in `src/core/frame_message.h` said at most one frame per source frame; `source_frame_ts` was not reset for a new source); all are
+fixed in the fix pass. Not seen in a live run: all of this plan (no console was used; owner step 66).
 
 Branch `plan-21-window-capture`, 2026-11-22, the final fix pass (from the whole-branch review; list
 `.superpowers\sdd\p21-final-fixes.md`, report `p21-final-fixes-report.md`): the window capture source frees its libobs-winrt capture
@@ -3002,15 +3027,16 @@ How frames are returned:
   file, or a held-back row removed in a session where `yavcu.ini` could not be saved) stays, and a later filter of that name and
   kind (Add, a rename) is held back at the next start, as "closed the program while starting", until Try Again.
 - Deinterlacing (plan 26; not seen on a console yet, owner step 66). (1) The second field's time is computed from the source's own
-  frame times (the source frame's time plus half the interval between the last two source frames), not read from libobs; libobs's own
-  switch moment can differ by up to half a canvas frame, which only shifts when the comparison sees the second field, not the time
-  the frame is given. (2) A two-field mode on a still picture hands on no second fields (equal fields are a repeated frame); the rate
-  the status bar shows is then the source's own until the picture moves, as with a game that repeats frames. (3) Deinterlacing a
-  progressive picture lowers its detail: the program cannot tell an interlaced signal from a progressive one, so the one-time notice
-  says so. Also: the engine check's one-field lines pass with the `prev_frame` skip taken out of `TapFilterVideo` (libobs rarely
-  builds a previous-picture pair on the 30 fps pattern), so no check shows that rule working; and the two-field mode raises the
-  tap's pickup rate to one a canvas frame while a second field is due, so `frame_message.h`'s copy-window paragraph (written for at
-  most one frame per source frame) is shorter in time than it says.
+  frame times (the source frame's time plus half the interval between the last two source frames), not read from libobs. The moment
+  the tap starts looking for it follows libobs's own `frame2` rule for an unbuffered source (the final fix pass), except after a gap
+  of 100 ms or more in the source's frames, where the tap takes the learned interval and libobs the gap: the tap may then look while
+  libobs still shows the first field, and with an animated video filter that frame's first field goes out again as its second, once.
+  The rule assumes an unbuffered source (the program's capture devices have buffering off); a buffered one would move libobs's
+  moment by up to half a canvas frame. (2) A two-field mode on a still picture hands on no second fields (equal fields are a repeated
+  frame); the rate the status bar shows is then the source's own until the picture moves, as with a game that repeats frames. (3)
+  Deinterlacing a progressive picture lowers its detail: the program cannot tell an interlaced signal from a progressive one, so the
+  one-time notice says so. (4) The first frame after a two-field mode comes on gets no second field (libobs times it from a stale
+  time).
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
@@ -3445,7 +3471,9 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     the advanced status bar with Alt+V, A to see it); with Adaptive or Always x2 on top, the picture should still run smoothly. Also
     try File > Capture Source... with a window or a display: the submenu is greyed, and back on the capture device the choice is
     still ticked. Report which mode looks right on the console and with which field order, whether the picture is smoother with a 2x
-    mode, whether the one-time box appeared once, and anything that judders or flickers.
+    mode, whether the one-time box appeared once, and anything that judders or flickers. Say whether any video filter was on during
+    the try (Video > Filters...; an animated one, such as a ReShade effect that uses the time or the frame count, is the case the
+    final fix pass changed).
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -4011,8 +4039,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
 5. Plan 26, deinterlacing for capture devices (spec `docs/superpowers/specs/2026-12-02-deinterlacing-design.md`: Video >
    Deinterlacing with OBS's eight modes and the field order, libobs's own deinterlacers on the device's source, a frame tap that
    hands on the second field of a two-field mode), is built on the branch `plan-26-deinterlacing` (from `master` at 1601b23, tasks 1
-   to 5 committed) and is not merged: the final whole-branch review and its fix pass are still to come, then the owner chooses how to
-   finish the branch (see its paragraph at the top; owner step 66; no live run was made, so nothing is seen on a console yet). Open
+   to 5 and the final review's fix pass committed) and is not merged: the owner chooses how to finish the branch (see its paragraph
+   at the top; owner step 66; no live run was made, so nothing is seen on a console yet). Open
    from its spec's "Not in this plan": telling interlaced from progressive signals automatically; deinterlacing for window, display
    or game capture; inverse telecine (24 fps film inside 60i video); a separate setting per window; a live-check option.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
