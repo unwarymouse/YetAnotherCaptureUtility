@@ -10,7 +10,9 @@
 #include "core/frame_stats.h"
 #include "core/geometry.h"
 #include "core/scaling.h"
+#include "output/frame_generator.h"
 #include "output/output_stage.h"
+#include "output/shader_cache.h"
 
 namespace yavcu {
 
@@ -167,6 +169,9 @@ void CheckFailedFilterReturnsAfterRebuild(OutputStage &stage)
 // while the filter's shaders compile. Plan 7 measured about 14 frames, about 470 ms, without a present at NVIDIA Image
 // Scaling's first use, when its shaders were compiled inside a present. Measured on the pacing trace: the longest time
 // between the ends of two real presents, at most 100 ms (three source frames of the 30 fps pattern).
+// Bug sweep 5's D3: by now the run's shader cache holds NIS's bytecode (the scaling bench and CheckOnStage compiled it), and a
+// build from the cache takes a few ms, so a build moved back into a present would leave no gap either. The cache is off for this
+// first use, so NIS compiles cold, as plan 7 measured; the time until it is in use is printed (the cold compile's).
 void CheckFirstUseGap(OutputStage &stage)
 {
 	stage.setScalingTiming(false);
@@ -176,12 +181,25 @@ void CheckFirstUseGap(OutputStage &stage)
 	PumpFor(1500);
 	stage.setDisplayTiming(true); // clears the pacing trace
 	PumpFor(300);
+	// The folder is switched only while the shared compile worker is idle, as CheckGeneratorCache does, so that no build of
+	// another part saves into it or misses it.
+	const bool idle_before = GeneratorWarmIdleForCheck(30000);
+	const std::wstring cache_folder = ShaderCacheFolder();
+	SetShaderCacheFolder(std::wstring());
 	ScalingChoice nis = Choice(ScalingFilter::Nis);
 	nis.sharpness = kDefaultSharpnessNis;
+	const ULONGLONG chosen_ms = GetTickCount64();
 	stage.setScaling(nis);
-	PumpFor(1500);
+	long long in_use_ms = -1;
+	for (int waited = 0; waited < 1500; waited += 20) {
+		PumpFor(20);
+		if (in_use_ms < 0 && stage.stats().scaling_filter == ScalingFilter::Nis)
+			in_use_ms = (long long)(GetTickCount64() - chosen_ms);
+	}
 	const std::vector<PaceRecord> trace = stage.paceTrace();
 	stage.setDisplayTiming(false);
+	const bool idle_after = GeneratorWarmIdleForCheck(30000);
+	SetShaderCacheFolder(cache_folder);
 	const StatsSnapshot s = stage.stats();
 	uint64_t largest_ns = 0;
 	uint64_t previous_ns = 0;
@@ -195,15 +213,17 @@ void CheckFirstUseGap(OutputStage &stage)
 		previous_ns = end_ns;
 		++presents;
 	}
-	char line[320];
+	char line[400];
 	std::snprintf(line, sizeof(line),
-		      "first use of NVIDIA Image Scaling after a rebuild of the output: %zu real presents in 1.8 s, the longest time "
-		      "between two of them %.1f ms, in use %s",
-		      presents, (double)largest_ns / 1e6, FilterInfo(s.scaling_filter).name);
+		      "first use of NVIDIA Image Scaling after a rebuild of the output, with the shader cache off (a cold compile): %zu "
+		      "real presents in 1.8 s, the longest time between two of them %.1f ms, in use %s, %lld ms after it was chosen "
+		      "(-1: not within 1.5 s); the shared compile worker idle before and after (judged here): %s, %s",
+		      presents, (double)largest_ns / 1e6, FilterInfo(s.scaling_filter).name, in_use_ms, idle_before ? "yes" : "no",
+		      idle_after ? "yes" : "no");
 	Line(line);
-	Check(presents >= 30 && largest_ns <= 100'000'000ull,
-	      "the first use of a filter after a rebuild leaves no gap of more than 100 ms between two presents (its shaders are "
-	      "compiled ahead, not inside a present)");
+	Check(idle_before && idle_after && presents >= 30 && largest_ns <= 100'000'000ull,
+	      "the first use of a filter after a rebuild, its shaders compiled cold, leaves no gap of more than 100 ms between two "
+	      "presents (they are compiled ahead, not inside a present)");
 	Check(s.scaling_filter == ScalingFilter::Nis, "once its shaders were compiled ahead, NVIDIA Image Scaling is in use");
 }
 

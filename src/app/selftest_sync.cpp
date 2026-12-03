@@ -36,6 +36,14 @@ void CheckSyncMark(OutputStage &stage, Engine &engine)
 			      {"Adaptive", GenerationKind::Adaptive, 0},
 			      {"x3", GenerationKind::Adaptive, 3}};
 	for (const Mode &mode : modes) {
+		// Off first, until the mode before has stopped (bug sweep 5's D9): frameGenerationActive() is true for any kind, so the
+		// wait below could read the mode before's true at its first poll and judge the next mode's mark on that mode's presents.
+		stage.setGeneration(GenerationKind::Off, 0);
+		bool stopped = !stage.frameGenerationActive();
+		for (int waited = 0; !stopped && waited <= 2000; waited += 20) {
+			PumpFor(20);
+			stopped = !stage.frameGenerationActive();
+		}
 		stage.setGeneration(mode.kind, 0, mode.multiplier);
 		bool active = mode.kind == GenerationKind::Off;
 		for (int waited = 0; !active && waited <= 10000; waited += 20) {
@@ -43,10 +51,17 @@ void CheckSyncMark(OutputStage &stage, Engine &engine)
 			active = stage.frameGenerationActive();
 		}
 		char line[400];
+		const std::string name = std::string("sync mark, ") + mode.name + ": ";
+		if (!stopped)
+			Check(false, name + "the mode before it stops within 2 s of Off");
 		if (!active) {
-			std::snprintf(line, sizeof(line), "sync mark, %s: frame generation did not start (not judged): %s", mode.name,
-				      stage.frameGenerationError().c_str());
+			// AMD's x2 is not judged (it needs AMD's runtime); the program's own generator (Adaptive, x3) runs on every renderer
+			// the self-test runs, so its not starting is a failure (bug sweep 5's D9: it was not judged either).
+			std::snprintf(line, sizeof(line), "sync mark, %s: frame generation did not start (%s): %s", mode.name,
+				      mode.kind == GenerationKind::Adaptive ? "judged" : "not judged", stage.frameGenerationError().c_str());
 			Line(line);
+			if (mode.kind == GenerationKind::Adaptive)
+				Check(false, name + "frame generation starts within 10 s");
 			continue;
 		}
 		PumpFor(1000);
@@ -72,7 +87,6 @@ void CheckSyncMark(OutputStage &stage, Engine &engine)
 			      seen.display_ns && seen.pickup_ns ? ((double)seen.display_ns - (double)seen.pickup_ns) / 1e6 : -1.0,
 			      seen.missed ? "yes" : "no", seen.gray_level);
 		Line(line);
-		const std::string name = std::string("sync mark, ") + mode.name + ": ";
 		Check(armed && mark.beep_ns && mark.frame_ns >= mark.beep_ns && mark.frame_ns - mark.beep_ns <= 34'000'000,
 		      name + "the gray frame is the first at or after the beep's time (within one frame interval)");
 		Check(seen.pickup_ns && seen.present_count && seen.display_ns && !seen.missed,

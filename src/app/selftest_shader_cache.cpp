@@ -311,9 +311,12 @@ void CheckShaderCache()
 	Check(c1.misses - c0.misses == 1 && c1.saved - c0.saved == 1 && ShaderCacheEntriesForCheck() == 1,
 	      "the first compile of a shader misses the cache and saves one entry");
 	Check(c2.hits - c1.hits == 1 && same, "the second compile of the same shader is a cache hit with the same bytecode");
-	// A damaged entry: one byte of its bytecode changed. It is compiled again and replaced.
-	for (const auto &f : std::filesystem::directory_iterator(folder)) {
-		std::fstream file(f.path(), std::ios::in | std::ios::out | std::ios::binary);
+	// A damaged entry: one byte of its bytecode changed. It is compiled again and replaced. The folder is read with an error code
+	// (bug sweep 5's D16): a folder that could not be made would throw, ending the self-test with no RESULT line and the run's
+	// cache folder not given back; the lines above and below fail instead.
+	std::error_code list_ec;
+	for (std::filesystem::directory_iterator it(folder, list_ec), end; !list_ec && it != end; it.increment(list_ec)) {
+		std::fstream file(it->path(), std::ios::in | std::ios::out | std::ios::binary);
 		file.seekp(45);
 		file.put('\x5a');
 	}

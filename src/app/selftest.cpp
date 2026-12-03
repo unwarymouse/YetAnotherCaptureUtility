@@ -2,6 +2,7 @@
 #include "app/selftest.h"
 #include <windows.h>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -34,6 +35,7 @@
 #include "engine/engine.h"
 #include "engine/frame_tap.h"
 #include "output/d3d11_presenter.h"
+#include "output/frame_generator.h"
 #include "output/monitor.h"
 #include "output/output_stage.h"
 #include "output/shader_cache.h"
@@ -217,6 +219,16 @@ bool RowIs(const Picture &picture, uint32_t y, bool (*test)(const uint8_t *))
 	return true;
 }
 
+// The captures CheckPresentedPicture and CheckCropAndVsync take at most for a frame with the pattern's whole white bar.
+constexpr uint32_t kBarCaptures = 6;
+
+// The pattern's white bar (40 pixels) is whole in row y: it is not cut by the right edge (the last pixel is not white, or the
+// pixel 40 from the end is white too, so the bar ends at the edge).
+bool WholeBar(const Picture &picture, uint32_t y)
+{
+	return picture.width >= 40 && (!IsWhite(picture.at(picture.width - 1, y)) || IsWhite(picture.at(picture.width - 40, y)));
+}
+
 } // namespace
 
 namespace selftest {
@@ -224,12 +236,15 @@ namespace selftest {
 // What the window shows: the presented back buffer, not the presenter's private copy.
 void CheckPresentedPicture(OutputStage &stage)
 {
-	// The window's 16:9 size. The pattern's white bar moves 8 pixels a frame and is cut at the right
-	// edge for a few frames; such a frame is replaced by the next one (at most three are taken).
+	// The window's 16:9 size. The pattern's white bar, 40 pixels wide, moves 8 pixels a frame and is cut at the right edge
+	// for a few frames (it does not wrap); such a frame is replaced by the next one. A frame is judged once the whole bar is in
+	// it: the last pixel of the row is not white, or the bar ends there (the pixel 40 from the end is white too). Bug sweep 5's
+	// D2: with three captures and the last pixel alone, a first capture of the bar at 600, 608 or 616 ended on a cut bar of 24,
+	// 16 or 8 pixels, about 4 % of the runs; the cut frames come at most four in a row, so up to six are taken.
 	Picture picture;
 	bool captured = false;
 	uint32_t white = 0, row = 0, attempt = 0;
-	while (attempt < 3) {
+	while (attempt < kBarCaptures) {
 		++attempt;
 		captured = CapturePicture(stage, &picture);
 		if (!captured)
@@ -238,13 +253,13 @@ void CheckPresentedPicture(OutputStage &stage)
 		white = 0;
 		for (uint32_t x = 0; x < picture.width; ++x)
 			white += IsWhite(picture.at(x, row)) ? 1 : 0;
-		if (!IsWhite(picture.at(picture.width - 1, row)))
+		if (WholeBar(picture, row))
 			break; // the bar is not cut by the right edge: this frame is judged
 	}
 	char line[512];
 	if (captured) {
 		std::snprintf(line, sizeof(line),
-			      "presented picture %ux%u (capture %u of at most 3): pixel %s; row %u: %u of %u pixels white",
+			      "presented picture %ux%u (capture %u of at most 6): pixel %s; row %u: %u of %u pixels white",
 			      picture.width, picture.height, attempt,
 			      PixelText(picture, picture.width / 10, picture.height / 10).c_str(), row, white, picture.width);
 		Line(line);
@@ -436,20 +451,21 @@ void CheckCropAndVsync(OutputStage &stage)
 	Check(lower_captured && lower_white_top > 0 && lower_white_mid > 0,
 	      "with the upper half cropped away, the white bar is still in the picture, from its first row at the top");
 
-	// No crop again: the white bar is back (a frame with the bar cut by the right edge is replaced, at most three).
+	// No crop again: the white bar is back (a frame with the bar cut by the right edge is replaced, at most six captures, as in
+	// CheckPresentedPicture).
 	stage.setCrop(Crop{});
 	stage.setKeepAspect(false);
 	PumpFor(300);
 	uint32_t white = 0, white_row = 0;
 	bool back_captured = false;
-	for (int attempt = 0; attempt < 3; ++attempt) {
+	for (uint32_t attempt = 0; attempt < kBarCaptures; ++attempt) {
 		Picture again;
 		back_captured = CapturePicture(stage, &again);
 		if (!back_captured)
 			break;
 		white_row = again.height * 3 / 4;
 		white = WhiteInRow(again, white_row);
-		if (!IsWhite(again.at(again.width - 1, white_row)))
+		if (WholeBar(again, white_row))
 			break;
 	}
 	std::snprintf(line, sizeof(line), "no crop again: row %u has %u white pixels", white_row, white);
@@ -722,6 +738,11 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 	}
 	CheckShaderCache(); // the cache's basics, before the first section that compiles (selftest_shader_cache.cpp)
 	const ShaderCacheCounts after_basics = ShaderCacheCountsForCheck();
+	// The generator's kernels into the run's cache in the background, as the program warms them at its start (MainWindow), so
+	// the first build of the program's own generator (the bench on Direct3D 11, the sync mark's Adaptive on every renderer) is
+	// read from the cache (bug sweep 5's E1: CheckShaderCache compiles them only into folders of its own, and a cold build took 6
+	// to 15 s, against the bench's 10 s wait and the sync mark's).
+	WarmGeneratorShaders();
 
 	WNDCLASSW wc = {};
 	wc.lpfnWndProc = DefWindowProcW;
@@ -733,8 +754,19 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
 	char line[512];
-	const double monitor_hz = MonitorRefreshHz(hwnd);
-	std::snprintf(line, sizeof(line), "monitor refresh rate: %.0f Hz", monitor_hz);
+	// The rate as the output stage takes it (OutputStage::updateRefreshPeriod; bug sweep 5's D10): the exact rate where Windows
+	// gives it, else the display settings' whole number, and the desktop's composition rate when it is within 1 Hz of that (a
+	// 59.94 Hz mode is 59 in the display settings). Adaptive's target is judged against it.
+	const double whole_hz = MonitorRefreshHz(hwnd);
+	const double exact_hz = MonitorExactRefreshHz(hwnd);
+	const double composition_hz = CompositionRefreshHz();
+	double monitor_hz = exact_hz > 0.0 ? exact_hz : whole_hz;
+	if (monitor_hz > 0.0 && composition_hz > 0.0 && std::abs(composition_hz - monitor_hz) < 1.0)
+		monitor_hz = composition_hz;
+	std::snprintf(line, sizeof(line),
+		      "monitor refresh rate: %.3f Hz as the output stage takes it (display settings %.0f Hz, exact %.3f Hz, desktop "
+		      "composed at %.3f Hz)",
+		      monitor_hz, whole_hz, exact_hz, composition_hz);
 	Line(line);
 	Line(std::string("renderer: ") + RendererName(renderer));
 
@@ -798,16 +830,30 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 	Check(loss_after.skipped == loss_before.skipped, "the frame tap skips no frame at 30 fps");
 	Check(after.delay_ms < 50.0, "the mean delay from pickup to present is under 50 ms");
 
-	// Recovery: tear the presenter down and build it again on the same window.
+	// Recovery: tear the presenter down and build it again on the same window. The frames are counted from the moment the new
+	// output is built (bug sweep 5's E2): counted from rebuild(), the 1.5 s also held the release, the new device and swap chain
+	// (Direct3D 12 adds its 11-on-12 layer) and their first steps, so a build of about half a second under load left fewer than
+	// 30 of the 45 frames. The build's time is printed; one of 1 s or more is logged by the output, which the clean run's log
+	// line below judges. At 30 fps the second after the build has about 30 frames: at least 25.
+	const uint64_t builds_before = stage.buildCount();
+	const uint64_t rebuild_from_ns = NowNs();
 	stage.rebuild();
-	PumpFor(1500);
+	for (int i = 0; i < 150 && stage.buildCount() == builds_before; ++i)
+		PumpFor(20);
+	const bool built_again = stage.buildCount() > builds_before;
+	const double build_ms = (double)(NowNs() - rebuild_from_ns) / 1e6;
+	const StatsSnapshot built = stage.stats();
+	PumpFor(1000);
 	const StatsSnapshot rebuilt = stage.stats();
-	const uint64_t presented_after_rebuild = rebuilt.presented - after.presented;
+	const uint64_t presented_after_rebuild = rebuilt.presented - built.presented;
 	const std::string last_error = stage.lastError();
-	std::snprintf(line, sizeof(line), "after rebuild: %llu frames presented in 1.5 seconds, last error: \"%s\"",
-		      (unsigned long long)presented_after_rebuild, last_error.c_str());
+	std::snprintf(line, sizeof(line),
+		      "after rebuild: built again %s after %.0f ms (seen within 20 ms), %llu frames presented in the second after it, last "
+		      "error: \"%s\"",
+		      built_again ? "yes" : "no", build_ms, (unsigned long long)presented_after_rebuild, last_error.c_str());
 	Line(line);
-	Check(presented_after_rebuild >= 30, "at least 30 frames are presented in the 1.5 seconds after a rebuild");
+	Check(built_again && presented_after_rebuild >= 25,
+	      "the output is built again within 3 s of a rebuild, and at least 25 frames are presented in the second after it");
 	Check(last_error.empty(), "the output reports no error after the rebuild");
 
 	// The picture as presented, at the window's size (the rebuild took the window's 640x360) and 4:3.

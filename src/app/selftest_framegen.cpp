@@ -2373,6 +2373,19 @@ std::vector<uint8_t> Noisy(std::vector<uint8_t> picture)
 void CheckGeneratorBench()
 {
 	Line("frame generator: still test frames at 1920x1080 on a device of its own");
+	// The run's shader cache gets the generator's kernels first, as the program warms them at its start (MainWindow), so the
+	// bench's 10 s wait is for a build from the cache, as a build in the program is (bug sweep 5's E1): CheckGeneratorCache
+	// compiles them only into folders of its own, and the bench's cold compile here took 6 to 15 s on the owner's PC, so the
+	// wait failed now and then and left the build running on the shared worker, ahead of the stage's next one. The cold compile
+	// is judged by CheckGeneratorCache.
+	const double warm_from = (double)NowNs() / 1e6;
+	WarmGeneratorShaders();
+	const bool warmed = GeneratorWarmIdleForCheck(30000);
+	char warm_line[200];
+	std::snprintf(warm_line, sizeof(warm_line), "frame generator bench: the generator's kernels warmed into the run's shader cache %s "
+		      "in %.0f ms", warmed ? "ended" : "did not end", (double)NowNs() / 1e6 - warm_from);
+	Line(warm_line);
+	Check(warmed, "the generator's kernels are warmed into the run's shader cache within 30 s");
 	GenBench bench;
 	std::string error;
 	const bool ready = bench.init(&error);
