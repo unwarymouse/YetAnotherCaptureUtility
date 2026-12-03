@@ -859,7 +859,7 @@ struct FrameTap::Impl {
 					return true;
 				dropOldestPending(); // the copy will not complete: stop waiting for it
 				pending_lost = pending_lost || pending_count > 0; // only a later pending frame can have compared with it
-				if (entry.compare)
+				if (entry.compare && !entry.field) // a second field is a picture of its own, not a likely repeat
 					countCompareDropped();
 				else
 					countSkip(SkipReason::NeverCompleted);
@@ -937,14 +937,19 @@ struct FrameTap::Impl {
 		if (two && two_fields_seen) {
 			constexpr uint64_t kMaxFieldIntervalNs = 100'000'000ull;
 			const uint64_t before = previous_picture_ts ? previous_picture_ts : source_frame_ts;
-			uint64_t interval = before && timestamp > before ? timestamp - before : 0;
-			if (!interval || interval >= kMaxFieldIntervalNs)
-				interval = gaps.interval();
-			if (interval && interval < kMaxFieldIntervalNs) {
-				field_ts = timestamp + interval / 2;
-				field_epoch = current_epoch;
-				field_open_ns = obs_get_video_frame_time() + interval / 2 - kFrame2ToleranceNs;
-				field_close_ns = field_open_ns + interval;
+			// libobs halves (timestamp - before) unsigned (deinterlace_get_closest_frames): a time that went back wraps the half
+			// duration to seconds, so this frame's second field is never shown; an equal time makes it 0, so it is shown at once and
+			// this pickup already has it. No second field is looked for then.
+			if (before && timestamp > before) {
+				uint64_t interval = timestamp - before;
+				if (interval >= kMaxFieldIntervalNs)
+					interval = gaps.interval(); // a gap of 100 ms or more: the known limit (the spec's)
+				if (interval && interval < kMaxFieldIntervalNs) {
+					field_ts = timestamp + interval / 2;
+					field_epoch = current_epoch;
+					field_open_ns = obs_get_video_frame_time() + interval / 2 - kFrame2ToleranceNs;
+					field_close_ns = field_open_ns + interval;
+				}
 			}
 		}
 		two_fields_seen = two;
@@ -966,6 +971,15 @@ struct FrameTap::Impl {
 		pickup_epoch = current_epoch;
 		++seen_serial;
 		field_pickup = true;
+	}
+
+	// Plan 26: a second field of the current source frame waits for its copy or its comparison.
+	bool fieldPending()
+	{
+		for (uint32_t i = 0; i < pending_count; ++i)
+			if (pendingAt(i).field && pendingAt(i).capture_ts == field_ts)
+				return true;
+		return false;
 	}
 
 	// Plan 26: a second field's pickup that cannot be compared (a lost pending frame, nothing handed on yet, no comparison on this
@@ -1112,17 +1126,6 @@ void OnMainRendered(void *param)
 			d->pickup(frame_time, epoch);
 		}
 	}
-	// Plan 26: a two-field mode's second field. Once every pickup of the source is handled, each frame of the canvas in the field's
-	// window (from the moment libobs shows the second field, predicted by pickup, for one frame interval: kFrame2ToleranceNs) is a
-	// pickup compared with the last frame handed on; the change is the second field. Only with room in the queue and the pending
-	// list, so it never displaces a frame or counts a skip, and only while the comparison can be made on this device.
-	if (!sync && d->seen_serial == d->sent_serial && d->field_ts && d->field_epoch == epoch &&
-	    d->two_fields.load(std::memory_order_acquire) && d->compare_code && !d->compare_failed &&
-	    d->queue.size() + d->pending_count < FrameQueue::kCapacity && d->pending_count < kMaxPending) {
-		const uint64_t frame_time = obs_get_video_frame_time();
-		if (frame_time >= d->field_open_ns && frame_time < d->field_close_ns)
-			d->fieldPickup(epoch);
-	}
 	gs_texture_t *main = obs_get_main_texture();
 	ID3D11Texture2D *src = main ? static_cast<ID3D11Texture2D *>(gs_texture_get_obj(main)) : nullptr;
 	D3D11_TEXTURE2D_DESC sd = {};
@@ -1136,6 +1139,19 @@ void OnMainRendered(void *param)
 	if (!d->publishReady()) {
 		d->cancelPickups(true); // the device was lost
 		return;
+	}
+	// Plan 26: a two-field mode's second field. Once every pickup of the source is handled, each frame of the canvas in the field's
+	// window (from the moment libobs shows the second field, predicted by pickup, for one frame interval: kFrame2ToleranceNs) is a
+	// pickup compared with the last frame handed on; the change is the second field. Only with room in the queue and the pending
+	// list, so it never displaces a frame or counts a skip, and only while the comparison can be made on this device. After
+	// publishReady (a second field published just now ends the look), and none while a second field of this source frame still
+	// waits for its copy or its comparison (with an animated filter a later pickup would differ from it and go out too).
+	if (!sync && d->seen_serial == d->sent_serial && d->field_ts && d->field_epoch == epoch &&
+	    d->two_fields.load(std::memory_order_acquire) && d->compare_code && !d->compare_failed && !d->fieldPending() &&
+	    d->queue.size() + d->pending_count < FrameQueue::kCapacity && d->pending_count < kMaxPending) {
+		const uint64_t frame_time = obs_get_video_frame_time();
+		if (frame_time >= d->field_open_ns && frame_time < d->field_close_ns)
+			d->fieldPickup(epoch);
 	}
 
 	if (d->seen_serial == d->sent_serial)
@@ -1164,10 +1180,11 @@ void OnMainRendered(void *param)
 	}
 	// Too many late copies: a live viewer wants the newest frame, so the oldest pending one goes.
 	if (d->pending_count == kMaxPending) {
-		const bool compared = d->pendingAt(0).compare;
+		// A compared frame of a source that draws itself was most likely a repeat; a second field (plan 26) is a picture of its own.
+		const bool repeat_likely = d->pendingAt(0).compare && !d->pendingAt(0).field;
 		d->dropOldestPending();
 		d->pending_lost = true;
-		if (compared)
+		if (repeat_likely)
 			d->countCompareDropped();
 		else
 			d->countSkip(SkipReason::Displaced);

@@ -363,12 +363,16 @@ struct Engine::Impl {
 	void applyDeinterlace()
 	{
 		const bool card = source && kind == CaptureKind::Card;
+		const bool two = card && IsTwoFieldMode(deinterlace);
+		if (!two)
+			tap.setTwoFields(false); // before libobs stops showing two fields: the tap never looks for a field it no longer shows
 		if (card) {
 			obs_source_set_deinterlace_mode(source, ObsDeinterlaceMode(deinterlace));
 			obs_source_set_deinterlace_field_order(source, field_order == FieldOrder::Bottom ? OBS_DEINTERLACE_FIELD_ORDER_BOTTOM
 												      : OBS_DEINTERLACE_FIELD_ORDER_TOP);
 		}
-		tap.setTwoFields(card && IsTwoFieldMode(deinterlace));
+		if (two)
+			tap.setTwoFields(true); // after libobs shows two fields (see FrameTap::Impl::pickup)
 	}
 
 	// `new_sound`: a separate source of the sound (plan 21), or null when the sound is the video source's own or there is none.
