@@ -199,7 +199,7 @@ struct FrameTap::Impl {
 	ComPtr<ID3D11Buffer> compare_result;
 	ComPtr<ID3D11UnorderedAccessView> compare_result_view;
 	std::array<ComPtr<ID3D11Buffer>, kRingSlots> compare_staging;
-	bool compare_failed = false; // could not be made on this device (logged once): frames are handed on uncompared
+	bool compare_failed = false; // could not be made on this device (logged once): see ensureCompare
 	uint32_t next_slot = 0;
 	std::array<Pending, kMaxPending> pending; // oldest first, from pending_first
 	uint32_t pending_first = 0;
@@ -330,8 +330,9 @@ struct FrameTap::Impl {
 		if (FAILED(hr)) {
 			compare_code.Reset();
 			blog(LOG_ERROR,
-			     "YAVCU frame tap: could not compile the comparison of window and display capture frames (0x%08lX)%s%s; every "
-			     "frame of the canvas is handed on",
+			     "YAVCU frame tap: could not compile the comparison of frames (0x%08lX)%s%s; window and display capture hand on "
+			     "every frame of the canvas, and a two-field deinterlacing mode hands on no second fields (one picture per source "
+			     "frame)",
 			     (unsigned long)hr, errors ? ": " : "", errors ? static_cast<const char *>(errors->GetBufferPointer()) : "");
 		}
 	}
@@ -589,7 +590,8 @@ struct FrameTap::Impl {
 	}
 
 	// Graphics thread, inside the graphics context: the comparison's shader and buffers (Task 2b). False when they cannot be
-	// made (logged once per device); the caller then hands the frame on uncompared, as before the comparison existed.
+	// made (logged once per device); the caller then hands a frame of a source that draws itself on uncompared, as before the
+	// comparison existed, and takes no second field of a two-field mode (plan 26).
 	bool ensureCompare()
 	{
 		if (compare_shader)
@@ -624,8 +626,8 @@ struct FrameTap::Impl {
 		if (SUCCEEDED(hr))
 			return true;
 		blog(LOG_ERROR,
-		     "YAVCU frame tap: could not make the comparison of window and display capture frames (0x%08lX); every frame of "
-		     "the canvas is handed on",
+		     "YAVCU frame tap: could not make the comparison of frames (0x%08lX); window and display capture hand on every frame "
+		     "of the canvas, and a two-field deinterlacing mode hands on no second fields (one picture per source frame)",
 		     (unsigned long)hr);
 		for (ComPtr<ID3D11Buffer> &staging : compare_staging)
 			staging.Reset();
@@ -889,6 +891,13 @@ struct FrameTap::Impl {
 	// source of asynchronous video, OnMainRendered for a source that draws itself).
 	void pickup(uint64_t timestamp, uint32_t current_epoch)
 	{
+		// Plan 26: the first frame of a new source (a new epoch, seen before countUpstreamGaps starts the gap estimate over) times
+		// its second field from nothing of the old source's. Its interval is then not known yet, and the learned one starts over
+		// too, so it gets no second field.
+		if (current_epoch != gap_epoch) {
+			source_frame_ts = 0;
+			previous_picture_ts = 0;
+		}
 		countUpstreamGaps(timestamp, current_epoch);
 		capture_ts = timestamp;
 		pickup_ns = NowNs();
@@ -943,6 +952,17 @@ struct FrameTap::Impl {
 		pickup_epoch = current_epoch;
 		++seen_serial;
 		field_pickup = true;
+	}
+
+	// Plan 26: a second field's pickup that cannot be compared (a lost pending frame, nothing handed on yet, no comparison on this
+	// device) is not handed on: counted with the unchanged frames (its serial gap is no loss), and no more second fields are taken
+	// for this source frame.
+	void dropFieldPickup()
+	{
+		field_pickup = false;
+		field_ts = 0;
+		++unchanged;
+		++totals.unchanged;
 	}
 
 	// Estimates the frames libobs discarded before the filter saw them. An unbuffered async source
@@ -1081,9 +1101,9 @@ void OnMainRendered(void *param)
 	// Plan 26: a two-field mode's second field. Once every pickup of the source is handled, each frame of the canvas in the field's
 	// window (from the moment libobs shows the second field, predicted by pickup, for one frame interval: kFrame2ToleranceNs) is a
 	// pickup compared with the last frame handed on; the change is the second field. Only with room in the queue and the pending
-	// list, so it never displaces a frame or counts a skip.
+	// list, so it never displaces a frame or counts a skip, and only while the comparison can be made on this device.
 	if (!sync && d->seen_serial == d->sent_serial && d->field_ts && d->field_epoch == epoch &&
-	    d->two_fields.load(std::memory_order_acquire) && d->compare_code &&
+	    d->two_fields.load(std::memory_order_acquire) && d->compare_code && !d->compare_failed &&
 	    d->queue.size() + d->pending_count < FrameQueue::kCapacity && d->pending_count < kMaxPending) {
 		const uint64_t frame_time = obs_get_video_frame_time();
 		if (frame_time >= d->field_open_ns && frame_time < d->field_close_ns)
@@ -1138,6 +1158,17 @@ void OnMainRendered(void *param)
 		else
 			d->countSkip(SkipReason::Displaced);
 	}
+	// A second field (plan 26) is compared with the newest frame handed on or on its way, the newest pending frame or else the
+	// newest published one, chosen before anything is copied: when it cannot be compared (a pending frame was lost, nothing was
+	// handed on yet, the comparison cannot be made on this device), nothing is copied and it is not handed on.
+	uint32_t field_reference = kNoSlot;
+	if (d->field_pickup) {
+		field_reference = d->pending_count ? d->pendingAt(d->pending_count - 1).slot : d->protected_slot;
+		if (d->pending_lost || field_reference == kNoSlot || !d->ensureCompare()) {
+			d->dropFieldPickup();
+			return;
+		}
+	}
 
 	// At most kMaxPending - 1 slots are pending here and one more is protected, so at least two of
 	// the kRingSlots are free and the search ends.
@@ -1173,15 +1204,11 @@ void OnMainRendered(void *param)
 			d->pending_lost = false;
 		}
 	} else if (d->field_pickup) {
-		// A second field (plan 26) is always compared, with the newest frame handed on or on its way. When it cannot be (a lost
-		// pending frame, no comparison), it is not handed on, and no more second fields are taken for this source frame.
-		const uint32_t reference = d->pending_count ? d->pendingAt(d->pending_count - 1).slot : d->protected_slot;
-		compare = !d->pending_lost && reference != kNoSlot && d->issueCompare(slot, reference);
+		// A second field (plan 26), compared with the reference chosen above. When a slot's view for the comparison cannot be
+		// made, it is not handed on either (its copy was issued, but the slot is not marked pending and no query was ended for it).
+		compare = d->issueCompare(slot, field_reference);
 		if (!compare) {
-			d->field_pickup = false;
-			d->field_ts = 0;
-			++d->unchanged;
-			++d->totals.unchanged;
+			d->dropFieldPickup();
 			return;
 		}
 	} else {

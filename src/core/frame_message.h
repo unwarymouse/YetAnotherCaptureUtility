@@ -23,11 +23,15 @@ constexpr uint32_t kRingSlots = 6;
 //   consumer takes the newest message in the queue and drops the older ones.
 // - Copy window: the slot of the newest published message is rewritten no earlier than the copy of
 //   the sixth frame taken after that message's frame (and only once a newer message has been
-//   published). The producer takes at most one frame per frame of the source. When the message's
-//   frame was late, up to three of those six may already have been taken when it is published (at
-//   most four frames wait for their copy, the late one among them), so the window can be as short
-//   as about two source frame intervals after the publish; about five when the frame was on time.
-//   A consumer must copy the slot within that time of its pop, so it copies right after the pop.
+//   published). The producer takes at most one frame per frame of the canvas (the engine's 120 Hz
+//   tick; window and display capture, and a two-field deinterlacing mode while a second field is
+//   due, take one at every frame of the canvas); with a source of asynchronous video and no
+//   two-field mode, at most one per source frame. When the message's frame was late, up to three
+//   of those six may already have been taken when it is published (at most four frames wait for
+//   their copy, the late one among them), so the window can be as short as about two of those
+//   intervals after the publish (about 17 ms at a frame of the canvas each); about five when the
+//   frame was on time (about 42 ms). A consumer must copy the slot within that time of its pop, so
+//   it copies right after the pop.
 // - Messages arrive in serial order (serials rise strictly). Every gap in the serials is a frame
 //   that was picked up but skipped or cancelled, and is counted in IFrameSource::SourceLoss, or,
 //   for a source that draws itself (window and display capture), a frame of the canvas that had
