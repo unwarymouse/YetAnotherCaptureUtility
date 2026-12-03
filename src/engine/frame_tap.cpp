@@ -167,13 +167,15 @@ struct FrameTap::Impl {
 	// previous picture of a pair in this tick (TapFilterVideo), 0 when none; source_frame_ts: the last source frame picked up;
 	// field_ts: when the last source frame's second field is shown, 0 when none is due; field_epoch: the epoch it belongs to;
 	// field_open_ns and field_close_ns: the canvas frame times (obs_get_video_frame_time) from which and before which the canvas
-	// is taken for it (see kFrame2ToleranceNs); field_pickup: the pickup not yet handled is a second field's.
+	// is taken for it (see kFrame2ToleranceNs); two_fields_seen: two_fields as the last source frame's pickup saw it;
+	// field_pickup: the pickup not yet handled is a second field's.
 	uint64_t previous_picture_ts = 0;
 	uint64_t source_frame_ts = 0;
 	uint64_t field_ts = 0;
 	uint64_t field_open_ns = 0;
 	uint64_t field_close_ns = 0;
 	uint32_t field_epoch = 0;
+	bool two_fields_seen = false;
 	bool field_pickup = false;
 
 	ComPtr<ID3D11Device> device;
@@ -897,6 +899,7 @@ struct FrameTap::Impl {
 		if (current_epoch != gap_epoch) {
 			source_frame_ts = 0;
 			previous_picture_ts = 0;
+			two_fields_seen = false;
 		}
 		countUpstreamGaps(timestamp, current_epoch);
 		capture_ts = timestamp;
@@ -920,8 +923,15 @@ struct FrameTap::Impl {
 		// in libobs's async_tick, whose video_time is that time), for one frame interval (see kFrame2ToleranceNs). After a gap
 		// of 100 ms or more libobs still times the field from the gap, so the window can then open while libobs shows the first
 		// field (with an animated filter that frame's first field then goes out as its second, once).
+		// The first source frame picked up with two fields on looks for none. libobs's first selection with deinterlacing on
+		// times frame2 from a deinterlace_frame_ts of 0, or of long ago (enable_deinterlacing leaves it), when the source had
+		// frames before (measured on the test pattern: a half duration of 3.3 s, so that frame's second field never showed).
+		// Engine::applyDeinterlace stores two fields on right after obs_source_set_deinterlace_mode, so that selection is this
+		// pickup or, when a tick came between the two, the one before it (made with two fields still off); then this pickup's
+		// good second field is not looked for.
 		field_ts = 0;
-		if (two_fields.load(std::memory_order_acquire)) {
+		const bool two = two_fields.load(std::memory_order_acquire);
+		if (two && two_fields_seen) {
 			constexpr uint64_t kMaxFieldIntervalNs = 100'000'000ull;
 			const uint64_t before = previous_picture_ts ? previous_picture_ts : source_frame_ts;
 			uint64_t interval = before && timestamp > before ? timestamp - before : 0;
@@ -934,6 +944,7 @@ struct FrameTap::Impl {
 				field_close_ns = field_open_ns + interval;
 			}
 		}
+		two_fields_seen = two;
 		previous_picture_ts = 0;
 		source_frame_ts = timestamp;
 		// A second field's pickup an earlier tick left unhandled (no main texture, device or ring then) is superseded by this one,
