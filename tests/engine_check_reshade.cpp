@@ -293,18 +293,6 @@ void CheckReshadeRuntime(const std::string &temp)
 
 namespace {
 
-// Text as a JSON string's contents (quotes and backslashes escaped).
-std::string JsonText(const std::string &text)
-{
-	std::string out;
-	for (const char c : text) {
-		if (c == '"' || c == '\\')
-			out += '\\';
-		out += c;
-	}
-	return out;
-}
-
 bool StartsWith(const std::string &text, const std::string &start)
 {
 	return text.compare(0, start.size(), start) == 0;

@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <d3d11_1.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <filesystem>
@@ -167,18 +168,6 @@ std::vector<int> ConsumeBars(yavcu::FrameTap &tap, BarReader &reader, DWORD ms, 
 	return bars;
 }
 
-// Text as a JSON string's contents (quotes and backslashes escaped).
-std::string JsonText(const std::string &text)
-{
-	std::string out;
-	for (const char c : text) {
-		if (c == '"' || c == '\\')
-			out += '\\';
-		out += c;
-	}
-	return out;
-}
-
 // Of the steps between consecutive bars that were read: how many move forward (0 < step < 320 on the 640 wide picture) and how
 // many move back.
 void CountSteps(const std::vector<int> &bars, int *forward, int *back)
@@ -284,15 +273,44 @@ void CheckDeinterlaceTwoFields(yavcu::Engine &engine, yavcu::FrameTap &tap, cons
 			if (step >= 14'666'667ull && step <= 18'666'667ull)
 				++half_steps;
 		}
+		// The moment each second field is taken (bug sweep 5's D6). A second field's capture time is the one the tap writes itself
+		// (its frame's time plus half the interval), so the steps above come out at 16.7 ms whenever both pictures go out; when the
+		// field is taken is judged on the pickups. libobs shows a frame's second field from the canvas frame at or after the frame's
+		// selection plus half its interval less 1 ms (kFrame2ToleranceNs): at 30 fps on the 120 Hz canvas the second canvas frame
+		// after the frame's own, 16.7 ms after the frame's pickup. A field taken a canvas frame early (8.3 ms) or one late (25 ms,
+		// as one that goes out with the next frame) falls outside 12.5 to 20.8 ms (one and a half to two and a half canvas frames).
+		std::vector<uint64_t> field_gaps;
+		size_t fields_on_time = 0;
+		for (size_t i = 1; i < run.messages.size(); ++i) {
+			const yavcu::FrameMessage &frame = run.messages[i - 1], &field = run.messages[i];
+			if (!field.second_field || frame.second_field)
+				continue;
+			const uint64_t gap = field.pickup_ns > frame.pickup_ns ? field.pickup_ns - frame.pickup_ns : 0;
+			field_gaps.push_back(gap);
+			if (gap >= 12'500'000ull && gap <= 20'833'333ull)
+				++fields_on_time;
+		}
+		std::vector<uint64_t> sorted_gaps = field_gaps;
+		std::sort(sorted_gaps.begin(), sorted_gaps.end());
+		const double gap_min = sorted_gaps.empty() ? -1.0 : (double)sorted_gaps.front() / 1e6;
+		const double gap_median = sorted_gaps.empty() ? -1.0 : (double)sorted_gaps[sorted_gaps.size() / 2] / 1e6;
+		const double gap_max = sorted_gaps.empty() ? -1.0 : (double)sorted_gaps.back() / 1e6;
 		std::printf("%s: %zu pictures in 1.5 s, %llu second fields, %zu of %zu steps half a frame interval, %llu skipped, %llu "
-			    "cancelled\n",
+			    "cancelled; %zu second fields right after their frame, %zu of them taken 12.5 to 20.8 ms after it (min %.1f, "
+			    "median %.1f, max %.1f ms)\n",
 			    yavcu::DeinterlaceModeName(m), run.messages.size(), (unsigned long long)fields, half_steps, steps,
-			    (unsigned long long)run.skipped, (unsigned long long)run.cancelled);
+			    (unsigned long long)run.skipped, (unsigned long long)run.cancelled, field_gaps.size(), fields_on_time, gap_min,
+			    gap_median, gap_max);
 		Check(run.messages.size() >= 81 && run.messages.size() <= 95 && fields >= 36 && steps > 0 && half_steps * 10 >= steps * 9 &&
 			      run.skipped == 0 && run.cancelled == 0,
 		      (std::string(yavcu::DeinterlaceModeName(m)) +
 		       ": about two pictures per source frame (81 to 95 in 1.5 s at 30 fps, at least 36 second fields), at least 90 % of the "
 		       "steps half a frame interval apart (16.7 ms within 2 ms), nothing skipped or cancelled")
+			      .c_str());
+		Check(field_gaps.size() >= 36 && fields_on_time * 10 >= field_gaps.size() * 9,
+		      (std::string(yavcu::DeinterlaceModeName(m)) +
+		       ": at least 36 second fields go out right after their frame, and at least 90 % of them are taken when libobs shows "
+		       "them, two canvas frames after the frame (12.5 to 20.8 ms after its pickup)")
 			      .c_str());
 	}
 
@@ -347,6 +365,28 @@ void CheckDeinterlaceTwoFields(yavcu::Engine &engine, yavcu::FrameTap &tap, cons
 		Check(copied && compiled && forward >= 60 && back <= forward / 20 && fields >= 36,
 		      "Retro with the top field first and an animated video filter (YavcuFrameCount.fx): the bar moves forward at nearly "
 		      "every step (at least 60 forward, back at most 5 %) and at least 36 second fields go out in 1.5 s");
+
+		// The same at 25 fps, as a 576i device sends it (bug sweep 5, the frame tap review's follow-up 5): libobs shows the second
+		// field 19 ms after the frame's selection, at the third canvas frame after it (25 ms), and the next frame comes 40 ms after
+		// it. The filter stays for the new source. 25 fps for 1.5 s is about 37 frames: at least 50 steps forward and 30 second
+		// fields (the 30 fps line's 60 and 36, times 25 / 30).
+		Start(engine, tap, DeinterlaceMode::Retro, FieldOrder::Top, false, 25);
+		std::string status_25;
+		const bool compiled_25 = id && WaitFor([&] {
+			Drain(tap);
+			status_25 = yavcu::ReshadeFilterStatus(engine.filterSource(id));
+			return status_25 == "Compiled: YavcuFrameCount, 1 pass";
+		}, 10000);
+		const uint64_t fields_before_25 = tap.secondFieldsForCheck();
+		const std::vector<int> animated_25 = ConsumeBars(tap, reader, 1500, nullptr);
+		const uint64_t fields_25 = tap.secondFieldsForCheck() - fields_before_25;
+		CountSteps(animated_25, &forward, &back);
+		std::printf("Retro at 25 fps, top field first, with an animated filter (%s): %zu pictures, %llu second fields, %d steps "
+			    "forward, %d back\n",
+			    status_25.c_str(), animated_25.size(), (unsigned long long)fields_25, forward, back);
+		Check(copied && compiled && compiled_25 && forward >= 50 && back <= forward / 20 && fields_25 >= 30,
+		      "Retro at 25 fps (576i) with the top field first and an animated video filter (YavcuFrameCount.fx): the bar moves "
+		      "forward at nearly every step (at least 50 forward, back at most 5 %) and at least 30 second fields go out in 1.5 s");
 		if (id)
 			engine.removeFilter(id);
 		std::filesystem::remove_all(work_path, ec);

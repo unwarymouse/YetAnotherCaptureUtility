@@ -1118,7 +1118,9 @@ int wmain(int argc, wchar_t **argv)
 				std::printf("loopback: rate %u, %zu samples, %zu packets, first packet %.1f ms, last packet %.1f ms from the start\n",
 				            s.rate, s.mono.size(), s.anchors.size(), first_ms, last_ms);
 			}
-			Check(s.rate > 0 && rising && on_clock && !recorder.running(),
+			// At least one packet (bug sweep 5's D5: with none, the two loops above hold for nothing): the silent pattern's sound is
+			// monitored here, and its stream keeps the device's mix running, so the loopback delivers packets.
+			Check(s.rate > 0 && !s.anchors.empty() && rising && on_clock && !recorder.running(),
 			      "the loopback recorder records the default output device with rising packet times on the program's clock, and stops");
 		} else {
 			std::printf("loopback: not opened: %s\n", loopback_error.c_str());
