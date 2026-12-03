@@ -115,6 +115,12 @@ int AudioFigureMs(const MainWindow &window);
 // the window (the message, the settings, the picture's size at Zoom 100 %, no white in the lower
 // quarter). Leaves VSync on and no crop.
 void CheckVideoMenu(MainWindow &window);
+// Video > Deinterlacing (plan 26) on the 30 fps test pattern: its place after Preferred GPU and before Crop..., its title, status
+// tip, entries, object names, exclusive groups, ticks, access keys and status tips; a choice ticked, its message, the engine's
+// source following it, the notice recorded once; the field order; about 60 pictures a second with Retro on the interlaced pattern;
+// greyed with display capture and back with the test pattern, the choice kept. Leaves Off, the top field first and the plain
+// pattern.
+void CheckDeinterlace(yavcu::Engine &engine, MainWindow &window);
 
 // Video > Renderer (plan 16) on the 30 fps test pattern: its place after VSync, entries, access keys, ticks and status tip; the
 // preview without an entry, following the main window; Direct3D 12 (message, tick, setting, field, frames); the ticked entry

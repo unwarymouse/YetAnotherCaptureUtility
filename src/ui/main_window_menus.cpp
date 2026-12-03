@@ -247,6 +247,7 @@ void MainWindow::buildMenus()
 		connect(choice, &QAction::triggered, this, [this, number] { applyPreferredGpu(number); });
 	}
 
+	addDeinterlaceMenu(video); // plan 26: after Preferred GPU, before Crop...
 	QAction *crop_action = video->addAction(tr("&Crop..."));
 	crop_action->setObjectName(QStringLiteral("crop"));
 	connect(crop_action, &QAction::triggered, this, [this] {

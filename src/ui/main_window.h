@@ -14,6 +14,7 @@
 #include <memory>
 #include <vector>
 #include "core/crop.h"
+#include "core/deinterlace.h"
 #include "core/filter_rules.h"
 #include "core/frame_stats.h"
 #include "core/framegen.h"
@@ -124,6 +125,9 @@ public:
 	void setAdaptiveNoticeShownForCheck(bool shown) { settings_.framegen_adaptive_notice_shown = shown; }
 	// Checks: the same for the window sound notice's flag (shared by window and game capture).
 	void setWindowSoundNoticeShownForCheck(bool shown) { settings_.window_sound_notice_shown = shown; }
+	void setDeinterlaceNoticeShownForCheck(bool shown) { settings_.deinterlace_notice_shown = shown; }
+	// Plan 26: the check window's test pattern weaves two fields (TestPatternMotion::interlaced) from its next start.
+	void setInterlacedPatternForCheck(bool on) { interlaced_pattern_for_check_ = on; }
 	// Checks: the status bar's volume control; the keyboard focus to the page (message or picture) and whether it or a child of it
 	// has the focus.
 	VolumeControl *volumeControlForCheck() const { return volume_control_; }
@@ -314,6 +318,14 @@ private:
 	QStringList profile_questions_for_check_;
 	QStringList profile_notices_pending_; // the profile notices that wait for a moment when a box may open
 
+	// Video > Deinterlacing (plan 26, main_window_deinterlace.cpp): the submenu, a mode or field order chosen, the submenu
+	// enabled only for a capture device or the test pattern, and the one-time notice (posted and waiting like the window sound
+	// notice, recorded in a check's window).
+	void addDeinterlaceMenu(QMenu *video);
+	void applyDeinterlace(yavcu::DeinterlaceMode mode);
+	void applyFieldOrder(yavcu::FieldOrder order);
+	void updateDeinterlaceMenu();
+	void showDeinterlaceNoticeOnce();
 	// Video > Preferred GPU (plan 23): another entry is saved and the restart question follows; the ticked one does nothing.
 	void applyPreferredGpu(int number);
 	bool saveGpuChoiceNow();
@@ -594,6 +606,9 @@ private:
 	bool adaptive_notice_pending_ = false; // the Adaptive notice waits for a moment when it may open
 	bool driver_notice_pending_ = false;   // the Driver notice waits likewise
 	bool window_sound_notice_pending_ = false; // the window sound notice waits likewise
+	bool deinterlace_notice_pending_ = false; // the deinterlacing notice waits likewise (plan 26)
+	QMenu *deinterlace_menu_ = nullptr;       // Video > Deinterlacing
+	bool interlaced_pattern_for_check_ = false;
 	bool limit_off_gen_notice_pending_ = false; // the "limit turned frame generation off" notice waits likewise
 	bool gen_off_limit_notice_pending_ = false; // the "frame generation turned the limit off" notice waits likewise
 	QString plugin_crash_pending_; // the plugin of the crash notice that waits for a moment when it may open

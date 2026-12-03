@@ -883,6 +883,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckFilterToggles(engine, window);
 		uicheck::CheckReshadeFilter(engine, window, temp.path());
 		uicheck::CheckVideoMenu(window);
+		uicheck::CheckDeinterlace(engine, window);
 		uicheck::CheckRenderer(window);
 		uicheck::CheckPreferredGpu(engine, window);
 		uicheck::CheckScaling(window);

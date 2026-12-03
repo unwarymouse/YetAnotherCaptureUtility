@@ -262,6 +262,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 	engine_.setVolume(settings_.volume_percent);
 	engine_.setMuted(settings_.muted);
 	engine_.setAudioDelayMs(settings_.audio_sync_offset_ms);
+	engine_.setDeinterlace(settings_.deinterlace, settings_.field_order); // plan 26: before the first capture
 	applied_audio_delay_ms_ = settings_.audio_sync_offset_ms;
 
 	save_timer_.setSingleShot(true);
@@ -432,6 +433,7 @@ void MainWindow::startCapture()
 	if (stage_ok_)
 		createCapture();
 	updateCaptureField(false);
+	updateDeinterlaceMenu(); // plan 26: the capture kind may have changed
 }
 
 void MainWindow::createCapture()
@@ -456,10 +458,13 @@ void MainWindow::createCapture()
 		engine_.setCanvasSize((uint32_t)w, (uint32_t)h);
 	if (!first_capture_start_ns_)
 		first_capture_start_ns_ = NowNs(); // after the first-start choice: the capture itself starts here
-	if (pattern_source_)
-		engine_.setTestPattern(640, 360, 30);
-	else
+	if (pattern_source_) {
+		TestPatternMotion motion;
+		motion.interlaced = interlaced_pattern_for_check_; // plan 26
+		engine_.setTestPattern(640, 360, 30, false, motion);
+	} else {
 		engine_.setCapture(ToConfig(settings_));
+	}
 }
 
 QString MainWindow::captureName() const
