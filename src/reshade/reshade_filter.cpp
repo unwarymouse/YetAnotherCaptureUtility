@@ -593,6 +593,7 @@ void ReshadeFilter::considerRequest(uint32_t cx, uint32_t cy)
 		worker->cancel(request_id);
 		ready.reset();
 		ready_code.reset();
+		tried_effect = nullptr; // with ready gone its effect may be freed and a later one made at its address (bug sweep 5)
 		// An effect that is set but whose file is gone (a moved folder, a profile from another PC) says so; it is not "none".
 		const std::string status = effect.empty() || folder.empty()
 						   ? std::string(kStatusNone)
@@ -690,6 +691,7 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 		} else {
 			ready.reset(); // the worker set the Status (publishResult)
 			ready_code.reset();
+			tried_effect = nullptr; // as above
 		}
 	}
 	if (!ready) {

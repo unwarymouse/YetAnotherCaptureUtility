@@ -118,7 +118,7 @@ struct FrameTap::Impl {
 		// comparison, issued with its copy and done with its query, found a difference; otherwise dropped as unchanged.
 		bool compare = false;
 		bool field = false; // plan 26: a second field (published at its own time)
-		bool two_fields = false; // plan 26: two fields were on for this frame (FrameMessage::two_fields)
+		bool two_fields = false; // plan 26: this frame's second field is looked for (FrameMessage::two_fields)
 	};
 
 	// What happened to the frames of one source, from attach to detach (and to uninstall). Written
@@ -1262,7 +1262,10 @@ void OnMainRendered(void *param)
 	entry.sync_mark = sync_mark;
 	entry.compare = compare;
 	entry.field = d->field_pickup;
-	entry.two_fields = d->two_fields_seen;
+	// Plan 26: the frame is one of a pair of pictures only when its second field is looked for: a two-field mode, an interval
+	// under 100 ms (pickup) and the comparison made on this device (the gate above). Otherwise the output must not halve its
+	// interval (bug sweep 5: a 30 fps source on a device without the comparison read 60 and Auto kept x2 off).
+	entry.two_fields = d->field_ts != 0 && d->compare_code && !d->compare_failed;
 	d->field_pickup = false;
 	d->appendPending(entry);
 	++d->totals.taken;
