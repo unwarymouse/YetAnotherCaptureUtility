@@ -120,8 +120,12 @@ writes a preview sheet too), built into yavcu.exe as `IDI_ICON1` by `src/app/yav
 window's default icon. A violet-to-cyan rounded square with faint scanlines, a viewfinder's corner brackets and a play
 triangle with two fading copies (frame generation); less detail at the small sizes. Only yavcu.exe was built
 (`--target yavcu`); the test suites were not run for it.
-Plan 26 (deinterlacing) was built on the branch `plan-26-deinterlacing` (from `master` at 1601b23, the plan's own commit; not
-merged). The owner asked for it on 2026-12-02 for old consoles such as the NES and the SNES, whose 240p picture reaches the PC through
+Plan 26 (deinterlacing) was built on the branch `plan-26-deinterlacing` (from `master` at 1601b23, the plan's own commit) and
+fast-forward merged into `master` on 2026-12-02 by the owner's choice (after the final re-review: ready to merge). Follow-ups the
+re-review left (Minor): with an animated video filter, a second field whose copy is late can be handed on twice (the field gate runs
+before publishReady and does not skip while a field is pending); after a source clock that went back, the learned-interval fallback
+can time a second field where libobs shows the first one again (not yet in Known limits); turning a two-field mode off switches
+libobs's mode before the tap's two fields; `JsonText` is duplicated in the engine check; the animated-filter line runs at 30 fps only. The owner asked for it on 2026-12-02 for old consoles such as the NES and the SNES, whose 240p picture reaches the PC through
 a capture device as 480i over composite or S-Video. Spec `docs/superpowers/specs/2026-12-02-deinterlacing-design.md` (approved by the
 owner on 2026-12-02: approach A, libobs's own deinterlacers with a frame tap that knows about fields), plan
 `docs/superpowers/plans/2026-12-02-yavcu-plan-26-deinterlacing.md` (one report per task in `.superpowers\sdd\p26-task-N-report.md`).
