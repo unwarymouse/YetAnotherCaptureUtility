@@ -4043,8 +4043,8 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
 5. Plan 26, deinterlacing for capture devices (spec `docs/superpowers/specs/2026-12-02-deinterlacing-design.md`: Video >
    Deinterlacing with OBS's eight modes and the field order, libobs's own deinterlacers on the device's source, a frame tap that
    hands on the second field of a two-field mode), is built on the branch `plan-26-deinterlacing` (from `master` at 1601b23, tasks 1
-   to 5 and the final review's fix pass committed) and is not merged: the owner chooses how to finish the branch (see its paragraph
-   at the top; owner step 66; no live run was made, so nothing is seen on a console yet). Open
+   to 5 and the final review's fix pass committed) and was fast-forward merged into `master` on 2026-12-02 (see its paragraph at
+   the top; owner step 66; no live run was made, so nothing is seen on a console yet). Open
    from its spec's "Not in this plan": telling interlaced from progressive signals automatically; deinterlacing for window, display
    or game capture; inverse telecine (24 fps film inside 60i video); a separate setting per window; a live-check option.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
