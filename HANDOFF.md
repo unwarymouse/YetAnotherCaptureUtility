@@ -115,7 +115,8 @@ release barrier is skipped for a filter F7 had already detached; Adaptive notice
 present. Final `.\build.bat` (`build\sweep4-build.log`): 8 of 9 suites passed, `engine` failed only on its known audio
 monitor line. Not seen in a live run: all of this sweep.
 A fifth bug sweep (2026-12-02; four read-only Opus reviews of the frame tap and deinterlacing end to end, output, ui, and engine,
-ReShade and the checks; reports in `.superpowers/sweep5/`) was fixed on the branch `bug-sweep-5` (from `master` at 2a3b7e3):
+ReShade and the checks; reports in `.superpowers/sweep5/`) was fixed on the branch `bug-sweep-5` (from `master` at 2a3b7e3) and
+fast-forward merged into `master` on 2026-12-03 by the owner's choice:
 - with a two-field mode, the output measured the capture rate from the pictures it was handed, so the rate followed the picture's
   motion (a second field goes out only when it differs) and Auto switched AMD's x2 and the sound delay on and off; the rate is
   now measured from the source's own frames (`FrameMessage::second_field` skipped) and halved with two fields
