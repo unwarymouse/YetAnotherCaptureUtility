@@ -148,7 +148,8 @@ held it would freeze the picture after a restore). The self-test prints "took 18
 `engine` failed only on its known audio monitor line, and `ui` on the known flaky "title bar is readable on screen" lines (three,
 "covered by another always-on-top window, or the desktop could not be read"); its rerun passed (302 s of its 360 s,
 `build\sweep5-ui-rerun.log`); the other seven passed. Not seen in a live run: all of this sweep.
-Clicks on the picture with Always on Top (2026-12-03; branch `picture-click-through` from `master` at df993c0, not merged yet). The
+Clicks on the picture with Always on Top (2026-12-03; built on the branch `picture-click-through` from `master` at df993c0 and
+fast-forward merged into `master` at 94c38ce on 2026-12-03 by the owner's choice; the branch is gone). The
 owner's report: with this window on top of a game (UZDoom, captured as a window) and the game focused, a click went to this window,
 which took the focus; the game kept the mouse for turning but left the pointer free under this window, so the pointer showed over the
 picture too. (UZDoom's source, `<UZDoom source>\src\common\platform\win32\i_mouse.cpp`, holds the mouse with raw input,
