@@ -65,12 +65,15 @@ void MainWindow::buildMenus()
 	connect(fullscreen_action_, &QAction::triggered, this, &MainWindow::toggleFullscreen);
 
 	on_top_action_ = view->addAction(tr("Always on &Top"));
+	on_top_action_->setObjectName(QStringLiteral("alwaysOnTop"));
 	on_top_action_->setCheckable(true);
 	on_top_action_->setChecked(settings_.always_on_top);
 	connect(on_top_action_, &QAction::toggled, this, [this](bool on) {
 		settings_.always_on_top = on;
 		setAlwaysOnTop(on);
 		scheduleSave();
+		if (on)
+			showOnTopClickNoticeOnce(); // a click on the picture goes to the focused program
 	});
 
 	view->addSeparator();

@@ -903,6 +903,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckVolumeControl(window, engine);
 		uicheck::CheckStatusMessage(window, engine, options.report_path);
 		uicheck::CheckHighContrast(window);
+		uicheck::CheckPictureClicks(window);
 	}
 
 	// Live only, after the measuring period: restarts on the same device, then the dialog's list query

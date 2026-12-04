@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "check.h"
 #include "core/settings.h"
+#include "core/profiles.h"
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
@@ -1560,6 +1561,26 @@ TEST(settings_deinterlace_defaults_and_round_trip)
 	CHECK(back == s);
 	CHECK(warnings.isEmpty());
 	CHECK(text.contains("deinterlace (Video > Deinterlacing, capture devices only):")); // the header comment names the keys
+}
+
+TEST(settings_on_top_click_notice_round_trip)
+{
+	CHECK(!Settings().on_top_click_notice_shown);
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	Settings s;
+	s.on_top_click_notice_shown = true;
+	CHECK(SaveSettings(path, s));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\n[view]\n") && text.contains("\non_top_click_notice_shown=true\n"));
+	CHECK(text.contains("on_top_click_notice_shown: true or false")); // the header comment names the key
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back == s);
+	CHECK(warnings.isEmpty());
+	// This PC's own, like the other notices: not in a profile.
+	CHECK(yavcu::IsPcKey(QStringLiteral("view"), QStringLiteral("on_top_click_notice_shown")));
 }
 
 TEST(settings_deinterlace_unknown_values_warn)

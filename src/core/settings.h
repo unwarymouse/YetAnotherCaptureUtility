@@ -90,6 +90,8 @@ struct Settings {
 	bool keep_aspect = true;
 	bool advanced_status_bar = false; // View > Advanced Status Bar
 	bool always_on_top = false;
+	// The notice that a click on the picture goes to the focused program while it has the focus (2026-12-03).
+	bool on_top_click_notice_shown = false;
 	bool show_status_bar = true;
 	bool dark_mode = true; // the dark theme; a file without the field gets it
 	QByteArray window_geometry; // QWidget::saveGeometry()

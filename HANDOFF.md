@@ -148,6 +148,37 @@ held it would freeze the picture after a restore). The self-test prints "took 18
 `engine` failed only on its known audio monitor line, and `ui` on the known flaky "title bar is readable on screen" lines (three,
 "covered by another always-on-top window, or the desktop could not be read"); its rerun passed (302 s of its 360 s,
 `build\sweep5-ui-rerun.log`); the other seven passed. Not seen in a live run: all of this sweep.
+Clicks on the picture with Always on Top (2026-12-03; branch `picture-click-through` from `master` at df993c0, not merged yet). The
+owner's report: with this window on top of a game (UZDoom, captured as a window) and the game focused, a click went to this window,
+which took the focus; the game kept the mouse for turning but left the pointer free under this window, so the pointer showed over the
+picture too. (UZDoom's source, `<UZDoom source>\src\common\platform\win32\i_mouse.cpp`, holds the mouse with raw input,
+`RIDEV_CAPTUREMOUSE | RIDEV_NOLEGACY`, which should keep other windows from getting clicks; the report shows this one got them
+anyway, so the program does not rely on the game.) The owner chose "Pass through": while Always on Top is on and another program has
+the focus, a click on the picture goes to that program's window under it (the window is made `WS_EX_LAYERED`, opaque, and
+`WS_EX_TRANSPARENT` while the pointer is there, so the game also sets the pointer), and where that program's window is not under the
+picture the click is dropped (`WM_MOUSEACTIVATE` on the picture answered `MA_NOACTIVATEANDEAT`); either way that program keeps the
+focus. The title bar, the menus and the status bar take clicks as before (the way back, with Alt+Tab; in fullscreen only Alt+Tab or
+the taskbar), and so does the message page (no picture). The rule is `src/core/picture_click.h`; the window
+(`src/ui/main_window_click.cpp`) reads the pointer every 15 ms while Always on Top is on and the window is shown and not active, and
+at once when the pointer moves over the picture (`VideoWidget::pointerOver`, `WM_SETCURSOR`); a check's window never starts that
+timer. The window a click would reach is the first one below this window in the Z order that is shown, not cloaked, not itself
+click-through and holds the point; it counts when it is the focused program's (same process). A one-time notice `Always on Top`
+opens the first time Always on Top is turned on from the View menu (`[view] on_top_click_notice_shown`, this PC's own key, not in a
+profile); View > Always on Top now has the object name `alwaysOnTop`. Before the change a probe (`<scratch>\layered_probe`,
+outside the repository) showed that a flip-model swap chain in a child window goes on showing with both styles on its top-level
+window, that Windows' hit test passes through it, and that removing them restores both. Checks: `tests/test_picture_click.cpp` (the
+rule's every case, the names, the notice) and a settings round trip; the `ui` section `CheckPictureClicks` (after High Contrast): a
+popup of the check's own under the picture stands for the focused program's window and is counted as another program's
+(`setFocusedWindowForCheck`); passing through with both styles and `WindowFromPoint` giving the stand-in; the menu bar normal;
+dropped where the stand-in is not under the pointer; this program focused normal; Always on Top off clearing the styles and the
+watch; the notice once; the picture read from the screen twice 300 ms apart moving, normally and while passing through (a strip
+three quarters down, where the pattern's bar moves: the section's first run read the middle line, which the bar crosses only part
+of the time, and failed there). Final `.\build.bat` (`build\full_click1.txt`): no compiler warning; `unit`, `selftest`,
+`selftest-d3d12`, `ui` (305.1 s; every picture click line passed, `mean change 13.6, spread 108` both ways), `plugins`, `filters`
+and `frc` passed; `engine` failed only on its known audio monitor line (8889000A); `selftest-d3d10` failed on the known
+load-dependent Adaptive lines ("uneven repeats (2, 3, 2, 3)", "a 20 fps game after the source was opened again", and "x3, a 20 fps
+game ...: the rate shown is 60 fps", 59.0) and passed on a rerun (167.4 s, `build\click-d3d10-rerun.txt`). The owner tried it on 2026-12-03 (owner step 67, done): it works, and it does not seem to add
+any delay.
 The program's icon (branch `program-icon`, fast-forward merged into `master` on 2026-12-02 by the owner's choice): `src/app/yavcu.ico` (16 to 256 px; 256 as PNG, the others 32-bit
 bitmaps), drawn by `tools/icon/make_icon.py` (Python with Pillow and numpy; `python tools/icon/make_icon.py <preview.png>`
 writes a preview sheet too), built into yavcu.exe as `IDI_ICON1` by `src/app/yavcu.rc.in`, which Qt also takes as every
@@ -3078,6 +3109,15 @@ How frames are returned:
   Deinterlacing a progressive picture lowers its detail: the program cannot tell an interlaced signal from a progressive one, so the
   one-time notice says so. (4) The first frame after a two-field mode comes on gets no second field (libobs times it from a stale
   time).
+- Clicks on the picture with Always on Top (2026-12-03; owner step 67 done: it works, no added delay seen). (1) A click passes through to the
+  focused program's window where it is under the pointer, not to the spot the picture shows: for mouse look that does not matter;
+  for clicking a game's menus this window must sit exactly over the game's window. (2) While clicks pass through, the window is
+  layered (opaque); the owner saw no added delay, but whether that changes presenting (Driver mode's VSync off in fullscreen,
+  tearing, latency) was not measured.
+  (3) A click within 15 ms of the pointer coming to rest over the picture, before the window read it there, is dropped, not passed.
+  (4) Another program's window between this one and the focused program's, under the pointer, is the one a click would reach, so the
+  click is dropped. (5) No check sends a real click: a check window's clicks are kept by the checks' own filter
+  (`BackgroundWindows`) before the picture sees them, so `CheckPictureClicks` asks the window's click filter directly.
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
@@ -3515,6 +3555,17 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     mode, whether the one-time box appeared once, and anything that judders or flickers. Say whether any video filter was on during
     the try (Video > Filters...; an animated one, such as a ReShade effect that uses the time or the frame count, is the case the
     final fix pass changed).
+
+67. Clicks on the picture with Always on Top (2026-12-03). How: capture the game's window (File > Capture Source...), turn on
+    View > Always on Top (Alt+V, T; the box `Always on Top` opens once: say whether it read well), put this window over the game's
+    window, give the game the focus (click its window where it shows, or Alt+Tab) and play. A click over the picture should fire in
+    the game and leave the focus with it, and the pointer should no longer show over the picture while the game holds the mouse.
+    Then click this window's title bar or a menu: it takes the focus as before. Try this window in fullscreen over the game too
+    (Alt+Enter; Alt+Tab to come back). Report whether a click on the picture ever took the focus, whether the pointer still showed,
+    whether the game's own menus worked by mouse (only where the game's window is under the pointer: a click lands on the game's
+    window at the pointer, not at the spot the picture shows), and whether the picture stuttered or looked different while you
+    played.
+    Done 2026-12-03: the owner reported that it works and does not seem to add any delay.
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window

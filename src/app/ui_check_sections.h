@@ -101,6 +101,13 @@ void CheckFilterToggles(yavcu::Engine &engine, MainWindow &window);
 // filters.json. Runs after CheckFilterToggles. Leaves no filter and no filter window.
 void CheckReshadeFilter(yavcu::Engine &engine, MainWindow &window, const QString &folder);
 
+// Clicks on the picture with Always on Top (2026-12-03), test-pattern mode: View > Always on Top's entry and its notice once; a
+// window of the check's own under the picture, counted as the focused program's: the click passes through to it (the window's
+// WS_EX_LAYERED and WS_EX_TRANSPARENT, Windows' hit test) while the picture goes on showing on screen, is the window's own on the
+// menu bar and while this program is focused, is dropped where that window is not under it; Always on Top off clears it all.
+// Leaves Always on Top off.
+void CheckPictureClicks(MainWindow &window);
+
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets
 // "text: KEY" for each); a menu's entry texts without separators; texts without their '&'.

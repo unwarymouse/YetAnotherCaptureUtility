@@ -19,6 +19,7 @@
 #include "core/frame_stats.h"
 #include "core/framegen.h"
 #include "core/pace_trace.h"
+#include "core/picture_click.h"
 #include "core/profiles.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
@@ -126,6 +127,22 @@ public:
 	// Checks: the same for the window sound notice's flag (shared by window and game capture).
 	void setWindowSoundNoticeShownForCheck(bool shown) { settings_.window_sound_notice_shown = shown; }
 	void setDeinterlaceNoticeShownForCheck(bool shown) { settings_.deinterlace_notice_shown = shown; }
+	void setOnTopClickNoticeShownForCheck(bool shown) { settings_.on_top_click_notice_shown = shown; }
+	// Clicks on the picture with Always on Top (2026-12-03, main_window_click.cpp). Checks: the answer in force; whether the
+	// window watches the pointer (Always on Top on, the window shown and not active; a check's window never starts the timer,
+	// whose readings would be the owner's pointer); the picture's click filter.
+	yavcu::PictureClick pictureClickForCheck() const { return picture_click_; }
+	bool clickWatchWantedForCheck() const { return click_watch_wanted_; }
+	bool pictureDropsClickForCheck() { return pictureDropsClick(); }
+	// Checks: `focused` (an HWND) stands for the foreground window; with other_program the check's own windows count as another
+	// program's, so a check's window can be the focused program's. Null: Windows' foreground window again. Then the answer for
+	// the pointer at `screen_pixel` (physical pixels), applied.
+	void setFocusedWindowForCheck(void *focused, bool other_program)
+	{
+		focused_for_check_ = focused;
+		focused_other_for_check_ = other_program;
+	}
+	void evaluatePictureClickForCheck(const QPoint &screen_pixel);
 	// Plan 26: the check window's test pattern weaves two fields (TestPatternMotion::interlaced) from its next start.
 	void setInterlacedPatternForCheck(bool on) { interlaced_pattern_for_check_ = on; }
 	// Checks: the status bar's volume control; the keyboard focus to the page (message or picture) and whether it or a child of it
@@ -269,6 +286,10 @@ public:
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
+	// Activation, minimizing, showing and hiding: the click watch (main_window_click.cpp).
+	void changeEvent(QEvent *event) override;
+	void showEvent(QShowEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	// WM_SETTINGCHANGE and WM_SYSCOLORCHANGE: Windows high contrast may have been turned on or off.
@@ -446,6 +467,15 @@ private:
 	void poll();
 	void toggleFullscreen();
 	void setAlwaysOnTop(bool on);
+	// Clicks on the picture with Always on Top (main_window_click.cpp): the timer and the picture's filter; the watch started or
+	// stopped as the window's state asks; the answer for the pointer at a screen point, read and applied (the window's styles);
+	// whether a click on the picture now is dropped (Always on Top on, another program focused); the one-time notice.
+	void setUpPictureClicks();
+	void updateClickWatch();
+	void evaluatePictureClick(int screen_x, int screen_y);
+	void applyPictureClick(yavcu::PictureClick click);
+	bool pictureDropsClick();
+	void showOnTopClickNoticeOnce();
 	void setZoom(int percent);
 	void applyCrop(const yavcu::Crop &crop);
 	void applyScalingFilter(yavcu::ScalingFilter filter);
@@ -607,6 +637,12 @@ private:
 	bool driver_notice_pending_ = false;   // the Driver notice waits likewise
 	bool window_sound_notice_pending_ = false; // the window sound notice waits likewise
 	bool deinterlace_notice_pending_ = false; // the deinterlacing notice waits likewise (plan 26)
+	bool on_top_click_notice_pending_ = false; // the Always on Top notice waits likewise (2026-12-03)
+	QTimer *click_timer_ = nullptr;           // reads the pointer while the watch runs
+	bool click_watch_wanted_ = false;
+	yavcu::PictureClick picture_click_ = yavcu::PictureClick::Normal;
+	void *focused_for_check_ = nullptr;
+	bool focused_other_for_check_ = true;
 	QMenu *deinterlace_menu_ = nullptr;       // Video > Deinterlacing
 	bool interlaced_pattern_for_check_ = false;
 	bool limit_off_gen_notice_pending_ = false; // the "limit turned frame generation off" notice waits likewise

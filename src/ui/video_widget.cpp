@@ -22,6 +22,14 @@ bool VideoWidget::nativeEvent(const QByteArray &event_type, void *message, qintp
 	const MSG *msg = static_cast<const MSG *>(message);
 	if (msg->message == WM_SIZE && msg->wParam != SIZE_MINIMIZED)
 		emit pixelSizeChanged((int)LOWORD(msg->lParam), (int)HIWORD(msg->lParam));
+	// Sent to the picture first (its parent is asked only by DefWindowProc), so the answer here covers the picture alone.
+	if (msg->message == WM_MOUSEACTIVATE && drop_click_ && drop_click_()) {
+		if (result)
+			*result = MA_NOACTIVATEANDEAT;
+		return true;
+	}
+	if (msg->message == WM_SETCURSOR)
+		emit pointerOver();
 	return QWidget::nativeEvent(event_type, message, result);
 }
 

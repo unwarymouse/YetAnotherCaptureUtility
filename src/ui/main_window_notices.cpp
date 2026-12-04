@@ -224,7 +224,7 @@ void MainWindow::noteRendererFallback(Renderer failed, const QString &reason)
 void MainWindow::queueOlderNotices()
 {
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
-				     !driver_notice_pending_ && !window_sound_notice_pending_ && !deinterlace_notice_pending_ && !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
+				     !driver_notice_pending_ && !window_sound_notice_pending_ && !deinterlace_notice_pending_ && !on_top_click_notice_pending_ && !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
 				     plugin_crash_pending_.isEmpty() && renderer_fallback_pending_.isEmpty() && gpu_notice_pending_.isEmpty() &&
 				     filter_notices_pending_.isEmpty() && profile_notices_pending_.isEmpty()))
 		return;
@@ -277,6 +277,12 @@ void MainWindow::showOlderNotice()
 		scheduleSave();
 		QMessageBox::information(noticeParent(), QString::fromLatin1(DeinterlaceNoticeTitle()),
 					 QString::fromLatin1(DeinterlaceNoticeText()));
+	} else if (on_top_click_notice_pending_) {
+		on_top_click_notice_pending_ = false;
+		settings_.on_top_click_notice_shown = true;
+		scheduleSave();
+		QMessageBox::information(noticeParent(), QString::fromLatin1(OnTopClickNoticeTitle()),
+					 QString::fromLatin1(OnTopClickNoticeText()));
 	} else if (limit_off_gen_notice_pending_) {
 		limit_off_gen_notice_pending_ = false;
 		settings_.limit_framegen_off_notice_shown = true;

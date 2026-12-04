@@ -53,6 +53,8 @@ QByteArray SettingsText(const Settings &s)
 				     "window above). game_anticheat: true or false. deinterlace (Video > Deinterlacing, capture devices only): off, discard, retro, "
 				     "blend, blend_2x, linear, linear_2x, yadif or yadif_2x. deinterlace_field_order: top or bottom. "
 				     "deinterlace_notice_shown: true or false.\n"
+				     "; [view] keep_aspect, advanced_status_bar, always_on_top, show_status_bar, dark_mode, on_top_click_notice_shown: "
+				     "true or false. window_geometry: the window's place.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
 				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
 				     "most the monitor's refresh rate), adaptive (to the target frame rate) or driver (real frames in "
@@ -110,6 +112,7 @@ QByteArray SettingsText(const Settings &s)
 	put("keep_aspect", yes(s.keep_aspect));
 	put("advanced_status_bar", yes(s.advanced_status_bar));
 	put("always_on_top", yes(s.always_on_top));
+	put("on_top_click_notice_shown", yes(s.on_top_click_notice_shown));
 	put("show_status_bar", yes(s.show_status_bar));
 	put("dark_mode", yes(s.dark_mode));
 	put("window_geometry", QString::fromLatin1(s.window_geometry.toBase64()));
@@ -452,6 +455,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.keep_aspect = r.flag(QStringLiteral("view.keep_aspect"), s.keep_aspect);
 	s.advanced_status_bar = r.flag(QStringLiteral("view.advanced_status_bar"), s.advanced_status_bar);
 	s.always_on_top = r.flag(QStringLiteral("view.always_on_top"), s.always_on_top);
+	s.on_top_click_notice_shown = r.flag(QStringLiteral("view.on_top_click_notice_shown"), s.on_top_click_notice_shown);
 	s.show_status_bar = r.flag(QStringLiteral("view.show_status_bar"), s.show_status_bar);
 	s.dark_mode = r.flag(QStringLiteral("view.dark_mode"), s.dark_mode);
 	s.window_geometry = QByteArray::fromBase64(r.text(QStringLiteral("view.window_geometry"), QString()).toLatin1());

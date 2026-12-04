@@ -32,7 +32,8 @@ add_library(yavcu_core STATIC
   core/profiles.h core/profiles.cpp
   core/profile_files.h core/profile_files.cpp
   core/foreground_guard.h core/foreground_guard.cpp
-  core/deinterlace.h core/deinterlace.cpp)
+  core/deinterlace.h core/deinterlace.cpp
+  core/picture_click.h core/picture_click.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)
@@ -200,7 +201,7 @@ add_executable(yavcu
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_window_capture.cpp app/ui_check_game_capture.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
-  app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp
+  app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp app/ui_check_picture_click.cpp
   app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp app/ui_check_renderer.cpp app/ui_check_driver.cpp app/ui_check_quality.cpp app/ui_check_gpu.cpp
   app/ui_check_reshade.cpp app/ui_check_profiles.cpp app/ui_check_deinterlace.cpp app/ui_check_filter_helpers.h
   ui/theme.h ui/theme.cpp
@@ -208,7 +209,7 @@ add_executable(yavcu
   ui/flow_layout.h ui/flow_layout.cpp
   ui/main_window.h ui/main_window.cpp ui/main_window_menus.cpp ui/main_window_status.cpp ui/main_window_video.cpp
   ui/main_window_screenshots.cpp ui/main_window_checks.cpp ui/main_window_notices.cpp ui/main_window_audio.cpp
-  ui/main_window_profiles.cpp ui/main_window_deinterlace.cpp
+  ui/main_window_profiles.cpp ui/main_window_deinterlace.cpp ui/main_window_click.cpp
   ui/volume_control.h ui/volume_control.cpp
   ui/video_menu.h ui/video_menu.cpp ui/window_shared.h ui/window_shared.cpp
   ui/preview_window.h ui/preview_window.cpp

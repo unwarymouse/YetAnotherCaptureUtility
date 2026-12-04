@@ -250,6 +250,7 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 		[this](int w, int h) { stage_->resize((uint32_t)w, (uint32_t)h); });
 	connect(video_, &VideoWidget::repaintNeeded, this, [this] { stage_->requestRedraw(); });
 	connect(video_, &VideoWidget::doubleClicked, this, &MainWindow::toggleFullscreen);
+	setUpPictureClicks();
 
 	// The default size needs the window's screen and its frame size: after the output stage took the
 	// picture's window handle, so the native window exists.
@@ -939,6 +940,7 @@ void MainWindow::setAlwaysOnTop(bool on)
 	// Qt's window flag would recreate the native windows and invalidate the swap chain.
 	SetWindowPos(reinterpret_cast<HWND>(winId()), on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
 		     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	updateClickWatch(); // clicks on the picture while another program has the focus (main_window_click.cpp)
 }
 
 void MainWindow::setZoom(int percent)
