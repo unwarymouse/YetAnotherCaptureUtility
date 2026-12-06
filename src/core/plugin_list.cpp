@@ -60,11 +60,23 @@ bool IsObsPluginName(const std::string &name)
 	return Contains(ObsPluginNames(), name);
 }
 
+namespace {
+bool g_with_encoders = true; // SetUsedObsPluginsForCheck
+}
+
 const std::vector<std::string> &UsedObsPlugins()
 {
-	static const std::vector<std::string> names = {"win-dshow", "win-wasapi", "obs-filters",
+	// Plan 27: obs-x264, obs-ffmpeg, obs-nvenc, obs-qsv11 and obs-outputs, for File > Start Recording.
+	static const std::vector<std::string> names = {"win-dshow", "win-wasapi", "obs-filters", "obs-vst",    "obs-vst3", "nv-filters",
+							"obs-x264",  "obs-ffmpeg", "obs-nvenc",  "obs-qsv11", "obs-outputs"};
+	static const std::vector<std::string> before = {"win-dshow", "win-wasapi", "obs-filters",
 							"obs-vst",   "obs-vst3",   "nv-filters"};
-	return names;
+	return g_with_encoders ? names : before;
+}
+
+void SetUsedObsPluginsForCheck(bool with_encoders)
+{
+	g_with_encoders = with_encoders;
 }
 
 std::vector<PluginRow> DecidePlugins(const std::vector<PluginCandidate> &found, const std::vector<std::string> &off,

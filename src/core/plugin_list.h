@@ -46,8 +46,11 @@ struct PluginRow {
 // installed into obs-plugins\64bit. IsObsPluginName compares without case.
 const std::vector<std::string> &ObsPluginNames();
 bool IsObsPluginName(const std::string &name);
-// The OBS plugins this program loads (libobs's safe list).
+// The OBS plugins this program loads (libobs's safe list). Plan 27 added OBS's encoders and file outputs.
 const std::vector<std::string> &UsedObsPlugins();
+// Checks only (plan 27, decision 8): false gives the list of before plan 27 (without the encoder plugins) to the next
+// UsedObsPlugins() calls, to time the start-up both ways; true (the default) the real list.
+void SetUsedObsPluginsForCheck(bool with_encoders);
 
 // Each third-party candidate's state, in the order given. A candidate from ObsInstall named like one of OBS's own is left
 // out (it is OBS's own copy). One from elsewhere named like OBS's own, or named like an earlier candidate (whatever that

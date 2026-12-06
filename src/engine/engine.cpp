@@ -12,6 +12,7 @@
 #include "engine/window_list.h"
 #include "reshade/reshade_filter.h"
 #include "core/clock.h"
+#include "core/record_presets.h"
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -27,21 +28,28 @@
 namespace yavcu {
 namespace {
 
-int ResetVideo(uint32_t width, uint32_t height, uint32_t adapter)
+// libobs's canvas settings beside its size: the live view's (120 fps, BGRA, sRGB, full range), or a recording's (plan 27: the
+// recording canvas's rate, NV12, Rec. 709, partial range, OBS's defaults, so the hardware encoders take their texture path).
+struct CanvasMode {
+	FrameRate rate{120, 1};
+	bool record = false;
+};
+
+int ResetVideo(uint32_t width, uint32_t height, uint32_t adapter, const CanvasMode &mode)
 {
 	obs_video_info ovi = {};
 	ovi.graphics_module = "libobs-d3d11";
-	ovi.fps_num = 120; // a new capture frame waits at most about 8 ms for the next tick
-	ovi.fps_den = 1;
+	ovi.fps_num = mode.rate.num; // the live view's 120: a new capture frame waits at most about 8 ms for the next tick
+	ovi.fps_den = mode.rate.den;
 	ovi.base_width = width;
 	ovi.base_height = height;
 	ovi.output_width = width;
 	ovi.output_height = height;
-	ovi.output_format = VIDEO_FORMAT_BGRA;
+	ovi.output_format = mode.record ? VIDEO_FORMAT_NV12 : VIDEO_FORMAT_BGRA;
 	ovi.adapter = adapter;
 	ovi.gpu_conversion = true;
-	ovi.colorspace = VIDEO_CS_SRGB;
-	ovi.range = VIDEO_RANGE_FULL;
+	ovi.colorspace = mode.record ? VIDEO_CS_709 : VIDEO_CS_SRGB;
+	ovi.range = mode.record ? VIDEO_RANGE_PARTIAL : VIDEO_RANGE_FULL;
 	ovi.scale_type = OBS_SCALE_BILINEAR;
 	return obs_reset_video(&ovi);
 }
@@ -300,6 +308,8 @@ struct Engine::Impl {
 	std::string own_window_class_for_check; // with own_windows_for_check: only own windows of this class (empty: all)
 	uint32_t canvas_w = 1920;
 	uint32_t canvas_h = 1080;
+	CanvasMode canvas_mode; // plan 27: the live view's, or the recording's while one runs
+	uint64_t last_start_ms = 0; // how long the last start took (lastStartMsForCheck)
 	// Plan 23: the DXGI adapter of start's and every canvas change's obs_reset_video; the check's adapter that fails on purpose;
 	// the adapter libobs's device is on (after a start); why the last start could not start the graphics.
 	uint32_t adapter = 0;
@@ -484,6 +494,20 @@ struct Engine::Impl {
 		applyAudio();
 	}
 
+	// Plan 27: the canvas in a new mode (the recording's rate, NV12, Rec. 709, partial range; or the live view's), at the current size
+	// and adapter. On a failure the old mode is set again. True when the new mode holds. Owner thread.
+	bool resetCanvasMode(const CanvasMode &mode)
+	{
+		const int failed = ResetVideo(canvas_w, canvas_h, adapter, mode);
+		if (failed == OBS_VIDEO_SUCCESS) {
+			canvas_mode = mode;
+			return true;
+		}
+		blog(LOG_WARNING, "Could not change the canvas to %u/%u fps (%s)", mode.rate.num, mode.rate.den, VideoErrorText(failed));
+		ResetVideo(canvas_w, canvas_h, adapter, canvas_mode);
+		return false;
+	}
+
 	void clearSource()
 	{
 		if (!source && !sound)
@@ -543,6 +567,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 {
 	if (d->running)
 		return true;
+	const uint64_t start_ns = os_gettime_ns();
 	d->video_error_reason.clear();
 	OpenLog(log_path, d->append_log);
 	d->append_log = false;
@@ -571,7 +596,9 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	if (!obs_reset_audio2(&ai))
 		return fail("The OBS engine could not start audio.", true);
 
-	const int video = d->adapter == d->fail_adapter ? OBS_VIDEO_NOT_SUPPORTED : ResetVideo(d->canvas_w, d->canvas_h, d->adapter);
+	const int video = d->adapter == d->fail_adapter
+				  ? OBS_VIDEO_NOT_SUPPORTED
+				  : ResetVideo(d->canvas_w, d->canvas_h, d->adapter, d->canvas_mode);
 	if (video != OBS_VIDEO_SUCCESS) {
 		d->video_error_reason = VideoErrorText(video);
 		return fail(std::string("The OBS engine could not start video: ") + VideoErrorText(video) + ".", true);
@@ -582,7 +609,8 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	// obs_load_core_modules() would otherwise try all 28 bundled plugins: frontend-tools crashes the
 	// process without the OBS main window, win-capture rewrites the machine-wide OBS hook folder, and
 	// rtmp-services contacts obsproject.com. Core plugins not on a non-empty safe list are skipped.
-	// The list is UsedObsPlugins (plan 14 added obs-vst3).
+	// The list is UsedObsPlugins (plan 14 added obs-vst3). Plan 27 added OBS's encoders (obs-x264, obs-ffmpeg for AAC and the
+	// AMD encoders, obs-nvenc, obs-qsv11) and the file outputs (obs-outputs: the MP4 output) for File > Start Recording.
 	for (const std::string &name : UsedObsPlugins())
 		obs_add_safe_module(name.c_str());
 
@@ -616,6 +644,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 
 	blog(LOG_INFO, "YAVCU engine started, libobs %s", obs_get_version_string());
 	d->running = true;
+	d->last_start_ms = (os_gettime_ns() - start_ns) / 1000000;
 	return true;
 }
 
@@ -632,6 +661,7 @@ void Engine::stop()
 	CloseLog();
 	d->plugin_rows.clear();
 	d->game_module = nullptr; // freed by obs_shutdown
+	d->canvas_mode = CanvasMode{}; // the next start's canvas is the live view's
 	d->running = false;
 }
 
@@ -1073,7 +1103,7 @@ CanvasChange Engine::setCanvasSize(uint32_t width, uint32_t height)
 		return CanvasChange::Failed;
 	if (width == d->canvas_w && height == d->canvas_h && !d->video_failed)
 		return CanvasChange::Unchanged;
-	const int result = ResetVideo(width, height, d->adapter);
+	const int result = ResetVideo(width, height, d->adapter, d->canvas_mode);
 	if (result == OBS_VIDEO_SUCCESS) {
 		d->canvas_w = width;
 		d->canvas_h = height;
@@ -1081,7 +1111,7 @@ CanvasChange Engine::setCanvasSize(uint32_t width, uint32_t height)
 		return CanvasChange::Changed;
 	}
 	blog(LOG_WARNING, "Could not change the canvas to %ux%u: %s", width, height, VideoErrorText(result));
-	const int restored = ResetVideo(d->canvas_w, d->canvas_h, d->adapter);
+	const int restored = ResetVideo(d->canvas_w, d->canvas_h, d->adapter, d->canvas_mode);
 	if (restored == OBS_VIDEO_SUCCESS) {
 		d->video_failed = false;
 		blog(LOG_WARNING, "The canvas stays at %ux%u", d->canvas_w, d->canvas_h);
@@ -1092,6 +1122,34 @@ CanvasChange Engine::setCanvasSize(uint32_t width, uint32_t height)
 	blog(LOG_ERROR, "Could not restore the canvas to %ux%u either (%s); video has stopped", d->canvas_w,
 	     d->canvas_h, VideoErrorText(restored));
 	return CanvasChange::Failed;
+}
+
+bool Engine::recordEncoderAvailable(RecordEncoder encoder) const
+{
+	return d->running && obs_get_encoder_codec(RecordEncoderId(encoder)) != nullptr;
+}
+
+bool Engine::setRecordCanvasForCheck(const RecordCanvas *canvas)
+{
+	if (!d->running)
+		return false;
+	return d->resetCanvasMode(canvas ? CanvasMode{canvas->rate, true} : CanvasMode{});
+}
+
+bool Engine::canvasInfoForCheck(uint32_t *fps_num, uint32_t *fps_den, int *format)
+{
+	obs_video_info ovi = {};
+	if (!d->running || !obs_get_video_info(&ovi))
+		return false;
+	*fps_num = ovi.fps_num;
+	*fps_den = ovi.fps_den;
+	*format = (int)ovi.output_format;
+	return true;
+}
+
+uint64_t Engine::lastStartMsForCheck() const
+{
+	return d->last_start_ms;
 }
 
 bool Engine::videoFailed() const

@@ -7,6 +7,7 @@
 #include "core/deinterlace.h"
 #include "core/filter_rules.h"
 #include "core/plugin_list.h"
+#include "core/record_presets.h"
 #include "core/window_match.h"
 
 struct obs_source; // libobs's obs_source_t, for the filter windows' panel (plan 15)
@@ -206,6 +207,15 @@ public:
 	// has failed tries that size again.
 	CanvasChange setCanvasSize(uint32_t width, uint32_t height);
 	bool videoFailed() const; // libobs has no working video; cleared by the next successful change
+	// Plan 27: whether libobs has the encoder (the plugin that provides it loaded); false when the engine is not running.
+	bool recordEncoderAvailable(RecordEncoder encoder) const;
+	// Checks: libobs's canvas as a recording's (RecordCanvasFor's rate, NV12, Rec. 709, partial range); null puts the live view's
+	// (120 fps, BGRA, sRGB, full range) back. False when libobs could not make it (the old mode is back).
+	bool setRecordCanvasForCheck(const RecordCanvas *canvas);
+	// Checks: libobs's canvas rate and obs_video_info's output_format (a video_format as an int).
+	bool canvasInfoForCheck(uint32_t *fps_num, uint32_t *fps_den, int *format);
+	// Checks: how long the last start took, in milliseconds.
+	uint64_t lastStartMsForCheck() const;
 
 	std::vector<AudioDevice> monitorDevices() const;
 	void setMonitorDevice(const std::string &name, const std::string &id);

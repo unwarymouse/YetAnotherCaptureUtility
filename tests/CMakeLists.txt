@@ -60,6 +60,20 @@ add_dependencies(yavcu_engine_check yavcu_game_target)
 add_test(NAME engine COMMAND yavcu_engine_check --game-target "$<TARGET_FILE:yavcu_game_target>"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
 set_tests_properties(engine PROPERTIES TIMEOUT 120)
+# Plan 27: OBS's encoder plugins and the recording canvas; the later tasks add the recordings, whose files ffprobe (from the OBS
+# dependency pack) reads. The newest pack's folder is found by its name.
+file(GLOB _ffprobe_candidates "${CMAKE_SOURCE_DIR}/obs-studio/.deps/obs-deps-20*-x64/bin/ffprobe.exe")
+list(SORT _ffprobe_candidates)
+list(POP_BACK _ffprobe_candidates _ffprobe)
+add_executable(yavcu_record_check record_check.cpp)
+target_link_libraries(yavcu_record_check PRIVATE yavcu_engine Qt6::Gui d3d11 dxgi)
+yavcu_common(yavcu_record_check)
+set_target_properties(yavcu_record_check PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${YAVCU_DIST}/bin/64bit")
+target_compile_definitions(yavcu_record_check PRIVATE YAVCU_FFPROBE="${_ffprobe}")
+add_test(NAME record COMMAND yavcu_record_check "${CMAKE_BINARY_DIR}/record-check-report.txt"
+  WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")
+set_tests_properties(record PROPERTIES TIMEOUT 120)
 add_test(NAME selftest
   COMMAND yavcu --selftest "${CMAKE_BINARY_DIR}/selftest-report.txt"
   WORKING_DIRECTORY "${YAVCU_DIST}/bin/64bit")

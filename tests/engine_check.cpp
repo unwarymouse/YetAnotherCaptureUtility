@@ -516,12 +516,19 @@ int wmain(int argc, wchar_t **argv)
 		Check(all_named, "every folder under dist\\core is one of OBS's plugin names");
 		Check(dshow && dshow->state == yavcu::PluginState::Loaded, "win-dshow is listed as loaded");
 		// Every OBS plugin the program uses is listed as loaded (win-dshow is also checked above).
+		// Plan 27: obs-nvenc does not initialize on a machine without an NVIDIA card (libobs logs "NVENC not supported"), so its
+		// row reads failed to load there; on such a machine the NVIDIA encoders are not available either.
 		for (const std::string &name : yavcu::UsedObsPlugins()) {
 			const std::string what = "the used OBS plugin " + name + " is listed as loaded";
-			bool loaded = false;
-			for (const yavcu::PluginRow &row : rows)
+			bool loaded = false, failed = false;
+			for (const yavcu::PluginRow &row : rows) {
 				loaded = loaded || (row.plugin.name == name && row.state == yavcu::PluginState::Loaded);
-			Check(loaded, what.c_str());
+				failed = failed || (row.plugin.name == name && row.state == yavcu::PluginState::FailedToLoad);
+			}
+			if (name == "obs-nvenc" && failed && !engine.recordEncoderAvailable(yavcu::RecordEncoder::Nvenc))
+				std::printf("obs-nvenc did not load (no NVIDIA encoder on this machine), so the NVIDIA encoders are not available\n");
+			else
+				Check(loaded, what.c_str());
 		}
 		Check(frontend && frontend->state == yavcu::PluginState::ObsNotUsed,
 		      "frontend-tools is listed as OBS's own, not used by this program");

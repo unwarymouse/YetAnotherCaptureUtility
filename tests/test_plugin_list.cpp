@@ -22,7 +22,7 @@ TEST(plugin_list_obs_names)
 	CHECK(IsObsPluginName("enc-amf"));
 	CHECK(!IsObsPluginName("obs-shaderfilter"));
 	CHECK(!IsObsPluginName("yavcu-test-ok"));
-	CHECK_EQ(UsedObsPlugins().size(), (size_t)6);
+	CHECK_EQ(UsedObsPlugins().size(), (size_t)11); // plan 27 added the encoder plugins
 	for (const std::string &name : UsedObsPlugins())
 		CHECK(IsObsPluginName(name));
 }
