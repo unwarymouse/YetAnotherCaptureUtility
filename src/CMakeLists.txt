@@ -170,7 +170,7 @@ set(OBS_PANEL_INCLUDES
   "${OBS_SHARED}/qt/slider-ignorewheel"
   "${OBS_SHARED}/qt/icon-label"
   "${OBS_SHARED}/qt/obs-spinbox")
-# PRIVATE: only ui/filter_panel.cpp (below) sees OBS's and libobs's headers besides the library itself, so the build still
+# PRIVATE: only ui/filter_panel.cpp, ui/properties_keyboard.cpp and ui/record_dialog.cpp (below) see OBS's and libobs's headers besides the library itself, so the build still
 # enforces that OBS headers stay out of the program's other files.
 target_include_directories(obs_properties_view PRIVATE ${OBS_PANEL_INCLUDES})
 target_link_libraries(obs_properties_view PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Widgets)
@@ -225,6 +225,8 @@ add_executable(yavcu
   ui/frame_rate_limit_dialog.h ui/frame_rate_limit_dialog.cpp
   ui/plugins_dialog.h ui/plugins_dialog.cpp
   ui/filter_panel.h ui/filter_panel.cpp
+  ui/properties_keyboard.h ui/properties_keyboard.cpp
+  ui/record_dialog.h ui/record_dialog.cpp
   ui/filters_window.h ui/filters_window.cpp
   ui/settings_dialog.h ui/settings_dialog.cpp ui/key_capture_dialog.h ui/key_capture_dialog.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/scaling_shaders.rc"
@@ -232,8 +234,8 @@ add_executable(yavcu
 # Plan 24, plan 25: the ui check's ReShade and profile sections copy the program's own test shaders from the source tree.
 set_source_files_properties(app/ui_check_reshade.cpp app/ui_check_profiles.cpp PROPERTIES
   COMPILE_DEFINITIONS "YAVCU_RESHADE_TESTS=\"${CMAKE_SOURCE_DIR}/tests/reshade\"")
-# filter_panel.cpp includes OBS's panel (properties-view.hpp) and libobs; no other file of yavcu gets their include paths.
-set_source_files_properties(ui/filter_panel.cpp PROPERTIES
+# These include OBS's panel (properties-view.hpp) and libobs; no other file of yavcu gets their include paths.
+set_source_files_properties(ui/filter_panel.cpp ui/properties_keyboard.cpp ui/record_dialog.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${OBS_PANEL_INCLUDES};$<TARGET_PROPERTY:OBS::libobs,INTERFACE_INCLUDE_DIRECTORIES>")
 target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output obs_properties_view Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
