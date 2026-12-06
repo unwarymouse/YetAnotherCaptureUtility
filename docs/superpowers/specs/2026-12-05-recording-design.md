@@ -152,7 +152,9 @@ Background:
   - The private source's own smoothing then joins the packets, as for any source on libobs's clock.
 - libobs calls an audio capture callback with the source's sound after its filters and before its volume
   (`source_output_audio_data` in `obs-source.c`). So the recording's sound is at full level: the volume slider and mute
-  change only what is heard. The ui check and the record check judge this.
+  change only what is heard. No check judges the level: the test pattern is silent, so the record check only judges that
+  the sound track is still there with the volume at 0 and muted. The live check's sync test and the owner's step cover
+  the sound itself.
 - The audio encoder is `ffmpeg_aac` at 160 kb/s (OBS's Simple mode default), track 1.
 - The test pattern without sound has no carrier with sound. Its recordings still have a sound track, of silence, because
   libobs mixes output channel 2 (plan 27's decision 6).

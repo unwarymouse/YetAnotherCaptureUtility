@@ -9,7 +9,6 @@
 #include "core/plugin_list.h"
 #include "core/record_presets.h"
 #include "core/window_match.h"
-#include "engine/record_audio.h" // RecordSoundCounts
 
 struct obs_source; // libobs's obs_source_t, for the filter windows' panel (plan 15)
 
@@ -94,6 +93,21 @@ struct RecordJob {
 	std::string advanced_json; // Advanced: the encoder's own settings (libobs's JSON); empty: the encoder's defaults
 	FrameRate source_rate;     // the capture's rate (decision 5); {0, 1}: 60
 	int audio_offset_ms = 0;   // the owner's own Audio Sync Offset, without frame generation's automatic part
+};
+// Checks: what the recording's sound forwarder (engine/record_audio.h) did with the sound packets of the current or last
+// recording.
+struct RecordSoundCounts {
+	uint64_t direct = 0;         // packets whose times are libobs's own clock, sent on with only the offset
+	uint64_t adjusted = 0;       // packets of a source clock (a card's), lined up with the video as libobs does
+	uint64_t dropped = 0;        // packets dropped: no video frame yet to line them up with, or a time below 0
+	uint64_t dropped_frames = 0; // the sound frames (samples per channel) of the dropped packets
+	bool adjust_known = false;   // the last adjusted packet's video timing
+	int64_t adjust_ns = 0;
+	// Each forwarded packet's time on libobs's clock, without the offset, less the time it was forwarded: the smallest and the
+	// largest (0 and 0 before the first). A packet on libobs's clock in step with its picture is near 0.
+	bool lead_known = false;
+	int64_t lead_min_ns = 0;
+	int64_t lead_max_ns = 0;
 };
 // A recording that ended other than by stopRecording (decision 4).
 struct RecordEnd {

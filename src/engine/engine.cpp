@@ -567,25 +567,53 @@ struct Engine::Impl {
 		obs_wait_for_destroy_queue();
 	}
 
-	// Plan 27: ends the recording with the file finished and the live canvas back. Owner thread.
-	void stopRecording()
+	// Plan 27: the live view's canvas after a recording, whatever happens. resetCanvasMode keeps the old mode when the new one fails
+	// and the old one can be set again, so a canvas left in the recording's mode is tried once more; when that fails too, video is
+	// treated as failed (as when no mode could be set): the next setCanvasSize asks for the live mode again.
+	void restoreLiveCanvas()
 	{
-		if (!recorder.active())
+		if (resetCanvasMode(CanvasMode{}) || !canvas_mode.record)
 			return;
+		if (resetCanvasMode(CanvasMode{}) || !canvas_mode.record)
+			return;
+		clearSource();
+		video_failed = true;
+		canvas_mode = CanvasMode{};
+		blog(LOG_ERROR, "recording: the live canvas could not be set again after the recording; video has stopped");
+	}
+
+	// Plan 27: ends the recording: the sound forwarder off, the output stopped with its file finished (stop_output) or released
+	// after libobs stopped it, and the live canvas back. Owner thread.
+	void endRecording(bool stop_output)
+	{
 		record_audio.stop();
-		recorder.stop();
-		if (!resetCanvasMode(CanvasMode{}))
-			blog(LOG_WARNING, "recording: the live canvas could not be set again after the recording");
+		if (stop_output)
+			recorder.stop();
+		else
+			recorder.release();
+		restoreLiveCanvas();
 		blog(LOG_INFO, "recording stopped: %s", record_path.c_str());
 	}
 
-	// Decision 4: a change that resets libobs's canvas ends a running recording first, and the window learns why.
+	void stopRecording()
+	{
+		if (recorder.active())
+			endRecording(true);
+	}
+
+	// Decision 4: a change that resets libobs's canvas ends a running recording first, and the window learns why. One recording
+	// gives exactly one end: a failure libobs reported before or during the stop wins over the reason.
 	void stopRecordingFor(const char *reason)
 	{
 		if (!recorder.active())
 			return;
-		stopRecording();
-		record_ends.push_back(RecordEnd{record_path, reason, false});
+		std::string failure;
+		const bool failed_before = recorder.failed(&failure);
+		endRecording(!failed_before);
+		if (failed_before || recorder.failed(&failure))
+			record_ends.push_back(RecordEnd{record_path, failure, true});
+		else
+			record_ends.push_back(RecordEnd{record_path, reason, false});
 	}
 
 	// The saved window among the open windows: the match's handle and title, or false.
@@ -615,6 +643,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 		return true;
 	const uint64_t start_ns = os_gettime_ns();
 	d->video_error_reason.clear();
+	d->record_ends.clear(); // plan 27: an end of the last session is not this one's
 	OpenLog(log_path, d->append_log);
 	d->append_log = false;
 	auto fail = [&](const std::string &message, bool shutdown) {
@@ -1219,8 +1248,7 @@ std::string Engine::startRecording(const RecordJob &job)
 		return "the canvas could not be set for recording";
 	const std::string reason = d->recorder.start(job, canvas.divisor, d->canvas_w, d->canvas_h);
 	if (!reason.empty()) {
-		if (!d->resetCanvasMode(CanvasMode{}))
-			blog(LOG_WARNING, "recording: the live canvas could not be set again");
+		d->restoreLiveCanvas();
 		return reason;
 	}
 	d->record_audio.start(d->carrier(), job.audio_offset_ms);
@@ -1262,12 +1290,8 @@ bool Engine::takeRecordingEnd(RecordEnd *end)
 	if (d->recorder.failed(&reason)) {
 		// libobs stopped the output with an error (decision 4): clean up here, on the owner thread. After the window's own
 		// stopRecording the recorder holds nothing any more, and only the end is queued.
-		if (d->recorder.active()) {
-			d->record_audio.stop();
-			d->recorder.release();
-			if (!d->resetCanvasMode(CanvasMode{}))
-				blog(LOG_WARNING, "recording: the live canvas could not be set again after the failed recording");
-		}
+		if (d->recorder.active())
+			d->endRecording(false);
 		blog(LOG_WARNING, "recording failed: %s: %s", d->record_path.c_str(), reason.c_str());
 		d->record_ends.push_back(RecordEnd{d->record_path, reason, true});
 	}

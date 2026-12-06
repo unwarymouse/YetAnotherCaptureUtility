@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "engine/record_audio.h"
 #include "engine/frame_tap.h"
+#include <algorithm>
 #include <obs.h>
 #include <util/platform.h>
 
@@ -64,6 +65,9 @@ bool RecordAudio::start(obs_source *from, int offset_ms)
 	waited_ = false;
 	adjust_known_ = false;
 	adjust_ns_ = 0;
+	lead_known_ = false;
+	lead_min_ns_ = 0;
+	lead_max_ns_ = 0;
 	own_ = obs_source_create_private(kRecordAudioId, "yavcu recording sound", nullptr);
 	if (!own_) {
 		blog(LOG_WARNING, "recording: the sound source could not be made; the recording's sound is silent");
@@ -113,6 +117,9 @@ RecordSoundCounts RecordAudio::counts() const
 	c.dropped_frames = dropped_frames_.load();
 	c.adjust_known = adjust_known_.load();
 	c.adjust_ns = adjust_ns_.load();
+	c.lead_known = lead_known_.load();
+	c.lead_min_ns = lead_min_ns_.load();
+	c.lead_max_ns = lead_max_ns_.load();
 	return c;
 }
 
@@ -171,6 +178,15 @@ void RecordAudio::OnAudio(void *param, obs_source *, const audio_data *data, boo
 		self->adjust_known_.store(true, std::memory_order_relaxed);
 		self->adjusted_.fetch_add(1, std::memory_order_relaxed);
 		time += adjust;
+	}
+	const int64_t lead = time - (int64_t)os_gettime_ns();
+	if (!self->lead_known_.load(std::memory_order_relaxed)) {
+		self->lead_min_ns_.store(lead, std::memory_order_relaxed);
+		self->lead_max_ns_.store(lead, std::memory_order_relaxed);
+		self->lead_known_.store(true, std::memory_order_relaxed);
+	} else {
+		self->lead_min_ns_.store(std::min(lead, self->lead_min_ns_.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+		self->lead_max_ns_.store(std::max(lead, self->lead_max_ns_.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 	}
 	time += offset;
 	if (time < 0) { // a negative offset before the clock's start

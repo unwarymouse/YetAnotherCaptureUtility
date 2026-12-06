@@ -2,6 +2,7 @@
 // File > Start Recording (plan 27): OBS's video encoder, audio encoder and file output, set up as OBS Studio 33.0.1's Simple
 // output mode does (frontend/utility/SimpleOutput.cpp).
 #pragma once
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -24,19 +25,22 @@ public:
 	// Starts the encoders and the output on libobs's canvas, which must already be the recording canvas (width x height, the
 	// encoder taking every divisor-th frame). Empty when it runs; else the reason, and nothing is kept. Owner thread.
 	std::string start(const RecordJob &job, uint32_t divisor, uint32_t width, uint32_t height);
-	// Stops the output and waits at most 10 s for libobs to finish the file, then releases everything. True when it finished in
-	// time. Owner thread.
+	// Stops the output and waits for libobs to finish the file, then releases everything, all within 10 s. True when it finished
+	// in time. Owner thread.
 	bool stop();
 	// libobs stopped the output with an error that has not been taken yet: true once, with the reason. Any thread.
 	bool failed(std::string *reason);
-	// Releases the output and the encoders (a still active output is forced to stop first). Owner thread.
+	// Releases the output and the encoders (an output that has not stopped is forced to stop first, waiting at most 10 s). Owner
+	// thread.
 	void release();
 	bool active() const { return output_ != nullptr; } // a recording is held (until stop or release)
 	uint64_t startNs() const { return start_ns_; }      // os_gettime_ns() when the output started
 
 private:
 	static void OnStop(void *param, calldata *cd);
-	bool waitStopped(); // at most 10 s
+	bool releaseBy(std::chrono::steady_clock::time_point deadline); // false: a forced stop did not finish by then
+	bool isStopped();
+	bool waitStopped(std::chrono::steady_clock::time_point deadline); // the stop signal has arrived by then
 
 	obs_output *output_ = nullptr;
 	obs_encoder *video_ = nullptr;

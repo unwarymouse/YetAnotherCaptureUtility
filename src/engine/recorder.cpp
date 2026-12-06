@@ -13,6 +13,11 @@ namespace {
 
 constexpr auto kStopWait = std::chrono::seconds(10);
 
+void LogNotFinished()
+{
+	blog(LOG_WARNING, "the recording did not finish within 10 s");
+}
+
 // OBS's icq_available: QSV's H.264 encoder lists ICQ among its rate controls.
 bool QsvIcqAvailable()
 {
@@ -78,6 +83,9 @@ std::string Recorder::start(const RecordJob &job, uint32_t divisor, uint32_t wid
 	release();
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
+		// The engine takes a failure before a recording ends (stopRecordingFor, takeRecordingEnd), so none is left here.
+		if (failed_ && !taken_)
+			blog(LOG_WARNING, "recording: a failure that was not taken is dropped: %s", reason_.c_str());
 		stopped_ = false;
 		failed_ = false;
 		taken_ = false;
@@ -162,33 +170,23 @@ bool Recorder::stop()
 {
 	if (!output_)
 		return true;
-	bool stopped = false;
-	{
-		std::lock_guard<std::mutex> lock(mutex_);
-		stopped = stopped_;
-	}
-	bool in_time = true;
+	const auto deadline = std::chrono::steady_clock::now() + kStopWait; // the whole stop, release included
+	bool stopped = isStopped();
 	if (!stopped) {
 		// FFmpeg's output (Lossless) opens its file on a thread of its own: it is active only once that is done, and libobs's
 		// obs_output_stop does nothing before. So wait for it to be active, or stopped by an error.
-		const auto until = std::chrono::steady_clock::now() + kStopWait;
-		for (;;) {
-			{
-				std::lock_guard<std::mutex> lock(mutex_);
-				stopped = stopped_;
-			}
-			if (stopped || obs_output_active(output_) || std::chrono::steady_clock::now() >= until)
-				break;
+		while (!stopped && !obs_output_active(output_) && std::chrono::steady_clock::now() < deadline) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			stopped = isStopped();
 		}
 		if (!stopped && obs_output_active(output_))
 			obs_output_stop(output_);
-		in_time = stopped || waitStopped();
+		stopped = waitStopped(deadline);
 	}
-	if (!in_time)
-		blog(LOG_WARNING, "the recording did not finish within 10 s");
-	release();
-	return in_time;
+	const bool released = releaseBy(deadline); // a force-stop's wait, when it was needed, ends at the same deadline
+	if (!stopped || !released)
+		LogNotFinished();
+	return stopped && released;
 }
 
 bool Recorder::failed(std::string *reason)
@@ -204,10 +202,21 @@ bool Recorder::failed(std::string *reason)
 
 void Recorder::release()
 {
-	if (output_ && obs_output_active(output_)) {
+	if (!releaseBy(std::chrono::steady_clock::now() + kStopWait))
+		LogNotFinished();
+}
+
+bool Recorder::releaseBy(std::chrono::steady_clock::time_point deadline)
+{
+	// Only an output that has not stopped is forced to stop. obs_output_active cannot tell: libobs sends the stop signal right
+	// after it starts its end_data_capture_thread (obs_output_end_data_capture_internal in obs-output.c), and that thread clears
+	// `active` and signals stopping_event only later. A force-stop that lands after the thread has signalled stopping_event
+	// resets that event and nothing signals it again, so obs_output_destroy would wait for it for ever. An output that has truly
+	// not stopped is also stopped by obs_output_destroy itself.
+	bool in_time = true;
+	if (output_ && !isStopped() && obs_output_active(output_)) {
 		obs_output_force_stop(output_);
-		if (!waitStopped())
-			blog(LOG_WARNING, "the recording did not finish within 10 s");
+		in_time = waitStopped(deadline);
 	}
 	if (connected_) {
 		// Waits for a handler that is running, so OnStop never sees this object's output afterwards.
@@ -226,12 +235,19 @@ void Recorder::release()
 		obs_encoder_release(audio_);
 		audio_ = nullptr;
 	}
+	return in_time;
 }
 
-bool Recorder::waitStopped()
+bool Recorder::isStopped()
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	return stopped_;
+}
+
+bool Recorder::waitStopped(std::chrono::steady_clock::time_point deadline)
 {
 	std::unique_lock<std::mutex> lock(mutex_);
-	return stopped_cv_.wait_for(lock, kStopWait, [this] { return stopped_; });
+	return stopped_cv_.wait_until(lock, deadline, [this] { return stopped_; });
 }
 
 // Runs on a thread of libobs's (the output's stop, or its end of data capture) when the output has stopped.

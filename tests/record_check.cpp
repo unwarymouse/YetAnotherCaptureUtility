@@ -131,6 +131,7 @@ struct ProbeStream {
 	int height = 0;
 	long frames = 0;
 	double duration = -1.0;
+	double start = -1e9; // start_time in seconds; -1e9 when ffprobe gives none
 };
 
 double ParseDuration(const std::string &text)
@@ -157,7 +158,7 @@ std::vector<ProbeStream> Probe(const std::string &path)
 	SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
 	std::wstring command = L"\"" + Wide(YAVCU_FFPROBE) +
 			       L"\" -v error -count_frames -show_entries "
-			       L"stream=codec_type,codec_name,width,height,nb_read_frames,duration:stream_tags=DURATION -of default \"" +
+			       L"stream=codec_type,codec_name,width,height,nb_read_frames,duration,start_time:stream_tags=DURATION -of default \"" +
 			       Wide(path) + L"\"";
 	STARTUPINFOW startup = {};
 	startup.cb = sizeof(startup);
@@ -234,6 +235,8 @@ std::vector<ProbeStream> Probe(const std::string &path)
 			row.height = std::atoi(value.c_str());
 		else if (key == "nb_read_frames")
 			row.frames = std::atol(value.c_str());
+		else if (key == "start_time" && value != "N/A")
+			row.start = std::atof(value.c_str());
 		else if ((key == "duration" || key == "TAG:DURATION") && row.duration < 0)
 			row.duration = ParseDuration(value);
 	}
@@ -251,9 +254,10 @@ void PrintProbe(const std::string &path, const std::vector<ProbeStream> &rows)
 		Say(" no streams");
 	for (const ProbeStream &r : rows) {
 		if (r.type == "video")
-			Say(" [video %s %dx%d, %ld frames, %.3f s]", r.codec.c_str(), r.width, r.height, r.frames, r.duration);
+			Say(" [video %s %dx%d, %ld frames, %.3f s from %.3f s]", r.codec.c_str(), r.width, r.height, r.frames, r.duration,
+			    r.start);
 		else
-			Say(" [%s %s, %.3f s]", r.type.c_str(), r.codec.c_str(), r.duration);
+			Say(" [%s %s, %.3f s from %.3f s]", r.type.c_str(), r.codec.c_str(), r.duration, r.start);
 	}
 	Say("\n");
 }
@@ -282,6 +286,8 @@ void PrintSound(const yavcu::RecordSoundCounts &c)
 	Say("sound packets: %llu direct, %llu lined up with the video, %llu dropped (%llu frames); video timing %s %lld ns\n",
 	    (unsigned long long)c.direct, (unsigned long long)c.adjusted, (unsigned long long)c.dropped,
 	    (unsigned long long)c.dropped_frames, c.adjust_known ? "known," : "not known,", (long long)c.adjust_ns);
+	if (c.lead_known)
+		Say("sound times less forwarding times: %.1f to %.1f ms\n", (double)c.lead_min_ns / 1e6, (double)c.lead_max_ns / 1e6);
 }
 
 int MostDifferent(uint8_t a[kPoints][4], uint8_t b[kPoints][4])
@@ -479,8 +485,22 @@ void RunRecordings(yavcu::Engine &engine, const std::string &folder)
 	Say("the sound's and the picture's durations differ by %.3f s\n", gap);
 	Check(reason.empty() && clock_audio && clock_audio->codec == "aac" && gap <= 0.2,
 	      "a source clock's recording has an AAC stream within 0.2 s of the video stream's duration");
-	Check(clock_sound.adjusted > 0 && clock_sound.direct == 0 && clock_sound.adjust_known,
-	      "a source clock's sound packets are lined up with the video's timing");
+	// The line-up cannot be read from the file: the muxer starts both streams at 0, and a rule that lost the line-up (the source's
+	// own times sent on, which the private source then re-bases on the first packet's arrival) gave the same 0.000 s and 0.000 s
+	// (plan 27, task 3's fix 1). Printed only.
+	if (clock_video && clock_audio)
+		Say("the file's first packets: picture %.3f s, sound %.3f s (not judged: the muxer starts both at 0)\n", clock_video->start,
+		    clock_audio->start);
+	// So the line-up is judged where it is made: each packet forwarded on libobs's clock is within one video frame interval
+	// (the video timing comes from the frame before) plus 25 ms of the time it was forwarded, as the pattern's sound and
+	// picture are made together. Sent on with its own times, a packet would be about the system's uptime early.
+	const double bound_ms = 1000.0 / 30 + 25.0;
+	Say("forwarded sound times less the times they were forwarded: %.1f to %.1f ms (bound +-%.1f ms)\n",
+	    (double)clock_sound.lead_min_ns / 1e6, (double)clock_sound.lead_max_ns / 1e6, bound_ms);
+	Check(clock_sound.adjusted > 0 && clock_sound.direct == 0 && clock_sound.adjust_known && clock_sound.lead_known &&
+		      (double)clock_sound.lead_min_ns / 1e6 >= -bound_ms && (double)clock_sound.lead_max_ns / 1e6 <= bound_ms,
+	      "a source clock's sound packets are lined up with the video's timing: each is on libobs's clock within one frame "
+	      "interval plus 25 ms of the time it was forwarded");
 	Check(clock_sound.dropped_frames <= 48000 / 30,
 	      "at most one video frame interval of sound (1600 frames at 30 fps) is dropped while it waits for the first frame");
 	clock_time.print();

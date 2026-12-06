@@ -5,6 +5,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include "engine/engine.h" // RecordSoundCounts
 
 struct obs_source;
 struct audio_data;
@@ -16,16 +17,6 @@ class FrameTap;
 // Registers the source type yavcu_record_audio (OBS_SOURCE_AUDIO | OBS_SOURCE_CAP_DISABLED, so the filter windows and OBS's
 // lists leave it out). Call after obs_startup.
 void RegisterRecordAudio();
-
-// What the forwarder did with the packets of the current or last recording (the record check prints them).
-struct RecordSoundCounts {
-	uint64_t direct = 0;         // packets whose times are libobs's own clock, sent on with only the offset
-	uint64_t adjusted = 0;       // packets of a source clock (a card's), lined up with the video as libobs does
-	uint64_t dropped = 0;        // packets dropped: no video frame yet to line them up with, or a time below 0
-	uint64_t dropped_frames = 0; // the sound frames (samples per channel) of the dropped packets
-	bool adjust_known = false;   // the last adjusted packet's video timing
-	int64_t adjust_ns = 0;
-};
 
 class RecordAudio {
 public:
@@ -63,6 +54,10 @@ private:
 	std::atomic<bool> waited_{false}; // the "waits for the first video frame" line was logged
 	std::atomic<bool> adjust_known_{false};
 	std::atomic<int64_t> adjust_ns_{0};
+	// RecordSoundCounts's lead; written only by OnAudio (one sound thread at a time).
+	std::atomic<bool> lead_known_{false};
+	std::atomic<int64_t> lead_min_ns_{0};
+	std::atomic<int64_t> lead_max_ns_{0};
 };
 
 } // namespace yavcu
