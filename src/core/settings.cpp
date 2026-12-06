@@ -53,7 +53,7 @@ QByteArray SettingsText(const Settings &s)
 				     "window above). game_anticheat: true or false. deinterlace (Video > Deinterlacing, capture devices only): off, discard, retro, "
 				     "blend, blend_2x, linear, linear_2x, yadif or yadif_2x. deinterlace_field_order: top or bottom. "
 				     "deinterlace_notice_shown: true or false.\n"
-				     "; [view] keep_aspect, advanced_status_bar, always_on_top, show_status_bar, dark_mode, on_top_click_notice_shown: "
+				     "; [view] keep_aspect, advanced_status_bar, always_on_top, show_status_bar, dark_mode, record_notice_shown, on_top_click_notice_shown: "
 				     "true or false. window_geometry: the window's place.\n"
 				     "; [display] preferred: 0 = automatic, 1 = display 1 (primary), 2 = display 2.\n"
 				     "; [framegen] mode: off, auto, always (x2 frame generation), x3 or x4 (3 or 4 times the game's rate, at "
@@ -66,13 +66,14 @@ QByteArray SettingsText(const Settings &s)
 				     "scale_mode: fit or custom. scale_percent: 25 to 800. limit_framegen_off_notice_shown, "
 				     "framegen_limit_off_notice_shown: true or false.\n"
 				     "; [scaling] sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: 0 to 100. fallback_notice_shown: true or false.\n"
-				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test, video_filters, audio_filters: the key of "
-				     "each screenshot action, of Audio > Sync Test and of Video > Filters Enabled and Audio > Filters Enabled, in Qt's "
+				     "; [keys] screenshot_raw, screenshot_processed, screenshot_both, sync_test, video_filters, audio_filters, record: the key of "
+				     "each screenshot action, of Audio > Sync Test, of Video > Filters Enabled and Audio > Filters Enabled and of File > Start Recording, in Qt's "
 				     "text such as F11 or Ctrl+Shift+F5; empty = no key.\n"
 				     "; [preview] open, initialized, fullscreen: true or false. window_geometry: the window's place. framegen_mode, target_fps, flow_scale, performance, vsync, frame_rate_limit, scaling, scale_mode, scale_percent, sharpness_bilinear_cas, sharpness_fsr1, sharpness_nis, sharpness_sgsr: the preview's own video settings, with the values of the main window's keys of the same names.\n"
 				     "; [plugins] off, crashed: comma-separated plugin names that are turned off (Help > Plugins...) and that closed the program while loading; neither is loaded.\n"
 				     "; [filters] video_window_geometry, audio_window_geometry: the places of Video > Filters... and Audio > Filters.... crashed: comma-separated video:<name> and audio:<name> of filters that closed the program while they were set up; they are not used until Try Again in their window.\n"
 				     "; [reshade] last_folder: the Shaders folder last used in a ReShade effect filter (Video > Filters...); the default of a new one.\n"
+				     "; [record] folder: where File > Start Recording writes; empty: the Videos folder. format: mkv, mp4 or hybrid_mp4. encoder: x264, x264_lowcpu, amd, amd_hevc, amd_av1, nvenc, nvenc_hevc, nvenc_av1, qsv or qsv_av1. quality: high, indistinguishable, lossless or advanced. advanced_<encoder>: that encoder's Advanced settings as JSON.\n"
 				     "; [profiles] current: the profile in use (File > Profile), the name of a folder in the profiles folder beside this file; empty: none. A profile holds every key but this PC's own: the window positions, the *_notice_shown keys, [preview] initialized, [plugins] off and crashed, [filters] crashed, [reshade] last_folder and [profiles].\n");
 	auto section = [&out](const char *name) { out += QStringLiteral("\n[%1]\n").arg(QLatin1String(name)); };
 	auto put = [&out](const char *key, const QString &value) {
@@ -113,6 +114,7 @@ QByteArray SettingsText(const Settings &s)
 	put("advanced_status_bar", yes(s.advanced_status_bar));
 	put("always_on_top", yes(s.always_on_top));
 	put("on_top_click_notice_shown", yes(s.on_top_click_notice_shown));
+	put("record_notice_shown", yes(s.record_notice_shown));
 	put("show_status_bar", yes(s.show_status_bar));
 	put("dark_mode", yes(s.dark_mode));
 	put("window_geometry", QString::fromLatin1(s.window_geometry.toBase64()));
@@ -153,6 +155,7 @@ QByteArray SettingsText(const Settings &s)
 	put("sync_test", s.key_sync_test);
 	put("video_filters", s.key_video_filters);
 	put("audio_filters", s.key_audio_filters);
+	put("record", s.key_record);
 	const PreviewSettings &p = s.preview;
 	section("preview");
 	put("open", yes(p.open));
@@ -181,6 +184,17 @@ QByteArray SettingsText(const Settings &s)
 	put("crashed", s.filters.crashed.join(QLatin1Char(',')));
 	section("reshade");
 	put("last_folder", s.reshade_last_folder);
+	section("record");
+	put("folder", s.record_folder);
+	put("format", QString::fromLatin1(RecordFormatIniValue(s.record_format)));
+	put("encoder", QString::fromLatin1(RecordEncoderIniValue(s.record_encoder)));
+	put("quality", QString::fromLatin1(RecordQualityIniValue(s.record_quality)));
+	for (RecordEncoder encoder : AllRecordEncoders()) {
+		const QString key = QString::fromLatin1(RecordEncoderIniValue(encoder));
+		const QString json = s.record_advanced.value(key);
+		if (!json.isEmpty())
+			put(("advanced_" + key.toStdString()).c_str(), json);
+	}
 	section("profiles");
 	put("current", s.profile);
 	return out.toUtf8();
@@ -456,6 +470,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.advanced_status_bar = r.flag(QStringLiteral("view.advanced_status_bar"), s.advanced_status_bar);
 	s.always_on_top = r.flag(QStringLiteral("view.always_on_top"), s.always_on_top);
 	s.on_top_click_notice_shown = r.flag(QStringLiteral("view.on_top_click_notice_shown"), s.on_top_click_notice_shown);
+	s.record_notice_shown = r.flag(QStringLiteral("view.record_notice_shown"), s.record_notice_shown);
 	s.show_status_bar = r.flag(QStringLiteral("view.show_status_bar"), s.show_status_bar);
 	s.dark_mode = r.flag(QStringLiteral("view.dark_mode"), s.dark_mode);
 	s.window_geometry = QByteArray::fromBase64(r.text(QStringLiteral("view.window_geometry"), QString()).toLatin1());
@@ -521,6 +536,7 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 	s.key_sync_test = r.text(QStringLiteral("keys.sync_test"), s.key_sync_test);
 	s.key_video_filters = r.text(QStringLiteral("keys.video_filters"), s.key_video_filters);
 	s.key_audio_filters = r.text(QStringLiteral("keys.audio_filters"), s.key_audio_filters);
+	s.key_record = r.text(QStringLiteral("keys.record"), s.key_record);
 	// Sync Test's default was F8 until the filter toggles took F7 and F8 (2026-11-20). A file written before that has no
 	// audio_filters line, and its sync_test=F8 (the old default, or chosen) reads as F9, so F8 is Audio > Filters Enabled's. A
 	// file that has the line was written since and keeps what sync_test holds.
@@ -591,6 +607,28 @@ static Settings FromIni(const QHash<QString, QString> &values, QStringList *warn
 		QByteArray::fromBase64(r.text(QStringLiteral("filters.audio_window_geometry"), QString()).toLatin1());
 	s.filters.crashed = r.names(QStringLiteral("filters.crashed"));
 	s.reshade_last_folder = r.text(QStringLiteral("reshade.last_folder"), s.reshade_last_folder); // plan 24: any text, kept as it is
+	s.record_folder = r.text(QStringLiteral("record.folder"), s.record_folder); // plan 27: any text, kept as it is
+	const QString record_format_text =
+		r.text(QStringLiteral("record.format"), QString::fromLatin1(RecordFormatIniValue(s.record_format)));
+	if (!ParseRecordFormat(record_format_text.toStdString(), &s.record_format))
+		warnings->append(QStringLiteral("record.format=%1: expected mkv, mp4 or hybrid_mp4; the default is used").arg(record_format_text));
+	const QString record_encoder_text =
+		r.text(QStringLiteral("record.encoder"), QString::fromLatin1(RecordEncoderIniValue(s.record_encoder)));
+	if (!ParseRecordEncoder(record_encoder_text.toStdString(), &s.record_encoder))
+		warnings->append(QStringLiteral("record.encoder=%1: expected x264, x264_lowcpu, amd, amd_hevc, amd_av1, nvenc, nvenc_hevc, "
+						"nvenc_av1, qsv or qsv_av1; the default is used")
+					 .arg(record_encoder_text));
+	const QString record_quality_text =
+		r.text(QStringLiteral("record.quality"), QString::fromLatin1(RecordQualityIniValue(s.record_quality)));
+	if (!ParseRecordQuality(record_quality_text.toStdString(), &s.record_quality))
+		warnings->append(QStringLiteral("record.quality=%1: expected high, indistinguishable, lossless or advanced; the default is used")
+					 .arg(record_quality_text));
+	for (RecordEncoder encoder : AllRecordEncoders()) {
+		const QString name = QString::fromLatin1(RecordEncoderIniValue(encoder));
+		const QString json = r.text(QStringLiteral("record.advanced_") + name, QString());
+		if (!json.isEmpty())
+			s.record_advanced.insert(name, json);
+	}
 	s.profile = r.text(QStringLiteral("profiles.current"), s.profile); // plan 25: any text; the window checks that the folder exists
 	return s;
 }

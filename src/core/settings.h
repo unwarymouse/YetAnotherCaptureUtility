@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <QByteArray>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include "core/deinterlace.h"
 #include "core/framegen.h"
 #include "core/generator_quality.h"
+#include "core/record_presets.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/screenshot.h"
@@ -92,6 +94,7 @@ struct Settings {
 	bool always_on_top = false;
 	// The notice that a click on the picture goes to the focused program while it has the focus (2026-12-03).
 	bool on_top_click_notice_shown = false;
+	bool record_notice_shown = false; // plan 27: the one-time notice of File > Start Recording
 	bool show_status_bar = true;
 	bool dark_mode = true; // the dark theme; a file without the field gets it
 	QByteArray window_geometry; // QWidget::saveGeometry()
@@ -146,6 +149,15 @@ struct Settings {
 	// The keys of Video > Filters Enabled and Audio > Filters Enabled (all filters of the kind off and on), in the same text.
 	QString key_video_filters = QString::fromLatin1(kDefaultKeyVideoFilters);
 	QString key_audio_filters = QString::fromLatin1(kDefaultKeyAudioFilters);
+	QString key_record = QString::fromLatin1(kDefaultKeyRecord); // File > Start Recording (plan 27)
+	// File > Recording Settings... (plan 27, core/record_presets.h): the folder (empty: the user's Videos folder), the format,
+	// the encoder and the quality as OBS's Simple mode has them, and each encoder's Advanced settings as libobs's JSON (key: the
+	// encoder's ini value).
+	QString record_folder;
+	RecordFormat record_format = RecordFormat::Mkv;
+	RecordEncoder record_encoder = RecordEncoder::X264;
+	RecordQuality record_quality = RecordQuality::High;
+	QMap<QString, QString> record_advanced;
 	PreviewSettings preview;
 	PluginSettings plugins;
 	FilterSettings filters;

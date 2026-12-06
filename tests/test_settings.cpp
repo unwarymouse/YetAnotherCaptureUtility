@@ -1518,6 +1518,54 @@ TEST(settings_header_comment_names_the_profile_key)
 	CHECK(text.contains("\n; [profiles] current:"));
 }
 
+TEST(settings_record_defaults_and_round_trip)
+{
+	const Settings defaults;
+	CHECK(defaults.record_folder.isEmpty() && defaults.record_format == yavcu::RecordFormat::Mkv &&
+	      defaults.record_encoder == yavcu::RecordEncoder::X264 && defaults.record_quality == yavcu::RecordQuality::High &&
+	      defaults.record_advanced.isEmpty() && !defaults.record_notice_shown && defaults.key_record == QStringLiteral("Ctrl+R"));
+	QTemporaryDir dir;
+	const QString path = QDir(dir.path()).filePath(QStringLiteral("yavcu.ini"));
+	Settings s;
+	s.record_folder = QStringLiteral("D:\\Clips");
+	s.record_format = yavcu::RecordFormat::HybridMp4;
+	s.record_encoder = yavcu::RecordEncoder::Amd;
+	s.record_quality = yavcu::RecordQuality::Advanced;
+	s.record_advanced.insert(QStringLiteral("amd"), QStringLiteral("{\"cqp\": 18, \"preset\": \"quality\"}"));
+	s.record_notice_shown = true;
+	s.key_record = QStringLiteral("Ctrl+Shift+R");
+	CHECK(SaveSettings(path, s));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\n[record]\n") && text.contains("\nfolder=D:\\Clips\n") && text.contains("\nformat=hybrid_mp4\n") &&
+	      text.contains("\nencoder=amd\n") && text.contains("\nquality=advanced\n"));
+	CHECK(text.contains("\nadvanced_amd={\"cqp\": 18, \"preset\": \"quality\"}\n"));
+	CHECK(text.indexOf("\n[view]\n") < text.indexOf("\nrecord_notice_shown=true\n") &&
+	      text.indexOf("\nrecord_notice_shown=true\n") < text.indexOf("\n[display]\n"));
+	CHECK(text.indexOf("\n[keys]\n") < text.indexOf("\nrecord=Ctrl+Shift+R\n") &&
+	      text.indexOf("\nrecord=Ctrl+Shift+R\n") < text.indexOf("\n[preview]\n"));
+	Settings back;
+	QStringList warnings;
+	CHECK(LoadSettings(path, &back, &warnings) == LoadResult::Loaded);
+	CHECK(back == s);
+	CHECK(warnings.isEmpty());
+	// A format, encoder and quality that are not known: the defaults, one warning each.
+	warnings.clear();
+	const Settings bad = SettingsFromText("[record]\nformat=flv\nencoder=jim\nquality=hq\n", &warnings);
+	CHECK(bad.record_format == yavcu::RecordFormat::Mkv && bad.record_encoder == yavcu::RecordEncoder::X264 &&
+	      bad.record_quality == yavcu::RecordQuality::High);
+	CHECK(warnings.size() == 3);
+}
+
+TEST(settings_header_comment_names_the_record_keys)
+{
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const QString path = dir.filePath("yavcu.ini");
+	CHECK(SaveSettings(path, Settings{}));
+	const QByteArray text = ReadBytes(path);
+	CHECK(text.contains("\n; [record] folder:"));
+}
+
 TEST(settings_text_is_what_save_writes)
 {
 	QTemporaryDir dir;

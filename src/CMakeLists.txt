@@ -33,7 +33,8 @@ add_library(yavcu_core STATIC
   core/profile_files.h core/profile_files.cpp
   core/foreground_guard.h core/foreground_guard.cpp
   core/deinterlace.h core/deinterlace.cpp
-  core/picture_click.h core/picture_click.cpp)
+  core/picture_click.h core/picture_click.cpp
+  core/record_presets.h core/record_presets.cpp)
 target_include_directories(yavcu_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(yavcu_core PUBLIC Qt6::Core)
 yavcu_common(yavcu_core)

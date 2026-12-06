@@ -325,3 +325,15 @@ TEST(profiles_keep_the_deinterlacing_but_not_its_notice)
 	const QByteArray profile = yavcu::ProfileText(yavcu::SettingsText(s));
 	CHECK(profile.contains("\ndeinterlace=retro\n") && !profile.contains("\ndeinterlace_notice_shown="));
 }
+
+TEST(profiles_keep_the_recording_choice_but_not_its_notice)
+{
+	CHECK(!yavcu::IsPcKey(QStringLiteral("record"), QStringLiteral("encoder")));
+	CHECK(!yavcu::IsPcKey(QStringLiteral("keys"), QStringLiteral("record")));
+	CHECK(yavcu::IsPcKey(QStringLiteral("view"), QStringLiteral("record_notice_shown")));
+	yavcu::Settings s;
+	s.record_encoder = yavcu::RecordEncoder::Amd;
+	s.record_notice_shown = true;
+	const QByteArray profile = yavcu::ProfileText(yavcu::SettingsText(s));
+	CHECK(profile.contains("\n[record]\n") && profile.contains("\nencoder=amd\n") && !profile.contains("\nrecord_notice_shown="));
+}
