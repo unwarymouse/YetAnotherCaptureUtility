@@ -1,0 +1,177 @@
+# Recording: design
+
+Date: 2026-12-05. Plan 27. The owner asked for a Record option with OBS's encoders (x264, AMD, NVIDIA, Intel) and OBS's
+presets. Design approved by the owner on 2026-12-05. This changes the first spec's scope
+(`2026-11-14-yavcu-design.md`, "Live view only. No recording, no streaming.").
+
+Background:
+- Everything recording needs is already built by `scripts\build-obs.ps1` and copied into `dist\` by
+  `scripts\make-dist.ps1`:
+  - obs-x264
+  - obs-ffmpeg, which holds AMD's AMF encoders, `ffmpeg_aac`, `ffmpeg_muxer` and `ffmpeg_output`
+  - obs-nvenc
+  - obs-qsv11
+  - obs-outputs (`mp4_output`)
+  - the FFmpeg DLLs, `libx264-164.dll` and `obs-ffmpeg-mux.exe`
+- The program does not load these plugins: they are not in `UsedObsPlugins()` (`src/core/plugin_list.cpp`).
+- No code makes an encoder or an output.
+- libobs's canvas is set up for the live view (`ResetVideo` in `src/engine/engine.cpp`): 120/1 fps, BGRA, sRGB, full
+  range, the source's size, reset whenever that size changes.
+- The picture reaches the screen through the frame tap (`obs_get_main_texture`), not through libobs's video output, so
+  that output is free for an encoder.
+- The capture's sound is kept out of every mix (`obs_source_set_audio_mixers(c, 0)`). Its sync offset includes the
+  automatic delay for frame generation.
+
+## Decisions (owner, 2026-12-05)
+- Settings as OBS's Simple output mode (encoder, quality, format), plus an Advanced quality that shows the encoder's own OBS
+  settings panel.
+- A recording has the source's own frame rate.
+- Formats: MKV (the default), MP4, Hybrid MP4.
+- What is recorded is the capture with its Video Filters and deinterlacing, at the source's own size: libobs's canvas, as
+  OBS records. Frame generation and scaling are not recorded.
+
+## What the owner gets
+- **File menu**, after `&Capture Source...` and before the next separator:
+  - `&Start Recording` (object name `record`; the same action reads `&Stop Recording` while recording). Its default key is
+    Ctrl+R, which can be changed in the key list as `[keys] record=`.
+  - `Recording Se&ttings...` (object name `recordSettings`).
+  - The preview window's menus do not get these entries.
+- **Start Recording:**
+  - Writes a file named `YYYY-MM-DD hh-mm-ss.<ext>` (OBS's default name format `%CCYY-%MM-%DD %hh-%mm-%ss`, through
+    `os_generate_formatted_filename`) in the chosen folder.
+  - If the folder is missing or can't be written, or no encoder can be made, nothing starts and a box (title `Recording`)
+    gives the reason.
+  - The first time a recording starts on this PC, a box (title `Recording`) says once: `Recordings hold the capture with
+    its filters, at its own size and frame rate. Frame generation and scaling are not recorded.`
+    (`[view] record_notice_shown`).
+- **While recording:**
+  - The status bar shows a field `REC h:mm:ss`, updated once a second (object name `recordField`).
+  - Recording Settings... is grey.
+- **When a recording ends**, the status bar message is `Recording saved: <file name>`. If libobs ends it (disk full, an
+  encoder error), the message is `Recording stopped: <libobs's reason>` and a box gives the same text.
+- **Things that would reset libobs's canvas stop the recording first**, with the status message
+  `Recording stopped: <reason>` before the change goes ahead:
+  - a different capture source: `the capture source changed`
+  - a new picture size: `the picture size changed`
+  - a Preferred GPU restart: `the program is restarting`
+  - a profile switch that does any of these
+  - Exit: the recording stops and the file is finished before the program quits
+  - Changing the Renderer, the scaling, frame generation or the filters does not stop it.
+- **Recording Settings dialog** (title `Recording Settings - Yet Another Video Capture Utility`, modal, owned by the main
+  window). Every control has a label with an accelerator, and the Tab order is top to bottom:
+  - `&Folder:`, a line edit plus `&Browse...` (a folder picker). The default is the user's Videos folder.
+  - `F&ormat:`: `MKV (.mkv)`, `MP4 (.mp4)`, `Hybrid MP4 (.mp4)`.
+  - `&Encoder:`: only the encoders libobs lists (a probe that fails leaves its encoder out), with OBS's Simple mode
+    names, in this order:
+    - `Software (x264)`
+    - `Software (x264 low CPU usage preset, increases file size)`
+    - `Hardware (AMD, H.264)`, `Hardware (AMD, HEVC)`, `Hardware (AMD, AV1)`
+    - `Hardware (NVENC, H.264)`, `Hardware (NVENC, HEVC)`, `Hardware (NVENC, AV1)`
+    - `Hardware (QSV, H.264)`, `Hardware (QSV, AV1)`
+  - `&Quality:`:
+    - `High Quality, Medium File Size`
+    - `Indistinguishable Quality, Large File Size`
+    - `Lossless Quality, Tremendously Large File Size`
+    - `Advanced`
+  - With Lossless, Format is grey and a note says `Lossless recordings are AVI files (UT Video and PCM sound), as OBS makes
+    them.` The note is a tab stop with selectable text, as the filter window's notes are.
+  - With Advanced, the encoder's own settings panel shows under the quality (OBS's properties view, from
+    `obs_get_encoder_properties`, with plan 15's keyboard fixes) and `&Defaults` resets it.
+  - Then OK and Cancel. OK saves the settings.
+- **Settings:** a `[record]` section with:
+  - `folder=<path>`. Empty means the Videos folder.
+  - `format=mkv|mp4|hybrid_mp4`. Default mkv.
+  - `encoder=x264|x264_lowcpu|amd|amd_hevc|amd_av1|nvenc|nvenc_hevc|nvenc_av1|qsv|qsv_av1`. These are OBS's Simple mode
+    values. The default is x264; an encoder that isn't available falls back to x264 when recording starts, with a status
+    message.
+  - `quality=hq|indistinguishable|lossless|advanced`. Default hq.
+  - `advanced_<encoder>=<settings JSON>`.
+
+  A bad value reads as its default with a warning in the log, like every section. Profiles copy the whole section.
+
+## How it works
+
+### Plugins
+- `UsedObsPlugins()` gains `obs-x264`, `obs-ffmpeg`, `obs-nvenc`, `obs-qsv11` and `obs-outputs`. Help > Plugins then lists
+  them as used.
+- Loading obs-ffmpeg, obs-nvenc and obs-qsv11 runs their encoder probes (`obs-amf-test.exe`, `obs-nvenc-test.exe`,
+  `obs-qsv-test.exe`), so the start-up time is measured with and without them. If they add more than 300 ms, they load
+  the first time Recording Settings opens or a recording starts (`obs_open_module` and `obs_init_module`) instead of at
+  start-up.
+
+### The canvas while recording
+- `ResetVideo` takes the frame rate, the output format, the colorspace and the range as parameters.
+- Without a recording it is called as today: 120/1, BGRA, sRGB, full.
+- `Engine::startRecording` resets the canvas before the output starts:
+  - Rate: the source's rate times k, where k is the smallest whole number that gives at least 100 fps. 60 gives 120 (k 2),
+    59.94 gives 120000/1001 (k 2), 30 gives 120 (k 4), 50 gives 100 (k 2), 24 gives 120 (k 5), 144 gives 144 (k 1). The
+    live view keeps a tick of about 8 ms.
+  - Format NV12, Rec. 709, partial range: OBS's defaults, so the hardware encoders take their GPU texture path.
+  - The video encoder gets `obs_encoder_set_frame_rate_divisor(k)`.
+- The source's rate is the capture's set rate where it has one (the capture device's fps), else the rate the program
+  measured. If neither is known, the recording uses 60.
+- When the output has stopped, the canvas goes back to the live-view settings.
+- Both resets keep the source's size and the Preferred GPU.
+- The rate and k come from a pure function in `src/core/record_presets.{h,cpp}`, `RecordCanvasRate`.
+- **First task, a spike:** confirm that the frame tap gets the same picture with the recording canvas (NV12, 709,
+  partial, 119.88 fps). If it doesn't, the plan stops and comes back to the owner.
+
+### The sound
+- The capture's source keeps mixers 0, and its sync offset still includes frame generation's automatic delay.
+- A program-internal audio-only source `yavcu_record_audio` (not listed as a filter or a source type; made like the sync
+  beep) is put on mixer 1 while recording.
+- An audio capture callback on the sound source (the capture's source, or the app-audio source of window, display and
+  game capture) re-sends each packet into `yavcu_record_audio` with its timestamp moved by the owner's own Audio Sync
+  Offset only, not the automatic part.
+- Mute does not mute the recording.
+- Volume: the callback receives the sound after the volume is applied. The spike checks this; if so the samples are
+  divided by the volume (at volume 0 the recording is silent).
+- The audio encoder is `ffmpeg_aac` at 192 kb/s, track 1.
+- The test pattern has no sound, so its recordings have no sound track.
+
+### The recorder
+`src/engine/recorder.{h,cpp}` owns the video encoder, the audio encoder and the output. `start(const RecordJob &)` returns an
+empty string or the reason it can't start. It also has `stop()` (which waits for the output's stop signal, at most 10 s),
+`active()`, `startTime()` and a stopped callback with libobs's last error.
+
+Simple mode follows OBS's `frontend/utility/SimpleOutput.cpp`. The mapping is ported into `record_presets` and noted as
+taken from OBS (GPL-2.0, like this program):
+- Encoder ids:
+  - x264 and x264 low CPU → `obs_x264`
+  - AMD → `h264_texture_amf`, `h265_texture_amf`, `av1_texture_amf`
+  - NVENC → `obs_nvenc_h264_tex`, `obs_nvenc_hevc_tex`, `obs_nvenc_av1_tex`
+  - QSV → `obs_qsv11_v2`, `obs_qsv11_av1`
+- The CRF is `CalcCRF(23)` for High Quality and `CalcCRF(16)` for Indistinguishable, with OBS's resolution adjustment.
+- Encoder settings:
+  - x264: `rate_control` CRF and `crf`, with `preset` veryfast, or ultrafast for x264 low CPU
+  - AMD: `rate_control` CQP, `cqp`, `preset` quality
+  - NVENC: `rate_control` CQP and `cqp`
+  - QSV: `rate_control` CQP and `cqp` for H.264, or `ICQ` and `icq_quality` for AV1
+- Lossless (OBS's `LoadRecordingPreset_Lossless`): an `ffmpeg_output` writing AVI with `utvideo` and `pcm_s16le`.
+- Advanced: the saved JSON goes to `obs_video_encoder_create` as it is.
+- Outputs:
+  - MKV and MP4: `ffmpeg_muxer` with the `path` ending .mkv or .mp4
+  - Hybrid MP4: `mp4_output`
+
+## Not included
+- Streaming, replay buffer, pause, split files, more audio tracks, recording the shown picture.
+- OBS's settings import.
+
+## Checks
+- **unit:**
+  - `RecordCanvasRate` for 60, 59.94, 30, 50, 24, 144 and 0
+  - the Simple mode mapping for every encoder and quality, `CalcCRF` included
+  - the `[record]` section's round trip and bad values
+- **engine:** record 5 s of the test pattern with `obs_x264` to MKV and to Hybrid MP4, then open each file with the
+  FFmpeg DLLs. Judge that there is 1 video stream, the codec is H.264, the size is the canvas, and there are rate × 5 ± 3
+  frames.
+- **selftest** (d3d11, d3d12, d3d10): a section runs the output stage while a recording canvas is set. Its frame and
+  picture results must match the section without it.
+- **ui:** the menu entries and their states, the dialog's Tab order and greying, the `REC` field, a source change
+  stopping the recording, Exit during a recording, and the one-time box. It stays silent and does not take the focus
+  (the owner's rules for checks).
+- **live:** `run-check.ps1 -Record x264|amd` records during the measuring period. It prints `record:` with the file, its
+  frames and its size. The `pace:` and delay lines are judged as without recording. With `--sync-test`, the file's flash
+  and beep are compared too.
+- NVENC and QSV can't be tried on this PC; they are covered by the mapping test only.
+- **Owner step:** record a minute of a game with AMD and with x264, play both back, and listen for sync.
