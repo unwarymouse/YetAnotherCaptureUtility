@@ -44,7 +44,7 @@ Background:
   - If the folder is missing or can't be written, or no encoder can be made, nothing starts and a box (title `Recording`)
     gives the reason.
   - The first time a recording starts on this PC, a box (title `Recording`) says once: `Recordings hold the capture with
-    its filters, at its own size and frame rate. Frame generation and scaling are not recorded.`
+    its filters, at its own size and frame rate. Frame generation and scaling are not recorded. This message is shown once.`
     (`[view] record_notice_shown`).
 - **While recording:**
   - The status bar shows a field `REC h:mm:ss`, updated once a second (object name `recordField`).
