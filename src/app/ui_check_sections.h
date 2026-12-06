@@ -111,7 +111,7 @@ void CheckPictureClicks(MainWindow &window);
 // File > Start Recording and File > Recording Settings... (plan 27) on the test pattern: the File entries and their access keys,
 // the key's row in the Settings dialog, a recording started and stopped (the REC field, the notice once, the saved message and
 // file), a source change stopping it, the missing encoder and folder, and the Recording Settings dialog's keyboard. Records
-// into <temp_folder>ecord, removed at the end; never into the Videos folder.
+// into <temp_folder>\record, removed at the end; never into the Videos folder.
 void CheckRecording(yavcu::Engine &engine, MainWindow &window, const QString &temp_folder);
 
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
