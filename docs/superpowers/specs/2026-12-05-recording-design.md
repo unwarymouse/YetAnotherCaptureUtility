@@ -32,9 +32,11 @@ Background:
 
 ## What the owner gets
 - **File menu**, after `&Capture Source...` and before the next separator:
-  - `&Start Recording` (object name `record`; the same action reads `&Stop Recording` while recording). Its default key is
+  - `Start &Recording` (object name `record`; the same action reads `Stop &Recording` while recording). Its default key is
     Ctrl+R, which can be changed in the key list as `[keys] record=`.
-  - `Recording Se&ttings...` (object name `recordSettings`).
+  - `Recordin&g Settings...` (object name `recordSettings`).
+  - The access keys are R and G because the File menu already uses S (Capture Source), T (Settings), P (Profile) and X
+    (Exit). (Changed by plan 27's decision 1.)
   - The preview window's menus do not get these entries.
 - **Start Recording:**
   - Writes a file named `YYYY-MM-DD hh-mm-ss.<ext>` (OBS's default name format `%CCYY-%MM-%DD %hh-%mm-%ss`, through
@@ -84,7 +86,8 @@ Background:
   - `encoder=x264|x264_lowcpu|amd|amd_hevc|amd_av1|nvenc|nvenc_hevc|nvenc_av1|qsv|qsv_av1`. These are OBS's Simple mode
     values. The default is x264; an encoder that isn't available falls back to x264 when recording starts, with a status
     message.
-  - `quality=hq|indistinguishable|lossless|advanced`. Default hq.
+  - `quality=high|indistinguishable|lossless|advanced`. Default high. (Not `hq`: OBS's own ini calls Indistinguishable
+    "HQ"; plan 27's decision 2.)
   - `advanced_<encoder>=<settings JSON>`.
 
   A bad value reads as its default with a warning in the log, like every section. Profiles copy the whole section.
@@ -108,11 +111,19 @@ Background:
     live view keeps a tick of about 8 ms.
   - Format NV12, Rec. 709, partial range: OBS's defaults, so the hardware encoders take their GPU texture path.
   - The video encoder gets `obs_encoder_set_frame_rate_divisor(k)`.
-- The source's rate is the capture's set rate where it has one (the capture device's fps), else the rate the program
-  measured. If neither is known, the recording uses 60.
+- Lossless is the exception. OBS's `ffmpeg_output` encodes the canvas's raw frames and has no divisor, so during a
+  Lossless recording the canvas runs at the source's own rate (k 1). The live view then waits up to one source frame
+  instead of about 8 ms.
+- The source's rate:
+  - A capture card or the test pattern: the rate the program measured (the output stage's capture interval). If nothing
+    has been measured yet, the set frame interval is used.
+  - Window, display and game capture draw at every canvas tick, so a measured rate means nothing there. Those record at
+    60.
+  - The rate is snapped to the nearest common rate (23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 72, 75, 90, 100,
+    119.88, 120, 144, 165, 240) within 0.2 %, or else rounded to a whole number.
 - When the output has stopped, the canvas goes back to the live-view settings.
 - Both resets keep the source's size and the Preferred GPU.
-- The rate and k come from a pure function in `src/core/record_presets.{h,cpp}`, `RecordCanvasRate`.
+- The rate and k come from a pure function in `src/core/record_presets.{h,cpp}`, `RecordCanvasFor`.
 - **First task, a spike:** confirm that the frame tap gets the same picture with the recording canvas (NV12, 709,
   partial, 119.88 fps). If it doesn't, the plan stops and comes back to the owner.
 
@@ -123,10 +134,10 @@ Background:
 - An audio capture callback on the sound source (the capture's source, or the app-audio source of window, display and
   game capture) re-sends each packet into `yavcu_record_audio` with its timestamp moved by the owner's own Audio Sync
   Offset only, not the automatic part.
-- Mute does not mute the recording.
-- Volume: the callback receives the sound after the volume is applied. The spike checks this; if so the samples are
-  divided by the volume (at volume 0 the recording is silent).
-- The audio encoder is `ffmpeg_aac` at 192 kb/s, track 1.
+- libobs calls an audio capture callback with the source's sound after its filters and before its volume
+  (`source_output_audio_data` in `obs-source.c`). So the recording's sound is at full level: the volume slider and mute
+  change only what is heard. The ui check and the record check judge this.
+- The audio encoder is `ffmpeg_aac` at 160 kb/s (OBS's Simple mode default), track 1.
 - The test pattern has no sound, so its recordings have no sound track.
 
 ### The recorder
@@ -143,10 +154,12 @@ taken from OBS (GPL-2.0, like this program):
   - QSV → `obs_qsv11_v2`, `obs_qsv11_av1`
 - The CRF is `CalcCRF(23)` for High Quality and `CalcCRF(16)` for Indistinguishable, with OBS's resolution adjustment.
 - Encoder settings:
-  - x264: `rate_control` CRF and `crf`, with `preset` veryfast, or ultrafast for x264 low CPU
-  - AMD: `rate_control` CQP, `cqp`, `preset` quality
-  - NVENC: `rate_control` CQP and `cqp`
-  - QSV: `rate_control` CQP and `cqp` for H.264, or `ICQ` and `icq_quality` for AV1
+  - x264: `rate_control` CRF, `crf`, `use_bufsize` true, `profile` high, and `preset` veryfast (ultrafast for x264 low
+    CPU, whose CRF is 2 lower)
+  - AMD: `rate_control` CQP, `cqp`, `profile` high, `preset` quality
+  - NVENC H.264: `rate_control` CQP, `cqp`, `profile` high. NVENC HEVC and AV1: the same with `profile` main.
+  - QSV: `profile` high. H.264 uses `rate_control` ICQ and `icq_quality` when the encoder lists ICQ, else CQP and
+    `cqp`. AV1 always uses CQP and `cqp`.
 - Lossless (OBS's `LoadRecordingPreset_Lossless`): an `ffmpeg_output` writing AVI with `utvideo` and `pcm_s16le`.
 - Advanced: the saved JSON goes to `obs_video_encoder_create` as it is.
 - Outputs:
@@ -159,7 +172,7 @@ taken from OBS (GPL-2.0, like this program):
 
 ## Checks
 - **unit:**
-  - `RecordCanvasRate` for 60, 59.94, 30, 50, 24, 144 and 0
+  - `RecordCanvasFor` for 60, 59.94, 30, 50, 24, 144 and 0
   - the Simple mode mapping for every encoder and quality, `CalcCRF` included
   - the `[record]` section's round trip and bad values
 - **engine:** record 5 s of the test pattern with `obs_x264` to MKV and to Hybrid MP4, then open each file with the
