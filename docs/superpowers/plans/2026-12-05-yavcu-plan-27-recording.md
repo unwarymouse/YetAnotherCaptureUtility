@@ -403,7 +403,7 @@ const char *RecordExtension(RecordFormat format, RecordQuality quality); // mkv,
 const char *RecordOutputId(RecordFormat format, RecordQuality quality);  // ffmpeg_muxer, mp4_output, ffmpeg_output (Lossless)
 
 inline constexpr const char *kRecordAudioEncoderId = "ffmpeg_aac";
-inline constexpr int kRecordAudioBitrate = 160;                           // OBS's Simple mode default, kb/s
+inline constexpr int kRecordAudioBitrate = 192;                           // OBS 33's Simple mode recording (SimpleOutput.cpp), kb/s
 inline constexpr const char *kRecordFileNameFormat = "%CCYY-%MM-%DD %hh-%mm-%ss"; // OBS's default
 inline constexpr const char *kDefaultKeyRecord = "Ctrl+R";
 inline constexpr const char *kRecordReasonSource = "the capture source changed";
@@ -967,7 +967,7 @@ struct RecordEnd {
       - `obs_video_encoder_create(RecordEncoderId(job.encoder), "yavcu recording video", settings, nullptr)`. For Advanced, `settings` is `obs_data_create_from_json(job.advanced_json)`; if that is null or the JSON is empty, use `obs_data_create()` and log `the Advanced settings of <ini> do not parse; the encoder's defaults are used`. Otherwise it is the `SimpleEncoderValues(job.encoder, RecordCrf(job.encoder, job.quality, width, height), qsv_icq)` written with `obs_data_set_string`, `_int` and `_bool`.
       - `qsv_icq` holds when `obs_get_encoder_properties("obs_qsv11_v2")`'s `rate_control` list has an item `ICQ`.
       - Then `obs_encoder_set_frame_rate_divisor(video, divisor)` and `obs_encoder_set_video(video, obs_get_video())`.
-    - **The audio encoder:** `obs_audio_encoder_create(kRecordAudioEncoderId, "yavcu recording audio", {bitrate: 160}, 0, nullptr)` and `obs_encoder_set_audio(audio, obs_get_audio())`.
+    - **The audio encoder:** `obs_audio_encoder_create(kRecordAudioEncoderId, "yavcu recording audio", {bitrate: 192}, 0, nullptr)` and `obs_encoder_set_audio(audio, obs_get_audio())`.
     - **The output:**
       - `obs_output_create(RecordOutputId(...), "yavcu recording", {path: job.path}, nullptr)`. For `ffmpeg_muxer`, also set `muxer_settings` to "".
       - `obs_output_set_video_encoder(output, video)` and `obs_output_set_audio_encoder(output, audio, 0)`.

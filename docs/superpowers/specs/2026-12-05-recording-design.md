@@ -55,9 +55,9 @@ Background:
   `Recording stopped: <reason>` before the change goes ahead:
   - a different capture source: `the capture source changed`
   - a new picture size: `the picture size changed`
-  - a Preferred GPU restart: `the program is restarting`
-  - a profile switch that does any of these
-  - Exit: the recording stops and the file is finished before the program quits
+  - a profile switch that restarts the program: `the program is restarting`, after the profile question
+  - Exit: the recording stops and the file is finished when the close goes ahead; no message is shown, the window closes
+  - A Preferred GPU restart stops the recording only when the close goes ahead (after the close question, if there is one).
   - Changing the Renderer, the scaling, frame generation or the filters does not stop it.
 - **Recording Settings dialog** (title `Recording Settings - Yet Another Video Capture Utility`, modal, owned by the main
   window). Every control has a label with an accelerator, and the Tab order is top to bottom:
@@ -155,14 +155,15 @@ Background:
   change only what is heard. No check judges the level: the test pattern is silent, so the record check only judges that
   the sound track is still there with the volume at 0 and muted. The live check's sync test and the owner's step cover
   the sound itself.
-- The audio encoder is `ffmpeg_aac` at 160 kb/s (OBS's Simple mode default), track 1.
+- The audio encoder is `ffmpeg_aac` at 192 kb/s (OBS 33's Simple mode recording), track 1.
 - The test pattern without sound has no carrier with sound. Its recordings still have a sound track, of silence, because
   libobs mixes output channel 2 (plan 27's decision 6).
 
 ### The recorder
 `src/engine/recorder.{h,cpp}` owns the video encoder, the audio encoder and the output. `start(const RecordJob &)` returns an
 empty string or the reason it can't start. It also has `stop()` (which waits for the output's stop signal, at most 10 s),
-`active()`, `startTime()` and a stopped callback with libobs's last error.
+`active()`, `startNs()` (when the output started) and `failed()`, which gives libobs's last error once libobs has stopped the
+output by itself (the engine then queues a `RecordEnd` with `failed` set).
 
 Simple mode follows OBS's `frontend/utility/SimpleOutput.cpp`. The mapping is ported into `record_presets` and noted as
 taken from OBS (GPL-2.0, like this program):
@@ -204,7 +205,7 @@ taken from OBS (GPL-2.0, like this program):
 - **selftest** (d3d11, d3d12, d3d10): a section runs the output stage while a recording canvas is set. Its frame and
   picture results must match the section without it.
 - **ui:** the menu entries and their states, the dialog's Tab order and greying, the `REC` field, a source change
-  stopping the recording, Exit during a recording, and the one-time box. It stays silent and does not take the focus
+  stopping the recording, and the one-time box. It stays silent and does not take the focus
   (the owner's rules for checks).
 - **live:** `run-check.ps1 -Record x264|amd` records during the measuring period. It prints `record:` with the file, its
   frames and its size. The `pace:` and delay lines are judged as without recording. With `--sync-test`, the file's flash
@@ -239,6 +240,5 @@ with and without a recording, the same picture, the recording started in 14 ms a
 15 s allowed. The `ui` check's recording section (menu, key, REC field, notice, dialog, stops) takes 7.8 s of 20 s allowed.
 The live check's `--record` was written but never run; the controller's live runs (listed in HANDOFF) do that.
 
-Not reached by any check: the engine stopping a recording for `setCapture`, `clearCapture` or `Engine::stop`; the sound moving
-to a new source during a recording; libobs's own failed stop and its box; a non-zero sync offset; a stop by a Preferred GPU or
-profile restart.
+Not reached by any check: Exit during a recording; the engine stopping a recording for `setCapture`, `clearCapture` or `Engine::stop`; the sound moving
+to a new source during a recording; libobs's own failed stop and its box; a non-zero sync offset; a stop by a profile restart.

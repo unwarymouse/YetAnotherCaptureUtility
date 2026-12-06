@@ -76,7 +76,7 @@ const char *RecordExtension(RecordFormat format, RecordQuality quality); // mkv,
 const char *RecordOutputId(RecordFormat format, RecordQuality quality);  // ffmpeg_muxer, mp4_output, ffmpeg_output (Lossless)
 
 inline constexpr const char *kRecordAudioEncoderId = "ffmpeg_aac";
-inline constexpr int kRecordAudioBitrate = 160;                           // OBS's Simple mode default, kb/s
+inline constexpr int kRecordAudioBitrate = 192;                           // OBS 33's Simple mode recording (SimpleOutput.cpp), kb/s
 inline constexpr const char *kRecordFileNameFormat = "%CCYY-%MM-%DD %hh-%mm-%ss"; // OBS's default
 inline constexpr const char *kDefaultKeyRecord = "Ctrl+R";
 inline constexpr const char *kRecordReasonSource = "the capture source changed";

@@ -481,7 +481,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 							      QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8"), QStringLiteral("Ctrl+R")}),
 			      "a refused key changes none of the rows");
 		}
-		// The rule covers all six rows: in the filter toggles' rows and Sync Test's, another row's key and another entry's
+		// The rule covers all seven rows: in the filter toggles' rows and Sync Test's, another row's key and another entry's
 		// shortcut are refused as well.
 		{
 			struct Case {

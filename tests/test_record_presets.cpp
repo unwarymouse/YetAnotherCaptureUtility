@@ -203,4 +203,5 @@ TEST(record_texts)
 	CHECK(std::string(kRecordReasonRestart) == "the program is restarting");
 	CHECK(std::string(kRecordReasonClosing) == "the program is closing");
 	CHECK(std::string(kDefaultKeyRecord) == "Ctrl+R");
+	CHECK_EQ(kRecordAudioBitrate, 192); // OBS 33's Simple mode recording (SimpleOutput.cpp)
 }

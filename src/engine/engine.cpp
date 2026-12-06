@@ -579,7 +579,7 @@ struct Engine::Impl {
 		clearSource();
 		video_failed = true;
 		canvas_mode = CanvasMode{};
-		blog(LOG_ERROR, "recording: the live canvas could not be set again after the recording; video has stopped");
+		blog(LOG_ERROR, "recording: the live canvas could not be set again after the recording ended or failed to start; video has stopped");
 	}
 
 	// Plan 27: ends the recording: the sound forwarder off, the output stopped with its file finished (stop_output) or released

@@ -74,7 +74,6 @@ void MainWindow::requestRestart()
 		showGpuCannotKeep();
 		return;
 	}
-	stopRecordingForRestart(); // plan 27: a recording ends with its message before the program starts again
 	if (checks_only_) {
 		++restart_requests_for_check_; // a check never restarts or closes anything
 		return;

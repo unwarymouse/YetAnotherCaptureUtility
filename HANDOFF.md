@@ -202,16 +202,17 @@ whole-branch review is done yet. What the owner gets:
   `Recordin&g Settings...` (`recordSettings`), after `Capture &Source...` and before `Se&ttings...` (the access keys R and G,
   because S, T, P and X are taken). A recording is named `YYYY-MM-DD hh-mm-ss.<ext>` (a ` (2)` is added when that name exists) in
   the chosen folder (default: the Videos folder). While it runs the status bar has a field `REC h:mm:ss` (`recordField`, once a
-  second) and Recording Settings... is grey. Stop shows `Recording saved: <file name>`. Exit also finishes the file.
+  second) and Recording Settings... is grey. Stop shows `Recording saved: <file name>`. Exit also finishes the file, with no message: the window closes right after `finishRecording()`.
 - Boxes, all titled `Recording`: the notice, once (`[view] record_notice_shown`, this PC's own key): `Recordings hold the capture
   with its filters, at its own size and frame rate. Frame generation and scaling are not recorded. This message is shown once.`
   and the folder refusal `The folder <folder> cannot be written to. Choose another in File > Recording Settings....` An encoder
   that is not there gives the status message `The encoder <name> is not available; Software (x264) is used.` A recording that
   libobs ends (disk full, encoder error) gives `Recording stopped: <reason>` and a box with the same text.
 - The program stops a recording itself, with `Recording stopped: <reason>` and the file finished, when the capture source
-  changes (`the capture source changed`), the picture size changes (`the picture size changed`), or a Preferred GPU or profile
-  restart comes (`the program is restarting`); `the program is closing` is `Engine::stop`'s reason (the window's own Exit
-  and Stop show `Recording saved` instead).
+  changes (`the capture source changed`), the picture size changes (`the picture size changed`), or a profile switch restarts the
+  program (`the program is restarting`, after the profile's own question); `the program is closing` is `Engine::stop`'s reason (the
+  window's own Stop shows `Recording saved`; Exit shows nothing). A Preferred GPU restart stops the recording only when the close
+  goes ahead, after the close question, so cancelling that question leaves the recording running.
   Changing the Renderer, the scaling, frame generation or the filters does not stop it.
 - Recording Settings (title `Recording Settings - Yet Another Video Capture Utility`): `&Folder:` with `&Browse...`, `F&ormat:`
   (MKV, MP4, Hybrid MP4), `&Encoder:` (only the encoders libobs lists, OBS's Simple mode names; x264 always), `&Quality:` (High,
@@ -232,7 +233,7 @@ How it works:
 - Simple mode is ported from OBS 33.0.1's `frontend/utility/SimpleOutput.cpp` into `src/core/record_presets.{h,cpp}` (no libobs
   dependency, unit-tested for every encoder and quality, `CalcCRF` included). The recorder (`src/engine/recorder.{h,cpp}`) owns
   the two encoders and the output (`ffmpeg_muxer` for MKV and MP4, `mp4_output` for Hybrid MP4, `ffmpeg_output` for Lossless);
-  `ffmpeg_aac` at 160 kb/s.
+  `ffmpeg_aac` at 192 kb/s (OBS 33's Simple mode recording).
 - The sound forwarder (`src/engine/record_audio.{h,cpp}`): a private source of the program's own type `yavcu_record_audio`
   (`OBS_SOURCE_AUDIO | OBS_SOURCE_CAP_DISABLED`, so no list shows it) in output channel 2. An audio capture callback on the
   engine's sound source sends each packet on with `obs_source_output_audio`, with the owner's sync offset added, and libobs's own
@@ -241,7 +242,7 @@ How it works:
 - The engine owns the stop rule: `setCapture`, `setTestPattern`, `clearCapture`, a `setCanvasSize` that would change the size,
   and `stop` finish the recording first (`stopRecordingFor(reason)`, a queued `RecordEnd{path, reason, failed}`); libobs's own stop
   with an error queues a failed end. The window takes the ends at every poll (`takeRecordingEnd`). The window's own Stop and Exit
-  call `stopRecording()` and show `Recording saved`.
+  call `stopRecording()`; Stop shows `Recording saved` and Exit shows nothing (the window closes).
 - The start-up cost (decision 8): the five encoder plugins (obs-x264, obs-ffmpeg, obs-nvenc, obs-qsv11, obs-outputs) load at
   start-up, and `Engine::start` takes 227 ms longer (median of five starts each way: 137 ms without, 364 ms with; a later run
   119 and 325 ms), under the 300 ms line, so there is no lazy loading.
@@ -265,11 +266,14 @@ Known limits (also in "Known limits" below):
 - The recording's sound is at full level: the program's mute and volume change only what is heard (libobs calls the capture
   callback before the volume).
 - Paths no check reaches: the engine stopping a recording for a capture card's `setCapture`, `clearCapture` or `Engine::stop`;
-  the sound moving to a new source during a recording; libobs's own failed stop and its box; a non-zero sync offset; a stop by a
-  Preferred GPU or profile restart.
+  the sound moving to a new source during a recording; libobs's own failed stop and its box; a non-zero sync offset; Exit during a
+  recording; a stop by a profile restart.
 - The live check's `-Record` was never run. The controller's live runs (below) do that.
-- A Preferred GPU or profile restart stops the recording before the close question. If the owner then cancels the close, the
-  recording has already stopped and its file is finished.
+- A Preferred GPU restart stops the recording only when the close goes ahead; a profile switch stops it after its own question.
+- Recording with two-field deinterlacing (plan 26's 2x modes) is untried. With 480i the source's rate doubles to 59.94, and that is
+  the rate recorded.
+- In Recording Settings, on a PC that lacks the saved encoder (for example a profile from an NVIDIA PC), the dialog shows x264,
+  and OK saves x264.
 The owner's step 68 (below): record a minute of a game with AMD and with x264, play both back, and listen for sync.
 Plan 26 (deinterlacing) was built on the branch `plan-26-deinterlacing` (from `master` at 1601b23, the plan's own commit) and
 fast-forward merged into `master` on 2026-12-02 by the owner's choice (after the final re-review: ready to merge). The five Minor
@@ -3212,10 +3216,11 @@ How frames are returned:
   B-frames off whenever the divisor k is above 1 (OBS 33's texture AMF encoder misplaces them; the owner's choice on 2026-12-06),
   and Advanced settings that pass B-frames through the encoder's own ffmpeg options are not caught; GV-USB2 devices: libobs times
   their sound by arrival, so the sound timing rule differs there (rare); the recording's sound is at full level (the program's mute
-  and volume change only what is heard); a Preferred GPU or profile restart stops the recording before the close question, so
-  cancelling the close leaves a finished file and no recording; no check reaches the engine stopping a recording for a card's
-  `setCapture`, `clearCapture` or `Engine::stop`, the sound moving to a new source during a recording, libobs's own failed stop and
-  its box, a non-zero sync offset, or a stop by a restart; the live check's `-Record` was never run.
+  and volume change only what is heard); a Preferred GPU restart stops the recording only when the close goes ahead, and a profile
+  switch after its own question; recording with two-field deinterlacing (plan 26's 2x modes) is untried (480i records at 59.94);
+  Recording Settings on a PC without the saved encoder shows and saves x264; no check reaches Exit during a recording, the engine
+  stopping a recording for a card's `setCapture`, `clearCapture` or `Engine::stop`, the sound moving to a new source during a
+  recording, libobs's own failed stop and its box, a non-zero sync offset, or a stop by a profile restart; the live check's `-Record` was never run.
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
