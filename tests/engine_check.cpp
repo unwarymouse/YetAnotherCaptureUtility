@@ -516,19 +516,39 @@ int wmain(int argc, wchar_t **argv)
 		Check(all_named, "every folder under dist\\core is one of OBS's plugin names");
 		Check(dshow && dshow->state == yavcu::PluginState::Loaded, "win-dshow is listed as loaded");
 		// Every OBS plugin the program uses is listed as loaded (win-dshow is also checked above).
-		// Plan 27: obs-nvenc does not initialize on a machine without an NVIDIA card (libobs logs "NVENC not supported"), so its
-		// row reads failed to load there; on such a machine the NVIDIA encoders are not available either.
+		// Plan 27: obs-nvenc does not initialize on a PC without an NVIDIA graphics card (libobs logs "NVENC not supported"), so
+		// its row reads failed to load there and the line is not judged. With an NVIDIA adapter (DXGI vendor 0x10DE) present it is
+		// judged as for every other plugin.
+		bool nvidia_present = false;
+		{
+			Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+			if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())))) {
+				Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+				for (UINT i = 0; factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND; ++i) {
+					DXGI_ADAPTER_DESC1 desc = {};
+					if (SUCCEEDED(adapter->GetDesc1(&desc)) && desc.VendorId == 0x10DE)
+						nvidia_present = true;
+				}
+			}
+		}
 		for (const std::string &name : yavcu::UsedObsPlugins()) {
 			const std::string what = "the used OBS plugin " + name + " is listed as loaded";
 			bool loaded = false, failed = false;
+			std::string state;
 			for (const yavcu::PluginRow &row : rows) {
-				loaded = loaded || (row.plugin.name == name && row.state == yavcu::PluginState::Loaded);
-				failed = failed || (row.plugin.name == name && row.state == yavcu::PluginState::FailedToLoad);
+				if (row.plugin.name != name)
+					continue;
+				loaded = loaded || row.state == yavcu::PluginState::Loaded;
+				failed = failed || row.state == yavcu::PluginState::FailedToLoad;
+				state = yavcu::PluginStateText(row);
 			}
-			if (name == "obs-nvenc" && failed && !engine.recordEncoderAvailable(yavcu::RecordEncoder::Nvenc))
-				std::printf("obs-nvenc did not load (no NVIDIA encoder on this machine), so the NVIDIA encoders are not available\n");
+			if (name == "obs-nvenc" && !loaded && !nvidia_present)
+				std::printf("obs-nvenc: not judged, no NVIDIA graphics card (%s)\n", state.c_str());
 			else
 				Check(loaded, what.c_str());
+			if (name == "obs-nvenc")
+				std::printf("obs-nvenc: %s; an NVIDIA adapter is %s\n", failed ? "failed to load" : (loaded ? "loaded" : "not listed"),
+					    nvidia_present ? "present, so the line is judged" : "not present");
 		}
 		Check(frontend && frontend->state == yavcu::PluginState::ObsNotUsed,
 		      "frontend-tools is listed as OBS's own, not used by this program");

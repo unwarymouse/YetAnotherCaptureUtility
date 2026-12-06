@@ -504,7 +504,16 @@ struct Engine::Impl {
 			return true;
 		}
 		blog(LOG_WARNING, "Could not change the canvas to %u/%u fps (%s)", mode.rate.num, mode.rate.den, VideoErrorText(failed));
-		ResetVideo(canvas_w, canvas_h, adapter, canvas_mode);
+		const int restored = ResetVideo(canvas_w, canvas_h, adapter, canvas_mode);
+		if (restored != OBS_VIDEO_SUCCESS) {
+			// As setCanvasSize: libobs has no working video now. The mode is the live view's, the one most likely to work, so the next
+			// setCanvasSize (which tries again while video_failed is set) asks for a canvas that can hold.
+			clearSource();
+			video_failed = true;
+			blog(LOG_ERROR, "Could not restore the canvas to %u/%u fps either (%s); video has stopped", canvas_mode.rate.num,
+			     canvas_mode.rate.den, VideoErrorText(restored));
+			canvas_mode = CanvasMode{};
+		}
 		return false;
 	}
 
