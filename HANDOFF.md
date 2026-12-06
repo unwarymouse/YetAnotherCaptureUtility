@@ -30,6 +30,8 @@ third-party shaders are never committed).
 Plan 25 (profiles; see the paragraph "Plan 25 (profiles)" below) was built on the branch `plan-25-profiles` (from `master`
 at c073da0) and merged into `master` on 2026-11-27; its owner step 65 is done (the owner
 reported on 2026-11-27 that profiles seem good).
+Plan 27 (recording; see the paragraph "Plan 27 (recording)" below) was built on the branch `plan-27-recording` (from `master` at
+09170c1) and is not merged; its live runs and the owner's step 68 are not done.
 A bug sweep (2026-11-28; four read-only reviews of `src/`, reports in the git-ignored `.superpowers/sweep/`) was fixed on the
 branch `bug-sweep` and merged into `master` at 78d41fb by the owner's choice (99efd90 and 78d41fb):
 - plugin names in `[plugins] off` and `crashed` are encoded as the filter names are (a comma in a folder name made a crashed
@@ -186,6 +188,89 @@ writes a preview sheet too), built into yavcu.exe as `IDI_ICON1` by `src/app/yav
 window's default icon. A violet-to-cyan rounded square with faint scanlines, a viewfinder's corner brackets and a play
 triangle with two fading copies (frame generation); less detail at the small sizes. Only yavcu.exe was built
 (`--target yavcu`); the test suites were not run for it.
+Plan 27 (recording) was built on the branch `plan-27-recording` (from `master` at 09170c1; the spec commit 5ef9d1e and the plan
+commit 0834eb3 are on it) and is not merged. The owner asked for it on 2026-12-05: a Record option with OBS's encoders (x264, AMD,
+NVIDIA, Intel) and OBS's presets. Spec `docs/superpowers/specs/2026-12-05-recording-design.md` (approved by the owner on
+2026-12-05; its section "Built" has the figures), plan `docs/superpowers/plans/2026-12-05-yavcu-plan-27-recording.md` (one report
+per task in `.superpowers\sdd\p27-task-N-report.md`; the plan's own decisions 1 to 10 are in `p27-constraints.md`). Commits: 38a2426
+(task 1: the presets, texts and settings), 633e206 and b9f4c94 (task 2: OBS's encoder plugins and the recording canvas), 7a586b2 and
+c3dbc3c (task 3: the recorder, the sound forwarder and the `record` check), f8ff314 (task 4: the Recording Settings dialog),
+2f5f5ff and c40611c (task 5: the window), 1b7c198 and 095583e (task 6: the self-test's recording section and the live check's
+`--record`) and the commit "HANDOFF: plan 27 recording built on plan-27-recording" (task 7). Each task had its own review; no
+whole-branch review is done yet. What the owner gets:
+- File > `Start &Recording` (object name `record`; `Stop &Recording` while recording; default key Ctrl+R, `[keys] record`) and
+  `Recordin&g Settings...` (`recordSettings`), after `Capture &Source...` and before `Se&ttings...` (the access keys R and G,
+  because S, T, P and X are taken). A recording is named `YYYY-MM-DD hh-mm-ss.<ext>` (a ` (2)` is added when that name exists) in
+  the chosen folder (default: the Videos folder). While it runs the status bar has a field `REC h:mm:ss` (`recordField`, once a
+  second) and Recording Settings... is grey. Stop shows `Recording saved: <file name>`. Exit also finishes the file.
+- Boxes, all titled `Recording`: the notice, once (`[view] record_notice_shown`, this PC's own key): `Recordings hold the capture
+  with its filters, at its own size and frame rate. Frame generation and scaling are not recorded. This message is shown once.`
+  and the folder refusal `The folder <folder> cannot be written to. Choose another in File > Recording Settings....` An encoder
+  that is not there gives the status message `The encoder <name> is not available; Software (x264) is used.` A recording that
+  libobs ends (disk full, encoder error) gives `Recording stopped: <reason>` and a box with the same text.
+- The program stops a recording itself, with `Recording stopped: <reason>` and the file finished, when the capture source
+  changes (`the capture source changed`), the picture size changes (`the picture size changed`), or a Preferred GPU or profile
+  restart comes (`the program is restarting`); `the program is closing` is `Engine::stop`'s reason (the window's own Exit
+  and Stop show `Recording saved` instead).
+  Changing the Renderer, the scaling, frame generation or the filters does not stop it.
+- Recording Settings (title `Recording Settings - Yet Another Video Capture Utility`): `&Folder:` with `&Browse...`, `F&ormat:`
+  (MKV, MP4, Hybrid MP4), `&Encoder:` (only the encoders libobs lists, OBS's Simple mode names; x264 always), `&Quality:` (High,
+  Indistinguishable, Lossless, Advanced) and `&Defaults`. With Lossless, Format is grey and the note `Lossless recordings are AVI
+  files (UT Video and PCM sound), as OBS makes them.` is a tab stop. With Advanced the encoder's own OBS settings panel shows,
+  with plan 15's keyboard fixes (moved to `src/ui/properties_keyboard.{h,cpp}` and shared by the filter panel and this dialog).
+- The settings: `[record] folder`, `format` (`mkv|mp4|hybrid_mp4`), `encoder` (`x264|x264_lowcpu|amd|amd_hevc|amd_av1|nvenc|
+  nvenc_hevc|nvenc_av1|qsv|qsv_av1`), `quality` (`high|indistinguishable|lossless|advanced`; not `hq`, which OBS's ini uses for
+  Indistinguishable) and `advanced_<encoder>` (the panel's JSON); a profile keeps the section, not the notice flag.
+How it works:
+- The recording holds libobs's canvas: the capture with its Video Filters and deinterlacing, at its own size and frame rate;
+  frame generation and scaling are not recorded. While recording, `Engine::startRecording` puts libobs on a recording canvas
+  (NV12, Rec. 709, partial range, so the hardware encoders take their texture path) at the source's rate times k, k the smallest
+  whole number that gives 100 fps or more (60 gives 120 with k 2, 30 gives 120 with k 4), and the video encoder takes every k-th
+  frame (`obs_encoder_set_frame_rate_divisor`). The frame tap still reads the same picture there (task 2's spike). Afterwards
+  the live canvas (120/1 fps, BGRA) comes back. Lossless (`ffmpeg_output`, which has no divisor) runs the canvas at the source's
+  own rate (k 1). The source's rate is the output stage's measured one (`MainWindow::recordSourceRate`).
+- Simple mode is ported from OBS 33.0.1's `frontend/utility/SimpleOutput.cpp` into `src/core/record_presets.{h,cpp}` (no libobs
+  dependency, unit-tested for every encoder and quality, `CalcCRF` included). The recorder (`src/engine/recorder.{h,cpp}`) owns
+  the two encoders and the output (`ffmpeg_muxer` for MKV and MP4, `mp4_output` for Hybrid MP4, `ffmpeg_output` for Lossless);
+  `ffmpeg_aac` at 160 kb/s.
+- The sound forwarder (`src/engine/record_audio.{h,cpp}`): a private source of the program's own type `yavcu_record_audio`
+  (`OBS_SOURCE_AUDIO | OBS_SOURCE_CAP_DISABLED`, so no list shows it) in output channel 2. An audio capture callback on the
+  engine's sound source sends each packet on with `obs_source_output_audio`, with the owner's sync offset added, and libobs's own
+  timing rule: a timestamp on libobs's clock (the test pattern, WASAPI) goes as it is, a source clock's (a capture card's) goes
+  with the video's timing adjust, which the frame tap reads when it selects a frame (`FrameTap::sourceTimingAdjust`).
+- The engine owns the stop rule: `setCapture`, `setTestPattern`, `clearCapture`, a `setCanvasSize` that would change the size,
+  and `stop` finish the recording first (`stopRecordingFor(reason)`, a queued `RecordEnd{path, reason, failed}`); libobs's own stop
+  with an error queues a failed end. The window takes the ends at every poll (`takeRecordingEnd`). The window's own Stop and Exit
+  call `stopRecording()` and show `Recording saved`.
+- The start-up cost (decision 8): the five encoder plugins (obs-x264, obs-ffmpeg, obs-nvenc, obs-qsv11, obs-outputs) load at
+  start-up, and `Engine::start` takes 227 ms longer (median of five starts each way: 137 ms without, 364 ms with; a later run
+  119 and 325 ms), under the 300 ms line, so there is no lazy loading.
+The checks and their figures (full `.\build.bat`, log `build\full_p27t7.txt`, not kept in git): no compiler warning; 8 of 10 entries passed on the first run and 9 of 10 after one rerun. `unit` (535 tests) 0.7 s; `engine` 92.2 s failed only on its known sound line (`the log has no failed sound device change and no audio monitor warning or error`, `audio_monitor_init_wasapi: 8889000A`); `record` 55.5 s (the new entry, 0 failures, limit 120 s); `selftest` 187.4 s, `selftest-d3d12` 175.8 s, `selftest-d3d10` 174.6 s; `ui` failed on its first run (313.4 s) on three known menu keyboard focus lines ("after Alt, a page switch to the picture and Escape, the picture widget has the keyboard focus and the menu bar has no active action", twice, and "while the menu bar is still in keyboard mode after a menu item, the focus move stays held") and passed on its rerun (316.8 s of its 360 s); `plugins` 3.6 s, `filters` 5.2 s and `frc` 0.3 s passed. No SEGFAULT, no new crash dump. The `record` check's figures: x264 to MKV, Hybrid MP4 and MP4, 5 s at 30 fps: 149, 148 and 149 frames with one AAC stream; AMD H.264 3 s: 90 frames, and 90 with an Advanced `bf` of 3; Lossless 58 of 60 frames; AMD AV1 640x362; the start-up cost 111 ms without the encoder plugins and 320 ms with them (+209 ms; task 2's own run: 137 and 364, +227 ms); the sound of a source clock: all 89 to 90 packets lined up with the video, none dropped, each 4.1 to 7.2 ms from its time (bound 58.3 ms; task 3); section times 0.8, 6.4, 2.9, 33.3, 0.0, 3.9, 4.3, 0.9 and 2.9 s. The self-test's recording section (all three renderers): 90 frames handed off and 90 presented in 3 s with and without a recording, the same 400x300 picture with 25 white pixels in its row, the recording started in 14 ms and stopped in 867 ms, 6.9 to 7.0 s of the 15 s allowed. The `ui` check's recording section (menu entries and order, access keys, Ctrl+R, the REC field, the notice once, the dialog's widgets and tab orders, a source change stopping the recording, the missing encoder and folder, the Settings dialog's key row) 7.8 s of the 20 s allowed.
+Known limits (also in "Known limits" below):
+- The live view's wait is longer during a Lossless recording: the canvas runs at the source's rate (k 1), so the view waits up to
+  one source frame instead of about 8 ms.
+- NVENC and QSV are untried: this PC has no such hardware. They are covered by the mapping test only.
+- The obs-nvenc plugin shows `failed to load` in Help > Plugins on a PC with no NVIDIA card, and the log says `One or more OBS
+  plugins failed to load.` at each start. The engine check does not judge that line without an NVIDIA adapter.
+- The test pattern's recordings have a silent audio track (libobs mixes channel 2 with nothing in it).
+- Window, display and game capture record at 60 fps (their measured rate means nothing).
+- AMD AV1 records 640x362 for a 640x360 picture (AMD's padding).
+- AMD H.264 has its B-frames turned off whenever the encoder takes every k-th frame (k above 1): OBS 33's texture AMF encoder
+  (`texture-amf.cpp`) shifts decode times by a fixed number of timestamp units, which assumes one per frame, so with a divisor
+  the B-frames get a decode time after their display time and the muxer drops them (31 of 91 frames in the first try). The owner
+  chose this on 2026-12-06 (`RecordNeedsNoBFrames`). Advanced settings that pass B-frames through the encoder's own ffmpeg options
+  are not caught.
+- GV-USB2 devices: libobs times their sound by arrival, and the forwarder uses the video's timing for a source clock's packets,
+  so the recording's sound timing rule differs there. This is rare.
+- The recording's sound is at full level: the program's mute and volume change only what is heard (libobs calls the capture
+  callback before the volume).
+- Paths no check reaches: the engine stopping a recording for a capture card's `setCapture`, `clearCapture` or `Engine::stop`;
+  the sound moving to a new source during a recording; libobs's own failed stop and its box; a non-zero sync offset; a stop by a
+  Preferred GPU or profile restart.
+- The live check's `-Record` was never run. The controller's live runs (below) do that.
+- A Preferred GPU or profile restart stops the recording before the close question. If the owner then cancels the close, the
+  recording has already stopped and its file is finished.
+The owner's step 68 (below): record a minute of a game with AMD and with x264, play both back, and listen for sync.
 Plan 26 (deinterlacing) was built on the branch `plan-26-deinterlacing` (from `master` at 1601b23, the plan's own commit) and
 fast-forward merged into `master` on 2026-12-02 by the owner's choice (after the final re-review: ready to merge). The five Minor
 follow-ups the re-review left (a late second field handed on twice with an animated filter, a field timed after a source clock
@@ -3119,6 +3204,18 @@ How frames are returned:
   (4) Another program's window between this one and the focused program's, under the pointer, is the one a click would reach, so the
   click is dropped. (5) No check sends a real click: a check window's clicks are kept by the checks' own filter
   (`BackgroundWindows`) before the picture sees them, so `CheckPictureClicks` asks the window's click filter directly.
+- Recording (plan 27; not tried on a console yet, owner step 68; the full list with its reasons is in the plan 27 paragraph at the
+  top). The live view waits up to one source frame longer during a Lossless recording (the canvas runs at the source's rate, k 1);
+  NVENC and QSV are untried (no such hardware here); obs-nvenc shows `failed to load` in Help > Plugins on a PC with no NVIDIA card
+  and the log says `One or more OBS plugins failed to load.` at each start; the test pattern's recordings have a silent audio
+  track; window, display and game capture record at 60 fps; AMD AV1 records 640x362 for a 640x360 picture; AMD H.264 has its
+  B-frames off whenever the divisor k is above 1 (OBS 33's texture AMF encoder misplaces them; the owner's choice on 2026-12-06),
+  and Advanced settings that pass B-frames through the encoder's own ffmpeg options are not caught; GV-USB2 devices: libobs times
+  their sound by arrival, so the sound timing rule differs there (rare); the recording's sound is at full level (the program's mute
+  and volume change only what is heard); a Preferred GPU or profile restart stops the recording before the close question, so
+  cancelling the close leaves a finished file and no recording; no check reaches the engine stopping a recording for a card's
+  `setCapture`, `clearCapture` or `Engine::stop`, the sound moving to a new source during a recording, libobs's own failed stop and
+  its box, a non-zero sync offset, or a stop by a restart; the live check's `-Record` was never run.
 
 ## For the owner to check
 In this order; each line names the keys. Messages appear on the status bar (3 seconds) and are not
@@ -3567,6 +3664,20 @@ with NVDA+End: the Filter figure names the filter in use and its time).
     window at the pointer, not at the spot the picture shows), and whether the picture stuttered or looked different while you
     played.
     Done 2026-12-03: the owner reported that it works and does not seem to add any delay.
+
+68. Recording (plan 27), with a game on the console. How: File > Recording Settings... (Alt+F, then G): choose a folder, the encoder
+    Hardware (AMD, H.264) and High Quality, OK. Start a recording with Ctrl+R (or File > Start Recording, Alt+F, R): the box `Recording`
+    opens once with the notice (say whether it opened exactly once, not again for the second start or after a restart, and whether it
+    read well); the status bar gets the field `REC 0:00:00` and counts up. Play the game for a minute. Stop with Ctrl+R: the status
+    message reads `Recording saved: <file name>`. Play the file back in a player and listen for sync: the sound should be in step
+    with the picture (try the Sync Test key, F9, during a second recording and compare the flash and the beep in the file). Then
+    the same with the encoder Software (x264), and, if you want, with Lossless. Report: whether the live view stuttered or lagged
+    while recording (with Lossless the view waits up to one source frame longer: that is known), whether the file's sound is in step
+    with its picture for AMD and for x264 and by how much if not, whether the AMD file plays smoothly (its B-frames are off), the file
+    sizes, whether the file of the capture matches what the live view shows (its filters, its deinterlacing), the REC field and the
+    messages as the screen reader reads them, and that File > Recording Settings... is grey while recording. Also try a window or
+    display capture (the file is 60 fps), and changing the capture source during a recording (`Recording stopped: the capture source
+    changed`, the file is finished and plays).
 
 ## Live runs of plan 7 (2026-11-15, evening)
 Made by the controller (not the implementer) on the GC573 at 1080p30 with the console on, `-Display 1` (the window
@@ -4049,6 +4160,20 @@ plan's implementers did not run the live or first-run checks.
 The live check does not use profiles, so the controller's part is the final `.\build.bat` log's `profiles section` lines and owner step
 65; no live run is needed for this plan (nothing on the picture path changed).
 
+## Live runs of plan 27 (for the controller)
+With the console on and its picture moving, the sound on, `-Display 1` (which the script takes only with `-Fps` and `-FrameGen`). The
+plan's implementers did not run the live or first-run checks, so `-Record` has never run. OBS Studio must not be running.
+- `scripts\run-check.ps1 -Mode live -Seconds 30 -Device GC573 -Fps 60 -FrameGen off -Display 1 -SyncTest -Record amd -Report build\plan27\live-record-amd.txt`,
+  then the same with `-Record x264` (`live-record-x264.txt`). Read the `record:` line (the file, its frames and bytes, the encoder,
+  the canvas's rate and divisor), the judged line "the recording has the capture's rate times the seconds it ran frames (within 5 %)",
+  the `pace:` lines (judged as without a recording), and that no line says `record: a box was not shown:`. With `-SyncTest` the
+  five sync tests run during the recording; the check does not compare the file's flash and beep (owner step 68). Look at the saved
+  picture beside each report. The file is deleted after ffprobe has read it.
+- One run without `-Record` for the same options (`live-no-record.txt`), to compare the `pace:` lines and the delay with the two above.
+- If `record:` says `not probed, ffprobe was not found`, the program did not find `obs-studio\.deps\obs-deps-*-x64\bin\ffprobe.exe`
+  above its folder (`FindFfprobe` looks up to five folders up from `dist\bin\64bit`).
+- `scripts\run-check.ps1 -Mode first-run -Device GC573 -Report build\plan27\first-run.txt` (unchanged by plan 27).
+
 ## Next plans, in order
 Plan 4 was the first piece towards the video options of Lossless Scaling (the reference is
 `<owner's notes>\Lossless_Scaling_3.2.2_Options_Reference.docx`).
@@ -4136,6 +4261,12 @@ Plan 4 was the first piece towards the video options of Lossless Scaling (the re
    the top; owner step 66; no live run was made, so nothing is seen on a console yet). Open
    from its spec's "Not in this plan": telling interlaced from progressive signals automatically; deinterlacing for window, display
    or game capture; inverse telecine (24 fps film inside 60i video); a separate setting per window; a live-check option.
+6. Plan 27, recording (spec `docs/superpowers/specs/2026-12-05-recording-design.md`: File > Start Recording and Recording Settings
+   with OBS's Simple mode encoders, formats and qualities, an Advanced quality with the encoder's own panel, the capture with its
+   filters recorded at its own size and frame rate, the sound forwarded to the recording), is built on the branch `plan-27-recording`
+   (from `master` at 09170c1, tasks 1 to 7 committed; see its paragraph at the top; owner step 68; the controller's live runs in
+   "Live runs of plan 27"); not merged. Recording is done. Streaming and the replay buffer are not planned. Open from its spec's "Not
+   included": pause, split files, more audio tracks, recording the shown picture, OBS's settings import.
 Also open for the next plan that touches the checks: a picture rule that tells the card's "No
 Signal" screen from a console picture (for example recognising that picture, or asking the capture
 plugin for the signal state; "two pictures some seconds apart must differ" would fail on a still

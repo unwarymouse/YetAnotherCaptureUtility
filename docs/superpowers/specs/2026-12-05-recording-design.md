@@ -211,3 +211,34 @@ taken from OBS (GPL-2.0, like this program):
   and beep are compared too.
 - NVENC and QSV can't be tried on this PC; they are covered by the mapping test only.
 - **Owner step:** record a minute of a game with AMD and with x264, play both back, and listen for sync.
+
+## Built
+Plan 27 built this on the branch `plan-27-recording`. The deviations from the text above:
+- The five encoder plugins load at start-up. Task 2 measured the cost the way decision 8 asks, with five starts each way
+  (`record` check, section "start-up time"): the median is 137 ms without the encoder plugins and 364 ms with them, so +227 ms,
+  under the 300 ms line. A later run read 119 and 325 ms (+206 ms). Lazy loading was not built.
+- The sound follows libobs's own timing rule (the paragraph "The sound" above), because a card's sound is on a source clock.
+- AMD H.264 records without B-frames when the frame rate divisor is above 1 (the paragraph "The recorder" above).
+- The live check does not compare the file's flash and beep (the Checks list above said it would). `--sync-test` runs its
+  sync tests during the recording and the owner compares the file by eye and ear; the check judges the file's frame count.
+
+The record check (`record` ctest entry, limit 120 s, about 56 s) records into its own temporary folder and judges:
+- x264 to MKV, Hybrid MP4 and MP4: one H.264 stream of 640x360 with 150 frames of 5 s at 30 fps (149, 148 and 149 seen, limit
+  plus or minus 6) and one AAC stream; Indistinguishable, Lossless (UT Video and PCM, 57 to 58 of 60 frames) and Advanced files.
+- AMD H.264 with 90 frames in 3 s (90 seen) and with an Advanced `bf` of 3 (the B-frames are turned off; 90 seen).
+- AMD AV1 is printed, not judged: 640x362 for a 640x360 canvas (AMD pads the height).
+- The canvas while recording (120/1 fps NV12 at 30 fps) and after stopping (120/1 BGRA).
+- A source clock's sound: all 90 packets lined up with the video, none dropped; each packet's lead over the clock 4.1 to 7.2 ms
+  against a bound of 58.3 ms.
+- The stops: a new picture size, "the picture size changed"; a new source, "the capture source changed"; no second end.
+- Refusals: a folder that does not exist gives libobs's reason and leaves the live canvas.
+- With the volume at 0 and muted the AAC stream is still there (the level is not judged: the pattern is silent).
+
+The other checks: the self-test's recording section (all three renderers) shows 90 frames handed off and 90 presented in 3 s
+with and without a recording, the same picture, the recording started in 14 ms and stopped in 867 ms, section time 7.0 s of
+15 s allowed. The `ui` check's recording section (menu, key, REC field, notice, dialog, stops) takes 7.8 s of 20 s allowed.
+The live check's `--record` was written but never run; the controller's live runs (listed in HANDOFF) do that.
+
+Not reached by any check: the engine stopping a recording for `setCapture`, `clearCapture` or `Engine::stop`; the sound moving
+to a new source during a recording; libobs's own failed stop and its box; a non-zero sync offset; a stop by a Preferred GPU or
+profile restart.

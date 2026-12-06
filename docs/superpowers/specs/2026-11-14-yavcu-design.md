@@ -21,7 +21,7 @@ Speed comes first: low delay from capture to screen, even frame pacing.
 
 | Topic | Decision |
 |---|---|
-| Scope | Live view only. No recording, no streaming. |
+| Scope | Live view only. No recording, no streaming. Recording was added by plan 27 (2026-12-05-recording-design.md). |
 | Filters | Everything OBS can load, so the app is built on the OBS engine (libobs). |
 | Direct3D switch | Applies to the output stage. Wanted for frame generation compatibility and to compare speed. |
 | Frame generation | Both kinds, selectable: built into the app, and a mode that suits driver-level frame generation. |
@@ -32,7 +32,7 @@ Speed comes first: low delay from capture to screen, even frame pacing.
 
 ## 3. Out of scope for version 1
 
-- Recording, streaming, screenshots.
+- Streaming, screenshots.
 - HDR. The whole path is 8-bit SDR, which matches the Switch 1.
 - More than one capture source at a time, scenes, overlays.
 - Named filter presets.
