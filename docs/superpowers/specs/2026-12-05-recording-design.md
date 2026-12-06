@@ -134,11 +134,28 @@ Background:
 - An audio capture callback on the sound source (the capture's source, or the app-audio source of window, display and
   game capture) re-sends each packet into `yavcu_record_audio` with its timestamp moved by the owner's own Audio Sync
   Offset only, not the automatic part.
+- The callback gets the packet with the source's own timestamp, before libobs's timing adjustment. So it times each
+  packet as libobs times the source's own sound (`source_output_audio_data` and `obs_source_update_async_video` in
+  `obs-source.c`). Otherwise the recording's sound would not be in step with its picture (plan 27, task 3):
+  - A timestamp within 2 s of `os_gettime_ns()` (libobs's `MAX_TS_VAR`) is on libobs's own clock. That covers the test
+    pattern and WASAPI's sound of window, display and game capture. libobs uses it as it is, so the packet is sent on with
+    only the offset added.
+  - Any other timestamp is on a source clock. A capture card's DirectShow stream time starts near 0 when the source opens.
+    For a source of asynchronous video, libobs moves such a packet by the source's timing adjustment: the canvas time at
+    which the newest frame was shown, less that frame's timestamp. The frame tap reads the same difference when the frame
+    is selected (`FrameTap::sourceTimingAdjust`), and the packet is sent on with that difference plus the offset.
+  - Sent on with the source's own timestamp, a source-clock packet would be placed by the private source by its arrival
+    time instead: its first packet resets the timing, which cancels the offset and loses the line-up with the picture.
+  - Until the first frame there is no such difference, so source-clock packets are dropped. The log says so once per
+    recording, and the drops are counted and logged when the recording stops.
+  - A packet whose timestamp the offset would take below 0 is dropped.
+  - The private source's own smoothing then joins the packets, as for any source on libobs's clock.
 - libobs calls an audio capture callback with the source's sound after its filters and before its volume
   (`source_output_audio_data` in `obs-source.c`). So the recording's sound is at full level: the volume slider and mute
   change only what is heard. The ui check and the record check judge this.
 - The audio encoder is `ffmpeg_aac` at 160 kb/s (OBS's Simple mode default), track 1.
-- The test pattern has no sound, so its recordings have no sound track.
+- The test pattern without sound has no carrier with sound. Its recordings still have a sound track, of silence, because
+  libobs mixes output channel 2 (plan 27's decision 6).
 
 ### The recorder
 `src/engine/recorder.{h,cpp}` owns the video encoder, the audio encoder and the output. `start(const RecordJob &)` returns an
@@ -162,6 +179,10 @@ taken from OBS (GPL-2.0, like this program):
     `cqp`. AV1 always uses CQP and `cqp`.
 - Lossless (OBS's `LoadRecordingPreset_Lossless`): an `ffmpeg_output` writing AVI with `utvideo` and `pcm_s16le`.
 - Advanced: the saved JSON goes to `obs_video_encoder_create` as it is.
+- AMD H.264 with a frame rate divisor above 1 records without B-frames (`bf` 0, in Simple and Advanced alike;
+  `RecordNeedsNoBFrames`). OBS 33.0.1's `texture-amf.cpp` shifts each packet's decode time by a fixed number of
+  timestamp units, which assumes one unit per frame. With a divisor, a frame is several units, so the B-frames get a
+  decode time after their display time and the muxer drops them (plan 27, task 3).
 - Outputs:
   - MKV and MP4: `ffmpeg_muxer` with the `path` ending .mkv or .mp4
   - Hybrid MP4: `mp4_output`

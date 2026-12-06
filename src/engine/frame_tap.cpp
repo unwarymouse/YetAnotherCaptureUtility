@@ -276,6 +276,10 @@ struct FrameTap::Impl {
 	std::atomic<uint64_t> second_fields{0}; // see secondFieldsForCheck
 	std::atomic<uint64_t> previous_pictures{0}; // see previousPicturesForCheck
 	std::atomic<uint64_t> compare_dropped{0}; // see compareDroppedForCheck
+	// Plan 27: the attached source's video timing as libobs's own (sourceTimingAdjust), from its newest selected frame; unknown before
+	// the first frame after attachTo or detach.
+	std::atomic<int64_t> timing_adjust{0};
+	std::atomic<bool> timing_known{false};
 	std::atomic<uint64_t> taken{0};           // copies issued (takenForCheck)
 	// The skipped frames by reason (skipReasonsForCheck); they add up to skipped.
 	std::atomic<uint64_t> skipped_full{0};
@@ -1094,6 +1098,10 @@ obs_source_frame *TapFilterVideo(void *data, obs_source_frame *frame)
 		d->previous_pictures.fetch_add(1, std::memory_order_relaxed);
 		return frame;
 	}
+	// Plan 27: libobs's own timing_adjust for this source, as obs_source_update_async_video sets it when it shows this frame: the
+	// canvas time of the frame's selection (this runs in libobs's async_tick, whose video_time it is) less the frame's time.
+	d->timing_adjust.store((int64_t)(obs_get_video_frame_time() - frame->timestamp), std::memory_order_relaxed);
+	d->timing_known.store(true, std::memory_order_release);
 	d->pickup(frame->timestamp, d->epoch.load(std::memory_order_acquire));
 	return frame;
 }
@@ -1406,6 +1414,14 @@ uint64_t FrameTap::previousPicturesForCheck() const
 	return d->previous_pictures.load(std::memory_order_relaxed);
 }
 
+bool FrameTap::sourceTimingAdjust(int64_t *adjust_ns) const
+{
+	if (!d->timing_known.load(std::memory_order_acquire))
+		return false;
+	*adjust_ns = d->timing_adjust.load(std::memory_order_relaxed);
+	return true;
+}
+
 uint64_t FrameTap::compareDroppedForCheck() const
 {
 	return d->compare_dropped.load(std::memory_order_relaxed);
@@ -1605,6 +1621,8 @@ void FrameTap::detach()
 		obs_source_filter_remove(d->audio_attached, d->audio_filter);
 	d->audio_attached = nullptr;
 	d->attached = nullptr;
+	// After the filter removal: no TapFilterVideo of the old source can set it again.
+	d->timing_known.store(false, std::memory_order_release);
 	// A new epoch: the graphics thread discards a pickup of the old source (see Impl::epoch).
 	// Entering the graphics context then waits for a rendered callback that read the old epoch before
 	// the increment (libobs runs OnMainRendered inside the graphics context); inside it the pending

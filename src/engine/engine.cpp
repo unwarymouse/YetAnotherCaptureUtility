@@ -6,6 +6,8 @@
 #include "engine/frame_tap.h"
 #include "engine/obs_log.h"
 #include "engine/plugin_loader.h"
+#include "engine/record_audio.h"
+#include "engine/recorder.h"
 #include "engine/test_pattern.h"
 #include "engine/window_capture.h"
 #include "engine/win_file.h"
@@ -15,6 +17,7 @@
 #include "core/record_presets.h"
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <obs.h>
@@ -344,6 +347,12 @@ struct Engine::Impl {
 	std::string game_sound_exe;  // the executable whose sound the current sound source follows
 	FrameTap tap;
 	FilterChain filters; // the user's filters (plan 15)
+	// Plan 27: the recording (owner thread; the recorder's stop signal only touches its own guarded fields), its sound (after the
+	// tap, whose video timing it reads), the file, and the ends the window has not taken yet (takeRecordingEnd).
+	Recorder recorder;
+	RecordAudio record_audio{tap};
+	std::string record_path;
+	std::deque<RecordEnd> record_ends;
 
 	// The source that carries the sound: the application audio source, else the video source itself.
 	obs_source_t *carrier() const { return sound ? sound : source; }
@@ -492,6 +501,9 @@ struct Engine::Impl {
 		tap.attachTo(source, carrier());
 		filters.attachTo(source, carrier());
 		applyAudio();
+		// Plan 27: the recording's sound follows (the forwarder holds a reference on the old source until it lets go of it here).
+		if (record_audio.running())
+			record_audio.moveTo(carrier());
 	}
 
 	// Plan 27: the canvas in a new mode (the recording's rate, NV12, Rec. 709, partial range; or the live view's), at the current size
@@ -501,6 +513,7 @@ struct Engine::Impl {
 		const int failed = ResetVideo(canvas_w, canvas_h, adapter, mode);
 		if (failed == OBS_VIDEO_SUCCESS) {
 			canvas_mode = mode;
+			video_failed = false; // as setCanvasSize: libobs has working video again
 			return true;
 		}
 		blog(LOG_WARNING, "Could not change the canvas to %u/%u fps (%s)", mode.rate.num, mode.rate.den, VideoErrorText(failed));
@@ -521,6 +534,9 @@ struct Engine::Impl {
 	{
 		if (!source && !sound)
 			return;
+		// Plan 27: the recording's sound lets go of the source (and of its reference on it), so the release below destroys it. The
+		// engine's stop rule stops a recording before the source goes, so this matters only when video has failed during one.
+		record_audio.moveTo(nullptr);
 		disconnectGame(); // plan 22: no hooked or unhooked handler runs while the source goes
 		game_sound_exe.clear();
 		// The tap is detached before the source leaves output channel 0, so it never copies a canvas
@@ -549,6 +565,27 @@ struct Engine::Impl {
 		// The release only queues the destroy. Wait for it: a DirectShow source's destroy ends its
 		// graph and thread, so a new source on the same device does not find it in use.
 		obs_wait_for_destroy_queue();
+	}
+
+	// Plan 27: ends the recording with the file finished and the live canvas back. Owner thread.
+	void stopRecording()
+	{
+		if (!recorder.active())
+			return;
+		record_audio.stop();
+		recorder.stop();
+		if (!resetCanvasMode(CanvasMode{}))
+			blog(LOG_WARNING, "recording: the live canvas could not be set again after the recording");
+		blog(LOG_INFO, "recording stopped: %s", record_path.c_str());
+	}
+
+	// Decision 4: a change that resets libobs's canvas ends a running recording first, and the window learns why.
+	void stopRecordingFor(const char *reason)
+	{
+		if (!recorder.active())
+			return;
+		stopRecording();
+		record_ends.push_back(RecordEnd{record_path, reason, false});
 	}
 
 	// The saved window among the open windows: the match's handle and title, or false.
@@ -644,6 +681,7 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 		return fail("The capture plugin (win-dshow) did not load. Is the program running from dist\\bin\\64bit?",
 			    true);
 	RegisterTestPattern();
+	RegisterRecordAudio(); // plan 27: the recording's sound
 	RegisterWindowCapture(); // plan 21
 	RegisterReshadeFilter(); // plan 24: Video > Filters...'s ReShade effect
 	d->tap.install();
@@ -661,6 +699,7 @@ void Engine::stop()
 {
 	if (!d->running)
 		return;
+	d->stopRecordingFor(kRecordReasonClosing);
 	d->clearSource();
 	d->filters.uninstall();
 	d->tap.uninstall();
@@ -755,6 +794,7 @@ void Engine::setCapture(const CaptureConfig &config)
 {
 	if (!d->running)
 		return;
+	d->stopRecordingFor(kRecordReasonSource);
 	// First, so the old capture has ended (and released its device) before the new one opens it.
 	d->clearSource();
 	d->kind = config.kind;
@@ -1034,6 +1074,7 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 {
 	if (!d->running)
 		return;
+	d->stopRecordingFor(kRecordReasonSource);
 	d->clearSource(); // first, so the new source's name is free
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_int(settings, "width", width);
@@ -1066,8 +1107,10 @@ void Engine::setTestPattern(uint32_t width, uint32_t height, uint32_t fps, bool 
 
 void Engine::clearCapture()
 {
-	if (d->running)
-		d->clearSource();
+	if (!d->running)
+		return;
+	d->stopRecordingFor(kRecordReasonSource);
+	d->clearSource();
 }
 
 void Engine::setDeinterlace(DeinterlaceMode mode, FieldOrder order)
@@ -1112,6 +1155,8 @@ CanvasChange Engine::setCanvasSize(uint32_t width, uint32_t height)
 		return CanvasChange::Failed;
 	if (width == d->canvas_w && height == d->canvas_h && !d->video_failed)
 		return CanvasChange::Unchanged;
+	if (width != d->canvas_w || height != d->canvas_h)
+		d->stopRecordingFor(kRecordReasonSize);
 	const int result = ResetVideo(width, height, d->adapter, d->canvas_mode);
 	if (result == OBS_VIDEO_SUCCESS) {
 		d->canvas_w = width;
@@ -1159,6 +1204,83 @@ bool Engine::canvasInfoForCheck(uint32_t *fps_num, uint32_t *fps_den, int *forma
 uint64_t Engine::lastStartMsForCheck() const
 {
 	return d->last_start_ms;
+}
+
+std::string Engine::startRecording(const RecordJob &job)
+{
+	if (!d->running)
+		return "the engine is not running";
+	if (d->recorder.active())
+		return "a recording is already running";
+	if (!d->source || d->video_failed)
+		return "there is no picture to record";
+	const RecordCanvas canvas = RecordCanvasFor(job.source_rate, job.quality == RecordQuality::Lossless);
+	if (!d->resetCanvasMode(CanvasMode{canvas.rate, true}))
+		return "the canvas could not be set for recording";
+	const std::string reason = d->recorder.start(job, canvas.divisor, d->canvas_w, d->canvas_h);
+	if (!reason.empty()) {
+		if (!d->resetCanvasMode(CanvasMode{}))
+			blog(LOG_WARNING, "recording: the live canvas could not be set again");
+		return reason;
+	}
+	d->record_audio.start(d->carrier(), job.audio_offset_ms);
+	d->record_path = job.path;
+	blog(LOG_INFO, "recording: %s, encoder %s, quality %s, canvas %u/%u fps (divisor %u), source %u/%u", job.path.c_str(),
+	     job.quality == RecordQuality::Lossless ? "utvideo" : RecordEncoderId(job.encoder), RecordQualityIniValue(job.quality),
+	     canvas.rate.num, canvas.rate.den, canvas.divisor, job.source_rate.num, job.source_rate.den);
+	return std::string();
+}
+
+void Engine::stopRecording()
+{
+	d->stopRecording();
+}
+
+bool Engine::recording() const
+{
+	return d->recorder.active();
+}
+
+std::string Engine::recordingPath() const
+{
+	return d->recorder.active() ? d->record_path : std::string();
+}
+
+uint64_t Engine::recordingStartNs() const
+{
+	return d->recorder.startNs();
+}
+
+void Engine::setRecordAudioOffsetMs(int ms)
+{
+	d->record_audio.setOffsetMs(ms);
+}
+
+bool Engine::takeRecordingEnd(RecordEnd *end)
+{
+	std::string reason;
+	if (d->recorder.failed(&reason)) {
+		// libobs stopped the output with an error (decision 4): clean up here, on the owner thread. After the window's own
+		// stopRecording the recorder holds nothing any more, and only the end is queued.
+		if (d->recorder.active()) {
+			d->record_audio.stop();
+			d->recorder.release();
+			if (!d->resetCanvasMode(CanvasMode{}))
+				blog(LOG_WARNING, "recording: the live canvas could not be set again after the failed recording");
+		}
+		blog(LOG_WARNING, "recording failed: %s: %s", d->record_path.c_str(), reason.c_str());
+		d->record_ends.push_back(RecordEnd{d->record_path, reason, true});
+	}
+	if (d->record_ends.empty())
+		return false;
+	*end = d->record_ends.front();
+	d->record_ends.pop_front();
+	return true;
+}
+
+RecordSoundCounts Engine::recordSoundForCheck() const
+{
+	return d->record_audio.counts();
 }
 
 bool Engine::videoFailed() const

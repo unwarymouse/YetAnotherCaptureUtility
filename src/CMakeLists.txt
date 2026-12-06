@@ -52,6 +52,8 @@ add_library(yavcu_engine STATIC
   engine/filter_chain.h engine/filter_chain.cpp
   engine/window_list.h engine/window_list.cpp
   engine/window_capture.h engine/window_capture.cpp
+  engine/recorder.h engine/recorder.cpp
+  engine/record_audio.h engine/record_audio.cpp
   reshade/reshade_filter.h reshade/reshade_filter.cpp)
 target_link_libraries(yavcu_engine PUBLIC yavcu_core yavcu_reshade PRIVATE OBS::libobs d3d11 d3dcompiler dxgi ole32 advapi32 dwmapi shell32 uuid)
 yavcu_common(yavcu_engine)

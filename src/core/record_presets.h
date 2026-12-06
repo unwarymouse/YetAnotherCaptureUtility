@@ -65,6 +65,13 @@ struct RecordCanvas {
 };
 RecordCanvas RecordCanvasFor(FrameRate source, bool lossless);
 
+// True when the encoder's B-frames must be off (its setting bf 0, in Simple and Advanced alike): AMD's H.264 encoder with a frame
+// rate divisor above 1. OBS 33.0.1's obs-ffmpeg/texture-amf.cpp shifts a packet's decode time by a fixed number of timestamp
+// units (its dts_offset, the B-frames plus 1), assuming one unit per frame; with a divisor libobs advances the timestamp by the
+// divisor per frame, so the B-frames get a decode time after their display time and the muxer drops them (plan 27, task 3:
+// 31 of 91 frames in a 3 s MKV at divisor 4). AMD's HEVC encoder uses no B-frames by default and its AV1 encoder no such shift.
+bool RecordNeedsNoBFrames(RecordEncoder encoder, uint32_t divisor);
+
 const char *RecordExtension(RecordFormat format, RecordQuality quality); // mkv, mp4, or avi for Lossless
 const char *RecordOutputId(RecordFormat format, RecordQuality quality);  // ffmpeg_muxer, mp4_output, ffmpeg_output (Lossless)
 

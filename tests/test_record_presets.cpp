@@ -166,6 +166,16 @@ TEST(record_extensions_and_outputs)
 	CHECK(std::string(RecordOutputId(RecordFormat::HybridMp4, RecordQuality::Lossless)) == "ffmpeg_output");
 }
 
+TEST(record_amd_h264_b_frames_off_with_a_divisor)
+{
+	CHECK(RecordNeedsNoBFrames(RecordEncoder::Amd, 2));
+	CHECK(RecordNeedsNoBFrames(RecordEncoder::Amd, 5));
+	CHECK(!RecordNeedsNoBFrames(RecordEncoder::Amd, 1));
+	CHECK(!RecordNeedsNoBFrames(RecordEncoder::AmdHevc, 2));
+	CHECK(!RecordNeedsNoBFrames(RecordEncoder::AmdAv1, 2));
+	CHECK(!RecordNeedsNoBFrames(RecordEncoder::X264, 4));
+}
+
 TEST(record_texts)
 {
 	CHECK(std::string(RecordStartText()) == "Start &Recording");

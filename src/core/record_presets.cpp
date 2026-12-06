@@ -273,6 +273,11 @@ RecordCanvas RecordCanvasFor(FrameRate source, bool lossless)
 	return {{source.num * divisor, source.den}, divisor};
 }
 
+bool RecordNeedsNoBFrames(RecordEncoder encoder, uint32_t divisor)
+{
+	return encoder == RecordEncoder::Amd && divisor > 1;
+}
+
 const char *RecordExtension(RecordFormat format, RecordQuality quality)
 {
 	if (quality == RecordQuality::Lossless)

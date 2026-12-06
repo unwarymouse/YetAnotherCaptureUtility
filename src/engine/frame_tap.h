@@ -61,6 +61,11 @@ public:
 	// second field, at its own time.
 	void attachTo(obs_source *video, obs_source *audio);
 	void detach();
+	// Plan 27 (the recording's sound, engine/record_audio.h): libobs's timing_adjust for the attached source of asynchronous video,
+	// as obs_source_update_async_video sets it when the source's frame is shown: the canvas time of the newest frame's selection less
+	// that frame's time, in nanoseconds. libobs moves a sound packet of the source whose time is not its own clock by this much.
+	// False before the first frame after attachTo or detach, and for a source that draws itself. Any thread.
+	bool sourceTimingAdjust(int64_t *adjust_ns) const;
 	// Plan 26: a two-field deinterlacing mode is on for the attached source of asynchronous video (Engine::setDeinterlace): the tap
 	// also hands on each source frame's second field (see OnMainRendered). Owner thread.
 	void setTwoFields(bool on);

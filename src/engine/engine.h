@@ -9,6 +9,7 @@
 #include "core/plugin_list.h"
 #include "core/record_presets.h"
 #include "core/window_match.h"
+#include "engine/record_audio.h" // RecordSoundCounts
 
 struct obs_source; // libobs's obs_source_t, for the filter windows' panel (plan 15)
 
@@ -84,6 +85,22 @@ enum class CanvasChange {
 	Failed,    // the engine is not running, the size is zero, or libobs could not change it
 };
 
+// File > Start Recording (plan 27).
+struct RecordJob {
+	std::string path; // the file to write, UTF-8, extension included (RecordExtension)
+	RecordFormat format = RecordFormat::Mkv;
+	RecordEncoder encoder = RecordEncoder::X264;
+	RecordQuality quality = RecordQuality::High;
+	std::string advanced_json; // Advanced: the encoder's own settings (libobs's JSON); empty: the encoder's defaults
+	FrameRate source_rate;     // the capture's rate (decision 5); {0, 1}: 60
+	int audio_offset_ms = 0;   // the owner's own Audio Sync Offset, without frame generation's automatic part
+};
+// A recording that ended other than by stopRecording (decision 4).
+struct RecordEnd {
+	std::string path;
+	std::string reason;  // kRecordReason* for the engine's own stops; libobs's error text for a failed one
+	bool failed = false; // libobs stopped it with an error
+};
 // Third-party plugin loading (plan 14). Engine::start without options loads none.
 struct PluginLoadOptions {
 	bool system_folders = false; // %ProgramData%\obs-studio\plugins and the installed OBS's obs-plugins\64bit
@@ -216,6 +233,23 @@ public:
 	bool canvasInfoForCheck(uint32_t *fps_num, uint32_t *fps_den, int *format);
 	// Checks: how long the last start took, in milliseconds.
 	uint64_t lastStartMsForCheck() const;
+	// File > Start Recording (plan 27). Owner thread.
+	// - startRecording sets libobs's canvas to the recording's (RecordCanvasFor) and starts OBS's encoders and output on it, with the
+	//   sound of the sound source (the capture's own, or the application audio source) at full level, moved by job.audio_offset_ms.
+	//   Empty when it runs; else the reason, and nothing is kept and the canvas is the live one.
+	// - stopRecording finishes the file (waits at most 10 s) and puts the live canvas back; nothing while not recording.
+	// - setCapture, setTestPattern, clearCapture, a setCanvasSize that changes the size, and stop stop a recording first (decision
+	//   4) and queue a RecordEnd with the reason; libobs's own stop with an error queues a failed one. takeRecordingEnd gives the
+	//   oldest (and cleans up after a failed one); false when there is none. Call it at every poll.
+	std::string startRecording(const RecordJob &job);
+	void stopRecording();
+	bool recording() const;
+	std::string recordingPath() const;
+	uint64_t recordingStartNs() const; // os_gettime_ns() when the output started
+	void setRecordAudioOffsetMs(int ms);
+	bool takeRecordingEnd(RecordEnd *end);
+	// Checks: the sound forwarder's counts of the current or last recording.
+	RecordSoundCounts recordSoundForCheck() const;
 
 	std::vector<AudioDevice> monitorDevices() const;
 	void setMonitorDevice(const std::string &name, const std::string &id);
