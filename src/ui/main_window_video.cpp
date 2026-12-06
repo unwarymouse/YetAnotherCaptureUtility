@@ -74,6 +74,7 @@ void MainWindow::requestRestart()
 		showGpuCannotKeep();
 		return;
 	}
+	stopRecordingForRestart(); // plan 27: a recording ends with its message before the program starts again
 	if (checks_only_) {
 		++restart_requests_for_check_; // a check never restarts or closes anything
 		return;
@@ -315,6 +316,8 @@ void MainWindow::applyTargetFps(int target_fps)
 // at least 3 ms, so the sound is not touched for jitter; `force` applies any change (a mode or offset change).
 void MainWindow::applyAudioDelay(bool force)
 {
+	// A recording's sound follows the owner's own offset, without frame generation's automatic part (plan 27).
+	engine_.setRecordAudioOffsetMs(settings_.audio_sync_offset_ms);
 	const bool generating = frame_gen_wanted_ && stage_ && stage_->frameGenerationActive();
 	int automatic = 0;
 	if (generating) {

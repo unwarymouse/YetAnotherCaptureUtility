@@ -46,7 +46,6 @@ private:
 	QString panelJson() const;
 	void fixTabOrder();
 
-	yavcu::Engine &engine_;
 	QLineEdit *folder_ = nullptr;
 	QPushButton *browse_ = nullptr;
 	QComboBox *format_ = nullptr;

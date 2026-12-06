@@ -21,6 +21,7 @@
 #include "core/pace_trace.h"
 #include "core/picture_click.h"
 #include "core/profiles.h"
+#include "core/record_presets.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/screenshot.h"
@@ -45,6 +46,7 @@ class QStackedWidget;
 class VideoWidget;
 class VolumeControl;
 class CaptureSourceDialog;
+class RecordDialog;
 
 namespace yavcu {
 class Engine;
@@ -74,7 +76,8 @@ public:
 	void warmShaders();
 
 	QStringList menuTitles() const;       // top-level menu titles without '&'
-	QStringList statusTexts() const;      // the six status fields, left to right
+	// The six status fields, left to right; REC h:mm:ss is a seventh, before the output rate, while a recording runs.
+	QStringList statusTexts() const;
 	// The twelve texts of the advanced status bar, left to right; empty while the bar is off.
 	QStringList advancedStatusTexts() const;
 	// What the status bar's accessible name is: the current message and, while the advanced bar is on and
@@ -117,6 +120,19 @@ public:
 	// The warnings the window itself wrote to the log (a screenshot key it could not use); kept only in a check's window.
 	QStringList logForCheck() const { return log_for_check_; }
 	void clearMessagesForCheck() { messages_for_check_.clear(); }
+	// File > Start Recording (plan 27, main_window_record.cpp): starts a recording into the folder of Recording Settings, or stops
+	// the one that runs. The checks read the REC field (empty while it is hidden), ask whether a recording runs and which file was
+	// last finished, give the window a folder of its own and the notice's flag, and open the Recording Settings dialog without
+	// exec() (a modeless one that is shown without being activated; null while recording).
+	void toggleRecording();
+	QString recordFieldTextForCheck() const;
+	bool recordingForCheck() const;
+	QString lastRecordFileForCheck() const { return last_record_file_; }
+	void setRecordFolderForCheck(const QString &folder) { settings_.record_folder = folder; }
+	void setRecordNoticeShownForCheck(bool shown) { settings_.record_notice_shown = shown; }
+	// Checks: the encoder of the settings (an encoder the PC lacks gives way to x264 at the start; the setting stays).
+	void setRecordEncoderForCheck(yavcu::RecordEncoder encoder) { settings_.record_encoder = encoder; }
+	RecordDialog *openRecordDialogForCheck();
 	// Checks: the frame generation field's text (the status bar is hidden in fullscreen); the output stage.
 	QString frameGenerationTextForCheck() const { return frameGenerationText(); }
 	yavcu::OutputStage *stageForCheck() const { return stage_.get(); }
@@ -573,6 +589,20 @@ private:
 	void abortSyncTest();
 	void applySoundDevice();
 	bool volumeControlHasFocus() const;
+	// File > Start Recording (plan 27, main_window_record.cpp).
+	// The source's frame rate for the recording canvas (decision 5).
+	yavcu::FrameRate recordSourceRate() const;
+	// The menu text, Recording Settings..., the REC field and its timer follow whether a recording runs.
+	void updateRecordUi();
+	// A box titled Recording, posted like the other notices; recorded in a check's window.
+	void noteRecordBox(const QString &text);
+	void showRecordNoticeOnce();
+	// A restart (Preferred GPU, a profile): a running recording stops first, with its message.
+	void stopRecordingForRestart();
+	// Stops the recording that runs (not the engine's own ends); last_record_file_ is the file's name.
+	void finishRecording();
+	// The poll: the recordings the engine ended itself (a source or size change, libobs's error), with their messages.
+	void takeRecordingEnds();
 	// The one way to tell the user something: the status bar for 3 seconds (timeout_ms; 10 seconds for a message that says a
 	// setting turned another one off). about_volume: a volume or mute message, which is not shown while the volume control has
 	// the focus (the control shows the change); any other message then moves the focus to the picture first.
@@ -638,6 +668,13 @@ private:
 	bool window_sound_notice_pending_ = false; // the window sound notice waits likewise
 	bool deinterlace_notice_pending_ = false; // the deinterlacing notice waits likewise (plan 26)
 	bool on_top_click_notice_pending_ = false; // the Always on Top notice waits likewise (2026-12-03)
+	bool record_notice_pending_ = false;       // the recording notice waits likewise (plan 27)
+	QStringList record_boxes_pending_;         // the recording's refusals and failures wait for such a moment
+	QAction *record_action_ = nullptr;         // File > Start Recording
+	QAction *record_settings_action_ = nullptr; // File > Recording Settings...
+	QTimer record_timer_;                      // the REC field, once a second while recording
+	QString last_record_file_;                 // the file name of the last recording that ended
+	QPointer<RecordDialog> record_check_dialog_; // the dialog openRecordDialogForCheck made
 	QTimer *click_timer_ = nullptr;           // reads the pointer while the watch runs
 	bool click_watch_wanted_ = false;
 	yavcu::PictureClick picture_click_ = yavcu::PictureClick::Normal;
@@ -656,6 +693,7 @@ private:
 	uint32_t scaling_failures_shown_ = 0; // ScalingBit of each filter whose failure box was shown (or recorded)
 
 	QLabel *capture_label_ = nullptr;
+	QLabel *record_label_ = nullptr; // REC h:mm:ss, hidden while no recording runs (plan 27)
 	QLabel *output_label_ = nullptr;
 	QLabel *framegen_label_ = nullptr;
 	QLabel *api_label_ = nullptr;

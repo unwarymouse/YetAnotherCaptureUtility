@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QLabel>
@@ -904,6 +905,14 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 		uicheck::CheckStatusMessage(window, engine, options.report_path);
 		uicheck::CheckHighContrast(window);
 		uicheck::CheckPictureClicks(window);
+		{
+			QElapsedTimer record_clock;
+			record_clock.start();
+			uicheck::CheckRecording(engine, window, temp.path());
+			const qint64 record_ms = record_clock.elapsed();
+			Line(QStringLiteral("the recording section took %1 ms").arg(record_ms));
+			Check(record_ms <= 20000, "the recording section takes at most 20 seconds");
+		}
 	}
 
 	// Live only, after the measuring period: restarts on the same device, then the dialog's list query

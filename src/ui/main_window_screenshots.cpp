@@ -26,18 +26,20 @@ using namespace yavcu;
 // judges a key: one that another entry of the window has, or that an earlier one of these actions has, is not used. The action
 // falls back to its default key, and when that is taken too, to no key; the log names the key and what has it. The actions were
 // built with the keys as read. They are judged in the Settings dialog's order: Sync Test after the screenshot actions, the filter
-// toggles last.
+// toggles after it and Start Recording last.
 void MainWindow::checkScreenshotKeys()
 {
 	constexpr int n = SettingsDialog::kRowCount;
 	QString *texts[n] = {&settings_.key_screenshot_raw, &settings_.key_screenshot_processed, &settings_.key_screenshot_both,
-			     &settings_.key_sync_test,      &settings_.key_video_filters,        &settings_.key_audio_filters};
-	const char *names[n] = {"screenshot_raw", "screenshot_processed", "screenshot_both",
-				"sync_test",      "video_filters",        "audio_filters"};
-	const char *defaults[n] = {yavcu::kDefaultKeyRaw,      yavcu::kDefaultKeyProcessed,    yavcu::kDefaultKeyBoth,
-				   yavcu::kDefaultKeySyncTest, yavcu::kDefaultKeyVideoFilters, yavcu::kDefaultKeyAudioFilters};
-	QAction *const actions[n] = {screenshot_actions_[0], screenshot_actions_[1],   screenshot_actions_[2],
-				     sync_action_,           video_filters_on_action_, audio_filters_on_action_};
+			     &settings_.key_sync_test,      &settings_.key_video_filters,        &settings_.key_audio_filters,
+			     &settings_.key_record};
+	const char *names[n] = {"screenshot_raw", "screenshot_processed", "screenshot_both", "sync_test",
+				"video_filters",  "audio_filters",        "record"};
+	const char *defaults[n] = {yavcu::kDefaultKeyRaw,         yavcu::kDefaultKeyProcessed,    yavcu::kDefaultKeyBoth,
+				   yavcu::kDefaultKeySyncTest,    yavcu::kDefaultKeyVideoFilters, yavcu::kDefaultKeyAudioFilters,
+				   yavcu::kDefaultKeyRecord};
+	QAction *const actions[n] = {screenshot_actions_[0], screenshot_actions_[1],   screenshot_actions_[2], sync_action_,
+				     video_filters_on_action_, audio_filters_on_action_, record_action_};
 	std::vector<yavcu::KeyUse> uses = shortcutUses();
 	for (int i = 0; i < n; ++i) {
 		const QString user = QString::fromStdString(yavcu::KeyConflict(texts[i]->toStdString(), uses));
@@ -63,7 +65,8 @@ void MainWindow::checkScreenshotKeys()
 ScreenshotKeys MainWindow::screenshotKeys() const
 {
 	return {settings_.key_screenshot_raw, settings_.key_screenshot_processed, settings_.key_screenshot_both,
-		settings_.key_sync_test,      settings_.key_video_filters,        settings_.key_audio_filters};
+		settings_.key_sync_test,      settings_.key_video_filters,        settings_.key_audio_filters,
+		settings_.key_record};
 }
 
 void MainWindow::applyScreenshotKeys(const ScreenshotKeys &keys)
@@ -77,12 +80,14 @@ void MainWindow::applyScreenshotKeys(const ScreenshotKeys &keys)
 	settings_.key_sync_test = keys.sync_test;
 	settings_.key_video_filters = keys.video_filters;
 	settings_.key_audio_filters = keys.audio_filters;
+	settings_.key_record = keys.record;
 	constexpr int n = SettingsDialog::kRowCount;
-	const QString now[n] = {keys.raw, keys.processed, keys.both, keys.sync_test, keys.video_filters, keys.audio_filters};
-	const QString was[n] = {before.raw,       before.processed,     before.both,
-				before.sync_test, before.video_filters, before.audio_filters};
-	QAction *const actions[n] = {screenshot_actions_[0], screenshot_actions_[1],   screenshot_actions_[2],
-				     sync_action_,           video_filters_on_action_, audio_filters_on_action_};
+	const QString now[n] = {keys.raw,        keys.processed,    keys.both,         keys.sync_test,
+				keys.video_filters, keys.audio_filters, keys.record};
+	const QString was[n] = {before.raw,        before.processed,    before.both,         before.sync_test,
+				before.video_filters, before.audio_filters, before.record};
+	QAction *const actions[n] = {screenshot_actions_[0], screenshot_actions_[1],   screenshot_actions_[2], sync_action_,
+				     video_filters_on_action_, audio_filters_on_action_, record_action_};
 	int changed = 0, last_changed = 0;
 	for (int i = 0; i < n; ++i) {
 		actions[i]->setShortcut(now[i].isEmpty() ? QKeySequence()
@@ -120,7 +125,7 @@ std::vector<yavcu::KeyUse> MainWindow::shortcutUses() const
 	for (const QAction *action : findChildren<QAction *>()) {
 		if (action->isSeparator() || action == screenshot_actions_[0] || action == screenshot_actions_[1] ||
 		    action == screenshot_actions_[2] || action == sync_action_ || action == video_filters_on_action_ ||
-		    action == audio_filters_on_action_)
+		    action == audio_filters_on_action_ || action == record_action_)
 			continue;
 		const std::string title = yavcu::PlainEntryTitle(action->text().toStdString());
 		for (const QKeySequence &shortcut : action->shortcuts())

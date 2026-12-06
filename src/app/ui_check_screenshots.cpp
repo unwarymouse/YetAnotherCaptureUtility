@@ -263,11 +263,12 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		      "the three screenshot entries have an access key each and no two entries of View share one");
 	}
 	const QList<QAction *> file_actions = file_menu->actions();
-	Check(file_actions.size() == 5 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
-		      file_actions[1] == settings_entry && file_actions[2]->menu() &&
-		      file_actions[2]->menu()->objectName() == QStringLiteral("profileMenu") && file_actions[3]->isSeparator() &&
-		      file_actions[4]->text() == QStringLiteral("E&xit"),
-	      "File holds Capture Source..., Settings..., Profile, a separator and Exit");
+	Check(file_actions.size() == 7 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
+		      file_actions[1]->objectName() == QStringLiteral("record") &&
+		      file_actions[2]->objectName() == QStringLiteral("recordSettings") && file_actions[3] == settings_entry &&
+		      file_actions[4]->menu() && file_actions[4]->menu()->objectName() == QStringLiteral("profileMenu") &&
+		      file_actions[5]->isSeparator() && file_actions[6]->text() == QStringLiteral("E&xit"),
+	      "File holds Capture Source..., Start Recording, Recording Settings... (plan 27), Settings..., Profile, a separator and Exit");
 	QStringList file_keys;
 	Check(settings_entry->text() == QStringLiteral("Se&ttings...") && UniqueKeys(EntryTexts(*file_menu), &file_keys),
 	      "File > Settings... is titled \"Se&ttings...\" and every File entry has its own access key");
@@ -279,17 +280,21 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 	// ---- the Settings dialog: built as the window builds it and inspected without exec() or activation ---------------
 	{
 		SettingsDialog dialog(window.screenshotKeys(), window.shortcutUses(), &window);
-		// Plan 10 added the Sync Test row, the filter toggles (2026-11-20) the two filter rows: the dialog has six rows now.
-		constexpr int key_rows = 6;
-		const char *field_names[key_rows] = {"keyRaw", "keyProcessed", "keyBoth", "keySyncTest", "keyVideoFilters", "keyAudioFilters"};
-		const char *button_names[key_rows] = {"changeKeyRaw",      "changeKeyProcessed",    "changeKeyBoth",
-					       "changeKeySyncTest", "changeKeyVideoFilters", "changeKeyAudioFilters"};
+		// Plan 10 added the Sync Test row, the filter toggles (2026-11-20) the two filter rows, plan 27 the recording row: the
+		// dialog has seven rows now.
+		constexpr int key_rows = 7;
+		const char *field_names[key_rows] = {"keyRaw",         "keyProcessed",    "keyBoth",         "keySyncTest",
+						     "keyVideoFilters", "keyAudioFilters", "keyRecord"};
+		const char *button_names[key_rows] = {"changeKeyRaw",         "changeKeyProcessed",    "changeKeyBoth",   "changeKeySyncTest",
+						      "changeKeyVideoFilters", "changeKeyAudioFilters", "changeKeyRecord"};
 		const QString actions[key_rows] = {QStringLiteral("Take Screenshot (Raw)"), QStringLiteral("Take Screenshot (Processed)"),
-					    QStringLiteral("Take Screenshot (Both)"), QStringLiteral("Sync Test"),
-					    QStringLiteral("Video filters on/off"),   QStringLiteral("Audio filters on/off")};
-		const QString defaults[key_rows] = {QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"),
-					     QStringLiteral("F9"),  QStringLiteral("F7"),  QStringLiteral("F8")};
-		const ScreenshotKeys default_keys = {defaults[0], defaults[1], defaults[2], defaults[3], defaults[4], defaults[5]};
+						   QStringLiteral("Take Screenshot (Both)"), QStringLiteral("Sync Test"),
+						   QStringLiteral("Video filters on/off"),   QStringLiteral("Audio filters on/off"),
+						   QStringLiteral("Start or stop recording")};
+		const QString defaults[key_rows] = {QStringLiteral("F11"), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F9"),
+						    QStringLiteral("F7"),  QStringLiteral("F8"),  QStringLiteral("Ctrl+R")};
+		const ScreenshotKeys default_keys = {defaults[0], defaults[1], defaults[2], defaults[3],
+						     defaults[4], defaults[5], defaults[6]};
 		QLineEdit *fields[key_rows] = {};
 		QPushButton *buttons[key_rows] = {};
 		bool found = true;
@@ -305,8 +310,8 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		QGroupBox *group = dialog.findChild<QGroupBox *>(QStringLiteral("screenshotKeys"));
 		Check(found && reset && ok && cancel && group && dialog.windowTitle() == QStringLiteral("Settings") &&
 			      group->title() == QStringLiteral("Keys"),
-		      "the Settings dialog has its title, the group \"Keys\" (plan 10 retitled it and added the Sync Test row), six key "
-		      "fields with Change... buttons (the filter toggles' two rows included), Reset to Defaults, OK and Cancel");
+		      "the Settings dialog has its title, the group \"Keys\" (plan 10 retitled it and added the Sync Test row), seven key "
+		      "fields with Change... buttons (the filter toggles' two rows and the recording row included), Reset to Defaults, OK and Cancel");
 		if (!found || !reset || !ok || !cancel || !group)
 			return;
 		bool names_ok = true, read_only = true, shows_keys = true;
@@ -330,14 +335,15 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		Check(names_ok, "each field has the accessible name \"Key for <action>\" and each button \"Change the key for <action>\"; "
 				"the buttons read \"Change...\"");
 		Check(read_only && shows_keys,
-		      "the six key fields are read-only and show F11, F12, F10, F9 (Sync Test, F8 until 2026-11-20), F7 and F8 (the filter "
-		      "toggles)");
+		      "the seven key fields are read-only and show F11, F12, F10, F9 (Sync Test, F8 until 2026-11-20), F7 and F8 (the filter "
+		      "toggles) and Ctrl+R (Start or stop recording)");
 		Check(buddies_ok, "each field has a label with an access key, naming the action, as its buddy");
 		Line(QStringLiteral("Settings dialog labels: %1").arg(label_texts.join(QStringLiteral(" | "))));
 		Check(label_texts.size() == key_rows && label_texts[4] == QStringLiteral("&Video filters on/off:") &&
-			      label_texts[5] == QStringLiteral("&Audio filters on/off:"),
+			      label_texts[5] == QStringLiteral("&Audio filters on/off:") &&
+			      label_texts[6] == QStringLiteral("Start or stop re&cording:"),
 		      "the filter toggles' rows are \"&Video filters on/off:\" and \"&Audio filters on/off:\" (keyVideoFilters, "
-		      "keyAudioFilters), after Sync Test");
+		      "keyAudioFilters), after Sync Test, and the last row is \"Start or stop re&cording:\" (keyRecord, plan 27)");
 		QStringList dialog_keys;
 		label_texts << reset->text();
 		Check(reset->text() == QStringLiteral("&Reset to Defaults") && UniqueKeys(label_texts, &dialog_keys),
@@ -346,7 +352,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		      "Reset to Defaults's accessible name contains its visible label");
 		Line(QStringLiteral("Settings dialog access keys: %1").arg(dialog_keys.join(QStringLiteral(", "))));
 		Check(TabOrderIs(fields[0], {fields[0], buttons[0], fields[1], buttons[1], fields[2], buttons[2], fields[3], buttons[3], fields[4],
-				       buttons[4], fields[5], buttons[5], reset, ok, cancel}),
+				       buttons[4], fields[5], buttons[5], fields[6], buttons[6], reset, ok, cancel}),
 		      "the Settings dialog's tab order is each row's field and Change... button, Reset to Defaults, OK, Cancel");
 		Check(ok->isDefault() && dialog.focusWidget() == fields[0],
 		      "OK is the Settings dialog's default button and the first row's field has the focus");
@@ -472,7 +478,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			Check(refused, "a key another entry has (a shortcut, a menu's Alt+letter, another row) is refused with \"<key> is already "
 				       "used by <entry>.\" and the box stays open until Esc");
 			Check(dialog.keys() == ScreenshotKeys({QStringLiteral("F6"), QStringLiteral("Ctrl+Shift+5"), QStringLiteral("F10"),
-							      QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8")}),
+							      QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8"), QStringLiteral("Ctrl+R")}),
 			      "a refused key changes none of the rows");
 		}
 		// The rule covers all six rows: in the filter toggles' rows and Sync Test's, another row's key and another entry's
@@ -505,7 +511,7 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 			refused = refused && !alt.accepted && alt_shown.startsWith(QStringLiteral("Ctrl+D is already used by Capture Source."));
 			Line(QStringLiteral("refusals in the Sync Test and filter rows: %1").arg(seen.join(QStringLiteral(" | "))));
 			Check(refused && dialog.keys() == ScreenshotKeys({QStringLiteral("F6"), QStringLiteral("Ctrl+Shift+5"), QStringLiteral("F10"),
-									  QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8")}),
+									  QStringLiteral("F9"), QStringLiteral("F7"), QStringLiteral("F8"), QStringLiteral("Ctrl+R")}),
 			      "in the Sync Test and filter toggle rows another row's key (F7, F8, F9, F10) and a shortcut (Ctrl+D) are refused, "
 			      "and no row changes");
 		}
@@ -532,8 +538,8 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 		for (int i = 0; i < key_rows; ++i)
 			fields_default = fields_default && fields[i]->text() == defaults[i];
 		Check(video_changed && dialog.keys() == default_keys && fields_default,
-		      "Reset to Defaults sets the six keys and their fields to F11, F12, F10, F9, F7 and F8 (plan 10 added the Sync Test row, "
-		      "the filter toggles their two)");
+		      "Reset to Defaults sets the seven keys and their fields to F11, F12, F10, F9, F7, F8 and Ctrl+R (plan 10 added the Sync "
+		      "Test row, the filter toggles their two, plan 27 the recording row)");
 
 		// OK applies: the actions' shortcuts, the settings and a message for each changed key; and a save restores them.
 		const BoxRun run = ChangeKey(dialog, "changeKeyRaw", {{Qt::Key_F5, Qt::NoModifier}});
@@ -562,9 +568,12 @@ void CheckScreenshots(Engine &engine, MainWindow &window)
 				      loaded == window.settings(),
 			      "the changed key is written by a save and read back by a load, with the others");
 		}
-		// The keys with the filter toggles' defaults (F7, F8), for the lines below that change the other four.
+		// The keys with the filter toggles' and the recording key's defaults (F7, F8, Ctrl+R), for the lines below that change the
+		// other four.
 		auto keys = [](const QString &raw_key, const QString &processed_key, const QString &both_key, const QString &sync_key) {
-			return ScreenshotKeys{raw_key, processed_key, both_key, sync_key, QStringLiteral("F7"), QStringLiteral("F8")};
+			return ScreenshotKeys{raw_key,    processed_key,        both_key,
+					      sync_key,   QStringLiteral("F7"), QStringLiteral("F8"),
+					      QStringLiteral("Ctrl+R")};
 		};
 		// A key taken away and an empty key: no key.
 		window.applyScreenshotKeysForCheck(keys(QString(), QStringLiteral("F12"), QStringLiteral("F10"), QStringLiteral("F9")));

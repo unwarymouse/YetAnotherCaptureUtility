@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include "core/record_presets.h"
 #include "core/screenshot.h"
 #include "ui/key_capture_dialog.h"
 
@@ -33,6 +34,8 @@ const Row kRows[SettingsDialog::kRowCount] = {
 	 yavcu::kDefaultKeyVideoFilters},
 	{"Audio filters on/off", "&Audio filters on/off:", "keyAudioFilters", "changeKeyAudioFilters",
 	 yavcu::kDefaultKeyAudioFilters},
+	// Plan 27. R is Reset to Defaults' access key and S, A, V, B, P, W are taken, so this one is C.
+	{"Start or stop recording", "Start or stop re&cording:", "keyRecord", "changeKeyRecord", yavcu::kDefaultKeyRecord},
 };
 
 } // namespace
@@ -52,6 +55,7 @@ SettingsDialog::SettingsDialog(const ScreenshotKeys &keys, const std::vector<yav
 	keys_[3] = keys.sync_test;
 	keys_[4] = keys.video_filters;
 	keys_[5] = keys.audio_filters;
+	keys_[6] = keys.record;
 	runner_ = [](KeyCaptureDialog &box) { return box.exec() == QDialog::Accepted; };
 
 	QVBoxLayout *layout = new QVBoxLayout(this);
@@ -112,7 +116,7 @@ SettingsDialog::SettingsDialog(const ScreenshotKeys &keys, const std::vector<yav
 
 ScreenshotKeys SettingsDialog::keys() const
 {
-	return {keys_[0], keys_[1], keys_[2], keys_[3], keys_[4], keys_[5]};
+	return {keys_[0], keys_[1], keys_[2], keys_[3], keys_[4], keys_[5], keys_[6]};
 }
 
 void SettingsDialog::showKey(int row)

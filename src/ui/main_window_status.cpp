@@ -80,6 +80,13 @@ void MainWindow::buildStatusBar()
 	});
 	connect(volume_control_, &VolumeControl::muteChosen, this, [this](bool muted) { applyMute(muted, false); });
 	connect(volume_control_, &VolumeControl::leaveRequested, this, [this] { focusCurrentPage(); });
+	// Plan 27: REC h:mm:ss, shown only while a recording runs (updateRecordUi), once a second.
+	record_label_ = make(tr("Recording"));
+	record_label_->setObjectName(QStringLiteral("recordField"));
+	record_label_->hide();
+	record_timer_.setInterval(1000);
+	record_timer_.setTimerType(Qt::PreciseTimer); // a coarse timer may fire up to 5 % early and show the second before
+	connect(&record_timer_, &QTimer::timeout, this, &MainWindow::updateRecordUi);
 	output_label_ = make(tr("Output rate"));
 	framegen_label_ = make(tr("Frame generation"));
 	api_label_ = make(tr("Renderer"));

@@ -38,7 +38,7 @@ QString IniOf(RecordEncoder encoder)
 } // namespace
 
 RecordDialog::RecordDialog(const Settings &settings, Engine &engine, QWidget *parent)
-	: QDialog(parent), engine_(engine), advanced_(settings.record_advanced)
+	: QDialog(parent), advanced_(settings.record_advanced)
 {
 	InstallPanelTexts();
 	setObjectName(QStringLiteral("recordDialog"));
@@ -73,7 +73,13 @@ RecordDialog::RecordDialog(const Settings &settings, Engine &engine, QWidget *pa
 	for (RecordEncoder encoder : AllRecordEncoders())
 		if (encoder == RecordEncoder::X264 || engine.recordEncoderAvailable(encoder))
 			encoder_->addItem(QString::fromUtf8(RecordEncoderText(encoder)), (int)encoder);
-	encoder_->setCurrentIndex(std::max(0, encoder_->findData((int)settings.record_encoder)));
+	// A saved encoder the PC does not have shows x264, chosen by its data and not by its place in the list.
+	{
+		int chosen = encoder_->findData((int)settings.record_encoder);
+		if (chosen < 0)
+			chosen = encoder_->findData((int)RecordEncoder::X264);
+		encoder_->setCurrentIndex(std::max(0, chosen));
+	}
 	form->addRow(tr("&Encoder:"), encoder_);
 
 	quality_ = new QComboBox(this);

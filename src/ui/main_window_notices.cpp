@@ -5,6 +5,7 @@
 #include <QMessageBox>
 #include "core/gpu_choice.h"
 #include "core/profiles.h"
+#include "core/record_presets.h"
 #include "core/renderer.h"
 #include "core/status_text.h"
 #include "engine/engine.h"
@@ -224,7 +225,7 @@ void MainWindow::noteRendererFallback(Renderer failed, const QString &reason)
 void MainWindow::queueOlderNotices()
 {
 	if (older_notice_queued_ || (!framegen_notice_pending_ && !save_failure_pending_ && !adaptive_notice_pending_ &&
-				     !driver_notice_pending_ && !window_sound_notice_pending_ && !deinterlace_notice_pending_ && !on_top_click_notice_pending_ && !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
+				     !driver_notice_pending_ && !window_sound_notice_pending_ && !deinterlace_notice_pending_ && !on_top_click_notice_pending_ && !record_notice_pending_ && record_boxes_pending_.isEmpty() && !limit_off_gen_notice_pending_ && !gen_off_limit_notice_pending_ &&
 				     plugin_crash_pending_.isEmpty() && renderer_fallback_pending_.isEmpty() && gpu_notice_pending_.isEmpty() &&
 				     filter_notices_pending_.isEmpty() && profile_notices_pending_.isEmpty()))
 		return;
@@ -283,6 +284,13 @@ void MainWindow::showOlderNotice()
 		scheduleSave();
 		QMessageBox::information(noticeParent(), QString::fromLatin1(OnTopClickNoticeTitle()),
 					 QString::fromLatin1(OnTopClickNoticeText()));
+	} else if (record_notice_pending_) {
+		record_notice_pending_ = false;
+		settings_.record_notice_shown = true;
+		scheduleSave();
+		QMessageBox::information(noticeParent(), QString::fromLatin1(RecordBoxTitle()), QString::fromLatin1(RecordNoticeText()));
+	} else if (!record_boxes_pending_.isEmpty()) {
+		QMessageBox::warning(noticeParent(), QString::fromLatin1(RecordBoxTitle()), record_boxes_pending_.takeFirst());
 	} else if (limit_off_gen_notice_pending_) {
 		limit_off_gen_notice_pending_ = false;
 		settings_.limit_framegen_off_notice_shown = true;

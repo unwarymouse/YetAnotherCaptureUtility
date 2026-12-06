@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QUrl>
 #include "core/gpu_choice.h"
+#include "core/record_presets.h"
 #include "core/renderer.h"
 #include "engine/adapters.h"
 #include "engine/engine.h"
@@ -23,6 +24,7 @@
 #include "ui/filters_window.h"
 #include "ui/plugins_dialog.h"
 #include "ui/preview_window.h"
+#include "ui/record_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/theme.h"
 #include "ui/video_menu.h"
@@ -36,6 +38,25 @@ void MainWindow::buildMenus()
 	source_action->setObjectName(QStringLiteral("captureSource"));
 	source_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
 	connect(source_action, &QAction::triggered, this, &MainWindow::chooseCaptureSource);
+	// Plan 27: File > Start Recording (Ctrl+R) and Recording Settings.... The key comes from the settings (the Settings dialog's
+	// seventh row); holding it must not stop the recording at once.
+	record_action_ = file->addAction(tr(RecordStartText()));
+	record_action_->setObjectName(QStringLiteral("record"));
+	if (!settings_.key_record.isEmpty())
+		record_action_->setShortcut(QKeySequence::fromString(settings_.key_record, QKeySequence::PortableText));
+	record_action_->setAutoRepeat(false);
+	connect(record_action_, &QAction::triggered, this, &MainWindow::toggleRecording);
+	record_settings_action_ = file->addAction(tr(RecordSettingsMenuText()));
+	record_settings_action_->setObjectName(QStringLiteral("recordSettings"));
+	connect(record_settings_action_, &QAction::triggered, this, [this] {
+		if (engine_.recording())
+			return; // the entry is greyed while recording; a key cannot reach it, but a check may
+		RecordDialog dialog(settings_, engine_, this);
+		if (dialog.exec() != QDialog::Accepted)
+			return;
+		dialog.apply(&settings_);
+		scheduleSave();
+	});
 	QAction *settings_action = file->addAction(tr("Se&ttings..."));
 	settings_action->setObjectName(QStringLiteral("settings"));
 	connect(settings_action, &QAction::triggered, this, [this] {

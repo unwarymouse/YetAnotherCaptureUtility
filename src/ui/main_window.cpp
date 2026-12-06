@@ -147,8 +147,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 {
 	setWindowTitle(QStringLiteral("Yet Another Video Capture Utility"));
 	yavcu::SetReshadeLastFolder(settings_.reshade_last_folder.toStdString()); // plan 24
-	// A screenshot key, the Sync Test key or a filter toggle's key that is not one key (a hand-edited file) reads as its default,
-	// and the log says so.
+	// A screenshot key, the Sync Test key, a filter toggle's key or the recording key that is not one key (a hand-edited file) reads
+	// as its default, and the log says so.
 	{
 		struct Key {
 			QString *text;
@@ -160,7 +160,8 @@ MainWindow::MainWindow(Engine &engine, const Settings &settings, const QString &
 				       Key{&settings_.key_screenshot_both, "screenshot_both", yavcu::kDefaultKeyBoth},
 				       Key{&settings_.key_sync_test, "sync_test", yavcu::kDefaultKeySyncTest},
 				       Key{&settings_.key_video_filters, "video_filters", yavcu::kDefaultKeyVideoFilters},
-				       Key{&settings_.key_audio_filters, "audio_filters", yavcu::kDefaultKeyAudioFilters}}) {
+				       Key{&settings_.key_audio_filters, "audio_filters", yavcu::kDefaultKeyAudioFilters},
+				       Key{&settings_.key_record, "record", yavcu::kDefaultKeyRecord}}) {
 			bool readable = false;
 			const QString text = ReadKeyText(*key.text, &readable);
 			if (!readable) {
@@ -638,6 +639,7 @@ void MainWindow::poll()
 	while (stage_->takeRendererFallback(&fallback, &fallback_failed))
 		noteRendererFallback(fallback_failed, QString::fromStdString(fallback));
 	updateRendererMessage();
+	takeRecordingEnds(); // plan 27: a recording the engine ended (a source or size change) or libobs stopped
 	adaptive_delay_ms_ = s.adaptive_delay_ms;
 	// Scaling: a filter that could not be built, and the first fallback to Lanczos (both from the output's last
 	// presents). A message box runs its own event loop, so it never opens from inside this poll: it is queued and
@@ -1015,8 +1017,12 @@ QStringList MainWindow::menuTitles() const
 
 QStringList MainWindow::statusTexts() const
 {
-	return {capture_label_->text(), output_label_->text(), framegen_label_->text(),
-		api_label_->text(),     delay_label_->text(),  dropped_label_->text()};
+	QStringList texts = {capture_label_->text()};
+	if (!record_label_->isHidden())
+		texts << record_label_->text(); // plan 27: only while a recording runs
+	texts << output_label_->text() << framegen_label_->text() << api_label_->text() << delay_label_->text()
+	      << dropped_label_->text();
+	return texts;
 }
 
 bool MainWindow::captureFrameForCheck(std::vector<uint8_t> *bgra, uint32_t *width, uint32_t *height,
@@ -1150,6 +1156,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
 		}
 	}
 	closing_ = true;
+	// A recording is finished before the settings are saved and the program quits (plan 27).
+	finishRecording();
+	record_timer_.stop();
 	// The preview stops before this window's output stage does; Settings::preview.open stays as it was, so it reopens at the
 	// next start, and its geometry is in the settings saved below. It is hidden, not deleted (~MainWindow deletes it): when
 	// Windows ends the session, Qt closes the windows from inside the loop of whatever dialog is open, and a dialog of the

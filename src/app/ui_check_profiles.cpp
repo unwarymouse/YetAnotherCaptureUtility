@@ -234,9 +234,11 @@ void CheckProfiles(Engine &engine, const Settings &settings, const QString &fold
 		QAction *none = Find(w1, QStringLiteral("profileNone"));
 		Line(QStringLiteral("File > Profile: title %1, entries %2, status tip \"%3\"")
 			     .arg(menu->title(), ProfileEntries(*menu).join(QStringLiteral(", ")), menu->menuAction()->statusTip()));
-		Check(file_actions.size() == 5 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
-			      file_actions[1]->objectName() == QStringLiteral("settings") && file_actions[2] == menu->menuAction() &&
-			      file_actions[3]->isSeparator() && file_actions[4]->text() == QStringLiteral("E&xit") &&
+		Check(file_actions.size() == 7 && file_actions[0]->objectName() == QStringLiteral("captureSource") &&
+			      file_actions[1]->objectName() == QStringLiteral("record") &&
+			      file_actions[2]->objectName() == QStringLiteral("recordSettings") &&
+			      file_actions[3]->objectName() == QStringLiteral("settings") && file_actions[4] == menu->menuAction() &&
+			      file_actions[5]->isSeparator() && file_actions[6]->text() == QStringLiteral("E&xit") &&
 			      menu->title() == QStringLiteral("&Profile") &&
 			      menu->statusTip() ==
 				      QStringLiteral("Named sets of all the settings and filters. Loading a profile starts the program again.") &&

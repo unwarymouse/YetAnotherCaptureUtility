@@ -370,6 +370,7 @@ void MainWindow::chooseProfile(const QString &name)
 	// From here on the files are the profile's: saveNow and the close-time save write nothing, and no question is asked.
 	profile_loaded_ = true;
 	save_timer_.stop();
+	stopRecordingForRestart(); // plan 27: a recording ends with its message before the program starts again
 	if (checks_only_) {
 		++restart_requests_for_check_; // a check never restarts or closes anything: it reads the files
 		return;

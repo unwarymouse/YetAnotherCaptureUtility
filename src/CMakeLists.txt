@@ -170,7 +170,7 @@ set(OBS_PANEL_INCLUDES
   "${OBS_SHARED}/qt/slider-ignorewheel"
   "${OBS_SHARED}/qt/icon-label"
   "${OBS_SHARED}/qt/obs-spinbox")
-# PRIVATE: only ui/filter_panel.cpp, ui/properties_keyboard.cpp and ui/record_dialog.cpp (below) see OBS's and libobs's headers besides the library itself, so the build still
+# PRIVATE: only ui/filter_panel.cpp, ui/properties_keyboard.cpp, ui/record_dialog.cpp and ui/main_window_record.cpp (below) see OBS's and libobs's headers besides the library itself, so the build still
 # enforces that OBS headers stay out of the program's other files.
 target_include_directories(obs_properties_view PRIVATE ${OBS_PANEL_INCLUDES})
 target_link_libraries(obs_properties_view PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Widgets)
@@ -204,7 +204,7 @@ add_executable(yavcu
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_window_capture.cpp app/ui_check_game_capture.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
-  app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp app/ui_check_picture_click.cpp
+  app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp app/ui_check_picture_click.cpp app/ui_check_record.cpp
   app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp app/ui_check_renderer.cpp app/ui_check_driver.cpp app/ui_check_quality.cpp app/ui_check_gpu.cpp
   app/ui_check_reshade.cpp app/ui_check_profiles.cpp app/ui_check_deinterlace.cpp app/ui_check_filter_helpers.h
   ui/theme.h ui/theme.cpp
@@ -212,7 +212,7 @@ add_executable(yavcu
   ui/flow_layout.h ui/flow_layout.cpp
   ui/main_window.h ui/main_window.cpp ui/main_window_menus.cpp ui/main_window_status.cpp ui/main_window_video.cpp
   ui/main_window_screenshots.cpp ui/main_window_checks.cpp ui/main_window_notices.cpp ui/main_window_audio.cpp
-  ui/main_window_profiles.cpp ui/main_window_deinterlace.cpp ui/main_window_click.cpp
+  ui/main_window_profiles.cpp ui/main_window_deinterlace.cpp ui/main_window_click.cpp ui/main_window_record.cpp
   ui/volume_control.h ui/volume_control.cpp
   ui/video_menu.h ui/video_menu.cpp ui/window_shared.h ui/window_shared.cpp
   ui/preview_window.h ui/preview_window.cpp
@@ -235,7 +235,7 @@ add_executable(yavcu
 set_source_files_properties(app/ui_check_reshade.cpp app/ui_check_profiles.cpp PROPERTIES
   COMPILE_DEFINITIONS "YAVCU_RESHADE_TESTS=\"${CMAKE_SOURCE_DIR}/tests/reshade\"")
 # These include OBS's panel (properties-view.hpp) and libobs; no other file of yavcu gets their include paths.
-set_source_files_properties(ui/filter_panel.cpp ui/properties_keyboard.cpp ui/record_dialog.cpp PROPERTIES
+set_source_files_properties(ui/filter_panel.cpp ui/properties_keyboard.cpp ui/record_dialog.cpp ui/main_window_record.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${OBS_PANEL_INCLUDES};$<TARGET_PROPERTY:OBS::libobs,INTERFACE_INCLUDE_DIRECTORIES>")
 target_link_libraries(yavcu PRIVATE yavcu_core yavcu_engine yavcu_output obs_properties_view Qt6::Widgets shell32 ole32 uuid dwmapi d3d11 d3dcompiler)
 set_target_properties(yavcu PROPERTIES AUTOMOC ON)
