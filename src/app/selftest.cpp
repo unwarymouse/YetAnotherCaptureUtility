@@ -24,6 +24,7 @@
 #include "app/selftest_limit.h"
 #include "app/selftest_filters.h"
 #include "app/selftest_preview.h"
+#include "app/selftest_record.h"
 #include "app/selftest_sync.h"
 #include "core/clock.h"
 #include "core/crop.h"
@@ -868,6 +869,10 @@ int RunSelfTest(const std::string &report_path, Renderer renderer)
 	Line(line);
 	Check(log_calls == 0, "the output logs no failure during the clean run (resizes, redraw, keep-aspect, rebuild, "
 			      "picture captures)");
+
+	// The recording and the output stage (selftest_record.cpp, plan 27): the same frames and picture while a recording runs. After
+	// the clean run too: the recording's start changes libobs's canvas, which could make the output log a slow present.
+	CheckRecordingStage(stage, engine);
 
 	// The scaling filters (selftest_scaling.cpp). After the clean run: compiling a filter's shaders the first time
 	// can take long enough for the output to log a slow present.

@@ -4,7 +4,9 @@
 #include <QRect>
 #include <QString>
 #include <QStringList>
+#include <cstdint>
 #include <string>
+#include "core/record_presets.h"
 
 class MainWindow;
 class QLabel;
@@ -113,6 +115,35 @@ void CheckPictureClicks(MainWindow &window);
 // file), a source change stopping it, the missing encoder and folder, and the Recording Settings dialog's keyboard. Records
 // into <temp_folder>\record, removed at the end; never into the Videos folder.
 void CheckRecording(yavcu::Engine &engine, MainWindow &window, const QString &temp_folder);
+
+// Live check with --record <encoder> (plan 27, ui_check_live_record.cpp): the measuring period recorded with OBS's encoder (High,
+// MKV) into %TEMP%\yavcu-live-record, started with the period and stopped when it ends (with --sync-test, after the sync tests),
+// probed with the ffprobe of the OBS dependency pack, judged and deleted. Never records into the owner's folders.
+class LiveRecording {
+public:
+	explicit LiveRecording(yavcu::Engine &engine) : engine_(engine) {}
+	~LiveRecording(); // stops a recording that still runs and removes the folder
+	LiveRecording(const LiveRecording &) = delete;
+	LiveRecording &operator=(const LiveRecording &) = delete;
+	// Starts the recording; the reason is printed when it was refused (finish() then fails the judged line).
+	void start(MainWindow &window, yavcu::RecordEncoder encoder);
+	// Stops it, probes the file, prints the "record:" line and judges the frame count against the capture's rate times
+	// `period_seconds` (0: the time the recording ran, for a recording that went through the sync tests); deletes the file.
+	void finish(int period_seconds, bool sync_test);
+
+private:
+	yavcu::Engine &engine_;
+	std::string folder_;
+	std::string path_;
+	std::string refused_;
+	yavcu::RecordEncoder encoder_ = yavcu::RecordEncoder::X264;
+	yavcu::FrameRate rate_;
+	uint64_t start_ns_ = 0;
+	double start_ms_ = 0.0;
+	uint32_t canvas_num_ = 0, canvas_den_ = 0;
+	bool started_ = false;
+	bool finished_ = false;
+};
 
 // Menu helpers shared by the sections (ui_check_video.cpp): the access key of a text (the letter after the first
 // single '&', lower case; empty without one); whether every text has one and no two share one (*keys gets

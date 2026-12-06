@@ -54,6 +54,7 @@ add_library(yavcu_engine STATIC
   engine/window_capture.h engine/window_capture.cpp
   engine/recorder.h engine/recorder.cpp
   engine/record_audio.h engine/record_audio.cpp
+  engine/ffprobe.h engine/ffprobe.cpp
   reshade/reshade_filter.h reshade/reshade_filter.cpp)
 target_link_libraries(yavcu_engine PUBLIC yavcu_core yavcu_reshade PRIVATE OBS::libobs d3d11 d3dcompiler dxgi ole32 advapi32 dwmapi shell32 uuid)
 yavcu_common(yavcu_engine)
@@ -197,6 +198,7 @@ add_executable(yavcu
   app/selftest_preview.h app/selftest_preview.cpp
   app/selftest_filters.h app/selftest_filters.cpp
   app/selftest_sync.h app/selftest_sync.cpp
+  app/selftest_record.h app/selftest_record.cpp
   app/selftest_shader_cache.h app/selftest_shader_cache.cpp
   app/selftest_renderer.h app/selftest_renderer.cpp
   app/selftest_driver.h app/selftest_driver.cpp
@@ -204,7 +206,7 @@ add_executable(yavcu
   app/ui_check.h app/ui_check.cpp
   app/ui_check_sections.h app/ui_check_window.cpp app/ui_check_window_capture.cpp app/ui_check_game_capture.cpp app/ui_check_audio.cpp app/ui_check_dialog.cpp app/ui_check_live.cpp
   app/ui_check_theme.cpp app/ui_check_framegen.cpp app/ui_check_limit.cpp app/ui_check_video.cpp app/ui_check_status.cpp
-  app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp app/ui_check_picture_click.cpp app/ui_check_record.cpp
+  app/ui_check_scaling.cpp app/ui_check_adaptive.cpp app/ui_check_multipliers.cpp app/ui_check_screenshots.cpp app/ui_check_volume.cpp app/ui_check_picture_click.cpp app/ui_check_record.cpp app/ui_check_live_record.cpp
   app/ui_check_sync.cpp app/ui_check_preview.cpp app/ui_check_plugins.cpp app/ui_check_filters.cpp app/ui_check_renderer.cpp app/ui_check_driver.cpp app/ui_check_quality.cpp app/ui_check_gpu.cpp
   app/ui_check_reshade.cpp app/ui_check_profiles.cpp app/ui_check_deinterlace.cpp app/ui_check_filter_helpers.h
   ui/theme.h ui/theme.cpp

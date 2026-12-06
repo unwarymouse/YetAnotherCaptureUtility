@@ -26,6 +26,7 @@
 #include "core/adaptive.h"
 #include "core/foreground_guard.h"
 #include "core/generator_quality.h"
+#include "core/record_presets.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
 #include "core/settings.h"
@@ -67,7 +68,7 @@ static void PrintUsage()
 	std::fprintf(stderr, "Usage: yavcu\n"
 			     "       yavcu --selftest <report> [--renderer d3d10|d3d11|d3d12]\n"
 			     "       yavcu --ui-check <report> [test plugin folder] [--game-target <path>]\n"
-			     "       yavcu --live-check <report> <seconds> [device text | --window <title text> | --game [title text]] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--gpu <number|name>] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--flow-scale 100|50|25] [--performance] [--limit <fps>] [--preview] [--sync-test]\n"
+			     "       yavcu --live-check <report> <seconds> [device text | --window <title text> | --game [title text]] [fps] [off|auto|always|adaptive|x3|x4|driver] [display 0|1|2] [scaling filter] [target fps] [--gpu <number|name>] [--renderer d3d10|d3d11|d3d12] [--fullscreen] [--flow-scale 100|50|25] [--performance] [--limit <fps>] [--preview] [--sync-test] [--record <encoder>]\n"
 			     "       yavcu --first-run-check <report> [device text]\n"
 			     "       yavcu --plugin-check <report> <test plugin folder>\n"
 			     "       yavcu --filter-check <report> <test plugin folder>\n");
@@ -174,7 +175,26 @@ int main(int argc, char **argv)
 		return RunFilterChild(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), QString::fromLocal8Bit(argv[4]),
 				      QString::fromLocal8Bit(argv[5]));
 	}
-	// --sync-test (plan 10): only as the last argument of --live-check; taken off before the positional arguments are read.
+	// --record <encoder> (plan 27): only with --live-check, the last of the trailing flags (after --sync-test); taken off first. The
+	// encoder is an ini value of Recording Settings: x264, x264_lowcpu, amd, amd_hevc, amd_av1, nvenc, nvenc_hevc, nvenc_av1, qsv
+	// or qsv_av1. The check records the measuring period (High, MKV) and judges the file's frames.
+	bool record = false;
+	yavcu::RecordEncoder record_encoder = yavcu::RecordEncoder::X264;
+	if (argc >= 6 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 2]) == "--record") {
+		if (!yavcu::ParseRecordEncoder(argv[argc - 1], &record_encoder)) {
+			std::string values;
+			const std::vector<yavcu::RecordEncoder> &all = yavcu::AllRecordEncoders();
+			for (size_t i = 0; i < all.size(); ++i)
+				values += (i == 0 ? "" : i + 1 == all.size() ? " or " : ", ") + std::string(yavcu::RecordEncoderIniValue(all[i]));
+			std::fprintf(stderr, "The encoder %s is not %s.\n", argv[argc - 1], values.c_str());
+			PrintUsage();
+			return 2;
+		}
+		record = true;
+		argc -= 2;
+	}
+	// --sync-test (plan 10): only as the last argument of --live-check (before --record); taken off before the positional arguments
+	// are read.
 	bool sync_test = false;
 	if (argc >= 5 && std::string(argv[1]) == "--live-check" && std::string(argv[argc - 1]) == "--sync-test") {
 		sync_test = true;
@@ -565,6 +585,8 @@ int main(int argc, char **argv)
 	options.performance = performance;
 	options.preview = preview;
 	options.sync_test = sync_test;
+	options.record = record;
+	options.record_encoder = record_encoder;
 	options.test_plugins = with_test_plugins;
 	options.game_target_path = QString::fromLocal8Bit(game_target_path.c_str());
 	const int result = RunUiCheck(engine, options);

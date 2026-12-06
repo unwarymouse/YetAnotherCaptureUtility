@@ -128,6 +128,8 @@ public:
 	QString recordFieldTextForCheck() const;
 	bool recordingForCheck() const;
 	QString lastRecordFileForCheck() const { return last_record_file_; }
+	// Checks: the source's rate as File > Start Recording takes it (decision 5), for a recording the check starts itself.
+	yavcu::FrameRate recordSourceRateForCheck() const { return recordSourceRate(); }
 	void setRecordFolderForCheck(const QString &folder) { settings_.record_folder = folder; }
 	void setRecordNoticeShownForCheck(bool shown) { settings_.record_notice_shown = shown; }
 	// Checks: the encoder of the settings (an encoder the PC lacks gives way to x264 at the start; the setting stays).

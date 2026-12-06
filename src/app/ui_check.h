@@ -2,6 +2,7 @@
 #pragma once
 #include <QString>
 #include "core/framegen.h"
+#include "core/record_presets.h"
 #include "core/renderer.h"
 #include "core/scaling.h"
 
@@ -54,6 +55,10 @@ struct UiCheckOptions {
 	bool preview = false;
 	// Live only: 5 sync tests after the measuring period (plan 10).
 	bool sync_test = false;
+	// Live only: the measuring period is recorded with this encoder (High, MKV, plan 27); with sync_test the recording runs through
+	// the sync tests too. The file's frames are judged and the file is deleted.
+	bool record = false;
+	yavcu::RecordEncoder record_encoder = yavcu::RecordEncoder::X264;
 	bool test_plugins = false; // the test plugins are loaded (plan 14; yavcu-test-crash listed as crashed)
 	// The check's game (yavcu_game_target.exe, plan 22) for the Game page's capture; ctest passes it (--game-target). The section's
 	// "game found" line fails without it.

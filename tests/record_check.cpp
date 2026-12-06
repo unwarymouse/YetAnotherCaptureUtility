@@ -18,6 +18,7 @@
 #include "core/record_presets.h"
 #include "engine/check_silence.h"
 #include "engine/engine.h"
+#include "engine/ffprobe.h"
 #include "engine/frame_tap.h"
 
 namespace {
@@ -122,128 +123,12 @@ std::wstring Wide(const std::string &utf8)
 	return out;
 }
 
-// One stream of a file as ffprobe reads it. width, height and frames are 0 for an audio stream; duration is -1 when ffprobe gives
-// none (MKV keeps it in the stream's DURATION tag, MP4 and AVI in the stream).
-struct ProbeStream {
-	std::string type;
-	std::string codec;
-	int width = 0;
-	int height = 0;
-	long frames = 0;
-	double duration = -1.0;
-	double start = -1e9; // start_time in seconds; -1e9 when ffprobe gives none
-};
+using yavcu::ProbeStream;
 
-double ParseDuration(const std::string &text)
-{
-	// "5.033333" or the tag's "00:00:05.033000000"; "N/A" gives -1.
-	int h = 0, m = 0;
-	double sec = 0;
-	if (sscanf_s(text.c_str(), "%d:%d:%lf", &h, &m, &sec) == 3)
-		return h * 3600.0 + m * 60.0 + sec;
-	char *end = nullptr;
-	const double value = std::strtod(text.c_str(), &end);
-	return end != text.c_str() ? value : -1.0;
-}
-
-// Runs ffprobe on the file without a window, its output through a pipe, for at most 30 s. ffprobe's default output (one
-// key=value line each, between [STREAM] and [/STREAM]) is read by key: its csv output has ffprobe's own field order.
+// The file's streams as ffprobe (YAVCU_FFPROBE) reads them (engine/ffprobe.h); what ffprobe printed besides is said.
 std::vector<ProbeStream> Probe(const std::string &path)
 {
-	std::vector<ProbeStream> rows;
-	SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
-	HANDLE read_end = nullptr, write_end = nullptr;
-	if (!CreatePipe(&read_end, &write_end, &sa, 0))
-		return rows;
-	SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
-	std::wstring command = L"\"" + Wide(YAVCU_FFPROBE) +
-			       L"\" -v error -count_frames -show_entries "
-			       L"stream=codec_type,codec_name,width,height,nb_read_frames,duration,start_time:stream_tags=DURATION -of default \"" +
-			       Wide(path) + L"\"";
-	STARTUPINFOW startup = {};
-	startup.cb = sizeof(startup);
-	startup.dwFlags = STARTF_USESTDHANDLES;
-	startup.hStdOutput = write_end;
-	startup.hStdError = write_end;
-	startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-	PROCESS_INFORMATION process = {};
-	const BOOL created = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
-					    &startup, &process);
-	CloseHandle(write_end);
-	if (!created) {
-		CloseHandle(read_end);
-		Say("ffprobe could not be started (error %lu)\n", GetLastError());
-		return rows;
-	}
-	std::string output;
-	const ULONGLONG start = GetTickCount64();
-	for (;;) {
-		DWORD available = 0;
-		if (!PeekNamedPipe(read_end, nullptr, 0, nullptr, &available, nullptr))
-			break; // the pipe is closed: ffprobe has ended
-		if (available) {
-			char buffer[4096];
-			DWORD got = 0;
-			if (!ReadFile(read_end, buffer, std::min<DWORD>(available, sizeof(buffer)), &got, nullptr) || !got)
-				break;
-			output.append(buffer, got);
-			continue;
-		}
-		if (GetTickCount64() - start > 30000) {
-			Say("ffprobe did not end within 30 s\n");
-			TerminateProcess(process.hProcess, 1);
-			break;
-		}
-		Sleep(10);
-	}
-	WaitForSingleObject(process.hProcess, 5000);
-	CloseHandle(process.hProcess);
-	CloseHandle(process.hThread);
-	CloseHandle(read_end);
-	ProbeStream row;
-	size_t pos = 0;
-	while (pos < output.size()) {
-		size_t end = output.find('\n', pos);
-		if (end == std::string::npos)
-			end = output.size();
-		std::string line = output.substr(pos, end - pos);
-		pos = end + 1;
-		while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
-			line.pop_back();
-		if (line == "[STREAM]") {
-			row = ProbeStream();
-			continue;
-		}
-		if (line == "[/STREAM]") {
-			rows.push_back(row);
-			continue;
-		}
-		const size_t eq = line.find('=');
-		if (eq == std::string::npos) {
-			if (!line.empty())
-				Say("ffprobe: %s\n", line.c_str());
-			continue;
-		}
-		const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
-		if (key == "codec_type")
-			row.type = value;
-		else if (key == "codec_name")
-			row.codec = value;
-		else if (key == "width")
-			row.width = std::atoi(value.c_str());
-		else if (key == "height")
-			row.height = std::atoi(value.c_str());
-		else if (key == "nb_read_frames")
-			row.frames = std::atol(value.c_str());
-		else if (key == "start_time" && value != "N/A")
-			row.start = std::atof(value.c_str());
-		else if ((key == "duration" || key == "TAG:DURATION") && row.duration < 0)
-			row.duration = ParseDuration(value);
-	}
-	for (ProbeStream &r : rows)
-		if (r.type == "audio")
-			r.width = r.height = 0, r.frames = 0;
-	return rows;
+	return yavcu::ProbeFile(Wide(YAVCU_FFPROBE), path, [](const std::string &text) { Say("%s\n", text.c_str()); });
 }
 
 void PrintProbe(const std::string &path, const std::vector<ProbeStream> &rows)

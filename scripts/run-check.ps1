@@ -18,7 +18,7 @@
 #       ctest entries selftest-d3d12 and selftest-d3d10. On the program's command line it comes after the positional arguments, before --limit.
 #   ... -Mode live ... [-Preview]: the preview window is open during the measuring period; its figures are printed and judged
 #       beside the main window's (plan 13). The order on the program's command line: --gpu, --renderer, --fullscreen, --flow-scale,
-#       --performance, --limit, --preview, --sync-test.
+#       --performance, --limit, --preview, --sync-test, --record.
 #   ... -Mode live ... [-Gpu <number|name>]: the GPU the whole program uses (plan 23), as Video > Preferred GPU's number (0 is
 #       Automatic, 1 and up the menu's entries) or a GPU's written name (a name with spaces is passed as -Window's text is); an
 #       unknown one ends the program (exit code 2) before anything starts. The report prints "gpu: ..." and checks that the engine
@@ -26,7 +26,7 @@
 #   ... -Mode live ... [-FlowScale 100|50|25] [-Performance]: the window's Flow Scale and Performance Mode (plan 20), the program's own
 #       frame generator's quality settings (Adaptive, x3, x4); the default is 100 % and Performance Mode off. The report prints
 #       "generator quality: ..." and the adaptive line carries both. The order on the program's command line: --gpu, --renderer,
-#       --fullscreen, --flow-scale, --performance, --limit, --preview, --sync-test.
+#       --fullscreen, --flow-scale, --performance, --limit, --preview, --sync-test, --record.
 #   ... -Mode live ... [-Fullscreen]: the window is fullscreen (View > Fullscreen) during the warm-up and the measuring period and
 #       leaves it before the checks that read the status bar; the report prints "fullscreen: yes" (plan 18). For -FrameGen driver.
 #       With -Fullscreen the sync tests (-SyncTest) and the saved picture are taken after leaving fullscreen, in the window.
@@ -41,6 +41,12 @@
 #       (-Game '') any fullscreen game. The game must be running (hooking takes about 2 s for a window that already exists; a
 #       game started after the check takes about 8 s, and at most 30 s are waited). The report prints "game: any fullscreen" or
 #       "game: <row text>" and, at the end, whether a game was hooked and its title. Like -Window it needs -Fps with -FrameGen.
+#   ... -Mode live ... [-Record <encoder>]: the measuring period is recorded (plan 27) with OBS's encoder, High quality, MKV, into
+#       %TEMP%\yavcu-live-record, and the file is read with ffprobe (from the OBS dependency pack), judged for its frame count (the
+#       capture's rate times the seconds, within 5 %) and deleted. The encoder is a Recording Settings value: x264, x264_lowcpu, amd,
+#       amd_hevc, amd_av1, nvenc, nvenc_hevc, nvenc_av1, qsv or qsv_av1; an unknown one ends the program (exit code 2). With
+#       -SyncTest the sync tests run during the recording (the owner compares the file's flash and beep). It is the last flag on the
+#       program's command line, after --sync-test.
 #   scripts\run-check.ps1 -Mode first-run [-Device text] [-Report path]
 #
 # yavcu.exe is a GUI program: started from a console it returns at once and prints nothing, so this
@@ -53,7 +59,7 @@
 # before the check starts, so an older report cannot be printed as this run's.
 #
 # Exit code: the check's own (0 passed, 1 failed, 2 wrong arguments, 3 a stop() watchdog fired),
-# 4 when the script refused to start the check (including a -Window or -Game outside the live mode, or -Window, -Game and -Device together, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes, or -FlowScale outside the live mode or with a value other than 100, 50 or 25, or -Performance outside the live mode, or -Gpu outside the live mode or empty), or 5 when the check did not end within its time
+# 4 when the script refused to start the check (including a -Window or -Game outside the live mode, or -Window, -Game and -Device together, a wrong -Fps, -FrameGen, -Display, -Filter, -Target, -Limit or -Renderer, or -Preview, -Fullscreen or -SyncTest outside the live mode, or -Sound outside the selftest and ui modes, or -FlowScale outside the live mode or with a value other than 100, 50 or 25, or -Performance outside the live mode, or -Gpu outside the live mode or empty, or -Record outside the live mode or with a value that is not an encoder), or 5 when the check did not end within its time
 # limit (the mode's own duration plus 120 seconds) and the script ended it.
 param(
     [Parameter(Mandatory = $true)]
@@ -76,6 +82,7 @@ param(
     [int]$FlowScale = 100,
     [switch]$Performance,
     [switch]$SyncTest,
+    [string]$Record = '',
     [switch]$Sound,
     [string]$Report = ''
 )
@@ -163,6 +170,13 @@ if ($rendererGiven -and (($Mode -ne 'live' -and $Mode -ne 'selftest') -or @('d3d
 $gpuGiven = $PSBoundParameters.ContainsKey('Gpu')
 if ($gpuGiven -and ($Mode -ne 'live' -or -not $Gpu)) {
     Write-Host "-Gpu applies to the live mode only and takes 0 (Automatic), a menu number or a GPU's name. The check was not started."
+    exit 4
+}
+
+$recordGiven = $PSBoundParameters.ContainsKey('Record')
+$recordEncoders = @('x264', 'x264_lowcpu', 'amd', 'amd_hevc', 'amd_av1', 'nvenc', 'nvenc_hevc', 'nvenc_av1', 'qsv', 'qsv_av1')
+if ($recordGiven -and ($Mode -ne 'live' -or $recordEncoders -notcontains $Record.ToLower())) {
+    Write-Host "-Record applies to the live mode only and takes an encoder: x264, x264_lowcpu, amd, amd_hevc, amd_av1, nvenc, nvenc_hevc, nvenc_av1, qsv or qsv_av1. The check was not started."
     exit 4
 }
 
@@ -272,6 +286,7 @@ switch ($Mode) {
         if ($limitGiven) { $arguments += '--limit'; $arguments += [string]$Limit }
         if ($Preview) { $arguments += '--preview' }
         if ($SyncTest) { $arguments += '--sync-test'; $duration += 35 }
+        if ($recordGiven) { $arguments += '--record'; $arguments += $Record.ToLower(); $duration += 40 } # last (plan 27); the start, the stop and ffprobe
     }
     'first-run' {
         $arguments = @('--first-run-check', $Report)
