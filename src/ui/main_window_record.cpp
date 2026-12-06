@@ -99,7 +99,7 @@ RecordDialog *MainWindow::openRecordDialogForCheck()
 
 void MainWindow::noteRecordBox(const QString &text)
 {
-	if (checks_only_) {
+	if (checks_only_ || divert_record_boxes_for_check_) {
 		notices_for_check_ << text;
 		return;
 	}

@@ -53,6 +53,10 @@ LiveRecording::~LiveRecording()
 void LiveRecording::start(MainWindow &window, RecordEncoder encoder)
 {
 	encoder_ = encoder;
+	// The live window shows boxes: its recording boxes (a refusal, a failed end) go to noticesForCheck() instead, so none opens and
+	// takes the focus; finish() prints them and fails the judged line.
+	window_ = &window;
+	window.divertRecordBoxesForCheck(true);
 	// The check's own folder in %TEMP%; what an earlier run left in it is removed first.
 	const QString folder = QDir::toNativeSeparators(QDir(QDir::tempPath()).filePath(QStringLiteral("yavcu-live-record")));
 	QDir(folder).removeRecursively();
@@ -89,7 +93,7 @@ void LiveRecording::start(MainWindow &window, RecordEncoder encoder)
 	}
 }
 
-void LiveRecording::finish(int period_seconds, bool sync_test)
+void LiveRecording::finish(bool sync_test)
 {
 	if (finished_)
 		return;
@@ -120,7 +124,8 @@ void LiveRecording::finish(int period_seconds, bool sync_test)
 			++audio_streams;
 	}
 	const double rate = rate_.num ? (double)rate_.num / (double)std::max<uint32_t>(rate_.den, 1) : 60.0;
-	const double seconds = sync_test || period_seconds <= 0 ? ran_s : (double)period_seconds;
+	// The frames are judged against the time the recording really ran, with and without the sync tests.
+	const double seconds = ran_s;
 	const double expected = rate * seconds;
 
 	if (ffprobe.empty()) {
@@ -158,12 +163,17 @@ void LiveRecording::finish(int period_seconds, bool sync_test)
 			     .arg(expected, 0, 'f', 1)
 			     .arg(rate, 0, 'f', 3)
 			     .arg(seconds, 0, 'f', 1)
-			     .arg(sync_test ? QStringLiteral(", the time the recording ran: it went through the sync tests") : QString())
+			     .arg(sync_test ? QStringLiteral(", the time the recording ran: it went through the sync tests")
+					    : QStringLiteral(", the time the recording ran"))
 			     .arg(video->frames));
 	if (sync_test)
 		Line(QStringLiteral("record: with --sync-test the recording ran through the sync tests; the check does not compare the file's flash "
 				    "and beep (that is the owner's step, by ear and eye); only its frame count is judged"));
-	Check(video && std::abs((double)video->frames - expected) <= expected * 0.05, QString::fromUtf8(judged));
+	// A box the window would have shown for the recording (a failed end) was kept: it is printed, and the judged line fails.
+	const QStringList boxes = window_ ? window_->noticesForCheck() : QStringList();
+	for (const QString &box : boxes)
+		Line(QStringLiteral("record: a box was not shown: %1").arg(box));
+	Check(video && boxes.isEmpty() && std::abs((double)video->frames - expected) <= expected * 0.05, QString::fromUtf8(judged));
 
 	// The file is deleted after ffprobe has read it.
 	QFile::remove(QString::fromStdString(path_));

@@ -469,7 +469,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	const IFrameSource::SourceLoss loss_after = engine.frames().loss();
 	// The period's figures are all read: the recording stops here, or after the sync tests (they run during it).
 	if (options.live && options.record && !options.sync_test)
-		live_record.finish(options.seconds, false);
+		live_record.finish(false);
 	const quint64 presented = after.presented - before.presented;
 	// Frames the output stage dropped plus frames the frame tap picked up but could not publish.
 	const quint64 stage_dropped = after.dropped - before.dropped;
@@ -872,7 +872,7 @@ int RunUiCheck(Engine &engine, const UiCheckOptions &options)
 	if (options.live && options.sync_test)
 		uicheck::RunSyncMarks(window);
 	if (options.live && options.record && options.sync_test)
-		live_record.finish(0, true);
+		live_record.finish(true);
 
 	if (!options.live)
 		uicheck::CheckWindowBehaviour(engine, window, message, rate);

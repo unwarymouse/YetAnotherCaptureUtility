@@ -132,6 +132,9 @@ public:
 	yavcu::FrameRate recordSourceRateForCheck() const { return recordSourceRate(); }
 	void setRecordFolderForCheck(const QString &folder) { settings_.record_folder = folder; }
 	void setRecordNoticeShownForCheck(bool shown) { settings_.record_notice_shown = shown; }
+	// Checks: a live check's window (it shows boxes) puts the recording's boxes (a refusal, a failed end) into noticesForCheck() too,
+	// so no box opens and takes the focus.
+	void divertRecordBoxesForCheck(bool divert) { divert_record_boxes_for_check_ = divert; }
 	// Checks: the encoder of the settings (an encoder the PC lacks gives way to x264 at the start; the setting stays).
 	void setRecordEncoderForCheck(yavcu::RecordEncoder encoder) { settings_.record_encoder = encoder; }
 	RecordDialog *openRecordDialogForCheck();
@@ -623,6 +626,7 @@ private:
 	// The source is the test pattern: in test-pattern mode until a check chooses a window or a display through the dialog.
 	bool pattern_source_ = false;
 	QPointer<CaptureSourceDialog> check_source_dialog_;
+	bool divert_record_boxes_for_check_ = false;
 	bool checks_only_ = false; // the constructor's show_without_activating: no message boxes
 	QStringList notices_for_check_;
 	QStringList messages_for_check_;

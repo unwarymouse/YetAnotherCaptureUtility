@@ -127,12 +127,14 @@ public:
 	LiveRecording &operator=(const LiveRecording &) = delete;
 	// Starts the recording; the reason is printed when it was refused (finish() then fails the judged line).
 	void start(MainWindow &window, yavcu::RecordEncoder encoder);
-	// Stops it, probes the file, prints the "record:" line and judges the frame count against the capture's rate times
-	// `period_seconds` (0: the time the recording ran, for a recording that went through the sync tests); deletes the file.
-	void finish(int period_seconds, bool sync_test);
+	// Stops it, probes the file, prints the "record:" line and judges the frame count against the capture's rate times the time the
+	// recording really ran (within 5 %); a box the window would have shown for the recording (a failed end) is printed and fails the
+	// judged line. Deletes the file.
+	void finish(bool sync_test);
 
 private:
 	yavcu::Engine &engine_;
+	MainWindow *window_ = nullptr;
 	std::string folder_;
 	std::string path_;
 	std::string refused_;
