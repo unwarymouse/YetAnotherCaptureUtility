@@ -287,3 +287,14 @@ add_custom_command(TARGET yavcu POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OBS_ROOT}/COPYING"
           "${YAVCU_DIST}/bin/64bit/third-party-licences/obs-studio.txt"
   VERBATIM)
+# The program's own licence and the notices, beside the program; the AMF SDK headers' licence; and the licences of the OBS
+# dependency packs (Qt, FFmpeg, x264 and the rest) whose DLLs make-dist.ps1 copies into dist.
+add_custom_command(TARGET yavcu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/LICENSE" "${YAVCU_DIST}/bin/64bit/LICENSE.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+          "${YAVCU_DIST}/bin/64bit/THIRD_PARTY_NOTICES.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AMF_ROOT}/../LICENSE.txt"
+          "${YAVCU_DIST}/bin/64bit/third-party-licences/amf.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_obs_deps}/licenses" "${YAVCU_DIST}/bin/64bit/third-party-licences/obs-deps"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_obs_qt}/licenses" "${YAVCU_DIST}/bin/64bit/third-party-licences/obs-deps"
+  VERBATIM)
