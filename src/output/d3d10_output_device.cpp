@@ -200,6 +200,11 @@ bool D3D10OutputDevice::resize(uint32_t width, uint32_t height)
 	if (!swap_)
 		return false;
 	releaseShared();
+	// The swap chain belongs to the Direct3D 10 device, which destroys released objects later rather than at once. releaseShared
+	// has dropped back10_ and cleared the state; Flush makes the device let go of the back buffer now (as release() does),
+	// so ResizeBuffers does not fail on a reference still waiting and force a full rebuild on every window resize.
+	if (device10_)
+		device10_->Flush();
 	if (FAILED(swap_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, swap_flags_)))
 		return false;
 	setupPacing();

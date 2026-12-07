@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "output/amf_frc.h"
+#include <memory>
 #include <windows.h>
 #include <d3d11.h>
 #include <array>
@@ -170,15 +171,9 @@ bool AmfFrc::process(ID3D11Texture2D *frame, int64_t pts, int64_t duration, ID3D
 	input->SetDuration(duration);
 	d_->inputs[d_->next_input++ % d_->inputs.size()] = input;
 
-	amf::AMFSurfacePtr in_between;
-	for (int pass = 0; pass < 2; ++pass) {
-		res = d_->component->SubmitInput(input);
-		if (res != AMF_OK && res != AMF_NEED_MORE_INPUT) {
-			Fail(error, "AMF refused a frame", res);
-			shutdown();
-			return false;
-		}
-		// AMF returns AMF_REPEAT with a surface while more are waiting; a null surface ends the list.
+	// Collects up to four waiting outputs. AMF returns AMF_REPEAT with a surface while more are
+	// waiting; a null surface ends the list. Only the first one of the second pass is kept.
+	auto query_outputs = [&](amf::AMFSurfacePtr *keep_first) {
 		for (int call = 0; call < 4; ++call) {
 			amf::AMFDataPtr data;
 			const AMF_RESULT query = d_->component->QueryOutput(&data);
@@ -189,9 +184,33 @@ bool AmfFrc::process(ID3D11Texture2D *frame, int64_t pts, int64_t duration, ID3D
 			}
 			if (data == nullptr)
 				break;
-			if (pass == 1 && call == 0 && d_->frames >= 1)
-				in_between = amf::AMFSurfacePtr(data);
+			if (keep_first && call == 0)
+				*keep_first = amf::AMFSurfacePtr(data);
 		}
+		return true;
+	};
+
+	amf::AMFSurfacePtr in_between;
+	for (int pass = 0; pass < 2; ++pass) {
+		// AMF_INPUT_FULL is back-pressure, not an error: the AMF FRC guide says to stop submitting
+		// briefly and keep taking outputs. The outputs taken here belong to earlier frames, so
+		// they are let go. The retries are few and do not sleep, because this runs on the thread
+		// that presents; if the queue is still full, this frame simply gets no in-between picture.
+		for (int attempt = 0; attempt < 3; ++attempt) {
+			res = d_->component->SubmitInput(input);
+			if (res != AMF_INPUT_FULL)
+				break;
+			if (!query_outputs(nullptr))
+				return false;
+		}
+		if (res != AMF_OK && res != AMF_NEED_MORE_INPUT && res != AMF_INPUT_FULL) {
+			Fail(error, "AMF refused a frame", res);
+			shutdown();
+			return false;
+		}
+		const bool keep = pass == 1 && d_->frames >= 1 && res != AMF_INPUT_FULL;
+		if (!query_outputs(keep ? std::addressof(in_between) : nullptr))
+			return false;
 	}
 	++d_->frames;
 	d_->between = in_between;
