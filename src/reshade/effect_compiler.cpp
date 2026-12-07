@@ -5,6 +5,7 @@
 #include <effect_codegen.hpp>
 #include <effect_parser.hpp>
 #include <effect_preprocessor.hpp>
+#include <windows.h>
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -15,15 +16,9 @@ namespace yavcu {
 
 namespace {
 
-// UTF-8 in a std::string (C++20's u8string() gives a std::u8string).
-std::string Utf8(const std::u8string &s)
-{
-	return std::string(s.begin(), s.end());
-}
-
 std::string Utf8(const std::filesystem::path &path)
 {
-	return Utf8(path.u8string());
+	return Utf8OfPath(path);
 }
 
 std::string Trimmed(const std::string &s)
@@ -49,6 +44,30 @@ std::string Slashed(std::string s)
 }
 
 } // namespace
+
+// Without MB_ERR_INVALID_CHARS and WC_ERR_INVALID_CHARS the conversions put U+FFFD for what they cannot convert (effect_compiler.h).
+std::filesystem::path PathFromUtf8(const std::string &text)
+{
+	if (text.empty())
+		return std::filesystem::path();
+	const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0);
+	std::wstring wide((size_t)std::max(n, 0), L'\0');
+	if (n > 0)
+		MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), wide.data(), n);
+	return std::filesystem::path(std::move(wide));
+}
+
+std::string Utf8OfPath(const std::filesystem::path &path)
+{
+	const std::wstring &wide = path.native();
+	if (wide.empty())
+		return std::string();
+	const int n = WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), nullptr, 0, nullptr, nullptr);
+	std::string text((size_t)std::max(n, 0), '\0');
+	if (n > 0)
+		WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(), text.data(), n, nullptr, nullptr);
+	return text;
+}
 
 std::vector<std::pair<std::string, std::string>> ParseDefinitions(const std::string &text)
 {
@@ -78,7 +97,7 @@ std::vector<std::pair<std::string, std::string>> ParseDefinitions(const std::str
 
 std::string FirstError(const std::string &errors, const std::filesystem::path &shaders_folder)
 {
-	std::string folder = Slashed(Utf8(shaders_folder.generic_u8string()));
+	std::string folder = Slashed(Utf8(shaders_folder));
 	if (!folder.empty() && folder.back() != '/')
 		folder += '/';
 	size_t start = 0;

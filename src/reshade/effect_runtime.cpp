@@ -50,8 +50,7 @@ std::string Failed(const std::string &what, HRESULT hr)
 
 std::string Utf8(const std::filesystem::path &path)
 {
-	const std::u8string s = path.u8string();
-	return std::string(s.begin(), s.end());
+	return Utf8OfPath(path); // never throws (effect_compiler.h)
 }
 
 std::string BlobText(ID3DBlob *blob)
@@ -174,7 +173,7 @@ D3D11_STENCIL_OP StencilOp(reshadefx::stencil_op op)
 // A source= file: in the textures folder, else in its subfolders (sorted; plan decision 14). Empty when not found.
 std::filesystem::path FindTextureFile(const std::filesystem::path &folder, const std::string &file)
 {
-	const std::filesystem::path name(std::u8string(file.begin(), file.end()));
+	const std::filesystem::path name = PathFromUtf8(file); // the .fx file's text may not be UTF-8: no exception (effect_compiler.h)
 	std::error_code ec;
 	if (std::filesystem::is_regular_file(folder / name, ec))
 		return folder / name;
@@ -193,6 +192,50 @@ std::filesystem::path FindTextureFile(const std::filesystem::path &folder, const
 			return sub / name;
 	}
 	return std::filesystem::path();
+}
+
+// The most vertices a pass may draw: one per texel of the largest texture Direct3D 11 allows. An effect may draw a point per pixel
+// (a histogram, a scatter), so the cap is well above a full-screen triangle's 3, but a count from a typo (or a negative one, which
+// the parser keeps as a huge unsigned number) would keep the graphics card busy long enough for Windows to reset it.
+constexpr uint64_t kMaxVertices = (uint64_t)D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION * D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+
+// What the parser accepts but Direct3D 11 does not, checked before anything is allocated: the parser takes any positive Width,
+// Height and MipLevels and any VertexCount and DispatchSize, so `Width = 100000; Height = 100000;` would ask the graphics thread for
+// a 40 GB buffer of zeros (and QImage::scaled for a picture it cannot make). Empty when the effect is within the limits; else the
+// Status's text after "Could not compile: ". PrepareEffectData checks it on the worker, create again (it may be called alone).
+std::string EffectLimitsError(const reshadefx::effect_module &module)
+{
+	const uint32_t max_size = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+	const std::string size_text = std::to_string(max_size) + " x " + std::to_string(max_size);
+	for (const reshadefx::texture &info : module.textures) {
+		if (!info.semantic.empty()) // COLOR and DEPTH are the picture's size, not the file's
+			continue;
+		if (info.width == 0 || info.height == 0 || info.width > max_size || info.height > max_size)
+			return info.name + ": its size (" + std::to_string(info.width) + " x " + std::to_string(info.height) +
+			       ") is not between 1 x 1 and " + size_text + ", the most Direct3D 11 allows";
+		if (info.levels > D3D11_REQ_MIP_LEVELS)
+			return info.name + ": its MipLevels (" + std::to_string(info.levels) + ") is more than " +
+			       std::to_string(D3D11_REQ_MIP_LEVELS) + ", the most Direct3D 11 allows";
+	}
+	for (const reshadefx::technique &tech : module.techniques)
+		for (const reshadefx::pass &info : tech.passes) {
+			const std::string pass_name = tech.name + ": " + (info.name.empty() ? std::string("a pass") : info.name);
+			if (!info.cs_entry_point.empty()) {
+				const uint32_t max_groups = D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
+				if (info.viewport_width > max_groups || info.viewport_height > max_groups || info.viewport_dispatch_z > max_groups)
+					return pass_name + ": its DispatchSize (" + std::to_string(info.viewport_width) + ", " +
+					       std::to_string(info.viewport_height) + ", " + std::to_string(info.viewport_dispatch_z) +
+					       ") is more than " + std::to_string(max_groups) + ", the most Direct3D 11 allows";
+				continue;
+			}
+			if (info.num_vertices > kMaxVertices)
+				return pass_name + ": its VertexCount (" + std::to_string(info.num_vertices) + ") is more than " +
+				       std::to_string(kMaxVertices) + ", the most the program draws";
+			if (info.viewport_width > max_size || info.viewport_height > max_size)
+				return pass_name + ": its viewport (" + std::to_string(info.viewport_width) + " x " +
+				       std::to_string(info.viewport_height) + ") is larger than " + size_text + ", the most Direct3D 11 allows";
+		}
+	return std::string();
 }
 
 // The output pass's bytecode, compiled once for the process (a function-local static: the first caller compiles it, any thread,
@@ -320,6 +363,10 @@ bool PrepareEffectData(const CompiledEffect &effect, const std::filesystem::path
 		*error = output.error;
 		return false;
 	}
+	if (std::string limits = EffectLimitsError(effect.module); !limits.empty()) {
+		*error = std::move(limits);
+		return false;
+	}
 	for (const reshadefx::texture &info : effect.module.textures) {
 		if (keep_going && !keep_going()) {
 			error->clear();
@@ -351,8 +398,14 @@ bool PrepareEffectData(const CompiledEffect &effect, const std::filesystem::path
 		image = image.convertToFormat(QImage::Format_RGBA8888);
 		const uint32_t width = std::max(1u, info.width);
 		const uint32_t height = std::max(1u, info.height);
-		if ((uint32_t)image.width() != width || (uint32_t)image.height() != height)
+		if (!image.isNull() && ((uint32_t)image.width() != width || (uint32_t)image.height() != height))
 			image = image.scaled((int)width, (int)height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+		// QImage gives a null picture (no exception) when it cannot allocate one; the rows below must not be read from it.
+		if (image.isNull() || (uint32_t)image.width() != width || (uint32_t)image.height() != height) {
+			*error = info.name + ": " + file + " could not be scaled to the texture's size (" + std::to_string(width) + " x " +
+				 std::to_string(height) + ")";
+			return false;
+		}
 		EffectTextureData data;
 		data.name = info.unique_name;
 		data.width = width;
@@ -585,6 +638,8 @@ bool EffectRuntime::create(ID3D11Device *device, const CompiledEffect &effect, c
 		return fail("the runtime was given no device or an empty picture");
 	if (!effect.ok)
 		return fail(effect.first_error);
+	if (std::string limits = EffectLimitsError(effect.module); !limits.empty())
+		return fail(limits);
 	r.device = device;
 	r.module = effect.module;
 	r.width = width;

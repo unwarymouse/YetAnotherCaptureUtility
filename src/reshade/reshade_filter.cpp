@@ -64,15 +64,21 @@ std::string PassesText(size_t n)
 	return n == 1 ? std::string("1 pass") : std::to_string(n) + " passes";
 }
 
+// Neither throws (effect_compiler.h): an exception must never reach libobs's callbacks or end the worker's thread.
 std::filesystem::path Utf8Path(const std::string &text)
 {
-	return std::filesystem::path(std::u8string(text.begin(), text.end()));
+	return PathFromUtf8(text);
 }
 
 std::string Utf8(const std::filesystem::path &path)
 {
-	const std::u8string s = path.u8string();
-	return std::string(s.begin(), s.end());
+	return Utf8OfPath(path);
+}
+
+// The Status's text after "Could not compile: " for an exception caught around the compile or the making of the runtime.
+std::string ExceptionText(const char *what)
+{
+	return std::string("the effect could not be used (") + (what && *what ? what : "an unknown error") + ")";
 }
 
 std::mutex g_last_folder_mutex;
@@ -249,12 +255,35 @@ private:
 				running_ = true;
 			}
 			CompileResult result;
-			const bool wanted = compile(id, inputs, &result);
+			bool wanted = false;
+			// An exception escaping this thread would end the program (std::terminate): MSVC's std::filesystem throws on an
+			// #include name that is not UTF-8 (the preprocessor's u8path), and a huge effect may run out of memory. It becomes
+			// the compile's error instead. compile adds to the cache only at its end, so the cache stays whole.
+			try {
+				wanted = compile(id, inputs, &result);
+			} catch (const std::exception &e) {
+				result = CompileResult();
+				result.id = id;
+				result.inputs = inputs;
+				result.error = ExceptionText(e.what());
+				wanted = true;
+			} catch (...) {
+				result = CompileResult();
+				result.id = id;
+				result.inputs = inputs;
+				result.error = ExceptionText(nullptr);
+				wanted = true;
+			}
 			std::lock_guard<std::mutex> lock(mutex_);
 			running_ = false;
 			if (wanted && latest_ == id && !stop_) {
-				if (done_)
-					done_(result);
+				if (done_) {
+					try {
+						done_(result);
+					} catch (...) {
+						// Only the Status was not published (out of memory): the result is still taken below.
+					}
+				}
 				result_ = std::move(result);
 				has_result_ = true;
 			}
@@ -704,8 +733,17 @@ bool ReshadeFilter::prepare(ID3D11Device *d, uint32_t cx, uint32_t cy)
 		tried_device = device;
 		auto runtime = std::make_unique<EffectRuntime>();
 		std::string error;
+		// Caught inside, so libobs's context state is swapped back and no exception reaches libobs (create may run out of
+		// memory on a large effect's textures).
 		const bool made = isolated([&](ID3D11DeviceContext *) {
-			return runtime->create(device, *ready, *ready_code, technique, ready_inputs.width, ready_inputs.height, &error);
+			try {
+				return runtime->create(device, *ready, *ready_code, technique, ready_inputs.width, ready_inputs.height, &error);
+			} catch (const std::exception &e) {
+				error = ExceptionText(e.what());
+			} catch (...) {
+				error = ExceptionText(nullptr);
+			}
+			return false;
 		});
 		if (made) {
 			active.runtime = std::move(runtime);
@@ -813,7 +851,14 @@ void Update(void *data, obs_data_t *settings)
 	if (f->worker && f->width && f->height) {
 		f->working = true;
 		const std::string technique_before = f->technique;
-		f->considerRequest(f->width, f->height);
+		try {
+			f->considerRequest(f->width, f->height);
+		} catch (...) {
+			// No exception may reach libobs (out of memory only: the paths do not throw); the next tick or frame asks again.
+			f->has_requested = false;
+			f->working = false;
+			return;
+		}
 		// Another technique: the Status names it now, as the worker's result does, also while the filter is not drawn (prepare
 		// makes its runtime when it is drawn, and gives the runtime's own Status then). Bug sweep 5's C1: only for the effect of
 		// the current request (the one prepare took, else the worker's result still waiting for it), never an effect drawn before
@@ -992,7 +1037,19 @@ void Render(void *data, gs_effect_t *)
 	};
 	if (!target || !parent)
 		return;
-	if (!cx || !cy || !device || !f->prepare(device, cx, cy)) {
+	bool prepared = false;
+	if (cx && cy && device) {
+		try {
+			prepared = f->prepare(device, cx, cy);
+		} catch (...) {
+			// No exception may reach libobs (create's own are caught in prepare; this is out of memory elsewhere): the picture
+			// passes through and the next frame asks again.
+			f->active = Active();
+			f->has_requested = false;
+			f->working = false;
+		}
+	}
+	if (!prepared) {
 		skip(); // not compiled: the picture passes through unchanged (the spec)
 		return;
 	}
@@ -1021,7 +1078,13 @@ void Render(void *data, gs_effect_t *)
 	bool drawn = false;
 	if (in && out) {
 		const FrameValues frame = f->nextFrame();
-		drawn = f->isolated([&](ID3D11DeviceContext *context) { return f->active.runtime->render(context, in, out, frame); });
+		drawn = f->isolated([&](ID3D11DeviceContext *context) {
+			try {
+				return f->active.runtime->render(context, in, out, frame);
+			} catch (...) {
+				return false; // no exception may reach libobs; the context state is swapped back by isolated
+			}
+		});
 	}
 	if (!drawn) {
 		skip();

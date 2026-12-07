@@ -40,6 +40,12 @@ struct CompiledEffect {
 	std::vector<std::pair<std::string, std::string>> hlsl;
 };
 
+// UTF-8 text to a path and back that never throw. MSVC's path(std::u8string) and path::u8string() throw std::system_error on text
+// that is not UTF-8 (a name from a .fx file saved as Windows-1252) or a name that is not UTF-16; these put U+FFFD in its place, so
+// such a name gives "was not found" rather than an exception on a libobs thread.
+std::filesystem::path PathFromUtf8(const std::string &text);
+std::string Utf8OfPath(const std::filesystem::path &path);
+
 // NAME=value per line, the spaces around both taken off; "NAME" or "NAME=" alone is NAME=1. Empty lines and lines whose name is not
 // an identifier are left out.
 std::vector<std::pair<std::string, std::string>> ParseDefinitions(const std::string &text);

@@ -257,6 +257,25 @@ void CheckReshadeRuntime(const std::string &temp)
 				      missing.error.find("was not found") != std::string::npos,
 			      "a missing source= texture is an error that names the file");
 		}
+		{
+			// Written here, not in tests/reshade, and removed at once: the compile of every test effect below is not for it.
+			const std::filesystem::path huge_file = shaders / "YavcuHuge.fx";
+			{
+				std::ofstream fx(huge_file, std::ios::binary);
+				fx << "#include \"YavcuCommon.fxh\"\n"
+				      "texture YavcuHugeTex { Width = 100000; Height = 100000; Format = RGBA8; };\n"
+				      "sampler YavcuHuge { Texture = YavcuHugeTex; };\n"
+				      "float4 HugePS(float4 position : SV_Position, float2 texcoord : TEXCOORD) : SV_Target\n"
+				      "{\n\treturn tex2D(YavcuHuge, texcoord);\n}\n"
+				      "technique YavcuHuge { pass { VertexShader = YavcuFullscreenVS; PixelShader = HugePS; } }\n";
+			}
+			Effect huge;
+			Make(&d, shaders, "YavcuHuge.fx", {}, &huge);
+			std::filesystem::remove(huge_file, ec);
+			std::printf("  YavcuHuge.fx: %s\n", huge.ok ? "made" : huge.error.c_str());
+			Check(!huge.ok && huge.error.find("YavcuHugeTex") != std::string::npos && huge.error.find("16384") != std::string::npos,
+			      "a texture larger than Direct3D 11 allows is an error that names it, before anything is allocated");
+		}
 	}
 
 	// D3DCompile of every test effect but the broken one (no device): the time is printed, not judged.
