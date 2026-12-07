@@ -14,9 +14,11 @@ QString FilterFilePath(const QString &settings_folder)
 }
 
 bool TakeFilterCrashMarker(const QString &settings_folder, yavcu::Settings *settings, const QString &save_path,
-			   yavcu::FilterMarker *marker, QString *log)
+			   yavcu::FilterMarker *marker, QString *log, QByteArray *kept_text)
 {
 	log->clear();
+	if (kept_text)
+		kept_text->clear();
 	const QString path = FilterMarkerPath(settings_folder);
 	QFile file(path);
 	if (!file.exists())
@@ -39,8 +41,13 @@ bool TakeFilterCrashMarker(const QString &settings_folder, yavcu::Settings *sett
 			settings->filters.crashed.append(item);
 		saved = !save_path.isEmpty() && yavcu::SaveSettings(save_path, *settings);
 	}
-	// Deleted only after the settings were saved: a crash before this line finds the file again at the next start.
-	QFile::remove(path);
+	// Deleted only when the settings were saved: a crash before this line, or a save that failed, finds the file again at the
+	// next start. The guard writes and deletes the same file while the filters are set up, so the caller writes it back from
+	// *kept_text after that.
+	if (saved)
+		QFile::remove(path);
+	else if (kept_text)
+		*kept_text = text;
 	const QString outcome = item.isEmpty() ? QStringLiteral("nothing is held back")
 				: saved	       ? QStringLiteral("it is held back; [filters] crashed is saved")
 					       : QStringLiteral("it is held back; the settings cannot be saved this session");

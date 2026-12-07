@@ -413,6 +413,12 @@ void MainWindow::startCapture()
 	// A restart always creates a new source, so no frame of the old one can follow.
 	if (!pattern_source_ && engine_.hasSource())
 		engine_.clearCapture();
+	// The new source may run at another rate: the old one's intervals would otherwise lead the recording's rate, Auto frame
+	// generation and the rate shown until the 256 samples were replaced (seconds). Both outputs read the same capture.
+	if (stage_)
+		stage_->clearCaptureIntervals();
+	if (preview_)
+		preview_->followCaptureRestart();
 
 	had_frames_ = false;
 	signal_lost_ = false;
@@ -436,6 +442,9 @@ void MainWindow::startCapture()
 		createCapture();
 	updateCaptureField(false);
 	updateDeinterlaceMenu(); // plan 26: the capture kind may have changed
+	// A recording the engine ended for the new source is said now and the menu says Start Recording at once, not at the next
+	// poll: a Ctrl+R in between would have started a new recording where a stop was meant.
+	takeRecordingEnds();
 }
 
 void MainWindow::createCapture()
@@ -570,8 +579,16 @@ void MainWindow::applyCaptureSource(const CaptureSourceDialog &dialog)
 	// A card choice without a device cannot be applied (the dialog's OK is disabled then).
 	if (dialog.kind() == CaptureKind::Card && dialog.config().device_id.empty())
 		return;
-	dialog.apply(&settings_);
-	pattern_source_ = test_pattern_ && settings_.capture_kind == CaptureKind::Card;
+	// OK with nothing changed leaves a working capture alone: a restart creates a new source, which would end a running
+	// recording. The dialog changes only capture fields, so the whole settings compare as every field it can change. A capture
+	// that shows no picture (no frames since its start, or its signal lost) is still restarted: OK is how it is tried again.
+	Settings chosen = settings_;
+	dialog.apply(&chosen);
+	const bool chosen_pattern = test_pattern_ && chosen.capture_kind == CaptureKind::Card;
+	if (chosen == settings_ && chosen_pattern == pattern_source_ && had_frames_ && !signal_lost_)
+		return;
+	settings_ = chosen;
+	pattern_source_ = chosen_pattern;
 	beginDeviceChange();
 	scheduleSave();
 	// The sound of a window and of a game is the program's own sound source (plan 21's notice, kept as it is).
@@ -849,6 +866,12 @@ bool MainWindow::nativeEvent(const QByteArray &event_type, void *message, qintpt
 	// The logoff or shutdown was cancelled (by another program or the owner): the session goes on (commitDataRequest).
 	if (msg->message == WM_ENDSESSION && !msg->wParam)
 		session_ending_ = false;
+	// The logoff or shutdown goes ahead: Windows may end the process soon after this message, before closeEvent, so a running
+	// recording is finished here (an MP4 left without its index cannot be played). Not at WM_QUERYENDSESSION: that one may still
+	// be cancelled, and the recording should then go on. finishRecording does nothing when no recording runs, so a later
+	// closeEvent's call is harmless.
+	if (msg->message == WM_ENDSESSION && msg->wParam)
+		finishRecording();
 	return QMainWindow::nativeEvent(event_type, message, result);
 }
 

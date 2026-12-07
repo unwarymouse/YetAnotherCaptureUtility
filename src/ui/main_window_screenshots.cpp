@@ -141,6 +141,17 @@ std::vector<yavcu::KeyUse> MainWindow::shortcutUses() const
 	}
 	// F2 renames a filter in the two Filters windows, whose own list takes it before a window-wide key of the same name.
 	uses.push_back({"F2", "Rename in the Filters windows"});
+	// The toggles' keys work in the Filters windows too, where Alt and a letter press a button (Alt+R removes a filter): such a
+	// key would do two things there. After the menus, so a letter a menu has too is named by its menu.
+	for (const QString &text : FiltersWindow::AccessKeyTexts()) {
+		const qsizetype at = text.indexOf(QLatin1Char('&'));
+		if (at < 0 || at + 1 >= text.size() || text.at(at + 1) == QLatin1Char('&'))
+			continue;
+		std::string plain = yavcu::PlainEntryTitle(text.toStdString());
+		if (!plain.empty() && plain.back() == ':')
+			plain.pop_back(); // "Filters:", the list's label
+		uses.push_back({(QStringLiteral("Alt+") + text.at(at + 1).toUpper()).toStdString(), plain + " in the Filters windows"});
+	}
 	return uses;
 }
 
@@ -205,8 +216,11 @@ void MainWindow::takeScreenshot(bool raw, bool processed)
 
 	// A check's window saves only into the folder its check gave it.
 	QString folder = screenshot_folder_;
+	// Beside the settings: the program's folder, or the user's data folder when the program's folder cannot be written (Program
+	// Files).
 	if (folder.isEmpty() && !checks_only_)
-		folder = QCoreApplication::applicationDirPath() + QStringLiteral("/screenshots");
+		folder = (settings_folder_.isEmpty() ? QCoreApplication::applicationDirPath() : settings_folder_) +
+			 QStringLiteral("/screenshots");
 	if (folder.isEmpty()) {
 		failed(name_of(shots[0].kind, 1), tr("this check's window was given no folder to save into"));
 		return;

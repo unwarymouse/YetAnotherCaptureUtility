@@ -186,4 +186,26 @@ void LoadThirdPartyPlugins(std::vector<PluginRow> *rows, const std::string &mark
 	}
 }
 
+void PostLoadPlugins(const std::vector<PluginRow> &rows, const std::string &marker_path)
+{
+	std::string list;
+	std::string lines;
+	for (const PluginRow &row : rows) {
+		if (row.plugin.origin == PluginOrigin::Obs || row.state != PluginState::Loaded)
+			continue;
+		list += (list.empty() ? " " : ", ") + row.plugin.name;
+		lines += row.plugin.name + "\n";
+	}
+	// Only OBS's own plugins: nothing to hold back, so no marker.
+	const bool guarded = !marker_path.empty() && !lines.empty() &&
+			     WriteMarker(marker_path, kPostLoadMarkerStart + list + "\n" + lines, true);
+	if (!marker_path.empty() && !lines.empty() && !guarded)
+		blog(LOG_WARNING, "plugins: the crash guard's file %s could not be written; the plugins' post-load runs without it",
+		     marker_path.c_str());
+	obs_post_load_modules();
+	if (guarded && !DeleteFileW(Wide(marker_path).c_str()))
+		blog(LOG_WARNING, "plugins: the crash guard's file %s could not be deleted (error %lu)", marker_path.c_str(),
+		     GetLastError());
+}
+
 } // namespace yavcu

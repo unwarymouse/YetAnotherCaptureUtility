@@ -21,5 +21,11 @@ std::vector<PluginCandidate> FindThirdPartyPlugins(const PluginLoadOptions &opti
 // PluginMarkerText and flushed; after its obs_init_module returns (or its obs_open_module failed) the file is deleted. Each
 // row becomes Loaded or FailedToLoad.
 void LoadThirdPartyPlugins(std::vector<PluginRow> *rows, const std::string &marker_path);
+// The first line of the marker kept around obs_post_load_modules, before the names of the plugins it names.
+inline constexpr char kPostLoadMarkerStart[] = "post-load:";
+// obs_post_load_modules, which runs each loaded module's post_load. When a third-party row is Loaded and marker_path is not
+// empty, the marker is written first with "post-load: a, b" on its first line and then each name on a line of its own, and
+// deleted after: a plugin that closes the program there leaves the names of all of them, as it cannot be told which one did.
+void PostLoadPlugins(const std::vector<PluginRow> &rows, const std::string &marker_path);
 
 } // namespace yavcu

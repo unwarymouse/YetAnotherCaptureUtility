@@ -52,13 +52,16 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	const bool no_saving = unreadable || legacy_unreadable;
 	const QString save_path = no_saving ? QString() : settings_path;
 	QString marker_log;
-	const QString crashed_plugin = TakePluginCrashMarker(settings_folder.path(), &settings, save_path, &marker_log);
+	QByteArray plugin_marker_kept; // the marker's text when [plugins] crashed could not be saved
+	const QString crashed_plugin =
+		TakePluginCrashMarker(settings_folder.path(), &settings, save_path, &marker_log, &plugin_marker_kept);
 	// Plan 15: a filter that closed the program while it was set up at the last start is recorded before any filter is set up
 	// again.
 	yavcu::FilterMarker filter_marker;
 	QString filter_marker_log;
-	const bool filter_crashed =
-		TakeFilterCrashMarker(settings_folder.path(), &settings, save_path, &filter_marker, &filter_marker_log);
+	QByteArray filter_marker_kept;
+	const bool filter_crashed = TakeFilterCrashMarker(settings_folder.path(), &settings, save_path, &filter_marker,
+							  &filter_marker_log, &filter_marker_kept);
 	const yavcu::PluginLoadOptions plugin_options =
 		PluginOptions(settings_folder.path(), settings, options.system_plugins, options.check_plugin_folder);
 
@@ -80,6 +83,8 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 				      QString::fromStdString(error) + QStringLiteral("\n\nThe log is at ") + log_path);
 		return 1;
 	}
+	// The plugins are loaded: a crash the settings could not record is found again at the next start.
+	RestoreCrashMarker(PluginMarkerPath(settings_folder.path()), plugin_marker_kept);
 
 	// The shader cache tells its problems in the engine's log. The folder was set before the engine started: what the cache
 	// told before this line was kept and is logged now.
@@ -92,9 +97,16 @@ int RunViewer(QApplication &app, const ViewerOptions &options, ViewerReport *win
 	bool filters_kept = false;
 	const yavcu::FilterFileStatus filters_status =
 		engine.loadFilters(FilterSetupFor(settings_folder.path(), settings), &filters_kept);
+	// Likewise for the filters once they are set up (a filter added or changed later may still write and delete it).
+	RestoreCrashMarker(FilterMarkerPath(settings_folder.path()), filter_marker_kept);
 
 	int result = 0;
 	{
+		// The normal start: beside the program, or the data folder when the program's folder cannot be written (main.cpp).
+		if (!options.settings_folder.isEmpty())
+			engine.log("settings: the settings folder is " +
+				   QDir::toNativeSeparators(settings_folder.path()).toStdString() +
+				   (settings_folder == folder ? " (the program's folder cannot be written)" : " (the program's folder)"));
 		if (legacy_unreadable)
 			engine.log("settings: settings.json exists but could not be read: " +
 				   options.legacy_settings_path.toStdString());

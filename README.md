@@ -38,7 +38,8 @@ features inspired by Lossless Scaling, all in one keyboard-friendly window.
 Download the zip from [Releases](../../releases), unzip it anywhere and start `bin\64bit\yavcu.exe`. Choose your card
 with File > Capture Source (Ctrl+D).
 
-Settings are saved in `yavcu.ini` next to `yavcu.exe`. The log is in `%APPDATA%\YetAnotherVideoCaptureUtility`
+Settings are saved in `yavcu.ini` next to `yavcu.exe`, or in `%APPDATA%\YetAnotherVideoCaptureUtility` when that
+folder can't be written (for example under Program Files). The log is in `%APPDATA%\YetAnotherVideoCaptureUtility`
 (Help > Open Log Folder).
 
 ## Building from source

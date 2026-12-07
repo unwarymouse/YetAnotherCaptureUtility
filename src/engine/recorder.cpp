@@ -184,9 +184,24 @@ bool Recorder::stop()
 		stopped = waitStopped(deadline);
 	}
 	const bool released = releaseBy(deadline); // a force-stop's wait, when it was needed, ends at the same deadline
-	if (!stopped || !released)
-		LogNotFinished();
-	return stopped && released;
+	if (stopped && released)
+		return !failedNow();
+	LogNotFinished();
+	// libobs's release has waited for the stop itself (obs_output_destroy has no deadline), and OnStop stayed connected for it: a
+	// failure it sent late (the disk is full, the encoder failed) is kept. A stop that never came leaves an unfinished file, a
+	// failure too; a late stop without an error finished the file.
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!stopped_ && !failed_) {
+		failed_ = true;
+		reason_ = "the recording did not finish within 10 s";
+	}
+	return !failed_;
+}
+
+bool Recorder::failedNow()
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	return failed_;
 }
 
 bool Recorder::failed(std::string *reason)
@@ -219,8 +234,12 @@ bool Recorder::releaseBy(std::chrono::steady_clock::time_point deadline)
 		in_time = waitStopped(deadline);
 	}
 	if (connected_) {
-		// Waits for a handler that is running, so OnStop never sees this object's output afterwards.
-		signal_handler_disconnect(obs_output_get_signal_handler(output_), "stop", OnStop, this);
+		// Waits for a handler that is running, so OnStop never sees this object's output afterwards. An output whose stop has not
+		// arrived keeps OnStop: obs_output_destroy (in the release below) forces the stop and waits for it without a deadline, and
+		// the stop signal it sends on the way still reaches OnStop with its code. The handler goes with the output, so no signal
+		// reaches OnStop after the release.
+		if (isStopped())
+			signal_handler_disconnect(obs_output_get_signal_handler(output_), "stop", OnStop, this);
 		connected_ = false;
 	}
 	if (output_) {

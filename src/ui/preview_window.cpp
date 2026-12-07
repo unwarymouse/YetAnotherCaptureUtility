@@ -343,6 +343,12 @@ void PreviewWindow::followKeepAspect(bool keep)
 	stage_->setKeepAspect(keep);
 }
 
+void PreviewWindow::followCaptureRestart()
+{
+	if (stage_)
+		stage_->clearCaptureIntervals();
+}
+
 void PreviewWindow::followRenderer(Renderer renderer)
 {
 	stage_->setRenderer(renderer);

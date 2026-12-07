@@ -675,6 +675,15 @@ uint64_t OutputStage::captureIntervalNs() const
 	return MedianInterval(std::move(intervals));
 }
 
+void OutputStage::clearCaptureIntervals()
+{
+	std::lock_guard<std::mutex> lock(stats_mutex_);
+	intervals_.fill(0);
+	intervals_next_ = 0;
+	// last_capture_ts_ belongs to the output thread: it is forgotten there (the output loop's pops).
+	intervals_epoch_.fetch_add(1);
+}
+
 void OutputStage::addDropped(uint64_t count)
 {
 	std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -893,6 +902,12 @@ void OutputStage::run()
 		// Capture timestamp deltas of this wake-up (usually one; a longer backlog keeps its first 16).
 		std::array<uint64_t, 16> deltas{};
 		std::size_t delta_count = 0;
+		// The capture restarted since the last pass (clearCaptureIntervals): no delta reaches back to the old source's frames.
+		const uint64_t intervals_epoch = intervals_epoch_.load();
+		if (intervals_epoch != intervals_epoch_seen_) {
+			intervals_epoch_seen_ = intervals_epoch;
+			last_capture_ts_ = 0;
+		}
 		while (source_.pop(&message)) {
 			newest = message;
 			++popped;
@@ -918,7 +933,8 @@ void OutputStage::run()
 		}
 		if (delta_count) {
 			std::lock_guard<std::mutex> lock(stats_mutex_);
-			for (std::size_t i = 0; i < delta_count; ++i) {
+			// A restart during this pass: its deltas may mix both sources, so they are left out.
+			for (std::size_t i = 0; i < delta_count && intervals_epoch_.load() == intervals_epoch; ++i) {
 				intervals_[intervals_next_] = deltas[i];
 				intervals_next_ = (intervals_next_ + 1) % kIntervals;
 			}

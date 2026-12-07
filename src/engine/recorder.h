@@ -25,8 +25,9 @@ public:
 	// Starts the encoders and the output on libobs's canvas, which must already be the recording canvas (width x height, the
 	// encoder taking every divisor-th frame). Empty when it runs; else the reason, and nothing is kept. Owner thread.
 	std::string start(const RecordJob &job, uint32_t divisor, uint32_t width, uint32_t height);
-	// Stops the output and waits for libobs to finish the file, then releases everything, all within 10 s. True when it finished
-	// in time. Owner thread.
+	// Stops the output and waits for libobs to finish the file, then releases everything, within 10 s unless libobs's own release
+	// waits longer. True when the file was finished; false when libobs reported a failure (also a late one, during the release) or
+	// the stop never came, which failed() then gives (reason "the recording did not finish within 10 s"). Owner thread.
 	bool stop();
 	// libobs stopped the output with an error that has not been taken yet: true once, with the reason. Any thread.
 	bool failed(std::string *reason);
@@ -40,6 +41,7 @@ private:
 	static void OnStop(void *param, calldata *cd);
 	bool releaseBy(std::chrono::steady_clock::time_point deadline); // false: a forced stop did not finish by then
 	bool isStopped();
+	bool failedNow(); // OnStop reported a failure (taken or not)
 	bool waitStopped(std::chrono::steady_clock::time_point deadline); // the stop signal has arrived by then
 
 	obs_output *output_ = nullptr;

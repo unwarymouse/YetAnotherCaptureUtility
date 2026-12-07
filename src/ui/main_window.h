@@ -607,7 +607,7 @@ private:
 	// Stops the recording that runs (not the engine's own ends); last_record_file_ is the file's name.
 	void finishRecording();
 	// The poll: the recordings the engine ended itself (a source or size change, libobs's error), with their messages.
-	void takeRecordingEnds();
+	bool takeRecordingEnds();
 	// The one way to tell the user something: the status bar for 3 seconds (timeout_ms; 10 seconds for a message that says a
 	// setting turned another one off). about_volume: a volume or mute message, which is not shown while the volume control has
 	// the focus (the control shows the change); any other message then moves the focus to the picture first.

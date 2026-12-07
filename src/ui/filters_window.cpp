@@ -27,7 +27,22 @@ QString Q(const std::string &text)
 	return QString::fromStdString(text);
 }
 
+// The controls' texts with an access key, in one place: the window shows them and AccessKeyTexts lists them.
+const char *const kListText = QT_TRANSLATE_NOOP("FiltersWindow", "&Filters:");
+const char *const kAddText = QT_TRANSLATE_NOOP("FiltersWindow", "&Add");
+const char *const kRemoveText = QT_TRANSLATE_NOOP("FiltersWindow", "&Remove");
+const char *const kUpText = QT_TRANSLATE_NOOP("FiltersWindow", "Move &Up");
+const char *const kDownText = QT_TRANSLATE_NOOP("FiltersWindow", "Move Do&wn");
+// The spec's "Try &Again" would share A with &Add.
+const char *const kRetryText = QT_TRANSLATE_NOOP("FiltersWindow", "Try A&gain");
+const char *const kDefaultsText = QT_TRANSLATE_NOOP("FiltersWindow", "&Defaults");
+
 } // namespace
+
+QStringList FiltersWindow::AccessKeyTexts()
+{
+	return {tr(kListText), tr(kAddText), tr(kRemoveText), tr(kUpText), tr(kDownText), tr(kRetryText), tr(kDefaultsText)};
+}
 
 FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind, bool checks_only)
 	: QWidget(&owner, Qt::Window), owner_(owner), engine_(engine), kind_(kind), checks_only_(checks_only)
@@ -47,7 +62,7 @@ FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind,
 	off_note_->setTextInteractionFlags(Qt::TextSelectableByKeyboard);
 	off_note_->setFocusPolicy(Qt::TabFocus);
 	off_note_->hide();
-	QLabel *list_label = new QLabel(tr("&Filters:"), this);
+	QLabel *list_label = new QLabel(tr(kListText), this);
 	list_ = new QListWidget(this);
 	list_->setObjectName(QStringLiteral("filterList"));
 	list_->setAccessibleName(video ? tr("Video filters") : tr("Audio filters"));
@@ -56,7 +71,7 @@ FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind,
 	list_->installEventFilter(this);
 	list_label->setBuddy(list_);
 
-	add_ = new QPushButton(tr("&Add"), this);
+	add_ = new QPushButton(tr(kAddText), this);
 	add_->setObjectName(QStringLiteral("addFilter"));
 	add_menu_ = new QMenu(add_);
 	add_menu_->setObjectName(QStringLiteral("addFilterMenu"));
@@ -71,18 +86,17 @@ FiltersWindow::FiltersWindow(MainWindow &owner, Engine &engine, FilterKind kind,
 	if (add_menu_->isEmpty())
 		add_menu_->addAction(tr("No filter types are loaded"))->setEnabled(false);
 	add_->setMenu(add_menu_);
-	remove_ = new QPushButton(tr("&Remove"), this);
+	remove_ = new QPushButton(tr(kRemoveText), this);
 	remove_->setObjectName(QStringLiteral("removeFilter"));
-	up_ = new QPushButton(tr("Move &Up"), this);
+	up_ = new QPushButton(tr(kUpText), this);
 	up_->setObjectName(QStringLiteral("moveFilterUp"));
-	down_ = new QPushButton(tr("Move Do&wn"), this);
+	down_ = new QPushButton(tr(kDownText), this);
 	down_->setObjectName(QStringLiteral("moveFilterDown"));
-	// The spec's "Try &Again" would share A with &Add.
-	retry_ = new QPushButton(tr("Try A&gain"), this);
+	retry_ =new QPushButton(tr(kRetryText), this);
 	retry_->setObjectName(QStringLiteral("retryFilter"));
 	retry_->hide();
 	panel_ = new FilterPanel(engine_, this);
-	defaults_ = new QPushButton(tr("&Defaults"), this);
+	defaults_ = new QPushButton(tr(kDefaultsText), this);
 	defaults_->setObjectName(QStringLiteral("filterDefaults"));
 	close_ = new QPushButton(tr("Close"), this);
 	close_->setObjectName(QStringLiteral("closeFilters"));

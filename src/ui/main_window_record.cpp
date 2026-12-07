@@ -129,7 +129,10 @@ void MainWindow::toggleRecording()
 		return;
 	if (engine_.recording()) {
 		finishRecording();
-		feedback(QString::fromStdString(RecordSavedMessage(last_record_file_.toStdString())));
+		// A stop that left the file unfinished (the disk filled, the encoder failed, no stop within 10 s) says so in place of
+		// "saved": the engine queues that failure, taken here at once rather than at the next poll.
+		if (!takeRecordingEnds())
+			feedback(QString::fromStdString(RecordSavedMessage(last_record_file_.toStdString())));
 		return;
 	}
 
@@ -191,21 +194,25 @@ void MainWindow::finishRecording()
 	updateRecordUi();
 }
 
-// The engine's own ends (a source or size change, libobs's error) arrive here, at every poll.
-void MainWindow::takeRecordingEnds()
+// The engine's own ends (a source or size change, libobs's error) arrive here, at every poll. True when one of them failed.
+bool MainWindow::takeRecordingEnds()
 {
 	RecordEnd end;
 	bool any = false;
+	bool any_failed = false;
 	while (engine_.takeRecordingEnd(&end)) {
 		any = true;
 		const QString text = QString::fromStdString(RecordStoppedMessage(end.reason));
 		feedback(text);
 		last_record_file_ = QFileInfo(QString::fromStdString(end.path)).fileName();
-		if (end.failed)
+		if (end.failed) {
 			noteRecordBox(text);
+			any_failed = true;
+		}
 	}
 	if (any)
 		updateRecordUi();
+	return any_failed;
 }
 
 void MainWindow::stopRecordingForRestart()

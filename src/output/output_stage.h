@@ -220,6 +220,9 @@ public:
 	// from the source (presented or dropped); 0 before two frames. The source's own frame rate,
 	// unaffected by frames lost on the way.
 	uint64_t captureIntervalNs() const;
+	// The capture restarted (a new source, perhaps at another rate): the intervals of the old one are forgotten, so
+	// captureIntervalNs() is 0 again until two frames of the new one, as at the start. From any thread.
+	void clearCaptureIntervals();
 	// Checks and diagnostics: the pacing trace, one record per source frame presented while display timing
 	// was on (newest kPaceRecords at most), oldest first; setDisplayTiming(true) clears it. A record's screen
 	// times are filled in as the presenter reports them, so the newest records may not have them yet.
@@ -438,6 +441,10 @@ private:
 	std::array<uint64_t, kIntervals> intervals_{}; // under stats_mutex_: capture timestamp deltas
 	std::size_t intervals_next_ = 0;               // under stats_mutex_
 	uint64_t last_capture_ts_ = 0;                 // output thread
+	// Raised (under stats_mutex_) by clearCaptureIntervals. The output thread forgets last_capture_ts_ when it sees a new value, and
+	// drops the deltas of a pass during which it changed: they may span the old source and the new one.
+	std::atomic<uint64_t> intervals_epoch_{0};
+	uint64_t intervals_epoch_seen_ = 0; // output thread
 	std::atomic<uint64_t> first_present_ns_{0};
 	mutable std::mutex error_mutex_;
 	std::string last_error_; // under error_mutex_

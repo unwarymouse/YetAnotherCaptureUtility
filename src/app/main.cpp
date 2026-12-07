@@ -4,8 +4,10 @@
 #include <shlobj.h>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QProcess>
 #include <QString>
@@ -82,18 +84,19 @@ static void WriteFailedReport(const QString &path, const QString &error)
 		file.write(QStringLiteral("The engine could not start: %1\nRESULT: FAIL\n").arg(error).toUtf8());
 }
 
-// The normal start runs once per user session. The instance owns the mutex until it has stopped the
-// engine; when the process ends for any reason the kernel releases it (abandoned) and closes the
-// handle. The handle is not inherited by child processes.
+// The normal start runs once per user session (the Local\ name), and once per settings folder across the sessions of all
+// Windows users (a Global\ name made from the folder), so two users of one portable copy do not use its yavcu.ini and crash
+// guard files at the same time. The instance owns the mutex until it has stopped the engine; when the process ends for any
+// reason the kernel releases it (abandoned) and closes the handle. The handle is not inherited by child processes.
 class InstanceLock {
 public:
 	// A start right after the previous instance was closed may meet it still stopping: wait up to
 	// wait_ms for it to end before giving up.
-	explicit InstanceLock(DWORD wait_ms)
+	InstanceLock(const std::wstring &name, DWORD wait_ms)
 	{
 		const ULONGLONG start = GetTickCount64();
 		for (;;) {
-			handle_ = CreateMutexW(nullptr, TRUE, L"Local\\YetAnotherVideoCaptureUtility.Instance");
+			handle_ = CreateMutexW(nullptr, TRUE, name.c_str());
 			const DWORD error = GetLastError();
 			const ULONGLONG spent = GetTickCount64() - start;
 			const DWORD left = spent >= wait_ms ? 0 : (DWORD)(wait_ms - spent);
@@ -113,7 +116,8 @@ public:
 				acquired_ = true;
 				return;
 			}
-			// The mutex of an instance started elevated, which this process may not open: try again.
+			// The mutex of an instance started elevated, or (Global\) by another Windows user, which this process may not
+			// open: try again.
 			if (!left) {
 				acquired_ = false;
 				return;
@@ -138,6 +142,28 @@ private:
 	bool owned_ = false;
 	bool acquired_ = true;
 };
+
+// The Global\ lock's name for a settings folder: its path, without case, hashed (a mutex name cannot hold backslashes after the
+// namespace). The canonical path where there is one, so the same folder by another path is the same lock.
+static std::wstring SettingsFolderLockName(const QString &folder)
+{
+	const QString canonical = QFileInfo(folder).canonicalFilePath();
+	const QString path = QDir::toNativeSeparators(canonical.isEmpty() ? folder : canonical).toLower();
+	const QByteArray hash = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex().left(16);
+	return L"Global\\YetAnotherVideoCaptureUtility.Settings." + QString::fromLatin1(hash).toStdWString();
+}
+
+// Whether a file can be created in the folder: one is created, then deleted. Unzipped into C:\Program Files, the program's
+// folder cannot be written by a normal user, and every save there would fail.
+static bool FolderIsWritable(const QString &folder)
+{
+	QFile file(QDir(folder).filePath(QStringLiteral("yavcu-write-test-%1.tmp").arg(GetCurrentProcessId())));
+	if (!file.open(QIODevice::WriteOnly))
+		return false;
+	file.close();
+	file.remove();
+	return true;
+}
 
 // %APPDATA%\YetAnotherVideoCaptureUtility from the Windows known-folder API, created if missing.
 static bool DataFolder(QString *folder, QString *error)
@@ -468,7 +494,7 @@ int main(int argc, char **argv)
 		int code = 0;
 		{
 			// Only the normal start takes the lock: the check modes use their own folders.
-			const InstanceLock lock(3000);
+			const InstanceLock lock(L"Local\\YetAnotherVideoCaptureUtility.Instance", 3000);
 			if (!lock.acquired()) {
 				QMessageBox::information(nullptr, QApplication::applicationName(),
 							 QStringLiteral("Yet Another Video Capture Utility is already running."));
@@ -483,8 +509,19 @@ int main(int argc, char **argv)
 				QMessageBox::critical(nullptr, QApplication::applicationName(), error);
 				return 1;
 			}
-			// The settings sit beside the program; the settings.json of the older versions is migrated once.
-			options.settings_folder = QCoreApplication::applicationDirPath();
+			// The settings sit beside the program (portable), or in the data folder when the program's folder cannot be
+			// written (as C:\Program Files for a normal user): there nothing could be saved and the crash guards' files could
+			// not be written. RunViewer logs the folder. The settings.json of the older versions is migrated once.
+			const QString program_folder = QCoreApplication::applicationDirPath();
+			options.settings_folder = FolderIsWritable(program_folder) ? program_folder : options.data_folder;
+			// The Local\ lock is per Windows session: another user may be running this copy with the same settings folder.
+			const InstanceLock folder_lock(SettingsFolderLockName(options.settings_folder), 3000);
+			if (!folder_lock.acquired()) {
+				QMessageBox::information(nullptr, QApplication::applicationName(),
+							 QStringLiteral("Yet Another Video Capture Utility is already running with the same "
+									"settings for another Windows user."));
+				return 1;
+			}
 			options.system_plugins = true;
 			options.legacy_settings_path = QDir(options.data_folder).filePath(QStringLiteral("settings.json"));
 			code = RunViewer(app, options, nullptr, &restart, &restart_failure);

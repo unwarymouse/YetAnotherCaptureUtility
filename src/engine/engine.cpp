@@ -583,16 +583,21 @@ struct Engine::Impl {
 	}
 
 	// Plan 27: ends the recording: the sound forwarder off, the output stopped with its file finished (stop_output) or released
-	// after libobs stopped it, and the live canvas back. Owner thread.
+	// after libobs stopped it, and the live canvas back. A stop that failed (late, or never came) leaves its failure in the recorder
+	// for the caller's recorder.failed (stopRecordingFor) or the next takeRecordingEnd (the window's own stop). Owner thread.
 	void endRecording(bool stop_output)
 	{
 		record_audio.stop();
+		bool finished = true;
 		if (stop_output)
-			recorder.stop();
+			finished = recorder.stop();
 		else
 			recorder.release();
 		restoreLiveCanvas();
-		blog(LOG_INFO, "recording stopped: %s", record_path.c_str());
+		if (finished)
+			blog(LOG_INFO, "recording stopped: %s", record_path.c_str());
+		else
+			blog(LOG_WARNING, "recording stopped, its file not finished: %s", record_path.c_str());
 	}
 
 	void stopRecording()
@@ -705,7 +710,8 @@ bool Engine::start(const std::string &log_path, const std::string &plugin_config
 	for (const PluginRow &row : d->plugin_rows)
 		blog(LOG_INFO, "plugin %s (%s): %s", row.plugin.name.c_str(), row.plugin.bin_path.c_str(),
 		     PluginStateText(row).c_str());
-	obs_post_load_modules();
+	// Each module's post_load runs here, the third-party ones' too: under the crash guard when there is one.
+	PostLoadPlugins(d->plugin_rows, plugins ? plugins->marker_path : std::string());
 	if (!obs_source_get_display_name("dshow_input"))
 		return fail("The capture plugin (win-dshow) did not load. Is the program running from dist\\bin\\64bit?",
 			    true);

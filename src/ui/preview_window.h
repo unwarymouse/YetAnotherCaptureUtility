@@ -40,6 +40,9 @@ public:
 	// The main window's crop or Keep Aspect Ratio changed: applied to the preview's output at once.
 	void followCrop(const yavcu::Crop &crop);
 	void followKeepAspect(bool keep);
+	// The main window's capture restarted: the old source's rate is forgotten (OutputStage::clearCaptureIntervals), so Auto frame
+	// generation follows the new one.
+	void followCaptureRestart();
 	// Plan 16: the main window's renderer; checks: Direct3D 12 made to fail; the renderer in use ("Direct3D 11", "Direct3D 12").
 	void followRenderer(yavcu::Renderer renderer);
 	void failRendererForCheck(yavcu::RendererFailPoint point);

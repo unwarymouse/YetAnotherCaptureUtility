@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <QStringList>
 #include <QWidget>
 #include <cstdint>
 #include <string>
@@ -30,6 +31,9 @@ class FiltersWindow : public QWidget {
 	Q_OBJECT
 public:
 	FiltersWindow(MainWindow &owner, yavcu::Engine &engine, yavcu::FilterKind kind, bool checks_only);
+	// The texts of the window's controls that have an access key (Alt and the marked letter), as the window shows them. The
+	// toggles' keys work in this window too, so MainWindow::shortcutUses keeps them from these keys.
+	static QStringList AccessKeyTexts();
 	yavcu::FilterKind kind() const { return kind_; }
 	// Builds the list again from the engine; the row of `select` becomes current (0: the current row's filter stays current,
 	// else the first row).
