@@ -103,7 +103,7 @@ period. No libobs lagged-frames line appeared in any kept log.
 
 | Target | Measured | Verdict |
 |---|---|---|
-| Added delay from pickup to present at most 25 ms on the 60 Hz monitor | 1.15 ms mean (600 s, 30 fps), 1.30 ms (30 s), on the 42 Hz primary monitor; 33.19 ms at 60 fps on the 42 Hz monitor, where the present waits for the slower monitor | met at 30 fps on the 42 Hz monitor; not measured on the 60 Hz monitor (the target's monitor) |
+| Added delay from pickup to present at most 25 ms on the 60 Hz monitor | 1.15 ms mean (600 s, 30 fps), 1.30 ms (30 s), on the 42 Hz primary monitor; 33.19 ms at 60 fps on the 42 Hz monitor, where the present waits for the slower monitor. 60 Hz monitor (display 1), GC573 1080p60, 30 s, 2026-12-07: 30.7 ms before "pace first" (the output took the frame, then waited a whole refresh for the swap chain), 12.2 ms after it (no wait before the present; pickup to screen 63.6 ms to 44.9 ms; the rest to the screen, 33 ms, is the compositor's two refreshes) | met at 30 fps on the 42 Hz monitor and at 60 fps on the 60 Hz monitor |
 | No dropped capture frames in a 10 minute run | 0 lost of 18000 (0 dropped by the output, 0 skipped, 0 upstream gaps; 17 published one tick late) | met (`live-600-final.txt`) |
 
 Jitter (0.20 ms over 600 s) has a target only for Built-in frame generation (at most 2 ms); there

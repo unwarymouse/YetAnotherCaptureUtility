@@ -757,7 +757,7 @@ void OutputStage::run()
 		// presents when that is signalled, before it takes the pictures that came meanwhile (the timeline runs D late: a
 		// picture of this moment is not needed for this refresh); it takes each new frame as it comes, for the timeline (not to
 		// present it on its own). Without that object it presents at every wake-up, at least every 2 ms (Present then waits for
-		// the refresh). Off and x2 wait as before. A signal taken in an earlier pass and not presented yet stands for the wait
+		// the refresh). Off without frame generation waits on that object too (pace first, below); x2 waits as before. A signal taken in an earlier pass and not presented yet stands for the wait
 		// on the object (pace_signal_taken_). While a repeat comparison's result is pending, the thread looks for it every
 		// millisecond.
 		const bool display_timing = display_timing_;
@@ -778,7 +778,16 @@ void OutputStage::run()
 		constexpr uint64_t kOccludedRetryNs = 50'000'000ull;
 		const uint64_t pass_ns = NowNs();
 		const bool occluded_wait = adaptive && occluded_until_ns > pass_ns;
-		HANDLE pace = adaptive ? static_cast<HANDLE>(presenter_->paceHandle()) : nullptr;
+		// Off without frame generation waits for the refresh first and takes the newest frame after it (pace first). It took the
+		// frame first and then waited in the present loop, up to a whole refresh, while a newer frame came in behind it: a live
+		// GC573 run at 1080p60 on the 60 Hz monitor (2026-12-07) measured pickup to popped 13.9 ms and a wait of 16.4 ms on every
+		// frame, 30.6 ms from pickup to present. Now the frame-latency signal is waited for with the frames; a frame that comes
+		// while the refresh is not free stays in the queue until it is (or until kPaceFirstHoldNs, after which the frames are taken
+		// at once and the present loop waits as before, as for a window that is not shown). x2 and the driver's frame generation
+		// wait as before.
+		constexpr uint64_t kPaceFirstHoldNs = 100'000'000ull;
+		const bool pace_first = !adaptive && !needs_rebuild && !driver_present_ && presenter_->displayFrames() <= 1;
+		HANDLE pace = adaptive || pace_first ? static_cast<HANDLE>(presenter_->paceHandle()) : nullptr;
 		const bool wait_pace = pace && !pace_signal_taken_ && !occluded_wait;
 		HANDLE handles[3] = {};
 		DWORD handle_count = 0;
@@ -908,7 +917,10 @@ void OutputStage::run()
 			intervals_epoch_seen_ = intervals_epoch;
 			last_capture_ts_ = 0;
 		}
-		while (source_.pop(&message)) {
+		// Pace first: the frames stay queued while the refresh is not free (see pace_first).
+		const bool hold_frames = pace_first && wait_pace && !pace_signal_taken_ &&
+					 NowNs() - pace_wait_since_ns < kPaceFirstHoldNs;
+		while (!hold_frames && source_.pop(&message)) {
 			newest = message;
 			++popped;
 			if (message.sync_mark)
