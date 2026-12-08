@@ -4,6 +4,8 @@ A low-latency viewer for capture cards on Windows, for playing consoles and othe
 It runs on the OBS Studio engine (libobs) and adds frame generation, scaling filters and other
 features inspired by Lossless Scaling, all in one keyboard-friendly window.
 
+![YAVCU showing a MiSTer FPGA through an AVerMedia GC573 at 1080p 30, with the status bar showing the frame rate, frame generation, renderer, delay and dropped frames](docs/images/yavcu-main-window.png)
+
 ## Features
 
 - **Capture:** any capture card that works in OBS Studio, as well as window, display and game capture.
