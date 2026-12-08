@@ -46,6 +46,14 @@ Settings are saved in `yavcu.ini` next to `yavcu.exe`, or in `%APPDATA%\YetAnoth
 folder can't be written (for example under Program Files). The log is in `%APPDATA%\YetAnotherVideoCaptureUtility`
 (Help > Open Log Folder).
 
+### For the lowest delay
+
+Programs that tint, dim or draw over the whole screen, such as the eye-care utility CareUEyes, add a slight delay. While
+one runs, Windows has to compose every frame instead of sending the picture straight to the screen, which costs about
+one monitor refresh (17 ms at 60 Hz). Close them while you play. On the developer's PC (GC573, 1080p60, 60 Hz monitor),
+the time from the capture card to the screen was 45 ms with CareUEyes running and 25 to 27 ms without it, in a window
+and in fullscreen alike.
+
 ## Building from source
 
 You need **Visual Studio 2026** with the "Desktop development with C++" workload and the **C++ ATL** component
