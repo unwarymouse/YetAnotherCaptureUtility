@@ -11,6 +11,17 @@ $obs = Join-Path $Root 'obs-studio'
 $options = @('-DENABLE_BROWSER=OFF', '-DENABLE_WEBSOCKET=OFF', '-DENABLE_SCRIPTING=OFF',
     "-DCMAKE_GENERATOR_INSTANCE=$($VsInstance -replace '\\', '/')") + $ExtraOptions
 
+# YAVCU's patches to OBS (patches\obs-studio\*.patch), applied once: a patch that is already in the tree is left as it is.
+foreach ($patch in Get-ChildItem (Join-Path $Root 'patches\obs-studio') -Filter *.patch | Sort-Object Name) {
+    # git writes its refusal to stderr, which -ErrorAction Stop would turn into an error: only the exit code is wanted.
+    $applied = & { $ErrorActionPreference = 'Continue'; git -C $obs apply --reverse --check $patch.FullName 2>&1 | Out-Null; -not $LASTEXITCODE }
+    if ($applied) { Write-Host "OBS patch already applied: $($patch.Name)"; continue }
+    git -C $obs apply $patch.FullName
+    if ($LASTEXITCODE) { throw "OBS patch $($patch.Name) does not apply. Is obs-studio at the commit the README names?" }
+    Write-Host "OBS patch applied: $($patch.Name)"
+}
+$global:LASTEXITCODE = 0
+
 Push-Location $obs
 try {
     & $CMake --preset windows-x64 @options

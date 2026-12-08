@@ -30,6 +30,8 @@ OBS's prebuilt dependency packs dated 2026-10-23:
 
 - **OBS Studio** (libobs, the graphics back ends and the plugins in `core`), GPL-2.0-or-later: `obs-studio.txt`.
   Source: <https://github.com/obsproject/obs-studio/tree/fe1ed7955f300efd17fc59f65938388e43d8bb06>.
+  YAVCU's `obs.dll` is modified: the patches in `patches/obs-studio/` are applied to that commit (a fix for a
+  crash when the video settings are reset while sound plays).
 - **Qt 6.11.1** (Core, Gui, Widgets, Network, Svg, Xml and plugins), used under the GPL: `obs-deps/qt6/`.
   Source: <https://download.qt.io/archive/qt/6.11/6.11.1/single/>.
 - **FFmpeg** (built with GPL parts enabled), **x264** (GPL-2.0-or-later), **libcurl**, **zlib**, **librist**, **SRT**,

@@ -56,7 +56,8 @@ git clone --recurse-submodules https://github.com/obsproject/obs-studio.git obs-
 git -C obs-studio checkout --recurse-submodules fe1ed7955f300efd17fc59f65938388e43d8bb06
 git -C obs-studio submodule update --init --recursive
 
-# First time only: build OBS (it downloads about 1.7 GB of dependencies), copy its runtime into dist\,
+# First time only: build OBS (it applies YAVCU's patches in patches\obs-studio, then downloads about
+# 1.7 GB of dependencies), copy its runtime into dist\,
 # and fetch the AMF SDK headers
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-obs.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-dist.ps1
