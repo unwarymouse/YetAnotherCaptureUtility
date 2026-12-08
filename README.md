@@ -1,10 +1,10 @@
-# Yet Another Video Capture Utility (YAVCU)
+# Yet Another Capture Utility (YACU)
 
 A low-latency viewer for capture cards on Windows, for playing consoles and other devices through a PC monitor.
 It runs on the OBS Studio engine (libobs) and adds frame generation, scaling filters and other
 features inspired by Lossless Scaling, all in one keyboard-friendly window.
 
-![YAVCU showing a MiSTer FPGA through an AVerMedia GC573 at 1080p 30, with the status bar showing the frame rate, frame generation, renderer, delay and dropped frames](docs/images/yavcu-main-window.png)
+![YACU showing a MiSTer FPGA through an AVerMedia GC573 at 60 fps, with the status bar showing the frame rate, frame generation, renderer, delay and dropped frames](docs/images/yacu-main-window.png)
 
 ## Features
 
@@ -44,7 +44,8 @@ with File > Capture Source (Ctrl+D).
 
 Settings are saved in `yavcu.ini` next to `yavcu.exe`, or in `%APPDATA%\YetAnotherVideoCaptureUtility` when that
 folder can't be written (for example under Program Files). The log is in `%APPDATA%\YetAnotherVideoCaptureUtility`
-(Help > Open Log Folder).
+(Help > Open Log Folder). The program file and that folder keep the project's first name, Yet Another Video Capture
+Utility (YAVCU), so settings from earlier versions still work.
 
 ### For the lowest delay
 
@@ -63,12 +64,12 @@ You need **Visual Studio 2026** with the "Desktop development with C++" workload
 git clone https://github.com/unwarymouse/YetAnotherCaptureUtility.git
 cd YetAnotherCaptureUtility
 
-# OBS Studio at the exact commit YAVCU is built against (33.0.1-33-gfe1ed7955), in the folder obs-studio
+# OBS Studio at the exact commit YACU is built against (33.0.1-33-gfe1ed7955), in the folder obs-studio
 git clone --recurse-submodules https://github.com/obsproject/obs-studio.git obs-studio
 git -C obs-studio checkout --recurse-submodules fe1ed7955f300efd17fc59f65938388e43d8bb06
 git -C obs-studio submodule update --init --recursive
 
-# First time only: build OBS (it applies YAVCU's patches in patches\obs-studio, then downloads about
+# First time only: build OBS (it applies YACU's patches in patches\obs-studio, then downloads about
 # 1.7 GB of dependencies), copy its runtime into dist\,
 # and fetch the AMF SDK headers
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-obs.ps1
@@ -89,6 +90,6 @@ audio monitoring line when another program is using the sound device exclusively
 
 ## Licence
 
-YAVCU is free software under the GNU General Public License, version 2 or (at your option) any later version. See
+YACU is free software under the GNU General Public License, version 2 or (at your option) any later version. See
 [`LICENSE`](LICENSE). It contains and ships third-party code under compatible licences. See
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

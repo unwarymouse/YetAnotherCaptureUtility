@@ -1,9 +1,9 @@
 # Third-party notices
 
-Yet Another Video Capture Utility (YAVCU) is free software under the GNU General Public License, version 2 or (at your
+Yet Another Capture Utility (YACU) is free software under the GNU General Public License, version 2 or (at your
 option) any later version. The full text is in `LICENSE`.
 
-YAVCU contains or ships the third-party software below. Each keeps its own licence; every licence listed is compatible
+YACU contains or ships the third-party software below. Each keeps its own licence; every licence listed is compatible
 with GPL-2.0-or-later. In the program's download the licence texts are in the folder `third-party-licences` beside
 `yavcu.exe`; in the source they are beside each component in `third_party/`.
 
@@ -30,7 +30,7 @@ OBS's prebuilt dependency packs dated 2026-10-23:
 
 - **OBS Studio** (libobs, the graphics back ends and the plugins in `core`), GPL-2.0-or-later: `obs-studio.txt`.
   Source: <https://github.com/obsproject/obs-studio/tree/fe1ed7955f300efd17fc59f65938388e43d8bb06>.
-  YAVCU's `obs.dll` is modified: the patches in `patches/obs-studio/` are applied to that commit (a fix for a
+  YACU's `obs.dll` is modified: the patches in `patches/obs-studio/` are applied to that commit (a fix for a
   crash when the video settings are reset while sound plays).
 - **Qt 6.11.1** (Core, Gui, Widgets, Network, Svg, Xml and plugins), used under the GPL: `obs-deps/qt6/`.
   Source: <https://download.qt.io/archive/qt/6.11/6.11.1/single/>.
@@ -40,10 +40,10 @@ OBS's prebuilt dependency packs dated 2026-10-23:
 
 ## Source code
 
-The complete source of YAVCU for each release is the matching tag of this repository. `README.md` says how to get
+The complete source of YACU for each release is the matching tag of this repository. `README.md` says how to get
 the exact OBS Studio commit above; OBS's own build fetches the dependency packs. If you
 received only the program and cannot reach those sources, open an issue on this repository and a copy of the source will
 be provided.
 
-Trademarks (AMD, FidelityFX, NVIDIA, Qualcomm, Snapdragon, OBS) belong to their owners. YAVCU is not made or endorsed by
+Trademarks (AMD, FidelityFX, NVIDIA, Qualcomm, Snapdragon, OBS) belong to their owners. YACU is not made or endorsed by
 any of them.
