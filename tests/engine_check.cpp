@@ -1800,6 +1800,7 @@ int wmain(int argc, wchar_t **argv)
 	// device change and no libobs monitor warning or error ("[audio monitoring: '<source>'] ...").
 	std::string leak_line;
 	std::vector<std::string> sound_errors;
+	std::vector<std::string> device_busy;
 	FILE *log = nullptr;
 	if (fopen_s(&log, log_path.c_str(), "r") == 0 && log) {
 		char text[4096];
@@ -1808,11 +1809,19 @@ int wmain(int argc, wchar_t **argv)
 				leak_line = text;
 			const bool monitor_problem = std::strstr(text, "[audio monitoring:") &&
 						     (std::strstr(text, " warning: ") || std::strstr(text, " error: "));
-			if (monitor_problem || std::strstr(text, "Could not set the sound output device"))
+			if (!monitor_problem && !std::strstr(text, "Could not set the sound output device"))
+				continue;
+			// 8889000A is AUDCLNT_E_DEVICE_IN_USE: another program holds the sound device in exclusive
+			// mode. That is this PC's state, not a fault of the engine, so it is reported but not failed.
+			if (std::strstr(text, "8889000A") || std::strstr(text, "8889000a"))
+				device_busy.push_back(text);
+			else
 				sound_errors.push_back(text);
 		}
 		std::fclose(log);
 	}
+	for (const std::string &text : device_busy)
+		std::printf("note (sound device in use by another program, not counted): %s", text.c_str());
 	for (const std::string &text : sound_errors)
 		std::printf("log: %s", text.c_str());
 	Check(log != nullptr && sound_errors.empty(),
