@@ -29,6 +29,8 @@ features inspired by Lossless Scaling, all in one keyboard-friendly window.
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
+- The [Microsoft Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) (x64, latest). Most PCs
+  already have it; without it Windows reports that `VCRUNTIME140.dll` was not found.
 - A graphics card with Direct3D 11. AMD frame rate conversion and the Fluid Motion Frames mode need an AMD Radeon
   card.
 - A capture card that works in OBS Studio, for the capture-card features.
